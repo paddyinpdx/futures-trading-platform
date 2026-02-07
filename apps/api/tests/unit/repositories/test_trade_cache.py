@@ -1,0 +1,328 @@
+"""
+Unit tests for the backtest trade cache in TradeRepository.
+
+Tests the write-through in-memory cache that serves reads from memory
+during backtest mode while writing through to DB on all writes.
+
+Tests use a real PostgreSQL database via testcontainers,
+with each test isolated via transaction rollback.
+"""
+
+import json
+from decimal import Decimal
+
+import pytest
+
+from repositories.trades import (
+    TradeRepository,
+    disable_backtest_trade_cache,
+    enable_backtest_trade_cache,
+    has_open_or_pending_trades,
+)
+
+
+@pytest.fixture(autouse=True)
+def cleanup_cache():
+    """Ensure cache is disabled before and after each test."""
+    disable_backtest_trade_cache()
+    yield
+    disable_backtest_trade_cache()
+
+
+class TestCacheReadWriteRoundTrip:
+    """Cache READ returns same data as DB after WRITE-through."""
+
+    @pytest.mark.asyncio
+    async def test_create_trade_readable_from_cache(self, db):
+        """create_trade → get_open_trades_by_ticker returns trade from cache."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "exit_settings": {
+                    "stop_loss_points": 10.0,
+                    "scale_out": {"enabled": True, "targets": [{"points": 5, "quantity": 1}]},
+                },
+            }
+        )
+
+        # Read from cache
+        cached_trades = await repo.get_open_trades_by_ticker(ticker="MES1")
+        assert len(cached_trades) == 1
+        cached = cached_trades[0]
+
+        assert cached["id"] == trade["id"]
+        assert cached["ticker"] == "MES1"
+        assert cached["direction"] == "long"
+        assert cached["status"] == "open"
+        assert float(cached["entry_price"]) == 6000.00
+
+        # Cache should always have exit_settings as dict (normalized on write)
+        exit_settings = cached["exit_settings"]
+        assert isinstance(exit_settings, dict)
+        assert exit_settings["stop_loss_points"] == 10.0
+
+    @pytest.mark.asyncio
+    async def test_cache_matches_db(self, db):
+        """Cache data matches what DB has after write-through."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "short",
+                "entry_price": Decimal("6050.00"),
+                "exit_settings": {"stop_loss_points": 15.0},
+            }
+        )
+
+        # Read from cache
+        cached = await repo.get_open_trades_by_ticker(ticker="MES1")
+        assert len(cached) == 1
+
+        # Disable cache, read from DB
+        disable_backtest_trade_cache()
+        from_db = await repo.get_open_trades_by_ticker(ticker="MES1")
+        assert len(from_db) == 1
+
+        # Compare key fields
+        assert cached[0]["id"] == from_db[0]["id"]
+        assert cached[0]["ticker"] == from_db[0]["ticker"]
+        assert cached[0]["direction"] == from_db[0]["direction"]
+        assert float(cached[0]["entry_price"]) == float(from_db[0]["entry_price"])
+
+    @pytest.mark.asyncio
+    async def test_get_trade_by_id_from_cache(self, db):
+        """get_trade_by_id returns cached trade without DB hit."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("5990.00"),
+                "exit_settings": {"stop_loss_points": 10.0},
+            }
+        )
+
+        cached = await repo.get_trade_by_id(trade["id"])
+        assert cached is not None
+        assert cached["id"] == trade["id"]
+        assert cached["status"] == "open"
+
+    @pytest.mark.asyncio
+    async def test_close_trade_updates_cache(self, db):
+        """close_trade updates cached trade status to closed."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "exit_settings": {"stop_loss_points": 10.0},
+            }
+        )
+
+        await repo.close_trade(
+            trade["id"],
+            {
+                "exit_price": Decimal("6010.00"),
+                "pnl_pct": Decimal("20.0"),
+                "pnl_dollars": Decimal("50.00"),
+            },
+        )
+
+        # Should no longer appear in open trades
+        open_trades = await repo.get_open_trades_by_ticker(ticker="MES1")
+        assert len(open_trades) == 0
+
+        # But should still be findable by ID
+        closed = await repo.get_trade_by_id(trade["id"])
+        assert closed is not None
+        assert closed["status"] == "closed"
+
+
+class TestBreakevenCacheMutation:
+    """move_stop_to_breakeven correctly updates cached exit_settings."""
+
+    @pytest.mark.asyncio
+    async def test_breakeven_updates_cached_exit_settings(self, db):
+        """move_stop_to_breakeven sets stop_loss_points=0 and breakeven_triggered=True in cache."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "exit_settings": {"stop_loss_points": 10.0},
+            }
+        )
+
+        await repo.move_stop_to_breakeven(trade["id"])
+
+        # Read from cache
+        cached = await repo.get_trade_by_id(trade["id"])
+        assert cached is not None
+        assert cached["breakeven_triggered"] is True
+
+        exit_settings = cached["exit_settings"]
+        assert isinstance(exit_settings, dict)
+        assert exit_settings["stop_loss_points"] == 0
+
+    @pytest.mark.asyncio
+    async def test_breakeven_cache_matches_db(self, db):
+        """After breakeven, cache and DB agree on exit_settings."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "exit_settings": {"stop_loss_points": 10.0},
+            }
+        )
+
+        await repo.move_stop_to_breakeven(trade["id"])
+
+        # Read from cache
+        cached = await repo.get_trade_by_id(trade["id"])
+
+        # Read from DB
+        disable_backtest_trade_cache()
+        from_db = await repo.get_trade_by_id(trade["id"])
+        assert from_db is not None
+
+        # Both should show breakeven
+        assert cached["breakeven_triggered"] is True
+        assert from_db["breakeven_triggered"] is True
+
+        db_exit_settings = from_db["exit_settings"]
+        if isinstance(db_exit_settings, str):
+            db_exit_settings = json.loads(db_exit_settings)
+        assert db_exit_settings["stop_loss_points"] == 0
+
+
+class TestHasOpenOrPendingTrades:
+    """has_open_or_pending_trades lifecycle: correct bool at each step."""
+
+    @pytest.mark.asyncio
+    async def test_returns_true_when_cache_disabled(self):
+        """Conservative fallback: returns True when cache not active."""
+        disable_backtest_trade_cache()
+        assert has_open_or_pending_trades() is True
+
+    @pytest.mark.asyncio
+    async def test_false_when_empty(self):
+        """Returns False when cache is enabled but empty."""
+        enable_backtest_trade_cache()
+        assert has_open_or_pending_trades() is False
+
+    @pytest.mark.asyncio
+    async def test_lifecycle_create_close_create(self, db):
+        """Tracks correct state through create → close → create sequence."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        # Initially empty
+        assert has_open_or_pending_trades() is False
+
+        # Create open trade
+        trade1 = await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "exit_settings": {"stop_loss_points": 10.0},
+            }
+        )
+        assert has_open_or_pending_trades() is True
+
+        # Close the trade
+        await repo.close_trade(
+            trade1["id"],
+            {
+                "exit_price": Decimal("5990.00"),
+                "pnl_pct": Decimal("-20.0"),
+                "pnl_dollars": Decimal("-50.00"),
+            },
+        )
+        assert has_open_or_pending_trades() is False
+
+        # Create another open trade
+        await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "short",
+                "entry_price": Decimal("6050.00"),
+                "exit_settings": {"stop_loss_points": 10.0},
+            }
+        )
+        assert has_open_or_pending_trades() is True
+
+    @pytest.mark.asyncio
+    async def test_pending_trade_counts(self, db):
+        """Pending trades also make has_open_or_pending_trades() return True."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        assert has_open_or_pending_trades() is False
+
+        # Create pending trade
+        pending = await repo.create_pending_trade(
+            {
+                "ticker": "MES1",
+                "direction": "long",
+                "entry_price": Decimal("5995.00"),
+                "limit_price": Decimal("5995.00"),
+                "trading_account": "Test",
+            }
+        )
+        assert has_open_or_pending_trades() is True
+
+        # Cancel pending
+        await repo.cancel_trade(pending["id"])
+        assert has_open_or_pending_trades() is False
+
+    @pytest.mark.asyncio
+    async def test_delete_pending_removes_from_cache(self, db):
+        """delete_pending_trade removes trade from cache entirely."""
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        pending = await repo.create_pending_trade(
+            {
+                "ticker": "MES1",
+                "direction": "long",
+                "entry_price": Decimal("5995.00"),
+                "limit_price": Decimal("5995.00"),
+                "trading_account": "Test",
+            }
+        )
+        assert has_open_or_pending_trades() is True
+
+        await repo.delete_pending_trade(pending["id"])
+        assert has_open_or_pending_trades() is False
+
+        # Verify pending trades list is also empty
+        pending_trades = await repo.get_pending_trades_by_ticker("MES1")
+        assert len(pending_trades) == 0

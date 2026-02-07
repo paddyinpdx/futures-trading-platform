@@ -19,17 +19,16 @@ from schemas.backtest import (
     BacktestRunConfig,
     BacktestRunListResponse,
     BacktestRunResponse,
-    DataAvailabilityInfo,
     DataAvailabilityResponse,
     PositionConfig,
 )
 from schemas.trading_profiles import ProfileSettings
-from services.data_availability import check_backtest_requirements, DataType
+from services.data_availability import check_backtest_requirements
 from domain.types import JsonValue
 from utils.dict_utils import deep_merge
 from utils.dependencies import get_config, get_db, get_repositories, get_trading_engine
 from utils.exceptions import ValidationError
-from utils.logger import log_info, log_warning
+from utils.logger import log_info
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
 
@@ -65,55 +64,9 @@ async def run_backtest(
     # Get ticker from profile (validation ensures it exists)
     resolved_ticker = run_config.position.ticker
 
-    # --- Data Availability Check ---
-    data_availability_info = None
-    da_report = None
-    if not body.skip_data_check:
-        log_info(f"Checking data availability for {resolved_ticker} ({date_start} to {date_end})")
-
-        da_report = await check_backtest_requirements(
-            db_pool=db,
-            profile_name=resolved_profile_name,
-            profile_settings=run_config,
-            date_range=(date_start, date_end),
-        )
-
-        # Calculate overall price coverage
-        price_results = [r for r in da_report.results if r.requirement.data_type == DataType.PRICES]
-        overall_coverage = 0.0
-        if price_results:
-            total_available = sum(r.available for r in price_results)
-            total_expected = sum(r.expected for r in price_results)
-            if total_expected > 0:
-                overall_coverage = round(100 * total_available / total_expected, 1)
-
-        data_availability_info = DataAvailabilityInfo(
-            can_proceed=da_report.can_proceed,
-            has_gaps=da_report.has_gaps,
-            coverage_pct=overall_coverage,
-            summary=da_report.summary,
-        )
-
-        if not da_report.can_proceed:
-            log_warning(f"Data availability check failed: {da_report.summary}")
-            return BacktestResultResponse(
-                error="Data availability check failed - insufficient price data",
-                data_availability=data_availability_info,
-            )
-
-        if da_report.has_gaps:
-            log_warning(
-                f"Data availability check passed with gaps ({overall_coverage:.1f}% coverage)"
-            )
-
     # Create backtest run record (always saved for trade linkage)
-    da_to_store = None
-    if da_report:
-        # Store full DA report with detailed requirements
-        da_to_store = DataAvailabilityResponse.from_report(da_report).model_dump()
-    elif data_availability_info:
-        # Fallback to summary if report wasn't generated
-        da_to_store = data_availability_info.model_dump()
+    # DA check removed — TimeContext loads prices anyway and reports coverage via [TIMING] logs.
+    # The standalone /backtest/check-availability endpoint remains for explicit checks.
 
     # Get quantity from profile
     resolved_quantity = run_config.position.quantity
@@ -125,12 +78,13 @@ async def run_backtest(
         ticker=resolved_ticker,
         quantity=resolved_quantity,
         profile_name=resolved_profile_name,
-        data_availability=da_to_store,
+        data_availability=None,
     )
     run_id = run_record["id"]
     log_info(f"Created backtest run {run_id}")
 
     # Build validated config for backtester
+    is_multi_day = date_start != date_end
     backtest_config = BacktestRunConfig(
         date_start=date_start,
         date_end=date_end,
@@ -141,6 +95,8 @@ async def run_backtest(
         ),
         qualification=run_config.qualification.model_dump(),
         backtest_run_id=run_id,
+        skip_qualification=is_multi_day,
+        config_settings=run_config,
     )
 
     start_time = time.time()
@@ -167,7 +123,6 @@ async def run_backtest(
             status=status,
             duration_ms=duration_ms,
             error=error_msg,
-            data_availability=data_availability_info,
         )
 
         return response

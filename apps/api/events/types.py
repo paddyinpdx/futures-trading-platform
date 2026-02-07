@@ -223,6 +223,8 @@ class TradeAlertStoredEvent:
     time_context: Optional["TimeContext"] = None
     # Backtest run ID: when present, use profile from backtest_runs table
     backtest_run_id: Optional[str] = None
+    # Skip full qualification pipeline (multi-day backtest optimization)
+    skip_qualification: bool = False
 
 
 @dataclass

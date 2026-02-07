@@ -6,7 +6,7 @@ from datetime import date as DateType, datetime
 from typing import TYPE_CHECKING, Any, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 if TYPE_CHECKING:
     from services.data_availability import BacktestAvailabilityReport
@@ -103,6 +103,8 @@ class BacktestRunConfig(BaseModel):
     are needed in the backtester - all required values are present.
     """
 
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     # Date range (always present - validated by router)
     date_start: DateType
     date_end: DateType
@@ -119,6 +121,17 @@ class BacktestRunConfig(BaseModel):
 
     # Run tracking
     backtest_run_id: Optional[UUID] = None
+
+    # Performance optimizations
+    skip_qualification: bool = Field(
+        default=False,
+        description="Skip full qualification pipeline (auto-set for multi-day runs)",
+    )
+    config_settings: Optional[Any] = Field(
+        default=None,
+        description="Pre-resolved ProfileSettings to cache for subscribers",
+        exclude=True,
+    )
 
 
 # === Response Models ===

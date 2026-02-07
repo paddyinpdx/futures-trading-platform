@@ -69,6 +69,7 @@ class EventBus:
         self._event_repo = None
         self._error_service = None
         self._redis_enabled = os.environ.get("REDIS_URL") is not None
+        self._backtest_mode = False
 
     def set_db_pool(self, db_pool) -> None:
         """Set the database pool for event persistence."""
@@ -106,6 +107,14 @@ class EventBus:
         # Let database use NOW()
         return None
 
+    def set_backtest_mode(self, enabled: bool) -> None:
+        """Enable/disable backtest fast path.
+
+        When enabled, publish() skips serialization, DB persistence, Redis,
+        and asyncio task creation — calling handlers directly and sequentially.
+        """
+        self._backtest_mode = enabled
+
     def subscribe(self, event_type: str, handler: Callable) -> None:
         """
         Subscribe to an event type.
@@ -138,6 +147,16 @@ class EventBus:
             event_type: Event class name (e.g., "PriceUpdatedEvent")
             data: Event instance (e.g., PriceUpdatedEvent(...))
         """
+        # Backtest fast path: skip serialization, persistence, Redis, asyncio tasks.
+        # Handlers are called directly and sequentially.
+        if self._backtest_mode:
+            handlers = self._subscribers.get(event_type, [])
+            if not handlers:
+                return
+            for handler in handlers:
+                await handler(data)
+            return
+
         from utils.transformers import serialize_for_json
 
         handlers = self._subscribers.get(event_type, [])

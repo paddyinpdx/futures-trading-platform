@@ -23,6 +23,54 @@ from domain.types import (
 )
 from .base import BaseRepository
 
+# =============================================================================
+# Backtest Trade Cache — Write-through in-memory cache for backtest mode.
+# Reads served from memory (zero DB round-trips), writes always go to DB
+# AND update cache. Enabled by backtest_service before replay, disabled
+# in its finally block. Same pattern as _backtest_config_cache in
+# alert_subscriber.py.
+# =============================================================================
+_bt_cache: dict[str, TradeRow] | None = None  # trade_id -> TradeRow; None = disabled
+_bt_exits: dict[str, list[TradeExitRow]] | None = None  # trade_id -> [partial exits]
+
+
+def enable_backtest_trade_cache() -> None:
+    """Enable the in-memory trade cache for backtest mode."""
+    global _bt_cache, _bt_exits
+    _bt_cache = {}
+    _bt_exits = {}
+
+
+def disable_backtest_trade_cache() -> None:
+    """Disable and clear the in-memory trade cache."""
+    global _bt_cache, _bt_exits
+    _bt_cache = None
+    _bt_exits = None
+
+
+def _normalize_for_cache(row: TradeRow) -> TradeRow:
+    """Ensure exit_settings is a dict in cached rows.
+
+    asyncpg may return JSONB as a string depending on how the value was
+    passed.  Downstream cache mutations (e.g. move_stop_to_breakeven)
+    assume exit_settings is a dict, so we normalize here.
+    """
+    es = row.get("exit_settings")
+    if isinstance(es, str):
+        row["exit_settings"] = json.loads(es)
+    return row
+
+
+def has_open_or_pending_trades() -> bool:
+    """Check if any open or pending trades exist in the cache.
+
+    Only valid when cache is enabled (backtest mode).
+    Returns True if cache is disabled (conservative fallback).
+    """
+    if _bt_cache is None:
+        return True  # Conservative: assume trades exist if cache disabled
+    return any(t.get("status") in ("open", "pending") for t in _bt_cache.values())
+
 
 @dataclass
 class PartialExitInput:
@@ -78,6 +126,12 @@ class TradeRepository(BaseRepository):
         Returns:
             Trade row or None if not found
         """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached is not None:
+                return cached
+            # Fall through to DB on cache miss
+
         query = "SELECT * FROM trades WHERE id = $1"
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
@@ -476,7 +530,12 @@ class TradeRepository(BaseRepository):
             SET status = $2, closed_at = NOW()
             WHERE id = $1
         """
-        return await self.execute(query, trade_id, status)
+        result = await self.execute(query, trade_id, status)
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["status"] = status
+        return result
 
     async def update_trade_scale_out_targets(
         self, trade_id: UUID, targets: list[ScaleOutTargetDict]
@@ -562,6 +621,24 @@ class TradeRepository(BaseRepository):
         Returns:
             List of open trade rows with confidence info
         """
+        if _bt_cache is not None:
+            results = []
+            for t in _bt_cache.values():
+                if t.get("status") != "open":
+                    continue
+                if not include_live and t.get("live"):
+                    continue
+                if account_name and t.get("trading_account") != account_name:
+                    continue
+                if ticker and t.get("ticker") != ticker:
+                    continue
+                opened_at = t.get("opened_at")
+                if today_start and opened_at and opened_at < today_start:
+                    continue
+                results.append(t)
+            results.sort(key=lambda x: x.get("opened_at", datetime.min))
+            return results
+
         base_query = """
             SELECT
                 t.*,
@@ -607,6 +684,15 @@ class TradeRepository(BaseRepository):
         Returns:
             List of pending trade rows
         """
+        if _bt_cache is not None:
+            results = [
+                t
+                for t in _bt_cache.values()
+                if t.get("status") == "pending" and t.get("ticker") == ticker
+            ]
+            results.sort(key=lambda x: x.get("opened_at", datetime.min))
+            return results
+
         query = """
             SELECT * FROM trades
             WHERE status = 'pending' AND ticker = $1
@@ -690,6 +776,13 @@ class TradeRepository(BaseRepository):
             """,
             trade_id,
         )
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["breakeven_triggered"] = True
+                exit_settings = cached.get("exit_settings")
+                if isinstance(exit_settings, dict):
+                    exit_settings["stop_loss_points"] = 0
 
     async def start_ema_reclaim_window(self, trade_id: UUID, start_time: datetime) -> None:
         """
@@ -704,6 +797,10 @@ class TradeRepository(BaseRepository):
             start_time,
             trade_id,
         )
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["ema_reclaim_start"] = start_time
 
     async def mark_ema_reclaimed(self, trade_id: UUID) -> None:
         """
@@ -722,6 +819,11 @@ class TradeRepository(BaseRepository):
             """,
             trade_id,
         )
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["ema_reclaimed"] = True
+                cached["ema_reclaim_start"] = None
 
     async def clear_ema_reclaim_start(self, trade_id: UUID) -> None:
         """
@@ -734,6 +836,10 @@ class TradeRepository(BaseRepository):
             "UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1",
             trade_id,
         )
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["ema_reclaim_start"] = None
 
     async def delete_pending_trade(self, trade_id: UUID) -> None:
         """
@@ -743,6 +849,8 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
         """
         await self.execute("DELETE FROM trades WHERE id = $1", trade_id)
+        if _bt_cache is not None:
+            _bt_cache.pop(str(trade_id), None)
 
     async def get_all_open_trades(self) -> List[TradeRow]:
         """
@@ -819,7 +927,10 @@ class TradeRepository(BaseRepository):
             trade_data.get("ema_at_open"),  # EMA price at trade entry for exit tracking
         )
         assert trade is not None  # INSERT RETURNING always returns a row
-        return cast(TradeRow, dict(trade))
+        result = cast(TradeRow, dict(trade))
+        if _bt_cache is not None:
+            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+        return result
 
     async def create_pending_trade(self, trade_data: TradeCreateInput) -> TradeRow:
         """
@@ -879,7 +990,10 @@ class TradeRepository(BaseRepository):
         # Fetch the created pending trade
         trade = await self.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
         assert trade is not None  # Just inserted, must exist
-        return cast(TradeRow, dict(trade))
+        result = cast(TradeRow, dict(trade))
+        if _bt_cache is not None:
+            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+        return result
 
     async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> Optional[TradeRow]:
         """
@@ -926,7 +1040,10 @@ class TradeRepository(BaseRepository):
         )
         if updated is None:
             return None
-        return cast(TradeRow, dict(updated))
+        result = cast(TradeRow, dict(updated))
+        if _bt_cache is not None:
+            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+        return result
 
     async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[TradeRow]:
         """
@@ -1072,7 +1189,10 @@ class TradeRepository(BaseRepository):
         updated = await self.fetchrow(query, *params)
         if updated is None:
             return None
-        return cast(TradeRow, dict(updated))
+        result = cast(TradeRow, dict(updated))
+        if _bt_cache is not None:
+            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+        return result
 
     # =========================================================================
     # Scale-Out / Partial Exit Methods
@@ -1095,7 +1215,7 @@ class TradeRepository(BaseRepository):
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING *
         """
-        result = await self.fetchrow(
+        row = await self.fetchrow(
             query,
             exit_data.trade_id,
             exit_data.exit_sequence,
@@ -1106,8 +1226,14 @@ class TradeRepository(BaseRepository):
             Decimal(str(exit_data.pnl_dollars)),
             exit_data.closed_at,
         )
-        assert result is not None, "INSERT RETURNING always returns a row"
-        return cast(TradeExitRow, dict(result))
+        assert row is not None, "INSERT RETURNING always returns a row"
+        result = cast(TradeExitRow, dict(row))
+        if _bt_exits is not None:
+            trade_id_str = str(exit_data.trade_id)
+            if trade_id_str not in _bt_exits:
+                _bt_exits[trade_id_str] = []
+            _bt_exits[trade_id_str].append(result)
+        return result
 
     async def get_next_exit_sequence(self, trade_id: UUID) -> int:
         """
@@ -1119,6 +1245,10 @@ class TradeRepository(BaseRepository):
         Returns:
             Next sequence number (1 if no exits yet)
         """
+        if _bt_exits is not None:
+            exits = _bt_exits.get(str(trade_id), [])
+            return len(exits) + 1
+
         result = await self.fetchval(
             "SELECT COALESCE(MAX(exit_sequence), 0) + 1 FROM trade_exits WHERE trade_id = $1",
             trade_id,
@@ -1138,6 +1268,10 @@ class TradeRepository(BaseRepository):
             quantity,
             trade_id,
         )
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["remaining_quantity"] = quantity
 
     async def set_runner_breakeven(self, trade_id: UUID) -> None:
         """
@@ -1150,6 +1284,10 @@ class TradeRepository(BaseRepository):
             "UPDATE trades SET runner_breakeven_triggered = TRUE WHERE id = $1",
             trade_id,
         )
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["runner_breakeven_triggered"] = True
 
     async def get_exits_for_trade(self, trade_id: UUID) -> List[TradeExitRow]:
         """
@@ -1177,6 +1315,10 @@ class TradeRepository(BaseRepository):
         Returns:
             Sum of pnl_dollars from all partial exits, or 0 if none
         """
+        if _bt_exits is not None:
+            exits = _bt_exits.get(str(trade_id), [])
+            return sum(float(e.get("pnl_dollars", 0)) for e in exits)
+
         result = await self.fetchval(
             "SELECT COALESCE(SUM(pnl_dollars), 0) FROM trade_exits WHERE trade_id = $1",
             trade_id,

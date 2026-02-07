@@ -39,6 +39,7 @@ ignore_imports =
     services.backtesting.backtest_service -> services.data_availability
     services.backtesting.backtest_service -> services.alerts
     services.backtesting.backtest_service -> services.trading.trade_logger
+    services.backtesting.backtest_service -> repositories.trades
 
 # =============================================================================
 # Router/Handler Encapsulation

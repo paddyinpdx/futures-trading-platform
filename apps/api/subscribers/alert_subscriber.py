@@ -43,6 +43,28 @@ from services.data_availability import _build_usable_alert_pairs
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
 
+# =============================================================================
+# Backtest config cache — avoids redundant DB queries + Pydantic validation
+# per alert during a backtest run. Primed by backtest_service before replay,
+# cleared in its finally block.
+# =============================================================================
+_backtest_config_cache: dict[str, ProfileSettings] = {}
+
+
+def cache_backtest_config(run_id: str, settings: ProfileSettings) -> None:
+    """Prime the config cache for a backtest run."""
+    _backtest_config_cache[run_id] = settings
+
+
+def get_cached_backtest_config(run_id: str) -> ProfileSettings | None:
+    """Get cached config for a backtest run, or None on miss."""
+    return _backtest_config_cache.get(run_id)
+
+
+def clear_backtest_config_cache(run_id: str) -> None:
+    """Remove cached config after a backtest run finishes."""
+    _backtest_config_cache.pop(run_id, None)
+
 
 class AlertQualifierSubscriber:
     """
@@ -138,48 +160,49 @@ class AlertQualifierSubscriber:
             }
 
         if event.backtest_run_id:
-            # Backtest mode: use frozen config_snapshot, validate via ProfileConfigService
-            backtest_repo = BacktestRunRepository(db_pool)
+            # Backtest mode: try cache first, fall through to DB on miss
             effective_backtest_run_id = (
                 UUID(event.backtest_run_id)
                 if isinstance(event.backtest_run_id, str)
                 else event.backtest_run_id
             )
-            backtest_run = await backtest_repo.get_by_id(effective_backtest_run_id)
-            if not backtest_run:
-                log_warning(f"Backtest run {event.backtest_run_id} not found")
-                return {
-                    "action": "error",
-                    "reason": "backtest_run_not_found",
-                    "qualified_score": event.raw_score,
-                    "qualification_tags": [],
-                    "trade_alert_qualification_id": None,
-                }
+            settings = get_cached_backtest_config(event.backtest_run_id)
+            if settings is None:
+                # Cache miss — fall back to DB fetch + Pydantic validation
+                backtest_repo = BacktestRunRepository(db_pool)
+                backtest_run = await backtest_repo.get_by_id(effective_backtest_run_id)
+                if not backtest_run:
+                    log_warning(f"Backtest run {event.backtest_run_id} not found")
+                    return {
+                        "action": "error",
+                        "reason": "backtest_run_not_found",
+                        "qualified_score": event.raw_score,
+                        "qualification_tags": [],
+                        "trade_alert_qualification_id": None,
+                    }
 
-            config_snapshot = backtest_run.get("config_snapshot")
-            if not config_snapshot:
-                log_warning(f"Backtest run {event.backtest_run_id} has no config_snapshot")
-                return {
-                    "action": "error",
-                    "reason": "no_config_snapshot",
-                    "qualified_score": event.raw_score,
-                    "qualification_tags": [],
-                    "trade_alert_qualification_id": None,
-                }
+                config_snapshot = backtest_run.get("config_snapshot")
+                if not config_snapshot:
+                    log_warning(f"Backtest run {event.backtest_run_id} has no config_snapshot")
+                    return {
+                        "action": "error",
+                        "reason": "no_config_snapshot",
+                        "qualified_score": event.raw_score,
+                        "qualification_tags": [],
+                        "trade_alert_qualification_id": None,
+                    }
 
-            try:
-                # Validate frozen snapshot to typed ProfileSettings
-                settings = profile_config_service.validate_snapshot(config_snapshot)
-                log_debug(f"Using config_snapshot for backtest {event.backtest_run_id}")
-            except ProfileValidationError as e:
-                log_warning(f"Invalid config_snapshot for backtest: {e}")
-                return {
-                    "action": "error",
-                    "reason": str(e),
-                    "qualified_score": event.raw_score,
-                    "qualification_tags": [],
-                    "trade_alert_qualification_id": None,
-                }
+                try:
+                    settings = profile_config_service.validate_snapshot(config_snapshot)
+                except ProfileValidationError as e:
+                    log_warning(f"Invalid config_snapshot for backtest: {e}")
+                    return {
+                        "action": "error",
+                        "reason": str(e),
+                        "qualified_score": event.raw_score,
+                        "qualification_tags": [],
+                        "trade_alert_qualification_id": None,
+                    }
         else:
             # Live mode: use active profile
             try:
@@ -262,6 +285,68 @@ class AlertQualifierSubscriber:
             # not the alert source (e.g. SPX). The alert may come from SPX but we
             # evaluate proximity against MES1 levels.
             context_ticker = position_ticker
+
+            # =======================================================================
+            # SKIP QUALIFICATION FAST PATH (multi-day backtest optimization)
+            # Preserves: source/ticker validation (done above), max_open_trades gating
+            # Skips: level proximity scoring, zone scoring, momentum/conditions scoring
+            # =======================================================================
+            if event.skip_qualification and raw_score > 0:
+                # Minimal gating: check max_open_trades
+                gating_context = await self._build_gating_context(
+                    event=event,
+                    settings=settings,
+                    system_config=profile_config_service.system_config,
+                    db_pool=db_pool,
+                    ticker=context_ticker,
+                )
+                if gating_context.open_trade_count >= gating_context.max_open_trades:
+                    reason = (
+                        f"max_open_trades_reached: "
+                        f"{gating_context.open_trade_count}/{gating_context.max_open_trades}"
+                    )
+                    alert_id = (
+                        UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                    )
+                    backtest_run_uuid = (
+                        UUID(effective_backtest_run_id)
+                        if isinstance(effective_backtest_run_id, str)
+                        else effective_backtest_run_id
+                    )
+                    qual_id = await alert_repo.store_early_disqualification(
+                        alert_id, raw_score, reason, backtest_run_uuid
+                    )
+                    await self._publish_disqualified(event, 0, reason, None)
+                    return {
+                        "action": "disqualified",
+                        "qualified_score": 0,
+                        "reason": reason,
+                        "qualification_tags": [],
+                        "trade_alert_qualification_id": str(qual_id),
+                    }
+
+                # Store minimal qualification record: raw_score == qualified_score
+                alert_id = (
+                    UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                )
+                from services.trading._qualification import TradeAlertQualificationResult
+
+                skip_result = TradeAlertQualificationResult(
+                    action="trade",
+                    qualified_score=raw_score,
+                    raw_score=raw_score,
+                    tags=[],
+                )
+                qual_id = await alert_repo.store_confidence(
+                    alert_id, raw_score, skip_result, backtest_run_id=effective_backtest_run_id
+                )
+                await self._publish_qualified(event, raw_score, [], skip_result, qual_id)
+                return {
+                    "action": "qualified",
+                    "qualified_score": raw_score,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": str(qual_id) if qual_id else None,
+                }
 
             # Skip qualification for alerts without confidence (informational)
             if raw_score <= 0:
@@ -665,23 +750,33 @@ class TradeOpeningSubscriber:
             # Load settings for backtest config (position, exit settings)
             settings: Optional[ProfileSettings] = None
             if is_backtest:
-                profile_config_service = self.get_profile_config_service()
-                if profile_config_service:
-                    db_pool = self.get_db_pool()
-                    backtest_repo = BacktestRunRepository(db_pool)
-                    run_id = (
-                        UUID(effective_backtest_run_id)
-                        if isinstance(effective_backtest_run_id, str)
+                # Try cache first (primed by backtest_service)
+                if effective_backtest_run_id:
+                    run_id_str = (
+                        str(effective_backtest_run_id)
+                        if not isinstance(effective_backtest_run_id, str)
                         else effective_backtest_run_id
                     )
-                    backtest_run = await backtest_repo.get_by_id(run_id) if run_id else None
-                    if backtest_run and backtest_run.get("config_snapshot"):
-                        try:
-                            settings = profile_config_service.validate_snapshot(
-                                backtest_run["config_snapshot"]
-                            )
-                        except ProfileValidationError as e:
-                            log_warning(f"Invalid config_snapshot for backtest: {e}")
+                    settings = get_cached_backtest_config(run_id_str)
+                # Cache miss — fall back to DB
+                if settings is None:
+                    profile_config_service = self.get_profile_config_service()
+                    if profile_config_service:
+                        db_pool = self.get_db_pool()
+                        backtest_repo = BacktestRunRepository(db_pool)
+                        run_id = (
+                            UUID(effective_backtest_run_id)
+                            if isinstance(effective_backtest_run_id, str)
+                            else effective_backtest_run_id
+                        )
+                        backtest_run = await backtest_repo.get_by_id(run_id) if run_id else None
+                        if backtest_run and backtest_run.get("config_snapshot"):
+                            try:
+                                settings = profile_config_service.validate_snapshot(
+                                    backtest_run["config_snapshot"]
+                                )
+                            except ProfileValidationError as e:
+                                log_warning(f"Invalid config_snapshot for backtest: {e}")
 
             alert_data = {
                 "ticker": ticker,

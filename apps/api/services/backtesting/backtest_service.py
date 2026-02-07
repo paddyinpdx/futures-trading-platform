@@ -340,22 +340,40 @@ async def _run_backtest_impl(
     # TODO: Refactor _run_single_day_impl to use BacktestRunConfig directly
     params = _config_to_params(run_config)
 
-    # Run each date
-    dates_processed = []
-    for test_date in dates_to_test:
-        # Modify params in place - it's created fresh from _config_to_params
-        params["date"] = test_date.isoformat()
+    # Prime config cache + enable event bus fast path for backtest
+    # Lazy import to avoid circular: backtest_service → subscribers → tts_service → backtesting
+    from repositories.trades import disable_backtest_trade_cache, enable_backtest_trade_cache
+    from subscribers.alert_subscriber import cache_backtest_config, clear_backtest_config_cache
 
-        result = await _run_single_day_impl(params, db_pool, trading_engine, config)
+    backtest_run_id = str(run_config.backtest_run_id) if run_config.backtest_run_id else None
+    if backtest_run_id and run_config.config_settings:
+        cache_backtest_config(backtest_run_id, run_config.config_settings)
+    event_bus = get_event_bus()
+    event_bus.set_backtest_mode(True)
+    enable_backtest_trade_cache()
 
-        if "error" not in result:
-            dates_processed.append(test_date.isoformat())
+    try:
+        # Run each date
+        dates_processed = []
+        for test_date in dates_to_test:
+            # Modify params in place - it's created fresh from _config_to_params
+            params["date"] = test_date.isoformat()
 
-    if not dates_processed:
-        return {"error": "No dates successfully processed"}
+            result = await _run_single_day_impl(params, db_pool, trading_engine, config)
 
-    # Return minimal info - all stats come from /trades/stats endpoint
-    return {"status": "completed"}
+            if "error" not in result:
+                dates_processed.append(test_date.isoformat())
+
+        if not dates_processed:
+            return {"error": "No dates successfully processed"}
+
+        # Return minimal info - all stats come from /trades/stats endpoint
+        return {"status": "completed"}
+    finally:
+        disable_backtest_trade_cache()
+        event_bus.set_backtest_mode(False)
+        if backtest_run_id:
+            clear_backtest_config_cache(backtest_run_id)
 
 
 def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
@@ -374,6 +392,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
             "quantity": run_config.position.quantity,
         },
         "trade_alert_qualification": run_config.qualification,
+        "skip_qualification": run_config.skip_qualification,
     }
 
     if run_config.backtest_run_id:
@@ -389,6 +408,8 @@ async def _run_single_day_impl(
     config: SystemConfigDict,
 ) -> dict[str, JsonValue]:
     """Run backtest for a single day."""
+    from repositories.trades import has_open_or_pending_trades
+
     date_str = params.get("date", date.today().isoformat())
     try:
         backtest_date = date.fromisoformat(date_str)
@@ -565,6 +586,13 @@ async def _run_single_day_impl(
                 if not has_processed_alerts:
                     continue
 
+                # OPTIMIZATION: Skip price events when no trades are open or pending
+                # Nothing to monitor — this skips 30-50% of price events in typical days
+                if not has_open_or_pending_trades():
+                    price_events_skipped += 1
+                    last_price_ts = ts_tz  # Maintain downsampling grid alignment
+                    continue
+
                 # OPTIMIZATION: Downsample price events to 5-second intervals
                 # Databento data is 1-second, but we don't need that granularity
                 if last_price_ts is not None:
@@ -627,10 +655,12 @@ async def _run_single_day_impl(
             # This is the same path as live trading, ensuring identical code paths
             timer.start("alert_event")
             alert_service = TradeAlertService(db_pool)
+            skip_qual = bool(params.get("skip_qualification", False))
             published = await alert_service.publish_historical_alert(
                 alert_id=alert_uuid,
                 time_context=time_context,
                 backtest_run_id=backtest_run_id or "",
+                skip_qualification=skip_qual,
             )
             timer.stop("alert_event")
 

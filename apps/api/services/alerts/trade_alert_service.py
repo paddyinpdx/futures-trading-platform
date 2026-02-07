@@ -150,6 +150,7 @@ class TradeAlertService:
         alert_id: UUID,
         time_context: "TimeContext",
         backtest_run_id: str,
+        skip_qualification: bool = False,
     ) -> bool:
         """
         Publish TradeAlertStoredEvent for an existing historical alert.
@@ -198,6 +199,7 @@ class TradeAlertService:
             timestamp=alert.get("created_at", datetime.now(pytz.UTC)),
             time_context=time_context,
             backtest_run_id=backtest_run_id,
+            skip_qualification=skip_qualification,
         )
         await get_event_bus().publish("TradeAlertStoredEvent", event)
         log_debug(f"Published historical TradeAlertStoredEvent for alert {alert_id}")
