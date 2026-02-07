@@ -312,7 +312,7 @@ class PriceRepository(BaseRepository):
 
         Args:
             ticker: Ticker symbol
-            source: Price source (e.g., "TV-CAG" for TradingView prev close)
+            source: Price source (e.g., "TV-KDL" for TradingView prev close)
             target_date: Date to check for reference price
 
         Returns:

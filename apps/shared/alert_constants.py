@@ -27,7 +27,6 @@ CONTEXT_ALERT_SOURCES = {
     "DVW",  # Daily VWAP
     "PRICE",  # Price updates
     "COND",  # Market conditions
-    "CAG",  # Close and Gap
 }
 
 # Backwards compatibility alias (will be removed in future)

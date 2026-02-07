@@ -184,7 +184,7 @@ class TestContextAlertRouting:
     """
     Test that CONTEXT alerts are stored correctly via repositories.
 
-    CONTEXT alert sources: KDL, MPL, MA, RVW, DVW, FVG, FVGACTIVE, FVGFILL, COND, CAG
+    CONTEXT alert sources: KDL, MPL, MA, RVW, DVW, FVG, FVGACTIVE, FVGFILL, COND
     Target tables: levels, zones, conditions, gaps
     """
 
@@ -500,7 +500,6 @@ class TestServiceConsistency:
         "DVW",
         "PRICE",
         "COND",
-        "CAG",
     }
 
     def test_trade_alert_service_handles_documented_sources(self):

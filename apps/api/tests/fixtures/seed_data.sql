@@ -74,9 +74,9 @@ INSERT INTO zones (ticker, name, top_price, bottom_price, tv_alert_message, crea
   ('SPX', 'demand', 6900.00, 6895.00, 'SYNTHETIC|SPX|demand zone for testing', NOW() - INTERVAL '3 hours');
 -- Gaps
 INSERT INTO gaps (id, ticker, distance, direction, fill_price, tv_alert_message, filled_at, created_at) VALUES
-  ('4ffe43f7-5462-4953-9c9c-b280567f3a98', 'SPX', 13.46, 'up', 6988.82, 'CAG|SPX|prior_close:6978.57|gap:13.46|gapfill:6988.82|gapdir:up', NULL, '2026-01-28T15:09:18.313468+00:00'),
-  ('27b875e1-b4e1-4fba-9020-11f2a7718465', 'SPX', 9.72, 'up', 6988.81, 'CAG|SPX|prior_close:6978.57|gap:9.72|gapfill:6988.81|gapdir:up', '2026-01-28T15:09:18.310476+00:00', '2026-01-28T15:09:18.291659+00:00'),
-  ('46a1bbaa-63b8-4f30-8062-079efc3e8bb9', 'SPY', 1.12, 'up', 688.73, 'CAG|SPY|prior_close:685.31|gap:1.12|gapfill:688.73|gapdir:up', NULL, '2026-01-22T14:35:00.869432+00:00');
+  ('4ffe43f7-5462-4953-9c9c-b280567f3a98', 'MES1', 13.46, 'up', 6988.82, 'KDL|MES1!|prior_rth_close:6978.57|gap:13.46|gapfill:6988.82|gapdir:up', NULL, '2026-01-28T15:09:18.313468+00:00'),
+  ('27b875e1-b4e1-4fba-9020-11f2a7718465', 'MES1', 9.72, 'up', 6988.81, 'KDL|MES1!|prior_rth_close:6978.57|gap:9.72|gapfill:6988.81|gapdir:up', '2026-01-28T15:09:18.310476+00:00', '2026-01-28T15:09:18.291659+00:00'),
+  ('46a1bbaa-63b8-4f30-8062-079efc3e8bb9', 'MES1', 1.12, 'up', 688.73, 'KDL|MES1!|prior_rth_close:685.31|gap:1.12|gapfill:688.73|gapdir:up', NULL, '2026-01-22T14:35:00.869432+00:00');
 
 -- Level Alerts
 INSERT INTO level_alerts (id, created_at, ticker, source, level_name, level_price, current_price, distance, proximity_type, tv_alert_message, icons) VALUES

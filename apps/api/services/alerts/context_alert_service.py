@@ -5,7 +5,7 @@ Stores market context data used for trade alert qualification:
 - Levels (KDL, MPL, MA, RVW, DVW) → levels table
 - Zones (FVG, FVGACTIVE, FVGFILL) → zones table
 - Conditions (COND) → conditions table
-- Gaps (CAG) → gaps table
+- Gaps (KDL) → gaps table
 - Price updates (PRICE) → in-memory only (trade monitoring)
 
 These alerts provide the contextual data that TradeAlertQualifier uses
@@ -54,14 +54,13 @@ class ContextAlertService:
     - FVGACTIVE: FVG batch update (all active zones)
     - FVGFILL: FVG fill notification (zone invalidation)
     - COND: Market conditions (opinion score, momentum, volatility)
-    - CAG: Close and Gap (gap distance and fill price)
     - PRICE: Price updates (for trade monitoring, in-memory only)
 
     Storage tables:
     - levels: price levels (KDL, MPL, MA, RVW, DVW)
     - zones: FVG zones
     - conditions: market conditions
-    - gaps: gap metadata (from CAG)
+    - gaps: gap metadata (from KDL)
     """
 
     def __init__(self, db_pool: asyncpg.Pool, timezone: str = "America/Los_Angeles"):
@@ -114,14 +113,14 @@ class ContextAlertService:
         gap_metadata: Optional[GapMetadataDict] = None,
     ) -> ContextAlertResult:
         """
-        Store a batch of levels (KDL, MPL, CAG).
+        Store a batch of levels (KDL, MPL).
 
         Args:
             ticker: Ticker symbol
             levels: Dict of level_name -> {price, display_name} or level_name -> price
-            source: Alert source (KDL, MPL, CAG)
+            source: Alert source (KDL, MPL)
             message: Original alert message
-            gap_metadata: Optional gap info from CAG alerts
+            gap_metadata: Optional gap info from KDL alerts
 
         Returns:
             Response dict with count
@@ -136,7 +135,7 @@ class ContextAlertService:
                 display_name = None
             await self.alert_repo.store_level(ticker, name, price, source, display_name, message)
 
-        # Store gap metadata if present (from CAG alerts)
+        # Store gap metadata if present (from KDL alerts)
         if gap_metadata:
             distance = gap_metadata.get("distance")
             direction = gap_metadata.get("direction")

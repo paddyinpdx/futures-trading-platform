@@ -6,7 +6,7 @@ Three distinct services handle different alert types:
 1. TradeAlertService - TRADE alerts (REV, REVM, MAC, ORB, FVGREV)
    Actionable alerts that may trigger trades → trade_alerts table
 
-2. ContextAlertService - CONTEXT alerts (KDL, MPL, MA, RVW, DVW, FVG, COND, CAG, PRICE)
+2. ContextAlertService - CONTEXT alerts (KDL, MPL, MA, RVW, DVW, FVG, COND, PRICE)
    Market context data used for trade qualification → levels, zones, conditions, gaps tables
 
 3. LevelProximityAlertService - PROXIMITY alerts (unknown sources)

@@ -1,5 +1,5 @@
 //@version=6
-indicator("PB Key Daily Levels", overlay=true)
+indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
 
 import paddyinpdx/PBUtilsLib/22 as utils
 import paddyinpdx/PBLevelAlertsLib/5 as LA
@@ -31,6 +31,10 @@ var input_show_current_rth_open = input(false, title = "Show Current RTH Open")
 var input_show_prev_rth_open = input(true, title = "Show Prev RTH Open")
 var input_show_prev_rth_close = input(false, title = "Show Prev RTH Close")
 var input_rth_high_lows_to_show = input.int(3, "Number of RTH Highs/Lows to Show", minval=1, maxval=20)
+
+grp_gaps = "Gap Tracking"
+var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
+var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
 
 grp_alerts = "Level Alerts"
 input_alerts_enabled = input.bool(true, "Enable Level Alerts", group=grp_alerts)
@@ -67,6 +71,20 @@ var int devHB_crossBar = 0
 var int devHB_lastAlertBar = 0
 
 var bool staticAlertSent = false
+
+// Gap tracking - parallel arrays (same pattern as FVG indicator)
+var array<string> gapDirections = array.new<string>()
+var array<float> gapFillPrices = array.new<float>()
+var array<float> gapDistances = array.new<float>()
+var array<bool> gapFilled = array.new<bool>()
+var array<box> gapBoxes = array.new<box>()
+var array<label> gapLabels = array.new<label>()
+var array<int> gapBars = array.new<int>()
+
+// Today's gap for the static alert
+var float todayGapDistance = na
+var string todayGapDirection = "none"
+var float todayGapFillPrice = na
 
 group_alert_threshold = "Alert Thresholds"
 var time_zone = "America/Los_Angeles"
@@ -247,6 +265,63 @@ if new_rth
 
     staticAlertSent := false
 
+    // Detect gap at RTH open using previous day's finalized high/low
+    todayGapDistance := na
+    todayGapDirection := "none"
+    todayGapFillPrice := na
+
+    if not na((rth[1]).high_final) and not na((rth[1]).low_final)
+        if open > (rth[1]).high_final
+            // Gap up: today opened above previous RTH high
+            todayGapDirection := "up"
+            todayGapFillPrice := (rth[1]).high_final
+            todayGapDistance := open - (rth[1]).high_final
+        else if open < (rth[1]).low_final
+            // Gap down: today opened below previous RTH low
+            todayGapDirection := "down"
+            todayGapFillPrice := (rth[1]).low_final
+            todayGapDistance := (rth[1]).low_final - open
+
+        if todayGapDirection != "none" and not na(todayGapDistance)
+            // Push to parallel arrays
+            array.unshift(gapDirections, todayGapDirection)
+            array.unshift(gapFillPrices, todayGapFillPrice)
+            array.unshift(gapDistances, todayGapDistance)
+            array.unshift(gapFilled, false)
+            array.unshift(gapBars, bar_index)
+
+            // Draw gap box
+            if input_show_gap_box
+                gap_color = color.new(color.gray, 85)
+                border_clr = color.gray
+                box_top = todayGapDirection == "up" ? open : todayGapFillPrice
+                box_bottom = todayGapDirection == "up" ? todayGapFillPrice : open
+                array.unshift(gapBoxes, box.new(bar_index, box_top, bar_index, box_bottom, bgcolor = gap_color, border_color = border_clr, border_width = 1, extend = extend.right))
+
+                // Label with date/direction/distance
+                gap_date = str.format("{0}-{1}-{2}", str.tostring(month(time, time_zone), "00"), str.tostring(dayofmonth(time, time_zone), "00"), str.tostring(year(time, time_zone)))
+                gap_text = str.format("{0} GAP {1} ({2} pts)", gap_date, str.upper(todayGapDirection), str.tostring(todayGapDistance, "#.##"))
+                gap_label_y = (box_top + box_bottom) / 2
+                gap_label_color = todayGapDirection == "up" ? color.green : color.red
+                array.unshift(gapLabels, label.new(bar_index + 25, gap_label_y, text = gap_text, style = label.style_label_left, color = color.new(gap_label_color, 70), textcolor = color.white, size = size.small))
+            else
+                array.unshift(gapBoxes, box(na))
+                array.unshift(gapLabels, label(na))
+
+            // Trim arrays if exceeding max
+            while array.size(gapDirections) > input_historical_gap_days
+                array.pop(gapDirections)
+                array.pop(gapFillPrices)
+                array.pop(gapDistances)
+                array.pop(gapFilled)
+                array.pop(gapBars)
+                old_box = array.pop(gapBoxes)
+                old_label = array.pop(gapLabels)
+                if not na(old_box)
+                    box.delete(old_box)
+                if not na(old_label)
+                    label.delete(old_label)
+
 if new_initial_balance
     ib.high_curr := high
     ib.low_curr := low
@@ -328,6 +403,40 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
     rth.high_low_box.set_top(rth.high_curr)
     rth.high_low_box.set_bottom(rth.low_curr)
     rth.high_low_box.set_right(bar_index)
+
+    // === GAP FILL CHECKING ===
+    if array.size(gapDirections) > 0
+        for i = 0 to array.size(gapDirections) - 1
+            if not array.get(gapFilled, i)
+                fill_price = array.get(gapFillPrices, i)
+                dir = array.get(gapDirections, i)
+                filled = false
+                if dir == "up" and low <= fill_price
+                    filled := true
+                else if dir == "down" and high >= fill_price
+                    filled := true
+
+                if filled
+                    array.set(gapFilled, i, true)
+                    // Delete box and label
+                    gap_box = array.get(gapBoxes, i)
+                    gap_label = array.get(gapLabels, i)
+                    if not na(gap_box)
+                        box.delete(gap_box)
+                        array.set(gapBoxes, i, box(na))
+                    if not na(gap_label)
+                        label.delete(gap_label)
+                        array.set(gapLabels, i, label(na))
+                    // Fire gap_filled alert (realtime only)
+                    if barstate.isrealtime
+                        alert("KDL|" + syminfo.ticker + "|event:gap_filled|gapdir:" + dir + "|gapfill:" + str.tostring(fill_price, "#.##"), alert.freq_once_per_bar)
+
+    // === GAP LABEL REPOSITIONING ===
+    if array.size(gapLabels) > 0
+        for i = 0 to array.size(gapLabels) - 1
+            gap_lbl = array.get(gapLabels, i)
+            if not na(gap_lbl) and not array.get(gapFilled, i)
+                label.set_x(gap_lbl, bar_index + 25)
 
     // === LEVEL ALERTS - Realtime only ===
     if barstate.isrealtime and input_alerts_enabled
@@ -693,6 +802,12 @@ if timeframe.period == "5" and barstate.isconfirmed and is_rth and not staticAle
     staticMsg += "|prior_halfback:" + str.tostring(nz((rth[1]).hb_final, 0))
     staticMsg += "|on_high:" + str.tostring(nz(on.high_curr, 0))
     staticMsg += "|on_low:" + str.tostring(nz(on.low_curr, 0))
+
+    // Append gap data if today has a gap
+    if todayGapDirection != "none" and not na(todayGapDistance)
+        staticMsg += "|gap:" + str.tostring(todayGapDistance, "#.##")
+        staticMsg += "|gapfill:" + str.tostring(todayGapFillPrice, "#.##")
+        staticMsg += "|gapdir:" + todayGapDirection
 
     alert(staticMsg, alert.freq_once_per_bar)
 

@@ -121,9 +121,8 @@ async def get_reference_close_price(db_pool: asyncpg.Pool, ticker: str) -> Optio
 
     Uses LevelRepository for database queries.
 
-    Uses CAG/KDL sources (Close and Gaps / Key Daily Levels indicators).
-    - SPX uses 'prior_close' (from CAG indicator)
-    - MES/MNQ use 'prior_rth_close' (from KDL indicator)
+    Uses KDL source (Key Daily Levels indicator).
+    - All tickers use 'prior_rth_close' (from KDL indicator)
 
     Used for daily % calculation in header.
 

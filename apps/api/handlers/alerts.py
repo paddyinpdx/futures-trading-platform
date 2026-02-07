@@ -186,7 +186,7 @@ async def handle_context_alert(
             message=message,
         )
 
-    # Handle batch level updates (KDL/MPL/CAG)
+    # Handle batch level updates (KDL/MPL)
     if parsed["type"] == "levels":
         levels_parsed = cast(ParsedLevelsAlertDict, parsed)
         return await context_service.store_levels_batch(

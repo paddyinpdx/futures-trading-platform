@@ -363,7 +363,7 @@ class LevelPriceEntryDict(TypedDict):
 
 class ParsedLevelsAlertDict(TypedDict, total=False):
     """
-    Output of _parse_level_alert() for KDL/MPL/CAG alerts.
+    Output of _parse_level_alert() for KDL/MPL alerts.
 
     Contains batch key:value levels from TradingView indicators.
     type is always "levels".
@@ -374,8 +374,8 @@ class ParsedLevelsAlertDict(TypedDict, total=False):
     ticker: str
     current_price: Optional[float]
     levels: dict[str, LevelPriceEntryDict]
-    gap: "GapMetadataDict"  # Optional gap data from CAG alerts
-    source: str  # "KDL", "MPL", "CAG"
+    gap: "GapMetadataDict"  # Optional gap data from KDL alerts
+    source: str  # "KDL", "MPL"
 
 
 class ParsedZoneAlertDict(TypedDict):
@@ -1285,7 +1285,7 @@ class FVGZoneDict(TypedDict, total=False):
 
 
 class GapMetadataDict(TypedDict, total=False):
-    """Gap metadata from CAG alerts."""
+    """Gap metadata from KDL alerts."""
 
     distance: float
     direction: str  # "up" or "down"

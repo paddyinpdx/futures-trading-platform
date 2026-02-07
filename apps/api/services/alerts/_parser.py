@@ -7,7 +7,7 @@ Parses incoming TradingView webhook alerts:
 
 Alert Categories:
 - TRADE: REV, REVM, MAC, ORB, FVGREV (actionable, may trigger trades)
-- CONTEXT: KDL, MPL, MA, RVW, DVW, FVG, COND, CAG, PRICE (market data)
+- CONTEXT: KDL, MPL, MA, RVW, DVW, FVG, COND, PRICE (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
@@ -264,12 +264,6 @@ def parse_context_alert(
     elif alert_type == "COND":
         result = _parse_conditions_alert(ticker, parts[2:], message)
 
-    # Close and Gaps (daily close price and gap data)
-    elif alert_type == "CAG":
-        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="CAG")
-        if result:
-            result["source"] = "CAG"
-
     else:
         log_warning(f"Skipping unknown context alert type: {alert_type}. Message: {message}")
         return None
@@ -338,7 +332,7 @@ def _parse_level_alert(
         else:
             # Get display name based on source
             display_name = None
-            if source in ("KDL", "CAG"):
+            if source == "KDL":
                 display_name = KDL_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
             elif source == "MPL":
                 display_name = MPL_DISPLAY_NAMES.get(full_name, full_name.upper())
