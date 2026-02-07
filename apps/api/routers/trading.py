@@ -179,8 +179,12 @@ async def get_trade_stats(
     # Get closed trades for this date
     closed_trades = await repos.get_closed_trades_for_date(target_date, day_start)
 
+    # Fetch exits for accurate exit breakdown (counts every individual exit)
+    trade_ids = [t["id"] for t in closed_trades]
+    exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
+
     # Compute full stats using shared function
-    stats = compute_full_trade_stats(closed_trades)
+    stats = compute_full_trade_stats(closed_trades, exits_by_trade)
 
     # For today, also get open trade info
     open_count = 0

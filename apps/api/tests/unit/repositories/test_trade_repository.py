@@ -78,11 +78,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
-            status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason, live
+            status, opened_at, closed_at, pnl_pct, pnl_dollars, live
         )
         VALUES ($1, 'MES1', 'Test', 'long',
                 5975.00, 6010.00,
-                'closed', $2, $3, 50.0, 150.0, 'target', TRUE)
+                'closed', $2, $3, 50.0, 150.0, TRUE)
     """,
         closed1_id,
         today_start + timedelta(hours=8),  # opened at 8am UTC today
@@ -93,11 +93,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
-            status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason, live
+            status, opened_at, closed_at, pnl_pct, pnl_dollars, live
         )
         VALUES ($1, 'MES1', 'Test', 'short',
                 6025.00, 6000.00,
-                'closed', $2, $3, -40.0, -100.0, 'stop', TRUE)
+                'closed', $2, $3, -40.0, -100.0, TRUE)
     """,
         closed2_id,
         today_start + timedelta(hours=9),  # opened at 9am UTC today
@@ -201,13 +201,13 @@ class TestGetPendingTrades:
             active_id,
         )
 
-        # Create a cancelled pending order (eod_pending)
+        # Create an expired pending order (was eod_pending)
         eod_cancelled_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price, exit_reason, closed_at)
-            VALUES ($1, 'MES1', 'Test', 'short', 6050.00, 'closed', NOW(), 6050.00, 'eod_pending', NOW())
+                entry_price, status, opened_at, limit_price, closed_at)
+            VALUES ($1, 'MES1', 'Test', 'short', 6050.00, 'expired', NOW(), 6050.00, NOW())
         """,
             eod_cancelled_id,
         )
@@ -217,19 +217,19 @@ class TestGetPendingTrades:
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price, exit_reason, closed_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6020.00, 'closed', NOW(), 6020.00, 'invalidated', NOW())
+                entry_price, status, opened_at, limit_price, closed_at)
+            VALUES ($1, 'MES1', 'Test', 'long', 6020.00, 'invalidated', NOW(), 6020.00, NOW())
         """,
             invalidated_id,
         )
 
-        # Create a normal closed trade (should NOT be returned - no limit_price)
+        # Create a normal closed trade (should NOT be returned)
         normal_closed_id = uuid4()
         await db.execute(
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at, exit_reason, closed_at, exit_price)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'closed', NOW(), 'target', NOW(), 6030.00)
+                entry_price, status, opened_at, closed_at, exit_price)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00)
         """,
             normal_closed_id,
         )
@@ -246,19 +246,19 @@ class TestGetPendingTrades:
 
     @pytest.mark.asyncio
     async def test_excludes_regular_closed_trades(self, db):
-        """Should NOT return regular closed trades (those without limit_price or wrong exit_reason)."""
+        """Should NOT return regular closed trades (status='closed' is not a pending status)."""
         repo = TradeRepository(db)
 
-        # Create a regular closed trade with exit_reason='target' (not a cancelled pending)
+        # Create a regular closed trade (not a cancelled pending)
         await db.execute("""
             INSERT INTO trades (ticker, trading_account, direction,
-                entry_price, status, opened_at, exit_reason, closed_at, exit_price, limit_price)
-            VALUES ('MES1', 'Test', 'long', 6000.00, 'closed', NOW(), 'target', NOW(), 6030.00, 6000.00)
+                entry_price, status, opened_at, closed_at, exit_price, limit_price)
+            VALUES ('MES1', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00, 6000.00)
         """)
 
         trades = await repo.get_pending_trades()
 
-        # Should return 0 - the 'target' exit_reason excludes it even though limit_price is set
+        # Should return 0 - status='closed' is not in pending status filter
         assert len(trades) == 0
 
 
@@ -308,11 +308,11 @@ class TestGetClosedTradesToday:
             INSERT INTO trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason
+                status, opened_at, closed_at, pnl_pct, pnl_dollars
             )
             VALUES ($1, 'MES1', 'Test', 'long',
                     5975.00, 6010.00,
-                    'closed', $2, $3, 50.0, 150.0, 'target')
+                    'closed', $2, $3, 50.0, 150.0)
             """,
             real_trade_id,
             today_start + timedelta(hours=8),
@@ -326,12 +326,12 @@ class TestGetClosedTradesToday:
             INSERT INTO trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason,
+                status, opened_at, closed_at, pnl_pct, pnl_dollars,
                 backtest_run_id
             )
             VALUES ($1, 'MES1', 'Backtest', 'long',
                     5975.00, 6010.00,
-                    'closed', $2, $3, 100.0, 300.0, 'target', $4)
+                    'closed', $2, $3, 100.0, 300.0, $4)
             """,
             backtest_trade_id,
             today_start + timedelta(hours=8),
@@ -436,11 +436,11 @@ class TestGetTodayClosedPnl:
             INSERT INTO trades (
                 ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason
+                status, opened_at, closed_at, pnl_pct, pnl_dollars
             )
             VALUES ('MES1', 'Test', 'long',
                     5975.00, 6010.00,
-                    'closed', $1, $2, 50.0, 100.0, 'target')
+                    'closed', $1, $2, 50.0, 100.0)
             """,
             today_start + timedelta(hours=8),
             today_start + timedelta(hours=10),
@@ -452,12 +452,12 @@ class TestGetTodayClosedPnl:
             INSERT INTO trades (
                 ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars, exit_reason,
+                status, opened_at, closed_at, pnl_pct, pnl_dollars,
                 backtest_run_id
             )
             VALUES ('MES1', 'Backtest', 'long',
                     5975.00, 6010.00,
-                    'closed', $1, $2, 100.0, 500.0, 'target', $3)
+                    'closed', $1, $2, 100.0, 500.0, $3)
             """,
             today_start + timedelta(hours=8),
             today_start + timedelta(hours=10),
@@ -476,8 +476,8 @@ class TestCancelTrade:
     """Tests for cancel_trade method."""
 
     @pytest.mark.asyncio
-    async def test_cancels_pending_trade_default_reason(self, db_with_trades):
-        """Should mark a pending trade as cancelled with default exit_reason."""
+    async def test_cancels_pending_trade_default_status(self, db_with_trades):
+        """Should mark a pending trade as cancelled with default status."""
         repo = TradeRepository(db_with_trades)
 
         # Get pending trade
@@ -489,17 +489,16 @@ class TestCancelTrade:
 
         assert result == "UPDATE 1"
 
-        # Verify it's cancelled (status=closed with exit_reason=cancelled)
+        # Verify it's cancelled (status='cancelled')
         updated = await db_with_trades.fetchrow(
-            "SELECT status, exit_reason, closed_at FROM trades WHERE id = $1", row["id"]
+            "SELECT status, closed_at FROM trades WHERE id = $1", row["id"]
         )
-        assert updated["status"] == "closed"
-        assert updated["exit_reason"] == "cancelled"
+        assert updated["status"] == "cancelled"
         assert updated["closed_at"] is not None
 
     @pytest.mark.asyncio
-    async def test_cancels_pending_trade_eod_reason(self, db):
-        """Should mark a pending trade as cancelled with eod_pending exit_reason."""
+    async def test_cancels_pending_trade_expired(self, db):
+        """Should mark a pending trade as expired (market closed)."""
         repo = TradeRepository(db)
 
         # Create a pending trade
@@ -510,20 +509,17 @@ class TestCancelTrade:
             RETURNING id
         """)
 
-        result = await repo.cancel_trade(row["id"], exit_reason="eod_pending")
+        result = await repo.cancel_trade(row["id"], status="expired")
 
         assert result == "UPDATE 1"
 
         # Verify database state
-        updated = await db.fetchrow(
-            "SELECT status, exit_reason, closed_at FROM trades WHERE id = $1", row["id"]
-        )
-        assert updated["status"] == "closed"
-        assert updated["exit_reason"] == "eod_pending"
+        updated = await db.fetchrow("SELECT status, closed_at FROM trades WHERE id = $1", row["id"])
+        assert updated["status"] == "expired"
         assert updated["closed_at"] is not None
 
     @pytest.mark.asyncio
-    async def test_cancels_pending_trade_invalidated_reason(self, db):
+    async def test_cancels_pending_trade_invalidated(self, db):
         """Should mark a pending trade as invalidated (FVGREV pivot violated)."""
         repo = TradeRepository(db)
 
@@ -535,16 +531,13 @@ class TestCancelTrade:
             RETURNING id
         """)
 
-        result = await repo.cancel_trade(row["id"], exit_reason="invalidated")
+        result = await repo.cancel_trade(row["id"], status="invalidated")
 
         assert result == "UPDATE 1"
 
         # Verify database state
-        updated = await db.fetchrow(
-            "SELECT status, exit_reason, closed_at FROM trades WHERE id = $1", row["id"]
-        )
-        assert updated["status"] == "closed"
-        assert updated["exit_reason"] == "invalidated"
+        updated = await db.fetchrow("SELECT status, closed_at FROM trades WHERE id = $1", row["id"])
+        assert updated["status"] == "invalidated"
         assert updated["closed_at"] is not None
 
 
@@ -1099,7 +1092,6 @@ class TestCloseTrade:
 
         exit_data = {
             "exit_price": Decimal("6025.00"),
-            "exit_reason": "target",
             "pnl_pct": Decimal("50.0"),
             "pnl_dollars": Decimal("175.00"),
             "max_drawdown_pct": Decimal("-10.0"),
@@ -1111,7 +1103,7 @@ class TestCloseTrade:
         assert trade["status"] == "closed"
         assert trade["closed_at"] is not None
         assert float(trade["exit_price"]) == 6025.00
-        assert trade["exit_reason"] == "target"
+        # exit_reason is no longer written to trades table; it lives in trade_exits
         assert float(trade["pnl_pct"]) == 50.0
         assert float(trade["pnl_dollars"]) == 175.00
 
@@ -1133,7 +1125,6 @@ class TestCloseTrade:
 
         exit_data = {
             "exit_price": Decimal("6070.00"),
-            "exit_reason": "stop",
             "pnl_pct": Decimal("-50.0"),
             "pnl_dollars": Decimal("-140.00"),
         }
@@ -1142,7 +1133,7 @@ class TestCloseTrade:
 
         assert trade is not None
         assert trade["status"] == "closed"
-        assert trade["exit_reason"] == "stop"
+        # exit_reason is no longer written to trades table; it lives in trade_exits
         assert float(trade["pnl_pct"]) == -50.0
 
     @pytest.mark.asyncio
@@ -1152,7 +1143,6 @@ class TestCloseTrade:
 
         exit_data = {
             "exit_price": Decimal("6025.00"),
-            "exit_reason": "target",
         }
 
         trade = await repo.close_trade(uuid4(), exit_data)

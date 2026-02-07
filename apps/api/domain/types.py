@@ -87,7 +87,6 @@ class TradeRow(TypedDict, total=False):
     # Optional/nullable fields
     closed_at: Optional[datetime]
     exit_price: Optional[Decimal]
-    exit_reason: Optional[str]
     pnl_pct: Optional[Decimal]
     pnl_dollars: Optional[Decimal]
     status: str  # "open", "closed", "pending"
@@ -205,7 +204,6 @@ class TradeCloseInput(TypedDict, total=False):
     """Input data for closing a trade."""
 
     exit_price: Decimal
-    exit_reason: str
     pnl_pct: Decimal
     pnl_dollars: Decimal
     closed_at: Optional[datetime]  # For backtests

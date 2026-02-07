@@ -196,34 +196,31 @@ class TestPendingTradesDataTypes:
 
     @pytest.mark.asyncio
     async def test_get_pending_trades_exit_reason_for_cancelled(self, client):
-        """GET trades/pending - cancelled pending orders should have exit_reason.
+        """GET trades/pending - cancelled pending orders should have exit_reason derived from status.
 
         This test verifies that:
         - Active pending orders have exit_reason=null
-        - Cancelled pending orders have exit_reason set to one of:
-          'cancelled', 'eod_pending', or 'invalidated'
+        - Cancelled pending orders have exit_reason matching their cancellation status
         """
         response = await client.get("trades/pending")
 
         assert response.status_code == 200
         data = response.json()
 
-        valid_exit_reasons = {"cancelled", "eod_pending", "invalidated", None}
+        cancellation_statuses = {"cancelled", "expired", "invalidated"}
 
         for trade in data.get("pending_trades", []):
             exit_reason = trade.get("exit_reason")
-            assert exit_reason in valid_exit_reasons, (
-                f"Invalid exit_reason '{exit_reason}', expected one of {valid_exit_reasons}"
-            )
+            status = trade.get("status")
 
             # If status is 'pending', exit_reason should be None
-            if trade.get("status") == "pending":
+            if status == "pending":
                 assert exit_reason is None, "Active pending order should have exit_reason=null"
 
-            # If status is 'closed', exit_reason should be set
-            if trade.get("status") == "closed":
-                assert exit_reason is not None, (
-                    "Cancelled pending order should have exit_reason set"
+            # If status is a cancellation status, exit_reason should match
+            if status in cancellation_statuses:
+                assert exit_reason == status, (
+                    f"exit_reason should match status '{status}', got '{exit_reason}'"
                 )
 
 

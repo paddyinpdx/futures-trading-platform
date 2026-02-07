@@ -6,34 +6,62 @@ Used by both TradeStatsService and the backtester.
 """
 
 from datetime import datetime
+from uuid import UUID
 
 from domain.types import (
     TagAnalysisDict,
     TimeOfDayAnalysisDict,
+    TradeExitRow,
     TradeRow,
     TradeStatsDict,
 )
 from utils.instruments import get_contract_multiplier
 
 
-def compute_exit_breakdown(trades: list[TradeRow]) -> dict[str, int]:
+def compute_exit_breakdown(
+    trades: list[TradeRow],
+    exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
+) -> dict[str, int]:
     """
-    Compute exit type breakdown from a list of trades.
+    Compute exit type breakdown from individual exit records.
+
+    When exits_by_trade is provided, counts every individual exit (accurate for
+    scale-out trades). Falls back to injected trade-level exit_reason if exits not provided.
 
     Args:
-        trades: List of trade dicts, each with an optional 'exit_reason' field
+        trades: List of trade dicts (used as fallback or for trade IDs)
+        exits_by_trade: Optional dict mapping trade_id -> list of exit records
 
     Returns:
-        Dict mapping exit_reason to count, e.g. {"target": 5, "stop_loss": 2}
+        Dict mapping exit_reason to count, e.g. {"target_1": 3, "stop_loss": 2}
     """
     breakdown: dict[str, int] = {}
-    for trade in trades:
-        reason = trade.get("exit_reason")
-        if reason:
-            # Normalize EMA variants (e.g., "lost_5m_ema") to "ema_exit"
-            if reason.startswith("lost_") and "ema" in reason.lower():
-                reason = "ema_exit"
-            breakdown[reason] = breakdown.get(reason, 0) + 1
+
+    if exits_by_trade:
+        # Count every individual exit reason from trade_exits
+        for trade in trades:
+            trade_id = trade.get("id")
+            if trade_id is None:
+                continue
+            exits = exits_by_trade.get(trade_id, [])
+            for exit_record in exits:
+                reason = exit_record.get("exit_reason")
+                if reason:
+                    # Normalize EMA variants (e.g., "lost_5m_ema") to "ema_exit"
+                    if reason.startswith("lost_") and "ema" in reason.lower():
+                        reason = "ema_exit"
+                    breakdown[reason] = breakdown.get(reason, 0) + 1
+    else:
+        # Fallback: use injected trade-level exit_reason (when exits_by_trade not provided)
+        for trade in trades:
+            # exit_reason may be injected into the trade dict at runtime
+            # (not part of TradeRow TypedDict since column was dropped)
+            reason = str(trade.get("exit_reason") or "")
+            if reason:
+                if reason.startswith("lost_") and "ema" in reason.lower():
+                    reason = "ema_exit"
+                breakdown[reason] = breakdown.get(reason, 0) + 1
+
     return breakdown
 
 
@@ -117,7 +145,10 @@ def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, TimeOfDayA
     return result
 
 
-def compute_full_trade_stats(trades: list[TradeRow]) -> TradeStatsDict:
+def compute_full_trade_stats(
+    trades: list[TradeRow],
+    exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
+) -> TradeStatsDict:
     """
     Compute comprehensive statistics from a list of trades.
 
@@ -189,7 +220,7 @@ def compute_full_trade_stats(trades: list[TradeRow]) -> TradeStatsDict:
         "avg_win_dollars": round(gross_wins / len(wins), 2) if wins else 0.0,
         "avg_loss_dollars": round(gross_losses / len(losses), 2) if losses else 0.0,
         "profit_factor": round(gross_wins / gross_losses, 2) if gross_losses > 0 else 0.0,
-        "exit_breakdown": compute_exit_breakdown(trades),
+        "exit_breakdown": compute_exit_breakdown(trades, exits_by_trade),
         "tag_analysis": compute_tag_analysis(trades),
         "time_of_day_analysis": compute_time_of_day_analysis(trades),
     }

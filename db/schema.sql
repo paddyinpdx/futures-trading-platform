@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict e7c85Qht9HcIHTeZbzhL2hfO3tWvwCGutBHwzg1I6mf0q1J3sW1F5iL5sJdM5vc
+\restrict z9Tqp2mqdv3tWo7eDgHxT7rt2A067etBtSGIcdlwshG0pStN5oMG95KQk0fxx1T
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -513,7 +513,7 @@ COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicator
 -- Name: COLUMN trade_alerts.internal_source; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: hls (Prior RTH High/Low Scalp), etc. NULL = from TradingView';
+COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: level_reversal, etc. NULL = from TradingView';
 
 
 --
@@ -626,10 +626,9 @@ CREATE TABLE public.trades (
     entry_price numeric(10,2) NOT NULL,
     closed_at timestamp with time zone,
     exit_price numeric(10,2),
-    exit_reason character varying(20),
     pnl_pct numeric(10,2),
     pnl_dollars numeric(10,2),
-    status character varying(10) DEFAULT 'open'::character varying,
+    status character varying(15) DEFAULT 'open'::character varying,
     breakeven_triggered boolean DEFAULT false,
     max_drawdown_pct numeric(10,2) DEFAULT 0,
     tags text DEFAULT ''::text,
@@ -655,7 +654,7 @@ CREATE TABLE public.trades (
     cancel_pending_price numeric(10,2),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
-    CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying])::text[])))
+    CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying, 'cancelled'::character varying, 'expired'::character varying, 'invalidated'::character varying])::text[])))
 );
 
 
@@ -708,13 +707,6 @@ COMMENT ON COLUMN public.trades.closed_at IS '[Exit] Timestamp when trade was cl
 --
 
 COMMENT ON COLUMN public.trades.exit_price IS '[Exit] SPX/underlying price at exit';
-
-
---
--- Name: COLUMN trades.exit_reason; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.exit_reason IS '[Exit] Why trade closed: target, stop, manual, time_decay, etc.';
 
 
 --
@@ -1557,5 +1549,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict e7c85Qht9HcIHTeZbzhL2hfO3tWvwCGutBHwzg1I6mf0q1J3sW1F5iL5sJdM5vc
+\unrestrict z9Tqp2mqdv3tWo7eDgHxT7rt2A067etBtSGIcdlwshG0pStN5oMG95KQk0fxx1T
 

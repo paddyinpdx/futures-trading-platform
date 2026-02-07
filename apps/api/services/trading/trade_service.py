@@ -814,11 +814,12 @@ class TradeService:
             peak_pnl_pct = current_peak
 
         # Close trade via repository
+        # Note: exit_reason is NOT written to trades table; it's in trade_exits.
+        # We inject it into the returned dict below for downstream consumers.
         updated = await self.trade_repo.close_trade(
             trade_id,
             {
                 "exit_price": exit_price_decimal,
-                "exit_reason": reason,
                 "pnl_pct": pnl_pct,
                 "pnl_dollars": pnl_dollars,
                 "max_drawdown_pct": Decimal(str(max_drawdown_pct)),
@@ -845,6 +846,10 @@ class TradeService:
         )
 
         assert updated is not None, f"close_trade: trade {trade_id} not found after close"
+        # Inject exit_reason into returned dict for downstream consumers (events, TTS, logging).
+        # The reason lives in trade_exits, not in the trades table for closed trades.
+        # Cast needed: updated is a plain dict at runtime, but typed as TradeRow (which lacks exit_reason).
+        cast(dict[str, object], updated)["exit_reason"] = reason
         return updated
 
     async def partial_close_trade(
@@ -1295,7 +1300,7 @@ class TradeService:
 
         # Handle invalidations first
         for pending in invalidations:
-            await self.trade_repo.cancel_trade(pending["id"], exit_reason="invalidated")
+            await self.trade_repo.cancel_trade(pending["id"], status="invalidated")
 
         if not decisions:
             return
@@ -1413,8 +1418,8 @@ class TradeService:
         Close all open trades and cancel all pending orders at end of day.
 
         Called 1 minute before market close. Handles:
-        - Open trades: closed with exit_reason='eod_close'
-        - Pending orders: cancelled with exit_reason='eod_pending'
+        - Open trades: closed with exit_reason='eod_close' (in trade_exits)
+        - Pending orders: cancelled with status='expired'
 
         Args:
             current_price: Current price for exit
@@ -1459,10 +1464,10 @@ class TradeService:
         pending_orders = await self.trade_repo.get_pending_trades()
         cancelled_count = 0
         for pending in pending_orders:
-            # Skip already-cancelled orders (status='closed')
-            if pending.get("status") == "closed":
+            # Skip already-cancelled orders
+            if pending.get("status") != "pending":
                 continue
-            await self.trade_repo.cancel_trade(pending["id"], exit_reason="eod_pending")
+            await self.trade_repo.cancel_trade(pending["id"], status="expired")
             cancelled_count += 1
 
         if cancelled_count > 0:

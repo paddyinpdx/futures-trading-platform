@@ -88,7 +88,9 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         "price_stop": "price stop loss",
         "price_breakeven": "price break even stop",
     }
-    exit_reason = trade.get("exit_reason") or "closed"
+    # exit_reason is injected into the trade dict by trade_service.close_trade()
+    # (not part of TradeRow TypedDict since column was dropped)
+    exit_reason = str(trade.get("exit_reason") or "closed")
     reason_text = reason_map.get(exit_reason, exit_reason)
 
     # Handle EMA exit reasons with direction-aware messaging

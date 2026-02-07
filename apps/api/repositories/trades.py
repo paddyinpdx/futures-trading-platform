@@ -56,10 +56,11 @@ class TradeRepository(BaseRepository):
         SELECT
             t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction,
             t.entry_price, t.exit_price,
-            t.pnl_pct, t.pnl_dollars, t.exit_reason,
+            t.pnl_pct, t.pnl_dollars,
             t.live, t.tags, t.manual, t.breakeven_triggered,
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
             t.quantity, t.exit_settings,
+            t.initial_quantity, t.remaining_quantity,
             c.raw_score, c.qualified_score, c.qualification_details,
             ta.source as alert_source
         FROM trades t
@@ -264,17 +265,9 @@ class TradeRepository(BaseRepository):
         Returns:
             List of pending trade rows (active and cancelled)
         """
-        # Include: active pending orders + cancelled pending orders (identified by limit_price)
-        # Cancelled pending orders have exit_reason in ('cancelled', 'eod_pending', 'invalidated')
+        # Include: active pending orders + cancelled pending orders
         pending_filter = """
-            (
-                t.status = 'pending'
-                OR (
-                    t.status = 'closed'
-                    AND t.limit_price IS NOT NULL
-                    AND t.exit_reason IN ('cancelled', 'eod_pending', 'invalidated')
-                )
-            )
+            t.status IN ('pending', 'cancelled', 'expired', 'invalidated')
         """
         if today_start:
             query = f"""
@@ -464,15 +457,15 @@ class TradeRepository(BaseRepository):
         """
         return cast(List[TradeRow], await self.fetch(query, day_start, day_end, created_after))
 
-    async def cancel_trade(self, trade_id: UUID, exit_reason: str = "cancelled") -> str:
+    async def cancel_trade(self, trade_id: UUID, status: str = "cancelled") -> str:
         """
         Cancel a pending trade.
 
         Args:
             trade_id: The trade UUID
-            exit_reason: Why the pending order was cancelled. Values:
+            status: Cancellation status. Values:
                 - 'cancelled': Manual cancellation by user (default)
-                - 'eod_pending': Market closed, order was still open
+                - 'expired': Market closed, order was still open
                 - 'invalidated': Trade engine criteria met (e.g., FVGREV pivot violated)
 
         Returns:
@@ -480,10 +473,10 @@ class TradeRepository(BaseRepository):
         """
         query = """
             UPDATE trades
-            SET status = 'closed', exit_reason = $2, closed_at = NOW()
+            SET status = $2, closed_at = NOW()
             WHERE id = $1
         """
-        return await self.execute(query, trade_id, exit_reason)
+        return await self.execute(query, trade_id, status)
 
     async def update_trade_scale_out_targets(
         self, trade_id: UUID, targets: list[ScaleOutTargetDict]
@@ -892,11 +885,14 @@ class TradeRepository(BaseRepository):
         """
         Close a trade with exit details.
 
+        Note: exit_reason is NOT written to the trades table. It lives in
+        trade_exits records (one per partial/final exit). The trade_service
+        injects exit_reason into the returned dict for downstream consumers.
+
         Args:
             trade_id: The trade UUID to close
             exit_data: Dict with exit fields:
                 - exit_price: Price at exit
-                - exit_reason: Reason for exit (target, stop, eod, manual)
                 - pnl_pct: P&L percentage
                 - pnl_dollars: P&L in dollars
                 - And optional: max_drawdown_pct, peak_pnl_pct, closed_at
@@ -910,19 +906,17 @@ class TradeRepository(BaseRepository):
         updated = await self.fetchrow(
             """
             UPDATE trades
-            SET closed_at = COALESCE($7, NOW()),
+            SET closed_at = COALESCE($6, NOW()),
                 exit_price = $1,
-                exit_reason = $2,
-                pnl_pct = $3,
-                pnl_dollars = $4,
-                max_drawdown_pct = $5,
-                peak_pnl_pct = COALESCE($6, peak_pnl_pct),
+                pnl_pct = $2,
+                pnl_dollars = $3,
+                max_drawdown_pct = $4,
+                peak_pnl_pct = COALESCE($5, peak_pnl_pct),
                 status = 'closed'
-            WHERE id = $8
+            WHERE id = $7
             RETURNING *
         """,
             exit_data.get("exit_price"),
-            exit_data.get("exit_reason"),
             exit_data.get("pnl_pct"),
             exit_data.get("pnl_dollars"),
             exit_data.get("max_drawdown_pct"),

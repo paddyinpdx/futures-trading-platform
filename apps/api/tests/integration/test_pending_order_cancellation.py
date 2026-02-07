@@ -2,9 +2,9 @@
 Integration tests for pending order cancellation.
 
 Tests the complete data flow for pending order lifecycle:
-- EOD cancellation (exit_reason='eod_pending')
-- FVGREV invalidation (exit_reason='invalidated')
-- Manual cancellation (exit_reason='cancelled')
+- EOD cancellation (status='expired')
+- FVGREV invalidation (status='invalidated')
+- Manual cancellation (status='cancelled')
 - get_pending_trades returning cancelled pending orders
 
 Following CLAUDE-testing.md guidelines:
@@ -24,14 +24,14 @@ from services.trading.trade_service import TradeService
 
 
 class TestEODPendingCancellation:
-    """Test close_all_eod cancels pending orders with exit_reason='eod_pending'."""
+    """Test close_all_eod cancels pending orders with status='expired'."""
 
     @pytest.mark.asyncio
     async def test_eod_cancels_active_pending_order(self, db_pool, system_config):
         """
-        EOD close should cancel pending orders with exit_reason='eod_pending'.
+        EOD close should cancel pending orders with status='expired'.
 
-        Flow: pending order exists → close_all_eod() → status='closed', exit_reason='eod_pending'
+        Flow: pending order exists → close_all_eod() → status='expired'
         """
         pending_id = uuid4()
 
@@ -65,15 +65,12 @@ class TestEODPendingCancellation:
 
             # 4. Verify DATABASE state
             row = await db_pool.fetchrow(
-                "SELECT status, exit_reason FROM trades WHERE id = $1",
+                "SELECT status FROM trades WHERE id = $1",
                 pending_id,
             )
 
             assert row is not None, "Pending order should still exist"
-            assert row["status"] == "closed", "Status should be 'closed'"
-            assert row["exit_reason"] == "eod_pending", (
-                f"exit_reason should be 'eod_pending', got '{row['exit_reason']}'"
-            )
+            assert row["status"] == "expired", f"Status should be 'expired', got '{row['status']}'"
 
         finally:
             # 5. Clean up
@@ -82,7 +79,7 @@ class TestEODPendingCancellation:
     @pytest.mark.asyncio
     async def test_eod_skips_already_cancelled_pending(self, db_pool, system_config):
         """
-        EOD close should skip pending orders already cancelled (status='closed').
+        EOD close should skip pending orders already cancelled (status != 'pending').
         """
         pending_id = uuid4()
 
@@ -92,15 +89,14 @@ class TestEODPendingCancellation:
                 """
                 INSERT INTO trades (
                     id, ticker, direction, entry_price, limit_price,
-                    status, exit_reason, trading_account, quantity
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    status, trading_account, quantity
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 pending_id,
                 "MES1",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),
-                "closed",
                 "cancelled",  # Already cancelled
                 "Test",
                 1,
@@ -113,14 +109,14 @@ class TestEODPendingCancellation:
 
             await service.close_all_eod(current_price=6000.0)
 
-            # Verify exit_reason unchanged (still 'cancelled', not 'eod_pending')
+            # Verify status unchanged (still 'cancelled', not 'expired')
             row = await db_pool.fetchrow(
-                "SELECT exit_reason FROM trades WHERE id = $1",
+                "SELECT status FROM trades WHERE id = $1",
                 pending_id,
             )
 
-            assert row["exit_reason"] == "cancelled", (
-                "Already-cancelled order should keep original exit_reason"
+            assert row["status"] == "cancelled", (
+                "Already-cancelled order should keep original status"
             )
 
         finally:
@@ -160,14 +156,13 @@ class TestEODPendingCancellation:
 
             await service.close_all_eod(current_price=6000.0)
 
-            # Verify ALL are cancelled with eod_pending
+            # Verify ALL are expired
             for pid in pending_ids:
                 row = await db_pool.fetchrow(
-                    "SELECT status, exit_reason FROM trades WHERE id = $1",
+                    "SELECT status FROM trades WHERE id = $1",
                     pid,
                 )
-                assert row["status"] == "closed"
-                assert row["exit_reason"] == "eod_pending"
+                assert row["status"] == "expired"
 
         finally:
             for pid in pending_ids:
@@ -183,7 +178,7 @@ class TestFVGREVInvalidation:
         Bullish FVGREV pending order invalidates when price drops below cancel_pending_price.
 
         Flow: bullish pending with cancel_price=6000 → price drops to 5999
-              → status='closed', exit_reason='invalidated'
+              → status='invalidated'
         """
         pending_id = uuid4()
 
@@ -222,13 +217,12 @@ class TestFVGREVInvalidation:
 
             # Verify invalidation
             row = await db_pool.fetchrow(
-                "SELECT status, exit_reason FROM trades WHERE id = $1",
+                "SELECT status FROM trades WHERE id = $1",
                 pending_id,
             )
 
-            assert row["status"] == "closed", "Should be closed"
-            assert row["exit_reason"] == "invalidated", (
-                f"exit_reason should be 'invalidated', got '{row['exit_reason']}'"
+            assert row["status"] == "invalidated", (
+                f"Status should be 'invalidated', got '{row['status']}'"
             )
 
         finally:
@@ -275,12 +269,11 @@ class TestFVGREVInvalidation:
             )
 
             row = await db_pool.fetchrow(
-                "SELECT status, exit_reason FROM trades WHERE id = $1",
+                "SELECT status FROM trades WHERE id = $1",
                 pending_id,
             )
 
-            assert row["status"] == "closed"
-            assert row["exit_reason"] == "invalidated"
+            assert row["status"] == "invalidated"
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", pending_id)
@@ -328,16 +321,13 @@ class TestFVGREVInvalidation:
             )
 
             row = await db_pool.fetchrow(
-                "SELECT status, exit_reason FROM trades WHERE id = $1",
+                "SELECT status FROM trades WHERE id = $1",
                 pending_id,
             )
 
             # Should still be pending - not triggered, not invalidated
             assert row is not None, "Order should still exist"
             assert row["status"] == "pending", "Order should still be pending"
-            assert row["exit_reason"] is None, (
-                "Order without cancel_pending_price should not be invalidated"
-            )
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", pending_id)
@@ -347,9 +337,9 @@ class TestManualCancellation:
     """Test manual cancellation via repository."""
 
     @pytest.mark.asyncio
-    async def test_cancel_trade_sets_cancelled_reason(self, db_pool):
+    async def test_cancel_trade_sets_cancelled_status(self, db_pool):
         """
-        Repository cancel_trade() sets exit_reason='cancelled' by default.
+        Repository cancel_trade() sets status='cancelled' by default.
         """
         pending_id = uuid4()
 
@@ -373,24 +363,23 @@ class TestManualCancellation:
 
             repos = Repositories(db_pool)
 
-            # Cancel with default reason
+            # Cancel with default status
             await repos.trades.cancel_trade(pending_id)
 
             row = await db_pool.fetchrow(
-                "SELECT status, exit_reason FROM trades WHERE id = $1",
+                "SELECT status FROM trades WHERE id = $1",
                 pending_id,
             )
 
-            assert row["status"] == "closed"
-            assert row["exit_reason"] == "cancelled"
+            assert row["status"] == "cancelled"
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", pending_id)
 
     @pytest.mark.asyncio
-    async def test_cancel_trade_with_custom_reason(self, db_pool):
+    async def test_cancel_trade_with_custom_status(self, db_pool):
         """
-        Repository cancel_trade() accepts custom exit_reason.
+        Repository cancel_trade() accepts custom status.
         """
         pending_id = uuid4()
 
@@ -414,16 +403,15 @@ class TestManualCancellation:
 
             repos = Repositories(db_pool)
 
-            # Cancel with custom reason
-            await repos.trades.cancel_trade(pending_id, exit_reason="eod_pending")
+            # Cancel with custom status
+            await repos.trades.cancel_trade(pending_id, status="expired")
 
             row = await db_pool.fetchrow(
-                "SELECT status, exit_reason FROM trades WHERE id = $1",
+                "SELECT status FROM trades WHERE id = $1",
                 pending_id,
             )
 
-            assert row["status"] == "closed"
-            assert row["exit_reason"] == "eod_pending"
+            assert row["status"] == "expired"
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", pending_id)
@@ -436,7 +424,7 @@ class TestGetPendingTradesIncludesCancelled:
     async def test_returns_active_and_cancelled_pending_orders(self, db_pool):
         """
         get_pending_trades should return both active pending orders
-        and cancelled pending orders (those with limit_price set).
+        and cancelled pending orders (those with cancellation status).
         """
         active_id = uuid4()
         cancelled_id = uuid4()
@@ -461,40 +449,37 @@ class TestGetPendingTradesIncludesCancelled:
                 1,
             )
 
-            # Cancelled pending order (has limit_price, exit_reason in valid set)
+            # Expired pending order (was eod_pending)
             await db_pool.execute(
                 """
                 INSERT INTO trades (
                     id, ticker, direction, entry_price, limit_price,
-                    status, exit_reason, trading_account, quantity
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    status, trading_account, quantity
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 cancelled_id,
                 "MES1",
                 "short",
                 Decimal("6100.00"),
                 Decimal("6100.00"),
-                "closed",
-                "eod_pending",
+                "expired",
                 "Test",
                 1,
             )
 
-            # Regular closed trade (NO limit_price, exit_reason='target')
-            # Should NOT be included
+            # Regular closed trade - Should NOT be included
             await db_pool.execute(
                 """
                 INSERT INTO trades (
                     id, ticker, direction, entry_price,
-                    status, exit_reason, trading_account, quantity
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    status, trading_account, quantity
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7)
                 """,
                 regular_closed_id,
                 "MES1",
                 "long",
                 Decimal("6000.00"),
                 "closed",
-                "target",  # Regular exit, not a cancelled pending order
                 "Test",
                 1,
             )
@@ -506,14 +491,14 @@ class TestGetPendingTradesIncludesCancelled:
             pending_ids = [str(t["id"]) for t in pending_trades]
 
             assert str(active_id) in pending_ids, "Active pending should be included"
-            assert str(cancelled_id) in pending_ids, "Cancelled pending should be included"
+            assert str(cancelled_id) in pending_ids, "Expired pending should be included"
             assert str(regular_closed_id) not in pending_ids, (
                 "Regular closed trade should NOT be included"
             )
 
-            # Verify exit_reason is returned correctly
+            # Verify status is returned correctly
             cancelled_trade = next(t for t in pending_trades if str(t["id"]) == str(cancelled_id))
-            assert cancelled_trade["exit_reason"] == "eod_pending"
+            assert cancelled_trade["status"] == "expired"
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", active_id)
@@ -521,30 +506,27 @@ class TestGetPendingTradesIncludesCancelled:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", regular_closed_id)
 
     @pytest.mark.asyncio
-    async def test_excludes_cancelled_with_non_pending_exit_reasons(self, db_pool):
+    async def test_excludes_regular_closed_trades(self, db_pool):
         """
-        Closed trades with exit_reason NOT in ('cancelled', 'eod_pending', 'invalidated')
-        should NOT be returned, even if they have limit_price set.
+        Regular closed trades (status='closed') should NOT be returned by get_pending_trades.
         """
         trade_id = uuid4()
 
         try:
-            # Trade with limit_price but exit_reason='stop_loss'
-            # This was a pending order that got triggered then stopped out
+            # Trade with limit_price but status='closed' (was triggered, then stopped out)
             await db_pool.execute(
                 """
                 INSERT INTO trades (
                     id, ticker, direction, entry_price, limit_price,
-                    status, exit_reason, trading_account, quantity
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    status, trading_account, quantity
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 trade_id,
                 "MES1",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),  # Has limit_price
-                "closed",
-                "stop_loss",  # Not a pending cancellation reason
+                "closed",  # Regular closed, not a cancellation status
                 "Test",
                 1,
             )
@@ -555,49 +537,48 @@ class TestGetPendingTradesIncludesCancelled:
             pending_ids = [str(t["id"]) for t in pending_trades]
 
             assert str(trade_id) not in pending_ids, (
-                "Closed trade with exit_reason='stop_loss' should not be in pending trades"
+                "Regular closed trade should not be in pending trades"
             )
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
 
 
-class TestExitReasonValues:
-    """Test all valid exit_reason values for cancelled pending orders."""
+class TestCancellationStatusValues:
+    """Test all valid cancellation status values for pending orders."""
 
     @pytest.mark.asyncio
-    async def test_all_valid_exit_reasons_included(self, db_pool):
+    async def test_all_valid_cancellation_statuses_included(self, db_pool):
         """
-        All valid pending cancellation exit_reasons should be returned by get_pending_trades:
+        All valid cancellation statuses should be returned by get_pending_trades:
         - 'cancelled' (manual)
-        - 'eod_pending' (market close)
+        - 'expired' (market close)
         - 'invalidated' (FVGREV pivot broken)
         """
         cancelled_id = uuid4()
-        eod_id = uuid4()
+        expired_id = uuid4()
         invalidated_id = uuid4()
 
         try:
             # Create one of each type
-            for trade_id, reason in [
+            for trade_id, status in [
                 (cancelled_id, "cancelled"),
-                (eod_id, "eod_pending"),
+                (expired_id, "expired"),
                 (invalidated_id, "invalidated"),
             ]:
                 await db_pool.execute(
                     """
                     INSERT INTO trades (
                         id, ticker, direction, entry_price, limit_price,
-                        status, exit_reason, trading_account, quantity
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                        status, trading_account, quantity
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     """,
                     trade_id,
                     "MES1",
                     "long",
                     Decimal("6050.00"),
                     Decimal("6050.00"),
-                    "closed",
-                    reason,
+                    status,
                     "Test",
                     1,
                 )
@@ -608,19 +589,19 @@ class TestExitReasonValues:
             pending_ids = [str(t["id"]) for t in pending_trades]
 
             assert str(cancelled_id) in pending_ids, "'cancelled' should be included"
-            assert str(eod_id) in pending_ids, "'eod_pending' should be included"
+            assert str(expired_id) in pending_ids, "'expired' should be included"
             assert str(invalidated_id) in pending_ids, "'invalidated' should be included"
 
-            # Verify exit_reasons are correct
+            # Verify statuses are correct
             for trade in pending_trades:
                 if str(trade["id"]) == str(cancelled_id):
-                    assert trade["exit_reason"] == "cancelled"
-                elif str(trade["id"]) == str(eod_id):
-                    assert trade["exit_reason"] == "eod_pending"
+                    assert trade["status"] == "cancelled"
+                elif str(trade["id"]) == str(expired_id):
+                    assert trade["status"] == "expired"
                 elif str(trade["id"]) == str(invalidated_id):
-                    assert trade["exit_reason"] == "invalidated"
+                    assert trade["status"] == "invalidated"
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", cancelled_id)
-            await db_pool.execute("DELETE FROM trades WHERE id = $1", eod_id)
+            await db_pool.execute("DELETE FROM trades WHERE id = $1", expired_id)
             await db_pool.execute("DELETE FROM trades WHERE id = $1", invalidated_id)

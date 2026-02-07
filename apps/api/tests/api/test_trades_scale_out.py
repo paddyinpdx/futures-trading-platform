@@ -367,14 +367,14 @@ class TestClosedTradesScaleOut:
                 initial_quantity, remaining_quantity, runner_breakeven_triggered,
                 pnl_dollars, pnl_pct,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source,
-                closed_at, exit_reason
+                closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14, $15,
                 $16, $17, $18, $19,
-                $20, $21
+                $20
             )
             """,
             trade_id,
@@ -397,7 +397,6 @@ class TestClosedTradesScaleOut:
             True,
             "test",
             close_time,
-            "scale_out",  # indicates scale-out exit
         )
 
         # Create two partial exit records (relative to close_time)
@@ -521,14 +520,14 @@ class TestClosedTradesScaleOut:
                 initial_quantity, remaining_quantity, runner_breakeven_triggered,
                 pnl_dollars, pnl_pct,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source,
-                closed_at, exit_reason
+                closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14, $15,
                 $16, $17, $18, $19,
-                $20, $21
+                $20
             )
             """,
             trade_id,
@@ -551,7 +550,6 @@ class TestClosedTradesScaleOut:
             False,
             "test",
             close_time,
-            "target_hit",
         )
 
         try:
@@ -1053,14 +1051,14 @@ class TestShortPositionScaleOut:
                 initial_quantity, remaining_quantity, runner_breakeven_triggered,
                 pnl_dollars, pnl_pct,
                 peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source,
-                closed_at, exit_reason
+                closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14, $15,
                 $16, $17, $18, $19,
-                $20, $21
+                $20
             )
             """,
             trade_id,
@@ -1083,7 +1081,6 @@ class TestShortPositionScaleOut:
             True,
             "test",
             close_time,
-            "scale_out",
         )
 
         exit1_time = close_time - timedelta(minutes=30)

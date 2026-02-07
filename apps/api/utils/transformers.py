@@ -245,13 +245,30 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
     }
 
 
-def transform_exit_fields(trade: TradeRow) -> dict[str, Any]:
-    """Transform exit-related fields for closed trades."""
+def transform_exit_fields(
+    trade: TradeRow, exits: list[TradeExitRow] | None = None
+) -> dict[str, Any]:
+    """Transform exit-related fields for closed trades.
+
+    Derives exit_reason from the last exit record (by sequence) when exits
+    are provided, falling back to injected exit_reason on the trade dict
+    (set by trade_service.close_trade for downstream consumers).
+    """
     closed_at = trade.get("closed_at")
+
+    # Derive exit_reason from exits (last exit by sequence)
+    exit_reason: str = ""
+    if exits:
+        exit_reason = exits[-1]["exit_reason"]
+    elif trade.get("exit_reason"):
+        # exit_reason is injected into the trade dict by trade_service.close_trade()
+        # (not part of TradeRow TypedDict since column was dropped)
+        exit_reason = str(trade.get("exit_reason"))
+
     return {
         "closed_at": closed_at.isoformat() if closed_at else None,
         "exit_price": safe_float(trade.get("exit_price")),
-        "exit_reason": trade.get("exit_reason", ""),
+        "exit_reason": exit_reason,
     }
 
 
@@ -411,7 +428,7 @@ def transform_closed_position(
                When provided, points are summed from all exits.
     """
     result = transform_base_trade_fields(trade)
-    result.update(transform_exit_fields(trade))
+    result.update(transform_exit_fields(trade, exits))
     result.update(transform_pnl_from_trade(trade, exits))
     result.update(transform_target_fields(trade))
     return result
@@ -474,8 +491,10 @@ def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
         "price_profit_target": safe_float(trade.get("price_profit_target")),
         "price_stop_loss": safe_float(trade.get("price_stop_loss")),
         "opened_at": trade["opened_at"].isoformat() if trade.get("opened_at") else None,
-        # Cancellation reason (None for active pending orders)
-        "exit_reason": trade.get("exit_reason"),
+        # Cancellation reason derived from status (None for active pending orders)
+        "exit_reason": trade["status"]
+        if trade["status"] in ("cancelled", "expired", "invalidated")
+        else None,
         # Exit settings for scale-out targets display
         "exit_settings": safe_jsonb(trade.get("exit_settings")),
     }

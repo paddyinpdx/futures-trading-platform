@@ -38,4 +38,9 @@ class TradeStatsService:
         """
         day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=tz)
         closed_trades = await self.repos.get_closed_trades_for_date(target_date, day_start)
-        return compute_full_trade_stats(closed_trades)
+
+        # Fetch exits for accurate exit breakdown (counts every individual exit)
+        trade_ids = [t["id"] for t in closed_trades]
+        exits_by_trade = await self.repos.trades.get_exits_for_trades(trade_ids)
+
+        return compute_full_trade_stats(closed_trades, exits_by_trade)

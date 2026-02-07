@@ -558,7 +558,7 @@ class PendingTradeItem(BaseModel):
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
     direction: str = Field(description="Trade direction (long/short)")
-    status: str = Field(description="Trade status (pending or closed)")
+    status: str = Field(description="Trade status (pending, cancelled, expired, invalidated)")
     quantity: int = Field(default=1, description="Number of contracts/shares")
     initial_quantity: Optional[int] = Field(default=None, description="Original position size")
     limit_price: Optional[float] = Field(default=None, description="Limit entry price")
@@ -568,7 +568,8 @@ class PendingTradeItem(BaseModel):
     exit_reason: Optional[str] = Field(
         default=None,
         description="Why pending order was cancelled: 'cancelled' (manual), "
-        "'eod_pending' (market closed), 'invalidated' (setup invalidated)",
+        "'expired' (market closed), 'invalidated' (setup invalidated). "
+        "Derived from status field.",
     )
     exit_settings: Optional[dict[str, Any]] = Field(
         default=None,

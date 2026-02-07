@@ -51,7 +51,6 @@ class Trade:
     # Exit fields (None if still open)
     closed_at: Optional[datetime] = None
     exit_price: Optional[Decimal] = None
-    exit_reason: Optional[str] = None
     pnl_pct: Optional[Decimal] = None
     pnl_dollars: Optional[Decimal] = None
 
@@ -250,7 +249,6 @@ class Trade:
             # Exit fields
             closed_at=data.get("closed_at"),
             exit_price=Decimal(str(data["exit_price"])) if data.get("exit_price") else None,
-            exit_reason=data.get("exit_reason"),
             pnl_pct=Decimal(str(data["pnl_pct"])) if data.get("pnl_pct") else None,
             pnl_dollars=Decimal(str(data["pnl_dollars"])) if data.get("pnl_dollars") else None,
             # Execution tracking
@@ -299,7 +297,6 @@ class Trade:
             # Exit fields
             "closed_at": self.closed_at.isoformat() if self.closed_at else None,
             "exit_price": float(self.exit_price) if self.exit_price else None,
-            "exit_reason": self.exit_reason,
             "pnl_pct": float(self.pnl_pct) if self.pnl_pct else None,
             "pnl_dollars": float(self.pnl_dollars) if self.pnl_dollars else None,
             # Execution tracking
