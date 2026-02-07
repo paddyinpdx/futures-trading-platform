@@ -285,6 +285,17 @@ class TestTradingProfilesDuplication:
         # Should have same settings as source (Pydantic fills defaults)
         assert "qualification" in data["settings"]
         assert "alert_types" in data["settings"]["qualification"]
+        # Gates should have default structure (all disabled)
+        gates = data["settings"]["qualification"].get("gates", {})
+        if gates:
+            for gate_name in (
+                "ranging_market",
+                "opposing_zone_wall",
+                "freight_train",
+                "level_congestion",
+            ):
+                assert gate_name in gates
+                assert gates[gate_name]["enabled"] is False
 
         # Clean up
         await client.delete(f"/trading-profiles/{source_profile}")

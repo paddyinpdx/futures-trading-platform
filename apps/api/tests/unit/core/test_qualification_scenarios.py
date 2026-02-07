@@ -23,7 +23,7 @@ import pytz
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for qualification tests")
 
 from domain.types import MarketConditionsDict, ParsedTradeAlertDict, QualificationConfigDict
-from services.trading._qualification import TradeAlertQualifier
+from services.trading._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 
 PT = pytz.timezone("America/Los_Angeles")
 ALERT_TIME = PT.localize(datetime(2026, 1, 6, 8, 0))
@@ -46,7 +46,7 @@ def _qualify(
     market_conditions: dict[str, Any] | None = None,
     fvg_zones: list[Any] | None = None,
     price_series: list[Any] | None = None,
-) -> Any:
+) -> TradeAlertQualificationResult:
     """Run qualification with sensible defaults."""
     alert: dict[str, Any] = {"direction": direction, "raw_score": raw_score, "price": price}
     return qualifier.process(

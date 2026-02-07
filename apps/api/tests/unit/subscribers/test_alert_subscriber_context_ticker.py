@@ -205,7 +205,7 @@ class TestAlertSubscriberUsesPositionTicker:
         assert "prior_rth_low" in mes_levels
 
     @pytest.mark.asyncio
-    async def test_subscriber_qualifies_with_level_adjustments(
+    async def test_subscriber_qualifies_alert_through_full_flow(
         self, spx_alert_event, profile_settings
     ):
         """

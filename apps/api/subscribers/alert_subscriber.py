@@ -25,10 +25,14 @@ from uuid import UUID
 
 import pytz
 
-from domain.types import QualificationConfigDict
+from domain.types import (
+    MarketConditionsDict,
+    QualificationConfigDict,
+    QualificationHandlerResultDict,
+)
 
 if TYPE_CHECKING:
-    from services.trading._qualification import TradeGatingContext
+    from services.trading._qualification import TradeAlertQualificationResult, TradeGatingContext
 from events import (
     EventBus,
     TradeAlertStoredEvent,
@@ -112,7 +116,7 @@ class AlertQualifierSubscriber:
         )
         return TradeAlertQualifier(qualifier_config, tz)
 
-    async def handle(self, event: TradeAlertStoredEvent) -> dict:
+    async def handle(self, event: TradeAlertStoredEvent) -> QualificationHandlerResultDict:
         """
         Qualify a stored trade alert.
 
@@ -348,15 +352,14 @@ class AlertQualifierSubscriber:
                 }
 
             # Get context data - use time_context if provided (backtesting)
-            market_conditions: Optional[dict[str, Any]] = None
+            market_conditions: Optional[MarketConditionsDict] = None
             price_series: Optional[list[tuple[datetime, float]]] = None
             alert_time_val: Optional[datetime] = None
             if event.time_context:
                 levels = event.time_context.get_levels(context_ticker)
                 fvg_zones = event.time_context.get_active_zones(context_ticker)
-                market_conditions = cast(
-                    "dict[str, Any]", event.time_context.get_market_conditions(context_ticker)
-                )
+                mc = event.time_context.get_market_conditions(context_ticker)
+                market_conditions = cast(MarketConditionsDict, mc) if mc else None
                 price_series = event.time_context.prices
                 alert_time_val = event.time_context.current_time
             else:
@@ -376,7 +379,9 @@ class AlertQualifierSubscriber:
                     for z in zones
                 ]
                 conditions_row = await conditions_repo.get_latest(context_ticker)
-                market_conditions = dict(conditions_row) if conditions_row else None
+                market_conditions = (
+                    cast(MarketConditionsDict, dict(conditions_row)) if conditions_row else None
+                )
                 # Fetch price series for level freshness scoring
                 from datetime import date as date_type
 
@@ -486,7 +491,7 @@ class AlertQualifierSubscriber:
         self,
         event: TradeAlertStoredEvent,
         tags: list[str],
-        result: Any,
+        result: Optional[TradeAlertQualificationResult],
         trade_alert_qualification_id: Optional[UUID] = None,
     ) -> None:
         """Publish TradeAlertQualifiedEvent."""
@@ -519,7 +524,7 @@ class AlertQualifierSubscriber:
         self,
         event: TradeAlertStoredEvent,
         reason: str,
-        result: Any,
+        result: Optional[TradeAlertQualificationResult],
     ) -> None:
         """Publish TradeAlertDisqualifiedEvent."""
         await get_event_bus().publish(

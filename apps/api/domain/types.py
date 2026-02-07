@@ -1298,6 +1298,7 @@ class MarketConditionsDict(TypedDict, total=False):
     freight_train: bool
     deceleration: bool
     direction: Optional[str]  # "bullish", "bearish", or None
+    price_structure: Optional[str]  # "TrendingUp", "TrendingDown", "Ranging", etc.
     last_condition: str  # For display
 
 
@@ -1354,6 +1355,19 @@ class QualificationTraceDict(TypedDict):
     signal: QualificationSignalDict
     steps: list[QualificationStepDict]
     result: QualificationResultInfoDict
+
+
+class QualificationHandlerResultDict(TypedDict, total=False):
+    """Return type for AlertQualifierSubscriber.handle().
+
+    Contains the synchronous qualification outcome used by backtester.
+    Event bus ignores return value.
+    """
+
+    action: str  # "qualified", "disqualified", "error"
+    reason: str  # Error/disqualification reason
+    qualification_tags: list[str]
+    trade_alert_qualification_id: Optional[str]
 
 
 # =============================================================================

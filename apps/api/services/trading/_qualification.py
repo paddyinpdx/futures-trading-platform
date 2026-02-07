@@ -21,6 +21,7 @@ from domain.types import (
     LevelLookupDict,
     MarketConditionsDict,
     NearestLevelDict,
+    OpposingZoneWallGateConfigDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
     QualificationTraceDict,
@@ -543,7 +544,7 @@ class TradeAlertQualifier:
         direction: str,
         level_price: float,
         fvg_zones: Optional[list[FVGZoneDict]],
-        zone_wall_cfg: Mapping[str, object],
+        zone_wall_cfg: OpposingZoneWallGateConfigDict,
         level_ticker: Optional[str],
         trace: QualificationTrace,
         price_series: Optional[list[tuple[datetime, float]]],
@@ -563,8 +564,8 @@ class TradeAlertQualifier:
             )
             return None
 
-        min_health = float(zone_wall_cfg.get("min_health", 0.5))  # type: ignore[arg-type]
-        max_distance = float(zone_wall_cfg.get("max_distance", 30.0))  # type: ignore[arg-type]
+        min_health = float(zone_wall_cfg.get("min_health", 0.5))
+        max_distance = float(zone_wall_cfg.get("max_distance", 30.0))
 
         # Resample price series for zone health calculation
         bar_closes: list[tuple[datetime, float]] = []

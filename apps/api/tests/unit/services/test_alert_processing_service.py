@@ -981,7 +981,7 @@ class TestResultData:
     """Tests for result data completeness."""
 
     @pytest.mark.asyncio
-    async def test_result_includes_qualified_confidence(
+    async def test_result_includes_raw_score(
         self,
         base_config,
         qualification_config,

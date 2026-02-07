@@ -8,11 +8,12 @@ Tests the changes from Jan 2026 to fix the ticker mismatch issue:
 - Position ticker validation
 """
 
-from typing import Any
+from typing import Optional
 
 import pytest
 import pytz
 
+from domain.types import FVGZoneDict, MarketConditionsDict, QualificationConfigDict
 from services.trading._qualification import LevelsDict, TradeAlertQualifier
 from utils.trace_builder import QualificationTrace
 
@@ -20,7 +21,7 @@ from utils.trace_builder import QualificationTrace
 @pytest.fixture
 def qualifier():
     """Create a TradeAlertQualifier instance for testing."""
-    config: dict[str, Any] = {}
+    config: QualificationConfigDict = {}
     tz = pytz.timezone("America/Los_Angeles")
     return TradeAlertQualifier(config, tz)
 
@@ -123,8 +124,8 @@ class TestDataCompletenessAssessment:
         self,
         qualifier: TradeAlertQualifier,
         levels: LevelsDict,
-        conditions: Any,
-        zones: Any,
+        conditions: Optional[MarketConditionsDict],
+        zones: Optional[list[FVGZoneDict]],
     ) -> str:
         """Run _trace_data_completeness and return the effect string from the trace step."""
         trace = QualificationTrace(direction="bullish", raw_score=75)
@@ -135,7 +136,10 @@ class TestDataCompletenessAssessment:
     def test_all_data_present(self, qualifier: TradeAlertQualifier):
         """Trace shows all data available when all data present."""
         levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}, "val": {"price": 6050.0}}
-        conditions: dict[str, Any] = {"volatility_percentile": 50, "momentum_state": "BullAccel"}
+        conditions: MarketConditionsDict = {
+            "volatility_percentile": 50,
+            "momentum_state": "BullAccel",
+        }
 
         effect = self._run_trace(qualifier, levels, conditions, [])
 
@@ -173,11 +177,11 @@ class TestDataCompletenessAssessment:
     def test_zones_optional(self, qualifier: TradeAlertQualifier):
         """Zones are optional - not reported as missing when empty."""
         levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}}
-        conditions: dict[str, Any] = {"volatility_percentile": 50}
+        conditions: MarketConditionsDict = {"volatility_percentile": 50}
 
         effect = self._run_trace(qualifier, levels, conditions, [])
 
-        assert "zones" not in effect.lower() or "Missing" not in effect
+        assert "Missing" not in effect
 
 
 class TestPositionTickerValidation:
