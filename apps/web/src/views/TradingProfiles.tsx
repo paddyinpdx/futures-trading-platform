@@ -639,22 +639,6 @@ export function TradingProfiles() {
                       </select>
                     </div>
                   </div>
-
-                  {/* Min Qualified Trade Alert Score */}
-                  <div className='flex items-center gap-4'>
-                    <Label className='w-56'>Min Qualified Trade Alert Score</Label>
-                    <input
-                      type='number'
-                      value={editedSettings.qualification.min_qualified_trade_alert_score}
-                      onChange={(e) =>
-                        updateQualification({
-                          min_qualified_trade_alert_score: parseInt(e.target.value) || 0,
-                        })}
-                      className='w-16 px-2 py-1 border rounded-md bg-background text-sm'
-                      min={0}
-                      max={100}
-                    />
-                  </div>
                 </div>
               </Section>
 

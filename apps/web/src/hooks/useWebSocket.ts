@@ -190,13 +190,12 @@ export function useWebSocket() {
           source: data.source,
           message: data.message,
           direction: data.direction || 'bullish',
-          confidence: data.qualified_confidence,
+          confidence: data.raw_confidence,
           price: data.price,
           alert_type: 'trade_alert',
           icons: data.icons,
           timestamp: data.timestamp,
           raw_score: data.raw_confidence,
-          qualified_score: data.qualified_confidence,
           qualification_details: data.qualification_details,
           has_trade: data.trade_opened,
         })
@@ -215,13 +214,12 @@ export function useWebSocket() {
           source: data.source,
           message: data.message,
           direction: data.direction || 'bullish',
-          confidence: data.qualified_confidence,
+          confidence: data.raw_confidence,
           price: data.price,
           alert_type: 'trade_alert',
           icons: data.icons,
           timestamp: data.timestamp,
           raw_score: data.raw_confidence,
-          qualified_score: data.qualified_confidence,
           qualification_details: data.qualification_details,
           has_trade: false,
         })
@@ -270,7 +268,6 @@ export function useWebSocket() {
         setPendingTrade({
           alert_id: data.alert_id,
           alert: data.alert,
-          qualified_confidence: data.qualified_confidence,
           qualification_tags: data.qualification_tags,
           reason: data.reason,
         })

@@ -300,28 +300,6 @@ export function AlertCard({ alert }: AlertCardProps) {
               {alert.raw_score}
             </span>
 
-            {/* Arrow */}
-            <span
-              className={cn(
-                'text-xs font-bold',
-                (alert.qualified_score ?? 0) > (alert.raw_score ?? 0) && 'text-green-500',
-                (alert.qualified_score ?? 0) < (alert.raw_score ?? 0) && 'text-red-500',
-                (alert.qualified_score ?? 0) === (alert.raw_score ?? 0) && 'text-gray-500',
-              )}
-            >
-              →
-            </span>
-
-            {/* Qualified Confidence - uses API-provided confidence_level */}
-            <span
-              className={cn(
-                'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border',
-                getConfidenceBadgeClass(alert.confidence_level),
-              )}
-            >
-              {alert.qualified_score ?? 0}
-            </span>
-
             {/* Info Icon - Click to view qualification details */}
             {qualificationDetails?.qualification_trace && (
               <button

@@ -62,7 +62,6 @@ export interface AlertTypeConfig {
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
-    min_qualified_trade_alert_score: number
     alert_types?: {
       rev?: AlertTypeConfig | boolean // REV + REVM reversal alerts
       mac?: AlertTypeConfig | boolean
@@ -70,25 +69,11 @@ export interface TradingProfileSettings {
       hls?: AlertTypeConfig | boolean // Prior RTH High/Low Scalp
       fvgrev?: AlertTypeConfig | boolean // FVG zone reversal alerts
     }
-    level_context?: {
-      threshold?: number
-      max_bonus?: number
-      max_penalty?: number
-      resistance_penalty?: number
-      weights?: Record<string, number>
-    }
-    conditions?: {
-      block_freight_train?: boolean
-      opinion_boost?: {
-        prime?: number
-        developing?: number
-        weak?: number
-      }
-      overextension_boost?: {
-        high?: number
-        extreme?: number
-      }
-      deceleration_boost?: number
+    gates?: {
+      ranging_market?: { enabled: boolean; require_acceleration?: boolean }
+      opposing_zone_wall?: { enabled: boolean; min_health?: number; max_distance?: number }
+      freight_train?: { enabled: boolean }
+      level_congestion?: { enabled: boolean; min_opposing_levels?: number; scan_distance?: number }
     }
   }
   management: {

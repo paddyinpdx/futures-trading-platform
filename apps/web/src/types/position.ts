@@ -46,7 +46,6 @@ export interface Position {
   tags: string
   manual: boolean
   raw_confidence: number | null
-  qualified_confidence: number | null
   qualification_details: Record<string, unknown> | null
   alert_source: string | null
   price_source: string

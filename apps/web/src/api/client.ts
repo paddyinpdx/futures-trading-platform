@@ -311,7 +311,6 @@ class KeryxAPI {
       price: number
       confidence: number
     }
-    qualified_confidence: number
     qualification_tags: string[]
   }): Promise<{ status: string; trade_id?: string; alert_id: string }> {
     return this.request('/trades/confirm', {

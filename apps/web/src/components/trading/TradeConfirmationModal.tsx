@@ -19,7 +19,7 @@ export function TradeConfirmationModal() {
 
   if (!pendingTrade) return null
 
-  const { alert, qualified_confidence, qualification_tags, reason } = pendingTrade
+  const { alert, qualification_tags, reason } = pendingTrade
 
   const handleConfirm = async () => {
     setConfirming(true)
@@ -28,7 +28,6 @@ export function TradeConfirmationModal() {
         alert_id: pendingTrade.alert_id,
         action: 'confirm',
         alert: pendingTrade.alert,
-        qualified_confidence: pendingTrade.qualified_confidence,
         qualification_tags: pendingTrade.qualification_tags,
       })
       clearPendingTrade()
@@ -47,7 +46,6 @@ export function TradeConfirmationModal() {
         alert_id: pendingTrade.alert_id,
         action: 'decline',
         alert: pendingTrade.alert,
-        qualified_confidence: pendingTrade.qualified_confidence,
         qualification_tags: pendingTrade.qualification_tags,
       })
       clearPendingTrade()
@@ -99,24 +97,7 @@ export function TradeConfirmationModal() {
 
             <div className='flex items-center justify-between'>
               <span className='text-sm text-muted-foreground'>Confidence</span>
-              <div className='flex items-center gap-2'>
-                {alert.confidence !== qualified_confidence && (
-                  <span className='text-xs text-muted-foreground line-through'>
-                    {alert.confidence}
-                  </span>
-                )}
-                <span
-                  className={`font-semibold ${
-                    qualified_confidence >= 75
-                      ? 'text-green-600'
-                      : qualified_confidence >= 50
-                      ? 'text-yellow-600'
-                      : 'text-red-600'
-                  }`}
-                >
-                  {qualified_confidence}
-                </span>
-              </div>
+              <span className='font-semibold'>{alert.confidence}</span>
             </div>
 
             {qualification_tags && qualification_tags.length > 0 && (

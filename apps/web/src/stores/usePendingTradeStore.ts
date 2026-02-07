@@ -8,7 +8,6 @@ interface PendingTrade {
     price: number
     confidence: number
   }
-  qualified_confidence: number
   qualification_tags: string[]
   reason: string
 }
