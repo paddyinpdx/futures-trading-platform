@@ -83,8 +83,9 @@ See: plans/backtester-event-driven.md for the full design.
 ===============================================================================
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dt_time, timedelta
 from typing import TYPE_CHECKING, Union
+from uuid import UUID
 
 import pytz
 
@@ -641,6 +642,60 @@ async def _run_single_day_impl(
 
             # Note: Qualification results and skipped alerts now collected from DB at end
             # This simplifies the backtester - it just publishes events and collects results
+
+        # ===================================================================
+        # GUARANTEED EOD CLOSE
+        # Inject a synthetic PriceUpdatedEvent at eod_exit_time so the
+        # TradeMonitoringService EOD logic fires even if the last real
+        # price tick arrived a few seconds early. Idempotent: if no
+        # trades are open, check_exits is a no-op.
+        # ===================================================================
+        if has_processed_alerts and price_timeline and not cancelled:
+            last_price = price_timeline[-1][1]
+            mc = trading_engine.market_close
+            eod_minute = mc.minute - 1
+            eod_hour = mc.hour
+            if eod_minute < 0:
+                eod_minute = 59
+                eod_hour -= 1
+            eod_exit_time = dt_time(eod_hour, eod_minute)
+            eod_dt = tz.localize(datetime.combine(backtest_date, eod_exit_time))
+            time_context.current_time = eod_dt
+            timer.start("eod_close")
+            await get_event_bus().publish(
+                "PriceUpdatedEvent",
+                PriceUpdatedEvent(
+                    ticker=trade_ticker,
+                    price=last_price,
+                    timestamp=eod_dt,
+                    time_context=time_context,
+                    account_name=BACKTEST_ACCOUNT,
+                    backtest_run_id=backtest_run_id,
+                ),
+            )
+            timer.stop("eod_close")
+
+            # ===============================================================
+            # SAFETY NET: Force-close any trades still open after EOD event
+            # This handles cases where the event-driven close failed silently
+            # (e.g., exception swallowed by event bus). Without this, trades
+            # leak into the next day in multi-day backtests.
+            # ===============================================================
+            if backtest_run_id:
+                run_uuid = (
+                    UUID(backtest_run_id) if isinstance(backtest_run_id, str) else backtest_run_id
+                )
+                timer.start("eod_safety_net")
+                still_open = await trading_engine.get_open_trades_by_run_id(run_uuid)
+                if still_open:
+                    log_warning(
+                        f"Safety net: {len(still_open)} trades still open after EOD close event"
+                    )
+                    for trade in still_open:
+                        await trading_engine.close_trade(
+                            trade["id"], last_price, "eod_close", time_context=time_context
+                        )
+                timer.stop("eod_safety_net")
 
     finally:
         # =======================================================================

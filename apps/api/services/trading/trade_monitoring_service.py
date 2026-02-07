@@ -240,6 +240,24 @@ class TradeMonitoringService:
                 result.max_drawdown_updates.append((trade["id"], Decimal(str(pnl_pct))))
 
             # =================================================================
+            # EOD CLOSE: Highest priority — force close before market close
+            # Must come BEFORE scale-out/EMA/stop checks because those use
+            # `continue` which would skip the EOD close at the bottom of the
+            # loop. At EOD, we want to close everything unconditionally.
+            # =================================================================
+            if is_eod_close_time:
+                log_info(f"Trade {trade['id']} closing before EOD")
+                result.exits.append(
+                    TradeExitDecision(
+                        trade_id=trade["id"],
+                        trade=trade,
+                        reason="eod_close",
+                        exit_underlying=Decimal(str(current_price)),
+                    )
+                )
+                continue
+
+            # =================================================================
             # SCALE-OUT EXITS (profile-driven partial exits)
             # =================================================================
             # Check if this trade has scale-out settings and remaining quantity
@@ -661,21 +679,6 @@ class TradeMonitoringService:
                     # No exit triggered from exit_settings
                     # Fall through to EOD close check below
 
-            # =================================================================
-            # EOD CLOSE: If no exit triggered and it's 1 min before market close
-            # =================================================================
-            if is_eod_close_time:
-                log_info(f"Trade {trade['id']} closing before EOD")
-                result.exits.append(
-                    TradeExitDecision(
-                        trade_id=trade["id"],
-                        trade=trade,
-                        reason="eod_close",
-                        exit_underlying=Decimal(str(current_price)),
-                    )
-                )
-                continue
-
             # Trade has no exit_settings and not EOD time - will exit at EOD
             if not trade.get("exit_settings"):
                 log_debug(f"Trade {trade['id']} has no exit_settings - will exit at EOD")
@@ -859,5 +862,24 @@ class TradeMonitoringService:
                         "trigger_runner_be": False,
                     }
                 )
+
+        # Over-exit guard: ensure total exit quantity never exceeds remaining
+        # This prevents impossible results when remaining_quantity is stale
+        # (e.g., close_trade doesn't update remaining_quantity, only partial_close_trade does)
+        total_exit_qty = sum(e["quantity"] for e in exits)
+        if total_exit_qty > remaining:
+            log_warning(
+                f"Scale-out would exceed remaining qty ({total_exit_qty} > {remaining}), capping"
+            )
+            overage = total_exit_qty - remaining
+            # Trim from the last exit backwards
+            while overage > 0 and exits:
+                last = exits[-1]
+                if last["quantity"] <= overage:
+                    overage -= last["quantity"]
+                    exits.pop()
+                else:
+                    last["quantity"] -= overage
+                    overage = 0
 
         return exits

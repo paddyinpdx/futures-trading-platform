@@ -495,3 +495,109 @@ class TestScaleOutEdgeCases:
         # Both targets hit, but runner BE should NOT be triggered
         for exit in exits:
             assert exit.get("trigger_runner_be", False) is False
+
+
+# =============================================================================
+# Tests: Over-Exit Guard
+# =============================================================================
+
+
+class TestScaleOutOverExitGuard:
+    """Test that total exit quantity never exceeds remaining quantity."""
+
+    def test_exits_capped_when_exceeding_remaining(self, monitoring_service):
+        """When stale remaining_quantity is less than target totals, cap exits."""
+        settings = ScaleOutSettings(
+            enabled=True,
+            targets=[
+                ScaleOutTarget(points=10.0, quantity=5),
+                ScaleOutTarget(points=20.0, quantity=5),
+            ],
+        )
+        # Trade has remaining_quantity=3 but targets sum to 10
+        # This simulates a stale remaining_quantity scenario
+        trade = {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6000.00"),
+            "quantity": 10,
+            "initial_quantity": 10,
+            "remaining_quantity": 3,  # Stale: should be less than target total
+            "runner_breakeven_triggered": False,
+        }
+        current_price = 6025.0  # Past both targets
+
+        exits = monitoring_service._check_scale_out_exits(
+            trade=trade,
+            current_price=current_price,
+            scale_out_settings=settings,
+        )
+
+        total_exit_qty = sum(e["quantity"] for e in exits)
+        assert total_exit_qty <= 3, f"Total exits ({total_exit_qty}) must not exceed remaining (3)"
+
+    def test_exits_never_exceed_remaining_after_partial_close(self, monitoring_service):
+        """After partial close, scale-out exits respect remaining quantity."""
+        settings = ScaleOutSettings(
+            enabled=True,
+            targets=[
+                ScaleOutTarget(points=5.0, quantity=3),
+                ScaleOutTarget(points=10.0, quantity=3),
+                ScaleOutTarget(points=15.0, quantity=3),
+            ],
+        )
+        # Trade originally had 10 contracts, 6 already closed, 4 remaining
+        trade = {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6000.00"),
+            "quantity": 10,
+            "initial_quantity": 10,
+            "remaining_quantity": 4,
+            "runner_breakeven_triggered": False,
+        }
+        current_price = 6020.0  # Past all three targets
+
+        exits = monitoring_service._check_scale_out_exits(
+            trade=trade,
+            current_price=current_price,
+            scale_out_settings=settings,
+        )
+
+        total_exit_qty = sum(e["quantity"] for e in exits)
+        assert total_exit_qty <= 4, f"Total exits ({total_exit_qty}) must not exceed remaining (4)"
+
+    def test_runner_be_exit_respects_remaining(self, monitoring_service):
+        """Runner BE exit combined with targets doesn't exceed remaining."""
+        settings = ScaleOutSettings(
+            enabled=True,
+            targets=[
+                ScaleOutTarget(points=10.0, quantity=5),
+            ],
+            runner_breakeven_trigger=10.0,
+        )
+        # remaining_quantity is 2, but target wants to close 5
+        # plus runner BE would want to close remaining
+        trade = {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6000.00"),
+            "quantity": 10,
+            "initial_quantity": 10,
+            "remaining_quantity": 2,
+            "runner_breakeven_triggered": True,
+        }
+        # At entry = 0 pts, should trigger runner_be_exit
+        current_price = 6000.0
+
+        exits = monitoring_service._check_scale_out_exits(
+            trade=trade,
+            current_price=current_price,
+            scale_out_settings=settings,
+        )
+
+        total_exit_qty = sum(e["quantity"] for e in exits)
+        assert total_exit_qty <= 2, f"Total exits ({total_exit_qty}) must not exceed remaining (2)"

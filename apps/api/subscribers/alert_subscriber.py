@@ -253,9 +253,15 @@ class AlertQualifierSubscriber:
             }
 
         try:
-            ticker = event.ticker
+            alert_ticker = event.ticker
             raw_score = event.raw_score
             current_price = event.price or 0.0
+
+            # Context lookups (levels, zones, conditions) use the POSITION ticker
+            # because context data is stored/loaded for the traded instrument (e.g. MES1),
+            # not the alert source (e.g. SPX). The alert may come from SPX but we
+            # evaluate proximity against MES1 levels.
+            context_ticker = position_ticker
 
             # Skip qualification for alerts without confidence (informational)
             if raw_score <= 0:
@@ -274,10 +280,10 @@ class AlertQualifierSubscriber:
             price_series: Optional[list[tuple[datetime, float]]] = None
             alert_time_val: Optional[datetime] = None
             if event.time_context:
-                levels = event.time_context.get_levels(ticker)
-                fvg_zones = event.time_context.get_active_zones(ticker)
+                levels = event.time_context.get_levels(context_ticker)
+                fvg_zones = event.time_context.get_active_zones(context_ticker)
                 market_conditions = cast(
-                    "dict[str, Any]", event.time_context.get_market_conditions(ticker)
+                    "dict[str, Any]", event.time_context.get_market_conditions(context_ticker)
                 )
                 price_series = event.time_context.prices
                 alert_time_val = event.time_context.current_time
@@ -286,8 +292,8 @@ class AlertQualifierSubscriber:
                 level_repo = LevelRepository(db_pool)
                 zone_repo = ZoneRepository(db_pool)
                 conditions_repo = ConditionsRepository(db_pool)
-                levels = await level_repo.get_levels_as_dict(ticker)
-                zones = await zone_repo.get_current_zones(ticker)
+                levels = await level_repo.get_levels_as_dict(context_ticker)
+                zones = await zone_repo.get_current_zones(context_ticker)
                 fvg_zones = [
                     {
                         "direction": z["direction"],
@@ -297,14 +303,14 @@ class AlertQualifierSubscriber:
                     }
                     for z in zones
                 ]
-                conditions_row = await conditions_repo.get_latest(ticker)
+                conditions_row = await conditions_repo.get_latest(context_ticker)
                 market_conditions = dict(conditions_row) if conditions_row else None
                 # Fetch price series for level freshness scoring
                 from datetime import date as date_type
 
                 price_repo = PriceRepository(db_pool)
                 today = date_type.today()
-                price_rows = await price_repo.get_prices_for_date(ticker, today)
+                price_rows = await price_repo.get_prices_for_date(context_ticker, today)
                 price_series = [(row["timestamp"], row["price"]) for row in price_rows]
                 alert_time_val = event.timestamp
 
@@ -317,7 +323,7 @@ class AlertQualifierSubscriber:
                 settings=settings,
                 system_config=profile_config_service.system_config,
                 db_pool=db_pool,
-                ticker=ticker,
+                ticker=context_ticker,
             )
 
             result = qualifier.process(
@@ -326,13 +332,13 @@ class AlertQualifierSubscriber:
                     "raw_score": raw_score,
                     "price": current_price,
                     "source": event.source,
-                    "ticker": ticker,
+                    "ticker": alert_ticker,
                 },
                 levels=levels,
                 current_price=current_price,
                 fvg_zones=fvg_zones,
                 market_conditions=market_conditions,
-                level_ticker=ticker,
+                level_ticker=context_ticker,
                 gating_context=gating_context,
                 price_series=price_series,
                 alert_time=alert_time_val,

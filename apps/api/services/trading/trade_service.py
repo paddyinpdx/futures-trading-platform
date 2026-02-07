@@ -1198,6 +1198,20 @@ class TradeService:
             account_name=account_name,
         )
 
+    async def get_open_trades_by_run_id(self, run_id: UUID) -> list[TradeRow]:
+        """
+        Get open trades for a specific backtest run.
+
+        Used by the backtest safety net to find trades that leaked past EOD close.
+
+        Args:
+            run_id: Backtest run UUID
+
+        Returns:
+            List of open trade rows from the specified backtest run
+        """
+        return await self.trade_repo.get_open_trades_by_run_id(run_id)
+
     async def trigger_pending_orders(
         self,
         ticker: str,

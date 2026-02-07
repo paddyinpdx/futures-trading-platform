@@ -56,6 +56,17 @@ class TradingEngineProtocol(Protocol):
     async def check_open_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
     async def check_live_trades(self, ticker: str) -> list["TradeRow"]: ...
 
+    # Methods for backtest safety net (force-close leaked trades between days)
+    async def get_open_trades_by_run_id(self, run_id: UUID) -> list["TradeRow"]: ...
+    async def close_trade(
+        self,
+        trade_id: UUID,
+        exit_price: float,
+        reason: str,
+        closed_at: Optional[datetime] = None,
+        time_context: object = None,
+    ) -> "TradeRow": ...
+
 
 # =============================================================================
 # Trade-related TypedDicts
