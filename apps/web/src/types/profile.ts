@@ -56,7 +56,6 @@ export interface RestrictionCriterion {
 // Configuration for a single alert type
 export interface AlertTypeConfig {
   enabled: boolean
-  trade_alert_ticker?: string | null // Ticker to watch for this alert type. null = use position ticker
 }
 
 export interface TradingProfileSettings {

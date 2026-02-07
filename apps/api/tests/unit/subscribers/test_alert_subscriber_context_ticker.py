@@ -146,13 +146,13 @@ class TestAlertSubscriberUsesPositionTicker:
         return tc
 
     @pytest.fixture
-    def spx_alert_event(self, time_context):
-        """TradeAlertStoredEvent from SPX with backtest context."""
+    def mes1_alert_event(self, time_context):
+        """TradeAlertStoredEvent from MES1 with backtest context."""
         return TradeAlertStoredEvent(
             alert_id=str(uuid4()),
-            ticker="SPX",
+            ticker="MES1",
             source="REV",
-            message="REV|SPX|bullish|Engulfment|6000.00",
+            message="REV|MES1|bullish|Engulfment|6000.00",
             direction="bullish",
             price=6000.0,
             icons="",
@@ -163,7 +163,7 @@ class TestAlertSubscriberUsesPositionTicker:
 
     @pytest.fixture
     def profile_settings(self):
-        """Profile settings with position ticker MES1 and SPX alert source."""
+        """Profile settings with position ticker MES1."""
         from schemas.trading_profiles import ProfileSettings
 
         return ProfileSettings.model_validate(
@@ -171,7 +171,7 @@ class TestAlertSubscriberUsesPositionTicker:
                 "position": {"ticker": "MES1", "quantity": 5},
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True},
                     },
                 },
                 "management": {
@@ -185,14 +185,13 @@ class TestAlertSubscriberUsesPositionTicker:
 
     @pytest.mark.asyncio
     async def test_context_lookups_use_position_ticker(
-        self, spx_alert_event, profile_settings, time_context
+        self, mes1_alert_event, profile_settings, time_context
     ):
         """
-        When alert ticker is SPX and position ticker is MES1,
-        context lookups should use MES1 (not SPX).
+        Context lookups should use the position ticker (MES1).
 
-        This test calls get_levels directly on the TimeContext with both
-        tickers to verify the subscriber's fix uses the correct one.
+        This test calls get_levels directly on the TimeContext to verify
+        the subscriber uses the correct ticker for context data.
         """
         # SPX lookup returns nothing (TimeContext is loaded with MES1)
         assert time_context.get_levels("SPX") == {}
@@ -205,10 +204,10 @@ class TestAlertSubscriberUsesPositionTicker:
 
     @pytest.mark.asyncio
     async def test_subscriber_qualifies_alert_through_full_flow(
-        self, spx_alert_event, profile_settings
+        self, mes1_alert_event, profile_settings
     ):
         """
-        Full subscriber handle() with SPX alert and MES1 position ticker
+        Full subscriber handle() with MES1 alert and MES1 position ticker
         should produce non-zero level alignment adjustments.
 
         Mocks DB and profile config, but uses real TimeContext and qualifier.
@@ -287,7 +286,7 @@ class TestAlertSubscriberUsesPositionTicker:
         ):
             mock_bus.return_value.publish = AsyncMock()
 
-            result = await subscriber.handle(spx_alert_event)
+            result = await subscriber.handle(mes1_alert_event)
 
         # With no gates enabled (default), all alerts qualify
         assert result["action"] == "qualified", f"Unexpected action: {result}"

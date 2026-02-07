@@ -25,24 +25,23 @@ class TestAlertTypeConfig:
     """Tests for AlertTypeConfig schema."""
 
     def test_default_values(self):
-        """Default config should be enabled with no ticker override."""
+        """Default config should be enabled."""
         config = AlertTypeConfig()
 
         assert config.enabled is True
-        assert config.trade_alert_ticker is None
 
     def test_explicit_values(self):
-        """Should accept explicit enabled and ticker values."""
-        config = AlertTypeConfig(enabled=False, trade_alert_ticker="SPX")
+        """Should accept explicit enabled value."""
+        config = AlertTypeConfig(enabled=False)
 
         assert config.enabled is False
-        assert config.trade_alert_ticker == "SPX"
 
-    def test_null_ticker_allowed(self):
-        """Null ticker should be allowed (means use position ticker)."""
-        config = AlertTypeConfig(enabled=True, trade_alert_ticker=None)
+    def test_extra_fields_ignored(self):
+        """Stale fields like trade_alert_ticker should be silently ignored."""
+        config = AlertTypeConfig(enabled=True, trade_alert_ticker="SPX")
 
-        assert config.trade_alert_ticker is None
+        assert config.enabled is True
+        assert not hasattr(config, "trade_alert_ticker")
 
 
 class TestAlertTypesSettings:
@@ -62,7 +61,6 @@ class TestAlertTypesSettings:
 
         assert isinstance(settings.rev, AlertTypeConfig)
         assert settings.rev.enabled is True
-        assert settings.rev.trade_alert_ticker is None
 
     def test_backward_compat_boolean_false(self):
         """Should accept boolean False and convert to AlertTypeConfig."""
@@ -70,44 +68,45 @@ class TestAlertTypesSettings:
 
         assert isinstance(settings.mac, AlertTypeConfig)
         assert settings.mac.enabled is False
-        assert settings.mac.trade_alert_ticker is None
 
-    def test_new_format_with_ticker(self):
-        """Should accept new object format with trade_alert_ticker."""
+    def test_new_format(self):
+        """Should accept object format."""
         settings = AlertTypesSettings(
-            rev=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
-            mac=AlertTypeConfig(enabled=True, trade_alert_ticker="MES1"),
+            rev=AlertTypeConfig(enabled=True),
+            mac=AlertTypeConfig(enabled=True),
         )
 
         assert settings.rev.enabled is True
-        assert settings.rev.trade_alert_ticker == "SPX"
         assert settings.mac.enabled is True
-        assert settings.mac.trade_alert_ticker == "MES1"
 
     def test_mixed_old_and_new_format(self):
         """Should handle mix of boolean and object formats."""
         settings = AlertTypesSettings(
             rev=True,  # Old format
-            mac=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),  # New
+            mac=AlertTypeConfig(enabled=True),  # New
         )
 
         assert settings.rev.enabled is True
-        assert settings.rev.trade_alert_ticker is None
         assert settings.mac.enabled is True
-        assert settings.mac.trade_alert_ticker == "SPX"
 
     def test_dict_format_conversion(self):
         """Should accept dict format (from JSON parsing)."""
+        settings = AlertTypesSettings(rev={"enabled": True})
+
+        assert settings.rev.enabled is True
+
+    def test_stale_trade_alert_ticker_ignored(self):
+        """Old JSONB with trade_alert_ticker key should be silently dropped."""
         settings = AlertTypesSettings(rev={"enabled": True, "trade_alert_ticker": "SPX"})
 
         assert settings.rev.enabled is True
-        assert settings.rev.trade_alert_ticker == "SPX"
+        assert not hasattr(settings.rev, "trade_alert_ticker")
 
     def test_serialization_roundtrip(self):
         """Settings should serialize and deserialize correctly."""
         original = AlertTypesSettings(
-            rev=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
-            mac=AlertTypeConfig(enabled=False, trade_alert_ticker=None),
+            rev=AlertTypeConfig(enabled=True),
+            mac=AlertTypeConfig(enabled=False),
         )
 
         # Serialize to dict
@@ -117,7 +116,6 @@ class TestAlertTypesSettings:
         restored = AlertTypesSettings(**data)
 
         assert restored.rev.enabled == original.rev.enabled
-        assert restored.rev.trade_alert_ticker == original.rev.trade_alert_ticker
         assert restored.mac.enabled == original.mac.enabled
 
 
@@ -131,29 +129,29 @@ class TestQualificationSettings:
         assert settings.alert_types.rev.enabled is True
         assert settings.alert_types.orb.enabled is False
 
-    def test_alert_types_with_tickers(self):
-        """Should support alert types with custom tickers."""
+    def test_alert_types_with_config(self):
+        """Should support alert types with config objects."""
         settings = QualificationSettings(
             alert_types=AlertTypesSettings(
-                rev=AlertTypeConfig(enabled=True, trade_alert_ticker="SPX"),
+                rev=AlertTypeConfig(enabled=True),
             ),
         )
 
-        assert settings.alert_types.rev.trade_alert_ticker == "SPX"
+        assert settings.alert_types.rev.enabled is True
 
 
 class TestProfileSettingsIntegration:
     """Integration tests for full profile settings structure."""
 
-    def test_full_profile_with_cross_ticker_alerts(self):
-        """Full profile should support cross-ticker alert configuration."""
+    def test_full_profile_with_alert_types(self):
+        """Full profile should support alert type configuration."""
         settings = ProfileSettings(
             position={"ticker": "MES1", "quantity": 2},
             qualification={
                 "alert_types": {
-                    "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
-                    "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
-                    "orb": {"enabled": False, "trade_alert_ticker": None},
+                    "rev": {"enabled": True},
+                    "mac": {"enabled": True},
+                    "orb": {"enabled": False},
                 },
             },
             management={
@@ -166,8 +164,8 @@ class TestProfileSettingsIntegration:
 
         assert settings.position.ticker == "MES1"
         assert settings.qualification.alert_types.rev.enabled is True
-        assert settings.qualification.alert_types.rev.trade_alert_ticker == "SPX"
-        assert settings.qualification.alert_types.mac.trade_alert_ticker == "MES1"
+        assert settings.qualification.alert_types.mac.enabled is True
+        assert settings.qualification.alert_types.orb.enabled is False
 
     def test_backward_compat_full_profile(self):
         """Profile with old boolean alert_types format should still work."""
@@ -189,7 +187,27 @@ class TestProfileSettingsIntegration:
         )
 
         assert settings.qualification.alert_types.rev.enabled is True
-        assert settings.qualification.alert_types.rev.trade_alert_ticker is None
+
+    def test_stale_trade_alert_ticker_in_profile(self):
+        """Profile with stale trade_alert_ticker in JSONB should load without error."""
+        settings = ProfileSettings(
+            position={"ticker": "MES1", "quantity": 2},
+            qualification={
+                "alert_types": {
+                    "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
+                    "hls": {"enabled": True, "trade_alert_ticker": "MES1"},
+                },
+            },
+            management={
+                "max_open_trades": 3,
+                "exit_settings": {
+                    "stop_loss_points": 10.0,
+                },
+            },
+        )
+
+        assert settings.qualification.alert_types.rev.enabled is True
+        assert settings.qualification.alert_types.hls.enabled is True
 
 
 # =============================================================================
@@ -526,8 +544,8 @@ class TestProfileSettingsWithHLS:
             position={"ticker": "MES1", "quantity": 10},
             qualification={
                 "alert_types": {
-                    "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
-                    "hls": {"enabled": True, "trade_alert_ticker": "MES1"},
+                    "rev": {"enabled": True},
+                    "hls": {"enabled": True},
                 },
             },
             management={

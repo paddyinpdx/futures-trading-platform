@@ -367,7 +367,7 @@ class TestDataHelper:
     async def create_alert(
         self,
         direction: str = "bullish",
-        ticker: str = "SPX",
+        ticker: str = "MES1",
         price: float = 6000.0,
         source: str = "REV",
     ) -> str:

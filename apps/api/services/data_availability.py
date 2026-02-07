@@ -1262,14 +1262,13 @@ def get_enabled_source_ticker_pairs(
 ) -> set[tuple[str, str]]:
     """Get (source, ticker) pairs for all enabled alert types.
 
-    Uses the profile's position ticker as fallback when trade_alert_ticker
-    is not set for an alert type.
+    All alert types use the profile's position ticker.
 
     Args:
         profile_settings: ProfileSettings model
 
     Returns:
-        Set of (source, ticker) tuples (e.g., {("REV", "SPX"), ("MAC", "MES1")})
+        Set of (source, ticker) tuples (e.g., {("REV", "MES1"), ("MAC", "MES1")})
     """
     return _build_usable_alert_pairs(profile_settings, profile_settings.position.ticker)
 
@@ -1281,7 +1280,7 @@ def _build_usable_alert_pairs(
 
     Args:
         profile_settings: ProfileSettings model
-        position_ticker: Default ticker when trade_alert_ticker is not set
+        position_ticker: The profile's position ticker — all alert types use this
 
     Returns:
         Set of (source, ticker) tuples representing usable alert combinations
@@ -1293,13 +1292,11 @@ def _build_usable_alert_pairs(
         config = getattr(alert_types, alert_type_name, None)
         if config is None:
             enabled = alert_type_name != "orb"
-            ticker = position_ticker
         else:
             enabled = config.enabled
-            ticker = config.trade_alert_ticker or position_ticker
         if enabled:
             for source_code in source_codes:
-                usable_pairs.add((source_code, ticker))
+                usable_pairs.add((source_code, position_ticker))
 
     return usable_pairs
 

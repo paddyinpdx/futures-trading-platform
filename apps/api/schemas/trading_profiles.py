@@ -10,7 +10,6 @@ from typing import Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-
 # === Position Settings ===
 
 
@@ -51,11 +50,9 @@ class PositionSettings(BaseModel):
 class AlertTypeConfig(BaseModel):
     """Configuration for a single alert type."""
 
+    model_config = ConfigDict(extra="ignore")
+
     enabled: bool = Field(True, description="Whether this alert type is enabled for trading")
-    trade_alert_ticker: Optional[str] = Field(
-        None,
-        description="Ticker to watch for this alert type. None = use position ticker.",
-    )
 
 
 class AlertTypesSettings(BaseModel):
@@ -73,21 +70,15 @@ class AlertTypesSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    rev: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=True, trade_alert_ticker=None)
-    )
-    mac: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None)
-    )
-    orb: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None)
-    )
+    rev: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=True))
+    mac: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
+    orb: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
     hls: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker="MES1"),
+        default_factory=lambda: AlertTypeConfig(enabled=False),
         description="Prior RTH High/Low Scalp (HLS). Uses strategy-specific exit settings.",
     )
     fvgrev: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False, trade_alert_ticker=None),
+        default_factory=lambda: AlertTypeConfig(enabled=False),
         description="FVG zone reversal alerts (FVGREV)",
     )
 
@@ -105,14 +96,8 @@ class AlertTypesSettings(BaseModel):
     ) -> AlertTypeConfig | dict[str, bool | str | None]:
         """Backward compatibility: convert bool to AlertTypeConfig."""
         if isinstance(v, bool):
-            return AlertTypeConfig(enabled=v, trade_alert_ticker=None)
+            return AlertTypeConfig(enabled=v)
         return v
-
-    @model_validator(mode="after")
-    def enforce_hls_ticker(self) -> "AlertTypesSettings":
-        """HLS alerts are MES1-only (generated internally from MES level data)."""
-        self.hls.trade_alert_ticker = "MES1"
-        return self
 
     @model_validator(mode="after")
     def at_least_one_enabled(self) -> "AlertTypesSettings":

@@ -290,7 +290,14 @@ async def handle_trade_alert(
 
     # Strip "!" from ticker for consistent storage
     parsed_ticker = parsed.get("ticker")
-    ticker = (parsed_ticker or "SPX").replace("!", "")
+    if not parsed_ticker:
+        log_error(f"Alert missing ticker, cannot process: {message}")
+        return {
+            "status": "ok",
+            "parsed": parsed,
+            "trade": {"action": "skipped", "reason": "missing ticker"},
+        }
+    ticker = str(parsed_ticker).replace("!", "")
     icons = select_icons(message)
     source = parsed.get("source")
 

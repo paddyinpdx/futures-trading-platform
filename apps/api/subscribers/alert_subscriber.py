@@ -243,7 +243,7 @@ class AlertQualifierSubscriber:
             f"alert_types={settings.qualification.alert_types}"
         )
         if alert_pair not in usable_pairs:
-            reason = f"alert_source_ticker_not_configured: {event.source}/{event.ticker}"
+            reason = f"alert_ticker_mismatch: {event.source}/{event.ticker}"
             log_info(
                 f"Skipping alert {event.alert_id}: {alert_pair} "
                 f"not in profile's configured pairs: {usable_pairs}"

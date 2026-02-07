@@ -98,7 +98,7 @@ class TradingConfig:
 
     def _init_from_dict(self, config_dict: dict[str, Any]) -> None:
         """Initialize from legacy dict (backward compatibility)."""
-        self.allowed_tickers = config_dict.get("allowed_tickers", ["SPX"])
+        self.allowed_tickers = config_dict.get("allowed_tickers", [])
 
         # Parse accounts section - accounts MUST be explicitly configured
         accounts_list = config_dict.get("accounts", [])

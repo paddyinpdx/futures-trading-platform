@@ -23,7 +23,7 @@ VALUES (
           "rev": true,
           "mac": true,
           "orb": false,
-          "hls": {"enabled": true, "trade_alert_ticker": "MES1"}
+          "hls": {"enabled": true}
         }
       },
       "management": {

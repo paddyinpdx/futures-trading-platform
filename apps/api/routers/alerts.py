@@ -21,22 +21,19 @@ from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get
 from utils.validation import parse_date_param
 
 
-def _validate_spx_rth(ticker: str, timestamp_str: Optional[str]) -> None:
+def _validate_rth(ticker: str, timestamp_str: Optional[str]) -> None:
     """
-    Validate that SPX alerts are within regular trading hours.
+    Validate that alerts are within regular trading hours.
 
-    RTH for SPX: 6:30 AM - 1:00 PM PT (from constants/market.py)
+    RTH: 6:30 AM - 1:00 PM PT (from constants/market.py)
 
     Args:
         ticker: Alert ticker symbol
         timestamp_str: Optional ISO timestamp (UTC)
 
     Raises:
-        HTTPException: If SPX alert is outside RTH
+        HTTPException: If alert is outside RTH
     """
-    if ticker != "SPX":
-        return  # Only validate SPX
-
     # Parse timestamp - use provided or current time
     if timestamp_str:
         try:
@@ -63,8 +60,8 @@ def _validate_spx_rth(ticker: str, timestamp_str: Optional[str]) -> None:
         time_str = ts_pt.strftime("%I:%M %p")
         raise HTTPException(
             status_code=400,
-            detail=f"SPX alerts are only valid during RTH ({MARKET_OPEN} - {MARKET_CLOSE} PT). "
-            f"Selected time: {time_str}",
+            detail=f"Alerts are only valid during RTH ({MARKET_OPEN} - {MARKET_CLOSE} PT). "
+            f"Selected time: {time_str} for {ticker}",
         )
 
 
@@ -266,14 +263,18 @@ async def submit_manual_alert(
 
     Format: SOURCE|TICKER|DIRECTION|PATTERN|PRICE
 
-    SPX alerts are validated to be within regular trading hours (RTH).
+    Alerts are validated to be within regular trading hours (RTH).
     """
     # Extract ticker from message (format: SOURCE|TICKER|...)
     parts = request.message.split("|")
-    ticker = parts[1] if len(parts) > 1 else "SPX"
+    if len(parts) < 2 or not parts[1].strip():
+        raise HTTPException(
+            status_code=400, detail="Invalid alert format: ticker is required (SOURCE|TICKER|...)"
+        )
+    ticker = parts[1].strip()
 
-    # Validate SPX alerts are within RTH
-    _validate_spx_rth(ticker, request.timestamp)
+    # Validate alerts are within RTH
+    _validate_rth(ticker, request.timestamp)
 
     # Build payload dict with optional timestamp
     payload = {"message": request.message}

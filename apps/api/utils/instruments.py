@@ -94,8 +94,7 @@ MARKET_HOURS = {
 }
 
 # Allowed position tickers for trading
-# Only micro futures are supported as position tickers.
-# Alert tickers can be different (e.g., SPX alerts can trigger MES1 trades).
+# Only micro futures are supported. Alerts must match the position ticker.
 ALLOWED_POSITION_TICKERS = ["MES1", "MNQ1"]
 
 
@@ -263,14 +262,7 @@ def is_market_hours_for_ticker(
     weekday = now.weekday()  # Monday=0, Sunday=6
     current_time = now.time()
 
-    if instrument_type == "option":
-        # Options: RTH only, weekdays 6:30 AM - 1:00 PM PT
-        if weekday >= 5:  # Saturday or Sunday
-            return False
-        hours = MARKET_HOURS["stock"]
-        return hours["open"] <= current_time < hours["close"]
-
-    elif instrument_type == "future":
+    if instrument_type == "future":
         # Futures: 23-hour trading, Sunday 6pm PT to Friday 5pm PT
         # Closed: Saturday all day, Sunday before 6pm, Friday after 5pm
 

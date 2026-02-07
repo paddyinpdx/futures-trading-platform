@@ -17,8 +17,8 @@ import { Check, Copy, Info, Play, Plus, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
-// Supported tickers for position and alert watching
-const ALLOWED_TICKERS = ['SPX', 'MES1']
+// Supported position tickers (micro futures only)
+const ALLOWED_TICKERS = ['MES1', 'MNQ1']
 
 export function TradingProfiles() {
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -292,33 +292,12 @@ export function TradingProfiles() {
     return config?.enabled ?? defaultEnabled
   }
 
-  // Helper to get alert type ticker (handles both old bool and new object format)
-  const getAlertTypeTicker = (alertType: string): string => {
-    const config = editedSettings.qualification.alert_types
-      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    if (config === undefined || typeof config === 'boolean') return currentTicker
-    return config?.trade_alert_ticker || currentTicker
-  }
-
-  // Helper to update alert type with new object format
-  const updateAlertType = (alertType: string, enabled: boolean, ticker?: string) => {
+  // Helper to update alert type enabled state
+  const updateAlertType = (alertType: string, enabled: boolean) => {
     updateQualification({
       alert_types: {
         ...editedSettings.qualification.alert_types,
-        [alertType]: {
-          enabled,
-          trade_alert_ticker: ticker || null,
-        },
-      },
-    })
-  }
-
-  // Update MAC alert type (5m 8 EMA cross - golden cross / death cross)
-  const updateMACAlertType = (enabled: boolean, ticker?: string) => {
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        mac: { enabled, trade_alert_ticker: ticker || null },
+        [alertType]: { enabled },
       },
     })
   }
@@ -951,138 +930,68 @@ export function TradingProfiles() {
               {/* Entry Settings */}
               <Section title='Entry Settings'>
                 <div className='space-y-4'>
-                  {/* Trade Alerts - each on its own row with ticker dropdown */}
+                  {/* Trade Alerts */}
                   <div className='space-y-3'>
                     <Label className='text-sm font-medium'>Trade Alerts</Label>
                     <p className='text-xs text-muted-foreground mt-[5px]'>
-                      Only enabled trade alerts will show up on the Alerts page.
+                      Only enabled trade alerts matching the position ticker will be processed.
                     </p>
 
                     {/* Reversals */}
-                    <div className='flex items-center gap-3'>
-                      <label className='flex items-center gap-2 text-sm w-64'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('rev', true)}
-                          onChange={(e) =>
-                            updateAlertType(
-                              'rev',
-                              e.target.checked,
-                              getAlertTypeTicker('rev'),
-                            )}
-                          className='h-4 w-4'
-                        />
-                        Reversals (REV)
-                      </label>
-                      <span className='text-sm text-muted-foreground'>for</span>
-                      <select
-                        value={getAlertTypeTicker('rev')}
-                        onChange={(e) =>
-                          updateAlertType(
-                            'rev',
-                            getAlertTypeEnabled('rev'),
-                            e.target.value,
-                          )}
-                        disabled={!getAlertTypeEnabled('rev', true)}
-                        className='px-2 py-1 border rounded bg-background text-sm disabled:opacity-50'
-                      >
-                        {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-                      </select>
-                    </div>
+                    <label className='flex items-center gap-2 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('rev', true)}
+                        onChange={(e) => updateAlertType('rev', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      Reversals (REV)
+                    </label>
 
                     {/* 5m 8 EMA Cross (MAC) */}
-                    <div className='flex items-center gap-3'>
-                      <label className='flex items-center gap-2 text-sm w-64'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('mac', true)}
-                          onChange={(e) =>
-                            updateMACAlertType(e.target.checked, getAlertTypeTicker('mac'))}
-                          className='h-4 w-4'
-                        />
-                        5m 8 EMA Cross (MAC)
-                      </label>
-                      <span className='text-sm text-muted-foreground'>for</span>
-                      <select
-                        value={getAlertTypeTicker('mac')}
-                        onChange={(e) =>
-                          updateMACAlertType(getAlertTypeEnabled('mac'), e.target.value)}
-                        disabled={!getAlertTypeEnabled('mac', true)}
-                        className='px-2 py-1 border rounded bg-background text-sm disabled:opacity-50'
-                      >
-                        {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-                      </select>
-                    </div>
+                    <label className='flex items-center gap-2 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('mac', true)}
+                        onChange={(e) => updateAlertType('mac', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      5m 8 EMA Cross (MAC)
+                    </label>
 
                     {/* ORB */}
-                    <div className='flex items-center gap-3'>
-                      <label className='flex items-center gap-2 text-sm w-64'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('orb', false)}
-                          onChange={(e) =>
-                            updateAlertType('orb', e.target.checked, getAlertTypeTicker('orb'))}
-                          className='h-4 w-4'
-                        />
-                        Opening Range Breakout (ORB)
-                      </label>
-                      <span className='text-sm text-muted-foreground'>for</span>
-                      <select
-                        value={getAlertTypeTicker('orb')}
-                        onChange={(e) =>
-                          updateAlertType('orb', getAlertTypeEnabled('orb'), e.target.value)}
-                        disabled={!getAlertTypeEnabled('orb', false)}
-                        className='px-2 py-1 border rounded bg-background text-sm disabled:opacity-50'
-                      >
-                        {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-                      </select>
-                    </div>
+                    <label className='flex items-center gap-2 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('orb', false)}
+                        onChange={(e) => updateAlertType('orb', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      Opening Range Breakout (ORB)
+                    </label>
 
-                    {/* Prior RTH High/Low Scalp (internal level touch alerts, MES1 only) */}
-                    <div className='flex items-center gap-3 min-h-[32px]'>
-                      <label className='flex items-center gap-2 text-sm w-64'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('hls', false)}
-                          onChange={(e) => updateAlertType('hls', e.target.checked, 'MES1')}
-                          className='h-4 w-4'
-                        />
-                        Prior RTH High/Low Scalp (HLS)
-                      </label>
-                      <span className='text-sm text-muted-foreground'>for MES1 (only)</span>
-                    </div>
+                    {/* Prior RTH High/Low Scalp (internal, MES1 only) */}
+                    <label className='flex items-center gap-2 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('hls', false)}
+                        onChange={(e) => updateAlertType('hls', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      Prior RTH High/Low Scalp (HLS)
+                      <span className='text-xs text-muted-foreground'>(MES1 only)</span>
+                    </label>
 
                     {/* FVG Reversal */}
-                    <div className='flex items-center gap-3'>
-                      <label className='flex items-center gap-2 text-sm w-64'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('fvgrev', false)}
-                          onChange={(e) =>
-                            updateAlertType(
-                              'fvgrev',
-                              e.target.checked,
-                              getAlertTypeTicker('fvgrev'),
-                            )}
-                          className='h-4 w-4'
-                        />
-                        FVG Reversal (FVGREV)
-                      </label>
-                      <span className='text-sm text-muted-foreground'>for</span>
-                      <select
-                        value={getAlertTypeTicker('fvgrev')}
-                        onChange={(e) =>
-                          updateAlertType(
-                            'fvgrev',
-                            getAlertTypeEnabled('fvgrev'),
-                            e.target.value,
-                          )}
-                        disabled={!getAlertTypeEnabled('fvgrev', false)}
-                        className='px-2 py-1 border rounded bg-background text-sm disabled:opacity-50'
-                      >
-                        {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-                      </select>
-                    </div>
+                    <label className='flex items-center gap-2 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('fvgrev', false)}
+                        onChange={(e) => updateAlertType('fvgrev', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      FVG Reversal (FVGREV)
+                    </label>
                   </div>
                 </div>
               </Section>

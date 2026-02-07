@@ -504,8 +504,32 @@ class TestBuildUsableAlertPairs:
         assert ("MAC", "SPX") not in pairs  # mac disabled
         assert ("ORB", "SPX") not in pairs
 
-    def test_new_object_format_with_custom_ticker(self):
-        """New object format should use trade_alert_ticker."""
+    def test_all_types_use_position_ticker(self):
+        """All enabled alert types should use the position ticker."""
+        from services.data_availability import _build_usable_alert_pairs
+
+        profile = _make_profile(
+            {
+                "qualification": {
+                    "alert_types": {
+                        "rev": {"enabled": True},
+                        "mac": {"enabled": True},
+                    },
+                },
+            }
+        )
+        pairs = _build_usable_alert_pairs(profile, "MES1")
+
+        # Both types use position ticker MES1
+        assert ("REV", "MES1") in pairs
+        assert ("REVM", "MES1") in pairs
+        assert ("MAC", "MES1") in pairs
+        # No SPX pairs since position ticker is MES1
+        assert ("REV", "SPX") not in pairs
+        assert ("MAC", "SPX") not in pairs
+
+    def test_stale_trade_alert_ticker_ignored(self):
+        """Stale trade_alert_ticker in JSONB should be ignored — position ticker used."""
         from services.data_availability import _build_usable_alert_pairs
 
         profile = _make_profile(
@@ -513,40 +537,16 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES1")
 
-        # Reversals (REV + REVM) configured for SPX
-        assert ("REV", "SPX") in pairs
-        assert ("REVM", "SPX") in pairs
-        assert ("REV", "MES1") not in pairs
-        assert ("REVM", "MES1") not in pairs
-
-        # MAC configured for MES1
-        assert ("MAC", "MES1") in pairs
-        assert ("MAC", "SPX") not in pairs
-
-    def test_null_trade_alert_ticker_falls_back_to_position(self):
-        """When trade_alert_ticker is null, should use position ticker."""
-        from services.data_availability import _build_usable_alert_pairs
-
-        profile = _make_profile(
-            {
-                "qualification": {
-                    "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": None},
-                    },
-                },
-            }
-        )
-        pairs = _build_usable_alert_pairs(profile, "MES1")
-
+        # Should use position ticker MES1, NOT the stale trade_alert_ticker
         assert ("REV", "MES1") in pairs
         assert ("REVM", "MES1") in pairs
+        assert ("REV", "SPX") not in pairs
 
     def test_disabled_alert_type_not_in_pairs(self):
         """Disabled alert types should not appear in usable pairs."""
@@ -557,11 +557,8 @@ class TestBuildUsableAlertPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": False, "trade_alert_ticker": "SPX"},
-                        "mac": {
-                            "enabled": True,
-                            "trade_alert_ticker": "MES1",
-                        },  # Enable one type
+                        "rev": {"enabled": False},
+                        "mac": {"enabled": True},
                     },
                 },
             }
@@ -569,37 +566,35 @@ class TestBuildUsableAlertPairs:
         pairs = _build_usable_alert_pairs(profile, "MES1")
 
         # Reversals should not be in pairs since disabled
-        assert ("REV", "SPX") not in pairs
         assert ("REV", "MES1") not in pairs
-        assert ("REVM", "SPX") not in pairs
         assert ("REVM", "MES1") not in pairs
-        # mac should be in pairs
+        # mac should be in pairs with position ticker
         assert ("MAC", "MES1") in pairs
 
-    def test_mixed_tickers_for_different_alert_types(self):
-        """Different alert types can have different tickers."""
+    def test_all_enabled_types_use_same_ticker(self):
+        """All enabled types use the position ticker — no per-type ticker config."""
         from services.data_availability import _build_usable_alert_pairs
 
         profile = _make_profile(
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
-                        "orb": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "fvgrev": {"enabled": True, "trade_alert_ticker": "MES1"},
+                        "rev": {"enabled": True},
+                        "mac": {"enabled": True},
+                        "orb": {"enabled": True},
+                        "fvgrev": {"enabled": True},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES1")
 
-        assert ("REV", "SPX") in pairs
-        assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
+        assert ("REV", "MES1") in pairs
+        assert ("REVM", "MES1") in pairs
         assert ("MAC", "MES1") in pairs
-        assert ("ORB", "SPX") in pairs
-        assert ("FVGREV", "MES1") in pairs  # FVGREV now explicitly enabled
-        # REV, REVM, MAC, ORB, FVGREV
+        assert ("ORB", "MES1") in pairs
+        assert ("FVGREV", "MES1") in pairs
+        # REV, REVM, MAC, ORB, FVGREV — all MES1
         assert len(pairs) == 5
 
 
@@ -607,19 +602,19 @@ class TestGetEnabledSourceTickerPairs:
     """Tests for get_enabled_source_ticker_pairs() public function.
 
     This function wraps _build_usable_alert_pairs(), using profile_settings.position.ticker
-    as the fallback ticker. It's the function used by the alerts router to filter
+    as the ticker. It's the function used by the alerts router to filter
     trade alerts on the Alerts page by (source, ticker) pairs.
     """
 
-    def test_returns_pairs_with_position_ticker_fallback(self):
-        """When trade_alert_ticker is None, should fall back to position.ticker."""
+    def test_returns_pairs_with_position_ticker(self):
+        """All pairs should use position.ticker."""
         from services.data_availability import get_enabled_source_ticker_pairs
 
         profile = _make_profile(
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": None},
+                        "rev": {"enabled": True},
                     },
                 },
             }
@@ -630,48 +625,25 @@ class TestGetEnabledSourceTickerPairs:
         assert ("REV", "MES1") in pairs
         assert ("REVM", "MES1") in pairs
 
-    def test_uses_explicit_trade_alert_ticker(self):
-        """When trade_alert_ticker is set, should use it instead of position.ticker."""
+    def test_all_enabled_types_use_position_ticker(self):
+        """All enabled alert types should use the position ticker."""
         from services.data_availability import get_enabled_source_ticker_pairs
 
         profile = _make_profile(
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True},
+                        "mac": {"enabled": True},
                     },
                 },
             }
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        assert ("REV", "SPX") in pairs
-        assert ("REVM", "SPX") in pairs
-        # MES1 (position ticker) should NOT be in pairs for reversals
-        assert ("REV", "MES1") not in pairs
-        assert ("REVM", "MES1") not in pairs
-
-    def test_mixed_tickers_for_different_types(self):
-        """Different alert types can watch different tickers."""
-        from services.data_availability import get_enabled_source_ticker_pairs
-
-        profile = _make_profile(
-            {
-                "qualification": {
-                    "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
-                        "mac": {"enabled": True, "trade_alert_ticker": "MES1"},
-                    },
-                },
-            }
-        )
-        pairs = get_enabled_source_ticker_pairs(profile)
-
-        assert ("REV", "SPX") in pairs
-        assert ("REVM", "SPX") in pairs
+        assert ("REV", "MES1") in pairs
+        assert ("REVM", "MES1") in pairs
         assert ("MAC", "MES1") in pairs
-        # MAC for SPX should NOT be in pairs
-        assert ("MAC", "SPX") not in pairs
 
     def test_disabled_types_excluded(self):
         """Disabled alert types should not appear in pairs."""
@@ -681,7 +653,7 @@ class TestGetEnabledSourceTickerPairs:
             {
                 "qualification": {
                     "alert_types": {
-                        "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
+                        "rev": {"enabled": True},
                         "mac": {"enabled": False},
                     },
                 },
@@ -689,6 +661,5 @@ class TestGetEnabledSourceTickerPairs:
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        assert ("REV", "SPX") in pairs
+        assert ("REV", "MES1") in pairs
         assert ("MAC", "MES1") not in pairs
-        assert ("MAC", "SPX") not in pairs
