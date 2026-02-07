@@ -11,8 +11,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { Check, Copy, Play, Plus, Trash2, X } from 'lucide-react'
+import { Check, Copy, Info, Play, Plus, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -503,6 +504,450 @@ export function TradingProfiles() {
                 </div>
               </Section>
 
+              {/* Qualification Gates */}
+              <Section title='Qualification Gates'>
+                <p className='text-xs text-muted-foreground -mt-2'>
+                  Block trades when market conditions indicate poor setups. All gates disabled by
+                  default.
+                </p>
+                <div className='space-y-3'>
+                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-1'>
+                    Market Regime
+                  </p>
+                  {/* Ranging Market */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.ranging_market?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            ranging_market: {
+                              ...editedSettings.qualification?.gates?.ranging_market,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>Ranging Market</span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Ranging Market Gate</p>
+                          <p>
+                            Blocks trades when COND indicator reports price_structure = "Ranging".
+                            With "Require acceleration" checked, only blocks when ranging AND
+                            momentum is accelerating (BullAccel / BearAccel). Missing data = pass.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    {editedSettings.qualification?.gates?.ranging_market?.enabled && (
+                      <label className='flex items-center gap-2 text-sm'>
+                        <input
+                          type='checkbox'
+                          checked={editedSettings.qualification?.gates?.ranging_market
+                            ?.require_acceleration ?? false}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                ranging_market: {
+                                  ...editedSettings.qualification?.gates?.ranging_market,
+                                  enabled: true,
+                                  require_acceleration: e.target.checked,
+                                },
+                              },
+                            })}
+                          className='h-3.5 w-3.5'
+                        />
+                        <span className='text-muted-foreground'>Require acceleration</span>
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Choppiness */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.choppiness?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            choppiness: {
+                              ...editedSettings.qualification?.gates?.choppiness,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Choppiness
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Choppiness Gate</p>
+                          <p>
+                            Blocks when Choppiness Index is too high (choppy, non-directional
+                            market). Scale 0–100: 0–38 directional, 38–61.8 transitional, 61.8–100
+                            choppy. Uses COND indicator's choppiness value. Missing data = pass.
+                          </p>
+                          <p className='mt-1 text-blue-200'>
+                            Setting: max_choppiness threshold (default 61.8).
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    {editedSettings.qualification?.gates?.choppiness?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Max</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.choppiness
+                            ?.max_choppiness ?? 61.8}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                choppiness: {
+                                  ...editedSettings.qualification?.gates?.choppiness,
+                                  enabled: true,
+                                  max_choppiness: parseFloat(e.target.value) || 61.8,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='0.1'
+                          min='0'
+                          max='100'
+                        />
+                      </>
+                    )}
+                  </div>
+
+                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
+                    Momentum & Trend
+                  </p>
+                  {/* Freight Train */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.freight_train?.enabled ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            freight_train: { enabled: e.target.checked },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>Freight Train</span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Freight Train Gate</p>
+                          <p>
+                            Blocks trades against accelerating momentum. Bullish trades blocked by
+                            BearAccel; bearish blocked by BullAccel. Uses COND indicator's
+                            momentum_state. Aligned or decelerating momentum passes. Missing data =
+                            pass.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+
+                  {/* ADX Exhaustion */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.adx_exhaustion?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            adx_exhaustion: {
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      ADX Exhaustion
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>ADX Exhaustion Gate</p>
+                          <p>
+                            Blocks reversals when the prior trend is still strong (NOT exhausted).
+                            ADX (0–100) measures trend strength. When adx_exhausted = false, trend
+                            is still strong — bad for reversals. Only passes when ADX is dropping.
+                            Uses COND indicator's adx_exhausted boolean. Missing data = pass.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+
+                  {/* Conviction Fading */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            conviction_fading: {
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Conviction Fading
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Conviction Fading Gate</p>
+                          <p>
+                            Blocks trades when opposing conviction is NOT fading. Bullish trades
+                            require bear_conviction_fading = true (bears losing steam). Bearish
+                            trades require bull_conviction_fading = true. Uses COND indicator's
+                            conviction fading booleans. Missing data = pass.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
+                    Price Obstacles
+                  </p>
+                  {/* Opposing Zone Wall */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.opposing_zone_wall?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            opposing_zone_wall: {
+                              ...editedSettings.qualification?.gates?.opposing_zone_wall,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Opposing Zone Wall
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Opposing Zone Wall Gate</p>
+                          <p>
+                            Blocks when a healthy opposing FVG zone sits near price. Bullish trades
+                            check supply zones above; bearish check demand zones below. Zone health
+                            (0–1) decays as 5m bars penetrate it. Starting HP = min(zone_depth /
+                            5pts × 100, 200). Filled zones ignored.
+                          </p>
+                          <p className='mt-1 text-blue-200'>
+                            Settings: min_health (default 0.5), max_distance in pts (default 30).
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    {editedSettings.qualification?.gates?.opposing_zone_wall?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Min health</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.opposing_zone_wall?.min_health
+                            ?? 0.5}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                opposing_zone_wall: {
+                                  ...editedSettings.qualification?.gates?.opposing_zone_wall,
+                                  enabled: true,
+                                  min_health: parseFloat(e.target.value) || 0.5,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='0.1'
+                          min='0'
+                          max='1'
+                        />
+                        <span className='text-sm text-muted-foreground'>Max distance</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.opposing_zone_wall
+                            ?.max_distance
+                            ?? 30}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                opposing_zone_wall: {
+                                  ...editedSettings.qualification?.gates?.opposing_zone_wall,
+                                  enabled: true,
+                                  max_distance: parseFloat(e.target.value) || 30,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='5'
+                          min='0'
+                        />
+                        <span className='text-sm text-muted-foreground'>pts</span>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Level Congestion */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.level_congestion?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            level_congestion: {
+                              ...editedSettings.qualification?.gates?.level_congestion,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Level Congestion
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Level Congestion Gate</p>
+                          <p>
+                            Blocks when too many opposing key levels cluster near price. Bullish
+                            trades count resistance levels above; bearish count support below. Uses
+                            stored levels from KDL/MPL alerts.
+                          </p>
+                          <p className='mt-1 text-blue-200'>
+                            Settings: min_opposing_levels (default 3), scan_distance in pts (default
+                            20).
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    {editedSettings.qualification?.gates?.level_congestion?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Min opposing levels</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.level_congestion
+                            ?.min_opposing_levels ?? 3}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                level_congestion: {
+                                  ...editedSettings.qualification?.gates?.level_congestion,
+                                  enabled: true,
+                                  min_opposing_levels: parseInt(e.target.value) || 3,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          min='1'
+                          max='10'
+                        />
+                        <span className='text-sm text-muted-foreground'>Scan distance</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.level_congestion
+                            ?.scan_distance ?? 30}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                level_congestion: {
+                                  ...editedSettings.qualification?.gates?.level_congestion,
+                                  enabled: true,
+                                  scan_distance: parseFloat(e.target.value) || 30,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='5'
+                          min='0'
+                        />
+                        <span className='text-sm text-muted-foreground'>pts</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </Section>
+
               {/* Entry Settings */}
               <Section title='Entry Settings'>
                 <div className='space-y-4'>
@@ -638,315 +1083,6 @@ export function TradingProfiles() {
                         {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
                       </select>
                     </div>
-                  </div>
-                </div>
-              </Section>
-
-              {/* Qualification Gates */}
-              <Section title='Qualification Gates'>
-                <p className='text-xs text-muted-foreground -mt-2'>
-                  Block trades when market conditions indicate poor setups. All gates disabled by
-                  default.
-                </p>
-                <div className='space-y-3'>
-                  {/* Ranging Market */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.ranging_market?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            ranging_market: {
-                              ...editedSettings.qualification?.gates?.ranging_market,
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>Ranging Market</span>
-
-                    {editedSettings.qualification?.gates?.ranging_market?.enabled && (
-                      <label className='flex items-center gap-2 text-sm'>
-                        <input
-                          type='checkbox'
-                          checked={editedSettings.qualification?.gates?.ranging_market
-                            ?.require_acceleration ?? false}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                ranging_market: {
-                                  ...editedSettings.qualification?.gates?.ranging_market,
-                                  enabled: true,
-                                  require_acceleration: e.target.checked,
-                                },
-                              },
-                            })}
-                          className='h-3.5 w-3.5'
-                        />
-                        <span className='text-muted-foreground'>Require acceleration</span>
-                      </label>
-                    )}
-                  </div>
-
-                  {/* Opposing Zone Wall */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.opposing_zone_wall?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            opposing_zone_wall: {
-                              ...editedSettings.qualification?.gates?.opposing_zone_wall,
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      Opposing Zone Wall
-                    </span>
-
-                    {editedSettings.qualification?.gates?.opposing_zone_wall?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Min health</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.opposing_zone_wall?.min_health
-                            ?? 0.5}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                opposing_zone_wall: {
-                                  ...editedSettings.qualification?.gates?.opposing_zone_wall,
-                                  enabled: true,
-                                  min_health: parseFloat(e.target.value) || 0.5,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='0.1'
-                          min='0'
-                          max='1'
-                        />
-                        <span className='text-sm text-muted-foreground'>Max distance</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.opposing_zone_wall
-                            ?.max_distance
-                            ?? 30}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                opposing_zone_wall: {
-                                  ...editedSettings.qualification?.gates?.opposing_zone_wall,
-                                  enabled: true,
-                                  max_distance: parseFloat(e.target.value) || 30,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='5'
-                          min='0'
-                        />
-                        <span className='text-sm text-muted-foreground'>pts</span>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Freight Train */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.freight_train?.enabled ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            freight_train: { enabled: e.target.checked },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>Freight Train</span>
-                  </div>
-
-                  {/* Level Congestion */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.level_congestion?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            level_congestion: {
-                              ...editedSettings.qualification?.gates?.level_congestion,
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      Level Congestion
-                    </span>
-
-                    {editedSettings.qualification?.gates?.level_congestion?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Min opposing levels</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.level_congestion
-                            ?.min_opposing_levels ?? 3}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                level_congestion: {
-                                  ...editedSettings.qualification?.gates?.level_congestion,
-                                  enabled: true,
-                                  min_opposing_levels: parseInt(e.target.value) || 3,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          min='1'
-                          max='10'
-                        />
-                        <span className='text-sm text-muted-foreground'>Scan distance</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.level_congestion
-                            ?.scan_distance ?? 30}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                level_congestion: {
-                                  ...editedSettings.qualification?.gates?.level_congestion,
-                                  enabled: true,
-                                  scan_distance: parseFloat(e.target.value) || 30,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='5'
-                          min='0'
-                        />
-                        <span className='text-sm text-muted-foreground'>pts</span>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Choppiness */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.choppiness?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            choppiness: {
-                              ...editedSettings.qualification?.gates?.choppiness,
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-yellow-600 w-40'>
-                      Choppiness
-                    </span>
-
-                    {editedSettings.qualification?.gates?.choppiness?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Max</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.choppiness
-                            ?.max_choppiness ?? 61.8}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                choppiness: {
-                                  ...editedSettings.qualification?.gates?.choppiness,
-                                  enabled: true,
-                                  max_choppiness: parseFloat(e.target.value) || 61.8,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='0.1'
-                          min='0'
-                          max='100'
-                        />
-                      </>
-                    )}
-                  </div>
-
-                  {/* ADX Exhaustion */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.adx_exhaustion?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            adx_exhaustion: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-yellow-600 w-40'>
-                      ADX Exhaustion
-                    </span>
-                    <span className='text-xs text-muted-foreground'>
-                      Require trend exhaustion for reversals
-                    </span>
-                  </div>
-
-                  {/* Conviction Fading */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            conviction_fading: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-yellow-600 w-40'>
-                      Conviction Fading
-                    </span>
-                    <span className='text-xs text-muted-foreground'>
-                      Require opposing conviction to be fading
-                    </span>
                   </div>
                 </div>
               </Section>
