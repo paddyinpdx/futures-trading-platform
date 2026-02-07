@@ -19,7 +19,7 @@ class QualificationTrace:
 
     Example output:
     {
-        "signal": {"direction": "bullish", "raw_score": 75},
+        "signal": {"direction": "bullish"},
         "steps": [
             {
                 "check": "Ranging Market Gate",
@@ -39,7 +39,6 @@ class QualificationTrace:
     """
 
     direction: str
-    raw_score: int
     steps: list[QualificationStepDict] = field(default_factory=list)
 
     def add_step(
@@ -105,7 +104,6 @@ class QualificationTrace:
         return {
             "signal": {
                 "direction": self.direction,
-                "raw_score": self.raw_score,
             },
             "steps": self.steps,
             "result": {

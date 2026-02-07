@@ -849,6 +849,105 @@ export function TradingProfiles() {
                       </>
                     )}
                   </div>
+
+                  {/* Choppiness */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.choppiness?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            choppiness: {
+                              ...editedSettings.qualification?.gates?.choppiness,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-yellow-600 w-40'>
+                      Choppiness
+                    </span>
+
+                    {editedSettings.qualification?.gates?.choppiness?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Max</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.choppiness
+                            ?.max_choppiness ?? 61.8}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                choppiness: {
+                                  ...editedSettings.qualification?.gates?.choppiness,
+                                  enabled: true,
+                                  max_choppiness: parseFloat(e.target.value) || 61.8,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='0.1'
+                          min='0'
+                          max='100'
+                        />
+                      </>
+                    )}
+                  </div>
+
+                  {/* ADX Exhaustion */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.adx_exhaustion?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            adx_exhaustion: {
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-yellow-600 w-40'>
+                      ADX Exhaustion
+                    </span>
+                    <span className='text-xs text-muted-foreground'>
+                      Require trend exhaustion for reversals
+                    </span>
+                  </div>
+
+                  {/* Conviction Fading */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            conviction_fading: {
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-yellow-600 w-40'>
+                      Conviction Fading
+                    </span>
+                    <span className='text-xs text-muted-foreground'>
+                      Require opposing conviction to be fading
+                    </span>
+                  </div>
                 </div>
               </Section>
 

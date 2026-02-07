@@ -89,12 +89,11 @@ class TestStopLossSimplification:
 
             await db_pool.execute(
                 """
-                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+                VALUES ($1, $2, $3)
                 """,
                 qualification_id,
                 alert_id,
-                75,
                 json.dumps({"tags": [], "action": "trade"}),
             )
 
@@ -339,12 +338,11 @@ class TestAllExitTypesPropagate:
 
             await db_pool.execute(
                 """
-                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
-                VALUES ($1, $2, $3, $4)
+                INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+                VALUES ($1, $2, $3)
                 """,
                 qualification_id,
                 alert_id,
-                75,
                 json.dumps({"tags": [], "action": "trade"}),
             )
 

@@ -131,9 +131,8 @@ def sample_alert():
         "ticker": "SPX",
         "source": "REV",
         "direction": "bullish",
-        "raw_score": 75,
         "price": Decimal("5995.50"),
-        "message": "REV|SPX|bullish|Pin Bar|75|5995.50",
+        "message": "REV|SPX|bullish|Pin Bar|5995.50",
         "created_at": datetime.now(),
     }
 
@@ -328,12 +327,11 @@ class TestDataHelper:
         # Create confidence record (trades link to alerts via confidence)
         await self.pool.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+            VALUES ($1, $2, $3)
             """,
             confidence_id,
             alert_id,
-            75,
             '{"tags": [], "action": "trade"}',
         )
 
@@ -370,7 +368,6 @@ class TestDataHelper:
         self,
         direction: str = "bullish",
         ticker: str = "SPX",
-        raw_score: int = 75,
         price: float = 6000.0,
         source: str = "REV",
     ) -> str:
@@ -386,23 +383,21 @@ class TestDataHelper:
             source,
             direction,
             Decimal(str(price)),
-            f"{source}|{ticker}|{direction}|Test Signal|{raw_score}|{price}",
+            f"{source}|{ticker}|{direction}|Test Signal|{price}",
         )
         self._created_alerts.append(alert_id)
 
-        # Also create a qualification record if raw_score is provided
-        if raw_score > 0:
-            qualification_id = uuid4()
-            await self.pool.execute(
-                """
-                INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
-                VALUES ($1, $2, $3, $4)
-                """,
-                qualification_id,
-                alert_id,
-                raw_score,
-                '{"tags": [], "action": "trade"}',
-            )
+        # Also create a qualification record
+        qualification_id = uuid4()
+        await self.pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+            VALUES ($1, $2, $3)
+            """,
+            qualification_id,
+            alert_id,
+            '{"tags": [], "action": "trade"}',
+        )
 
         return str(alert_id)
 

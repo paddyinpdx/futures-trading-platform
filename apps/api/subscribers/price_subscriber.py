@@ -562,7 +562,6 @@ class TradeAlertQualifiedSubscriber:
                     "source": event.source,
                     "message": event.message,
                     "direction": event.direction,
-                    "raw_score": event.raw_score,
                     "price": event.price,
                     "icons": event.icons,
                     "timestamp": event.timestamp.isoformat(),
@@ -605,7 +604,6 @@ class TradeAlertDisqualifiedSubscriber:
                     "source": event.source,
                     "message": event.message,
                     "direction": event.direction,
-                    "raw_score": event.raw_score,
                     "price": event.price,
                     "icons": event.icons,
                     "timestamp": event.timestamp.isoformat(),
@@ -967,7 +965,6 @@ class LevelTouchSubscriber:
             levels=strategy.levels,
             min_travel_points=strategy.min_travel_points,
             touch_threshold_points=strategy.touch_threshold_points,
-            raw_score=strategy.raw_score,
         )
 
         self._detector = LevelTouchDetector(

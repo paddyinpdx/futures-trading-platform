@@ -146,7 +146,6 @@ class TradeLogger:
         source: str,
         ticker: str,
         direction: str,
-        raw_score: int,
         tags: list[str],
         context_time: Optional[datetime] = None,
         nearest_support: Optional[NearestLevelDict] = None,
@@ -160,7 +159,6 @@ class TradeLogger:
             source: Alert source (REV, MAC, etc.)
             ticker: Alert ticker (SPX, MES1, etc.)
             direction: Trade direction (bullish, bearish)
-            raw_score: Original confidence score from indicator
             tags: Qualification tags applied
             context_time: The logical time of the event
             nearest_support: Optional nearest support level info
@@ -171,7 +169,6 @@ class TradeLogger:
         """
         # Build main message
         parts = [f"QUALIFIED: {source} {ticker} {direction}"]
-        parts.append(f"raw_score={raw_score}")
 
         # Add tags if any
         if tags:

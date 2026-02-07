@@ -109,7 +109,7 @@ class TradeRepository(BaseRepository):
             t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
             t.quantity, t.exit_settings,
             t.initial_quantity, t.remaining_quantity,
-            c.raw_score, c.qualification_details,
+            c.qualification_details,
             ta.source as alert_source
         FROM trades t
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
@@ -151,7 +151,6 @@ class TradeRepository(BaseRepository):
             query = """
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -165,7 +164,6 @@ class TradeRepository(BaseRepository):
             query = """
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -193,7 +191,6 @@ class TradeRepository(BaseRepository):
             query = """
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -209,7 +206,6 @@ class TradeRepository(BaseRepository):
             query = """
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -237,7 +233,6 @@ class TradeRepository(BaseRepository):
             query = """
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -253,7 +248,6 @@ class TradeRepository(BaseRepository):
             query = """
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -284,7 +278,6 @@ class TradeRepository(BaseRepository):
         query = """
             SELECT
                 t.*,
-                c.raw_score,
                 c.qualification_details,
                 ta.source as alert_source
             FROM trades t
@@ -320,7 +313,6 @@ class TradeRepository(BaseRepository):
             query = f"""
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -334,7 +326,6 @@ class TradeRepository(BaseRepository):
             query = f"""
                 SELECT
                     t.*,
-                    c.raw_score,
                     c.qualification_details,
                     ta.source as alert_source
                 FROM trades t
@@ -633,7 +624,6 @@ class TradeRepository(BaseRepository):
         base_query = """
             SELECT
                 t.*,
-                c.raw_score,
                 c.qualification_details,
                 ta.source as alert_source
             FROM trades t

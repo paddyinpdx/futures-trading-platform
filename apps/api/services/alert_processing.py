@@ -230,34 +230,29 @@ class TradeAlertProcessingService:
         # QUALIFICATION: Always qualify trade alerts with confidence > 0
         # This creates a confidence record regardless of execution decisions
         # =======================================================================
-        raw_score = alert.get("raw_score", 0) or 0
         trade_alert_qualification_id = None
         qualification_tags: list[str] = []
         qualification_result = None
 
-        if raw_score > 0:
-            # Use position ticker from time_context for all qualification context
-            # The alert ticker is just the trigger source; qualification uses position ticker's
-            # levels, zones, conditions, and current price
-            from utils.instruments import validate_position_ticker
+        # Use position ticker from time_context for all qualification context
+        # The alert ticker is just the trigger source; qualification uses position ticker's
+        # levels, zones, conditions, and current price
+        from utils.instruments import validate_position_ticker
 
-            position_ticker = time_context.ticker
-            validate_position_ticker(position_ticker)  # Ensures MES1 or MNQ1
+        position_ticker = time_context.ticker
+        validate_position_ticker(position_ticker)  # Ensures MES1 or MNQ1
 
-            qualification_result = await self._qualify_alert(
-                alert, raw_score, position_ticker, time_context
-            )
+        qualification_result = await self._qualify_alert(alert, position_ticker, time_context)
 
-            # Store qualification record (ALWAYS, regardless of execution decisions)
-            trade_alert_qualification_id = await self.alert_repo.store_confidence(
-                alert_id, raw_score, qualification_result
-            )
+        # Store qualification record (ALWAYS, regardless of execution decisions)
+        trade_alert_qualification_id = await self.alert_repo.store_confidence(
+            alert_id, qualification_result
+        )
 
-            qualification_tags = qualification_result.tags
-            log_info(
-                f"Alert qualification: raw_score={raw_score}, action={qualification_result.action}, "
-                f"tags: {qualification_tags}"
-            )
+        qualification_tags = qualification_result.tags
+        log_info(
+            f"Alert qualification: action={qualification_result.action}, tags: {qualification_tags}"
+        )
 
         # =======================================================================
         # EXECUTION DECISIONS: Determine whether to act on the qualified alert
@@ -298,9 +293,7 @@ class TradeAlertProcessingService:
 
         # Check if qualifier says skip (e.g., gate blocked)
         if qualification_result and qualification_result.action == "skip":
-            log_debug(
-                f"Alert skipped: raw_score={raw_score}, reason: {qualification_result.skip_reason}"
-            )
+            log_debug(f"Alert skipped: reason: {qualification_result.skip_reason}")
             return TradeAlertProcessingResult(
                 action="skip",
                 alert_id=alert_id,
@@ -415,15 +408,13 @@ class TradeAlertProcessingService:
     async def _qualify_alert(
         self,
         alert: ParsedTradeAlertDict,
-        raw_score: int,
         position_ticker: str,
         time_context: Optional[TimeContext] = None,
     ) -> TradeAlertQualificationResult:
         """Run alert through qualification pipeline.
 
         Args:
-            alert: Trade alert dict with direction, raw_score, etc.
-            raw_score: Raw confidence score from the alert
+            alert: Trade alert dict with direction, etc.
             position_ticker: The position ticker to use for all context data
                 (levels, zones, conditions, current price). This is the ticker
                 we're actually trading, not necessarily the alert source ticker.
@@ -493,7 +484,6 @@ class TradeAlertProcessingService:
         return self.qualifier.process(
             alert={
                 "direction": alert.get("direction"),
-                "raw_score": raw_score,
                 "price": current_price,
             },
             levels=levels,
@@ -544,11 +534,10 @@ class TradeAlertProcessingService:
     async def store_confidence(
         self,
         alert_id: UUID,
-        raw_score: int,
         qualification_result: TradeAlertQualificationResult,
     ) -> UUID:
         """Store confidence qualification result."""
-        return await self.alert_repo.store_confidence(alert_id, raw_score, qualification_result)
+        return await self.alert_repo.store_confidence(alert_id, qualification_result)
 
     async def store_level(
         self,

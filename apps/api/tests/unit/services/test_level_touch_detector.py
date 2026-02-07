@@ -50,7 +50,6 @@ def basic_config():
         levels=["PrevHigh", "PrevLow"],
         min_travel_points=20.0,
         touch_threshold_points=0.5,
-        raw_score=75,
     )
 
 

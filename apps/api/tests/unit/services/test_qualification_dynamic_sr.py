@@ -128,7 +128,7 @@ class TestDataCompletenessAssessment:
         zones: Optional[list[FVGZoneDict]],
     ) -> str:
         """Run _trace_data_completeness and return the effect string from the trace step."""
-        trace = QualificationTrace(direction="bullish", raw_score=75)
+        trace = QualificationTrace(direction="bullish")
         qualifier._trace_data_completeness(levels, conditions, zones, "MES1", trace)
         assert len(trace.steps) == 1
         return trace.steps[0]["effect"]

@@ -78,7 +78,6 @@ def default_qualification_result():
     """Default qualification result for mocking."""
     return TradeAlertQualificationResult(
         action="trade",
-        raw_score=70,
         tags=["test_tag"],
     )
 
@@ -97,7 +96,6 @@ def sample_alert():
     return {
         "ticker": "SPX",
         "direction": "bullish",
-        "raw_score": 70,
         "price": 6000.0,
         "source": "test",
     }
@@ -340,7 +338,7 @@ class TestQualificationPipeline:
         assert result.trade_alert_qualification_id is not None
 
     @pytest.mark.asyncio
-    async def test_skips_qualification_when_confidence_zero(
+    async def test_always_qualifies_alert(
         self,
         base_config,
         qualification_config,
@@ -350,11 +348,11 @@ class TestQualificationPipeline:
         trading_time,
         time_context,
     ):
+        """All trade alerts are always qualified through gates."""
         service = service_with_mocks(base_config, qualification_config)
         alert = {
             "ticker": "SPX",
             "direction": "bullish",
-            "raw_score": 0,
             "price": 6000.0,
         }
 
@@ -367,8 +365,8 @@ class TestQualificationPipeline:
                 finally:
                     patch.stopall()
 
-        mock_qualifier.process.assert_not_called()
-        mock_alert_repo.store_confidence.assert_not_called()
+        mock_qualifier.process.assert_called_once()
+        mock_alert_repo.store_confidence.assert_called_once()
 
 
 # =============================================================================
@@ -476,7 +474,6 @@ class TestAllowedTickers:
         alert = {
             "ticker": "AAPL",  # Not in allowed_tickers
             "direction": "bullish",
-            "raw_score": 70,
             "price": 150.0,
         }
 
@@ -560,7 +557,6 @@ class TestAllowedTickers:
         alert = {
             "ticker": "AAPL",
             "direction": "bullish",
-            "raw_score": 70,
             "price": 150.0,
         }
 
@@ -599,7 +595,6 @@ class TestQualifierSkipHandling:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="skip",
-                raw_score=70,
                 skip_reason="score 40 < min 65",
             )
         )
@@ -658,7 +653,6 @@ class TestQualificationAcceptance:
         mock_qualifier.process = MagicMock(
             return_value=TradeAlertQualificationResult(
                 action="trade",
-                raw_score=70,
             )
         )
 
@@ -922,30 +916,6 @@ class TestResultData:
     """Tests for result data completeness."""
 
     @pytest.mark.asyncio
-    async def test_result_includes_raw_score(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        sample_alert,
-        trading_time,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(sample_alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.qualification_result is not None
-        assert result.qualification_result.raw_score == 70  # From mock_qualifier
-
-    @pytest.mark.asyncio
     async def test_result_includes_qualification_tags(
         self,
         base_config,
@@ -1002,63 +972,6 @@ class TestResultData:
 
 class TestEdgeCases:
     """Tests for edge cases and error handling."""
-
-    @pytest.mark.asyncio
-    async def test_handles_missing_confidence(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        mock_qualifier,
-        trading_time,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-        alert = {
-            "ticker": "SPX",
-            "direction": "bullish",
-            "price": 6000.0,
-        }
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    await service.process_trade_alert(alert, time_context)
-                finally:
-                    patch.stopall()
-
-        mock_qualifier.process.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_handles_none_confidence(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        mock_qualifier,
-        trading_time,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-        alert = {
-            "ticker": "SPX",
-            "direction": "bullish",
-            "raw_score": None,
-            "price": 6000.0,
-        }
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    await service.process_trade_alert(alert, time_context)
-                finally:
-                    patch.stopall()
-
-        mock_qualifier.process.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_to_dict_method(

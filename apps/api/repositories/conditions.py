@@ -23,6 +23,11 @@ VALID_CONDITION_COLUMNS = {
     "price_structure",
     "time_multiplier",
     "session_progress",
+    "adx",
+    "adx_exhausted",
+    "choppiness",
+    "bull_conviction_fading",
+    "bear_conviction_fading",
 }
 
 
@@ -110,7 +115,12 @@ class ConditionsRepository(BaseRepository):
                 price_structure,
                 time_multiplier,
                 session_progress,
-                source
+                source,
+                adx,
+                adx_exhausted,
+                choppiness,
+                bull_conviction_fading,
+                bear_conviction_fading
             FROM conditions
             WHERE ticker = $1
             ORDER BY created_at DESC
@@ -162,7 +172,12 @@ class ConditionsRepository(BaseRepository):
                     price_structure,
                     time_multiplier,
                     session_progress,
-                    created_at
+                    created_at,
+                    adx,
+                    adx_exhausted,
+                    choppiness,
+                    bull_conviction_fading,
+                    bear_conviction_fading
                 FROM conditions
                 WHERE ticker = $1 AND created_at <= $2 AND created_at >= $3
                 ORDER BY created_at DESC
@@ -186,6 +201,11 @@ class ConditionsRepository(BaseRepository):
                     "time_multiplier": row["time_multiplier"],
                     "session_progress": row["session_progress"],
                     "created_at": row["created_at"],
+                    "adx": row["adx"],
+                    "adx_exhausted": row["adx_exhausted"],
+                    "choppiness": row["choppiness"],
+                    "bull_conviction_fading": row["bull_conviction_fading"],
+                    "bear_conviction_fading": row["bear_conviction_fading"],
                 }
                 return result
 
@@ -236,7 +256,12 @@ class ConditionsRepository(BaseRepository):
                     price_structure,
                     time_multiplier,
                     session_progress,
-                    created_at
+                    created_at,
+                    adx,
+                    adx_exhausted,
+                    choppiness,
+                    bull_conviction_fading,
+                    bear_conviction_fading
                 FROM conditions
                 WHERE ticker = $1 AND created_at >= $2
                 ORDER BY created_at DESC
@@ -259,6 +284,11 @@ class ConditionsRepository(BaseRepository):
                     "time_multiplier": row["time_multiplier"],
                     "session_progress": row["session_progress"],
                     "created_at": row["created_at"],
+                    "adx": row["adx"],
+                    "adx_exhausted": row["adx_exhausted"],
+                    "choppiness": row["choppiness"],
+                    "bull_conviction_fading": row["bull_conviction_fading"],
+                    "bear_conviction_fading": row["bear_conviction_fading"],
                 }
                 return result
 
@@ -278,23 +308,14 @@ class ConditionsRepository(BaseRepository):
         price_structure: Optional[str] = None,
         time_multiplier: Optional[float] = None,
         session_progress: Optional[int] = None,
+        adx: Optional[float] = None,
+        adx_exhausted: Optional[bool] = None,
+        choppiness: Optional[float] = None,
+        bull_conviction_fading: Optional[bool] = None,
+        bear_conviction_fading: Optional[bool] = None,
     ) -> int:
         """
         Insert a new market conditions record.
-
-        Args:
-            ticker: Ticker symbol
-            opinion_score: Market opinion score
-            overextension: Overextension state
-            momentum_state: Momentum state
-            volatility_percentile: Volatility percentile
-            price_deviation: Price deviation from mean
-            source: Data source
-            tv_alert_message: Original TradingView alert message
-            volume_surge: Optional volume surge indicator
-            price_structure: Optional price structure indicator
-            time_multiplier: Optional time-based multiplier
-            session_progress: Optional session progress indicator
 
         Returns:
             ID of inserted record
@@ -305,8 +326,9 @@ class ConditionsRepository(BaseRepository):
             """
             INSERT INTO conditions
             (ticker, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation,
-             volume_surge, price_structure, time_multiplier, session_progress, source, tv_alert_message)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             volume_surge, price_structure, time_multiplier, session_progress, source, tv_alert_message,
+             adx, adx_exhausted, choppiness, bull_conviction_fading, bear_conviction_fading)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
             RETURNING id
             """,
             ticker,
@@ -321,6 +343,11 @@ class ConditionsRepository(BaseRepository):
             session_progress,
             source,
             tv_alert_message,
+            adx,
+            adx_exhausted,
+            choppiness,
+            bull_conviction_fading,
+            bear_conviction_fading,
         )
 
         return row["id"] if row else 0

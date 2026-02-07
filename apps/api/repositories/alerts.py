@@ -106,7 +106,6 @@ class AlertRepository(BaseRepository):
                 SELECT DISTINCT ON (c.trade_alert_id)
                     c.id,
                     c.trade_alert_id,
-                    c.raw_score,
                     c.qualification_details,
                     c.qualification_trace,
                     c.trade_skip_reason,
@@ -132,7 +131,6 @@ class AlertRepository(BaseRepository):
                 a.tv_alert_message,
                 a.icons,
                 eq.id as trade_alert_qualification_id,
-                eq.raw_score,
                 eq.qualification_details,
                 eq.qualification_trace,
                 eq.trade_skip_reason,
@@ -197,11 +195,8 @@ class AlertRepository(BaseRepository):
         """
         query = """
             SELECT a.id, a.ticker, a.direction, a.price,
-                   a.source, a.tv_alert_message, a.created_at as timestamp,
-                   c.raw_score as stored_confidence
+                   a.source, a.tv_alert_message, a.created_at as timestamp
             FROM trade_alerts a
-            LEFT JOIN trade_alert_qualifications c
-                ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL
             WHERE DATE(a.created_at AT TIME ZONE $1) = $2
               AND a.direction IS NOT NULL
             ORDER BY a.created_at
@@ -280,7 +275,6 @@ class AlertRepository(BaseRepository):
                 a.tv_alert_message,
                 a.icons,
                 c.id as trade_alert_qualification_id,
-                c.raw_score as confidence,
                 EXISTS (
                     SELECT 1 FROM trades t
                     JOIN trade_alert_qualifications c2 ON t.trade_alert_qualification_id = c2.id
@@ -302,8 +296,7 @@ class AlertRepository(BaseRepository):
         """
         Store trade alert (actionable signal) with deduplication.
 
-        Note: The confidence value is stored in trade_alert_qualifications.raw_score,
-        not in this table. This method only stores the alert metadata.
+        This method only stores the alert metadata (no qualification data).
 
         Args:
             alert: dict with ticker, source, direction, price, message, icons, timestamp
@@ -460,19 +453,17 @@ class AlertRepository(BaseRepository):
     async def store_qualification(
         self,
         alert_id: UUID,
-        raw_score: int,
         qualification_result,
         backtest_run_id: Optional[UUID] = None,
     ) -> UUID:
         """
-        Store or update qualification record with raw and qualified scores.
+        Store or update qualification record.
 
         Uses UPSERT to update existing qualification if one exists for the alert+run combo.
         This prevents duplicate records during reprocessing.
 
         Args:
             alert_id: Alert UUID
-            raw_score: Original confidence from indicator
             qualification_result: TradeAlertQualificationResult object
             backtest_run_id: Optional backtest run ID (None for live trading)
 
@@ -495,10 +486,9 @@ class AlertRepository(BaseRepository):
 
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualification_details, qualification_trace, trade_skip_reason, backtest_run_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO trade_alert_qualifications (trade_alert_id, qualification_details, qualification_trace, trade_skip_reason, backtest_run_id)
+            VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
-                raw_score = EXCLUDED.raw_score,
                 qualification_details = EXCLUDED.qualification_details,
                 qualification_trace = EXCLUDED.qualification_trace,
                 trade_skip_reason = EXCLUDED.trade_skip_reason,
@@ -506,7 +496,6 @@ class AlertRepository(BaseRepository):
             RETURNING id
         """,
             alert_id,
-            raw_score,
             json.dumps(details),
             json.dumps(qualification_trace) if qualification_trace else None,
             qualification_result.skip_reason,
@@ -519,19 +508,15 @@ class AlertRepository(BaseRepository):
     async def store_confidence(
         self,
         alert_id: UUID,
-        raw_score: int,
         qualification_result,
         backtest_run_id: Optional[UUID] = None,
     ) -> UUID:
         """Alias for store_qualification for backward compatibility."""
-        return await self.store_qualification(
-            alert_id, raw_score, qualification_result, backtest_run_id
-        )
+        return await self.store_qualification(alert_id, qualification_result, backtest_run_id)
 
     async def store_early_disqualification(
         self,
         alert_id: UUID,
-        raw_score: int,
         skip_reason: str,
         backtest_run_id: Optional[UUID] = None,
     ) -> UUID:
@@ -544,7 +529,6 @@ class AlertRepository(BaseRepository):
 
         Args:
             alert_id: Alert UUID
-            raw_score: Original confidence from indicator
             skip_reason: Why this alert was rejected (e.g., "alert_source_ticker_not_configured")
             backtest_run_id: Optional backtest run ID (None for live trading)
 
@@ -563,17 +547,15 @@ class AlertRepository(BaseRepository):
 
         row = await self.fetchrow(
             """
-            INSERT INTO trade_alert_qualifications (trade_alert_id, raw_score, qualification_details, trade_skip_reason, backtest_run_id)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO trade_alert_qualifications (trade_alert_id, qualification_details, trade_skip_reason, backtest_run_id)
+            VALUES ($1, $2, $3, $4)
             ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
-                raw_score = EXCLUDED.raw_score,
                 qualification_details = EXCLUDED.qualification_details,
                 trade_skip_reason = EXCLUDED.trade_skip_reason,
                 created_at = now()
             RETURNING id
             """,
             alert_id,
-            raw_score,
             json.dumps(details),
             skip_reason,
             backtest_run_id,

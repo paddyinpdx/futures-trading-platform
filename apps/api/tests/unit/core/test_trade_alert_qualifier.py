@@ -57,7 +57,6 @@ class TestTradeAlertQualificationResult:
         """to_dict should return all fields."""
         result = TradeAlertQualificationResult(
             action="trade",
-            raw_score=70,
             tags=["tag1", "tag2"],
             nearest_support={"name": "vwap", "price": 6000, "distance": 5.0, "side": "above"},
         )
@@ -65,7 +64,6 @@ class TestTradeAlertQualificationResult:
         d = result.to_dict()
 
         assert d["action"] == "trade"
-        assert d["raw_score"] == 70
         assert d["tags"] == ["tag1", "tag2"]
         assert d["nearest_support"]["name"] == "vwap"
         assert d["skip_reason"] is None
@@ -76,7 +74,6 @@ class TestTradeAlertQualificationResult:
         """Skip result should include skip_reason."""
         result = TradeAlertQualificationResult(
             action="skip",
-            raw_score=50,
             skip_reason="ranging_market",
         )
 
@@ -88,7 +85,6 @@ class TestTradeAlertQualificationResult:
         """Default field values should be correct."""
         result = TradeAlertQualificationResult(
             action="trade",
-            raw_score=75,
         )
 
         assert result.tags == []
@@ -114,7 +110,7 @@ class TestQualificationGates:
     def test_all_gates_disabled_always_trades(self):
         """With no gates configured, alert should always result in action='trade'."""
         qualifier = self._make_qualifier({})
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
 
@@ -126,7 +122,7 @@ class TestQualificationGates:
         """Ranging market gate enabled + price_structure='Ranging' should block."""
         config = {"gates": {"ranging_market": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         market_conditions = {"price_structure": "Ranging"}
 
         result = qualifier.process(
@@ -144,7 +140,7 @@ class TestQualificationGates:
         """Ranging market gate enabled + price_structure='TrendingUp' should pass."""
         config = {"gates": {"ranging_market": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         market_conditions = {"price_structure": "TrendingUp"}
 
         result = qualifier.process(
@@ -161,7 +157,7 @@ class TestQualificationGates:
         """Ranging market gate enabled but no market_conditions should pass (permissive)."""
         config = {"gates": {"ranging_market": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
 
         result = qualifier.process(
             alert,
@@ -180,7 +176,7 @@ class TestQualificationGates:
             }
         }
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         market_conditions = {"price_structure": "Ranging", "momentum_state": "BearAccel"}
 
         result = qualifier.process(
@@ -202,7 +198,7 @@ class TestQualificationGates:
             }
         }
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         market_conditions = {"price_structure": "Ranging", "momentum_state": "BearDecel"}
 
         result = qualifier.process(
@@ -221,7 +217,7 @@ class TestQualificationGates:
         """Freight train gate: bullish trade into BearAccel should block."""
         config = {"gates": {"freight_train": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 75}
+        alert = {"direction": "bullish"}
         market_conditions = {"momentum_state": "BearAccel"}
 
         result = qualifier.process(
@@ -240,7 +236,7 @@ class TestQualificationGates:
         """Freight train gate: bearish trade into BullAccel should block."""
         config = {"gates": {"freight_train": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bearish", "raw_score": 75}
+        alert = {"direction": "bearish"}
         market_conditions = {"momentum_state": "BullAccel"}
 
         result = qualifier.process(
@@ -259,7 +255,7 @@ class TestQualificationGates:
         """Freight train gate: bullish + BullAccel (aligned) should pass."""
         config = {"gates": {"freight_train": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 75}
+        alert = {"direction": "bullish"}
         market_conditions = {"momentum_state": "BullAccel"}
 
         result = qualifier.process(
@@ -276,7 +272,7 @@ class TestQualificationGates:
         """Freight train gate enabled but no market_conditions should pass (permissive)."""
         config = {"gates": {"freight_train": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 75}
+        alert = {"direction": "bullish"}
 
         result = qualifier.process(
             alert,
@@ -301,7 +297,7 @@ class TestQualificationGates:
             }
         }
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         # For bullish, levels above price are opposing (resistance)
         levels = {
             "level_a": {"price": 6005.0, "display_name": "A"},
@@ -331,7 +327,7 @@ class TestQualificationGates:
             }
         }
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         # Only 2 opposing levels (above price for bullish)
         levels = {
             "level_a": {"price": 6005.0, "display_name": "A"},
@@ -361,7 +357,7 @@ class TestQualificationGates:
             }
         }
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         pt_tz = pytz.timezone("America/Los_Angeles")
         zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -393,7 +389,7 @@ class TestQualificationGates:
             }
         }
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         pt_tz = pytz.timezone("America/Los_Angeles")
         zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -430,7 +426,7 @@ class TestQualificationGates:
             }
         }
         qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         pt_tz = pytz.timezone("America/Los_Angeles")
         zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
@@ -464,25 +460,23 @@ class TestBasicQualification:
 
     def test_basic_bullish_qualification(self, qualifier):
         """Basic bullish trade with no gates should result in action='trade'."""
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
 
         assert result.action == "trade"
-        assert result.raw_score == 70
 
     def test_basic_bearish_qualification(self, qualifier):
         """Basic bearish trade with no gates should result in action='trade'."""
-        alert = {"direction": "bearish", "raw_score": 80}
+        alert = {"direction": "bearish"}
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
 
         assert result.action == "trade"
-        assert result.raw_score == 80
 
     def test_qualification_trace_built(self, qualifier, sample_levels):
         """Qualification trace should be built with signal, steps, and result."""
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=self._make_alert_time())
 
@@ -491,33 +485,9 @@ class TestBasicQualification:
         assert "steps" in result.qualification_trace
         assert "result" in result.qualification_trace
 
-    def test_raw_score_preserved(self, qualifier):
-        """raw_score in result should match raw_score from input alert."""
-        alert = {"direction": "bullish", "raw_score": 85}
-
-        result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
-
-        assert result.raw_score == 85
-
-    def test_missing_raw_score_defaults_to_zero(self, qualifier, sample_levels):
-        """Missing raw_score should default to 0."""
-        alert = {"direction": "bullish"}  # No raw_score
-
-        result = qualifier.process(alert, sample_levels, 6000.0, alert_time=self._make_alert_time())
-
-        assert result.raw_score == 0
-
-    def test_none_raw_score_defaults_to_zero(self, qualifier, sample_levels):
-        """None raw_score should default to 0."""
-        alert = {"direction": "bullish", "raw_score": None}
-
-        result = qualifier.process(alert, sample_levels, 6000.0, alert_time=self._make_alert_time())
-
-        assert result.raw_score == 0
-
     def test_empty_levels_handled(self, qualifier):
         """Should handle empty levels dict gracefully."""
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
 
@@ -527,7 +497,7 @@ class TestBasicQualification:
 
     def test_no_alert_time_uses_now(self, qualifier, sample_levels):
         """Should use current time if alert_time not provided."""
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
 
         # This should not raise - will use datetime.now()
         result = qualifier.process(alert, sample_levels, 6000.0)

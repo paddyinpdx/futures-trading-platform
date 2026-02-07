@@ -33,7 +33,6 @@ class TradeAlertInput(BaseModel):
     direction: Literal["bullish", "bearish"] = Field(
         description="Alert direction: bullish or bearish (NOT long/short)"
     )
-    raw_score: int = Field(description="Raw score from indicator (0-100)")
     price: float = Field(description="Price at alert time")
     message: str = Field(description="Original TradingView alert message")
     icons: str = Field(default="", description="Icon indicators for UI display")

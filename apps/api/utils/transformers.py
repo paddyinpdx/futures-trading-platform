@@ -214,7 +214,6 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
         "is_live": trade.get("live", False),
         "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
-        "raw_confidence": safe_int(trade.get("raw_score")),
         "qualification_details": safe_jsonb(trade.get("qualification_details")),
         "alert_source": trade.get("alert_source"),
         "price_source": trade.get("price_source", "live"),

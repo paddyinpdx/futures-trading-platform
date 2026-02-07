@@ -685,6 +685,18 @@ def _parse_conditions_alert(
         if "session_pct" in metrics:
             result["session_progress"] = int(metrics["session_pct"])
 
+        # New condition metrics (for qualification gates)
+        if "adx" in metrics:
+            result["adx"] = float(metrics["adx"])
+        if "adx_exhausted" in metrics:
+            result["adx_exhausted"] = metrics["adx_exhausted"] == "1"
+        if "chop" in metrics:
+            result["choppiness"] = float(metrics["chop"])
+        if "bull_fading" in metrics:
+            result["bull_conviction_fading"] = metrics["bull_fading"] == "1"
+        if "bear_fading" in metrics:
+            result["bear_conviction_fading"] = metrics["bear_fading"] == "1"
+
         return result
     except (ValueError, KeyError) as e:
         log_warning(f"Skipping invalid COND alert values: {e}. Message: {message}")
@@ -696,21 +708,20 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     Parse trade alert from plain text message.
 
     Supports formats:
-    1. Pipe-delimited REV format: "REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE"
-       - Example: "REV|SPX|bullish|Consolidation Breakout|65|6935.88"
+    1. Pipe-delimited REV format: "REV|TICKER|DIRECTION|PATTERN|PRICE"
+       - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
+       - Also supports old 6-field format with score (ignored)
     2. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
        - Example: "MAC|SPX|bullish|Golden Cross|6935.88"
-       - MAC alerts have no raw_score (assigned default in handler)
     3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900"
-       - FVGREV alerts get raw_score=100 (high probability setups)
        - Includes metadata with cancel_pending_price, zone_low, zone_high
 
     Args:
         message: Raw alert message
 
     Returns:
-        Parsed trade alert dict with raw_score (not confidence)
+        Parsed trade alert dict
     """
     result: ParsedTradeAlertDict = {
         "type": "trade_alert",
@@ -718,7 +729,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
         "ticker": None,
         "direction": None,
         "pattern_type": None,
-        "raw_score": None,
         "price": None,
         "timeframe": None,
         "source": None,
@@ -737,23 +747,27 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 result["ticker"] = ticker_part
 
             # Parse based on source type
-            if result["source"] in ("REV", "REVM") and len(parts) >= 6:
-                # REV/REVM format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
+            if result["source"] in ("REV", "REVM") and len(parts) >= 5:
+                # New format: REV|TICKER|DIRECTION|PATTERN|PRICE (5 fields)
+                # Old format: REV|TICKER|DIRECTION|PATTERN|SCORE|PRICE (6 fields, score ignored)
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[3]
-                try:
-                    result["raw_score"] = int(parts[4])
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    result["price"] = float(parts[5])
-                except (ValueError, TypeError):
-                    pass
+                if len(parts) >= 6:
+                    # Old format with score field — ignore score, take price from parts[5]
+                    try:
+                        result["price"] = float(parts[5])
+                    except (ValueError, TypeError):
+                        pass
+                else:
+                    # New format — price is parts[4]
+                    try:
+                        result["price"] = float(parts[4])
+                    except (ValueError, TypeError):
+                        pass
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "MAC" and len(parts) >= 5:
                 # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE
-                # MAC alerts have no raw_score - assigned default in handler
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[3]
                 try:
@@ -762,18 +776,23 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result  # Fully parsed, no need for fallback parsing
 
-            elif result["source"] == "ORB" and len(parts) >= 5:
-                # ORB format: ORB|TICKER|DIRECTION|RAW_SCORE|PRICE
+            elif result["source"] == "ORB" and len(parts) >= 4:
+                # New format: ORB|TICKER|DIRECTION|PRICE (4 fields)
+                # Old format: ORB|TICKER|DIRECTION|SCORE|PRICE (5 fields, score ignored)
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = "ORB"
-                try:
-                    result["raw_score"] = int(parts[3])
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    result["price"] = float(parts[4])
-                except (ValueError, TypeError):
-                    pass
+                if len(parts) >= 5:
+                    # Old format with score field — ignore score, take price from parts[4]
+                    try:
+                        result["price"] = float(parts[4])
+                    except (ValueError, TypeError):
+                        pass
+                else:
+                    # New format — price is parts[3]
+                    try:
+                        result["price"] = float(parts[3])
+                    except (ValueError, TypeError):
+                        pass
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "FVGREV" and len(parts) >= 8:
@@ -781,7 +800,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[4]  # Reason text
-                result["raw_score"] = 100  # High-probability setups get max score
                 try:
                     result["price"] = float(parts[3])  # Entry price
                 except (ValueError, TypeError):
@@ -843,12 +861,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
         if re.search(pattern, msg_lower):
             result["pattern_type"] = pattern_type
             break
-
-    # Extract raw_score (only for fallback natural language parsing)
-    # Pipe-delimited formats are fully parsed above
-    conf_match = re.search(r"raw_score[:\s]+(\d+)", msg_lower)
-    if conf_match:
-        result["raw_score"] = int(conf_match.group(1))
 
     # Extract price
     price_patterns = [

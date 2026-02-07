@@ -59,7 +59,7 @@ class TestGatingContextPassthrough:
 
     def test_no_gating_context_returns_trade(self, qualifier):
         """Without gating context, qualifier returns trade as before."""
-        alert = {"direction": "bullish", "raw_score": 70}
+        alert = {"direction": "bullish"}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
@@ -69,7 +69,7 @@ class TestGatingContextPassthrough:
 
     def test_all_gates_pass_returns_trade(self, qualifier):
         """When all gates pass, result is still trade."""
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         ctx = _make_gating_context()
@@ -87,7 +87,7 @@ class TestStage8MarketHours:
         pt_tz = pytz.timezone("America/Los_Angeles")
         # Saturday at noon — market closed for all tickers
         saturday = pt_tz.localize(datetime(2026, 1, 10, 12, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "SPX", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
         ctx = _make_gating_context(current_time=saturday)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=saturday, gating_context=ctx)
@@ -100,7 +100,7 @@ class TestStage8MarketHours:
         pt_tz = pytz.timezone("America/Los_Angeles")
         # Tuesday 8 AM PT — stocks open (6:30 AM - 1 PM PT)
         tuesday = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "SPX", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
         ctx = _make_gating_context(current_time=tuesday)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=tuesday, gating_context=ctx)
@@ -112,7 +112,7 @@ class TestStage8MarketHours:
         pt_tz = pytz.timezone("America/Los_Angeles")
         # Tuesday 3 AM PT — stocks closed but futures open
         early_morning = pt_tz.localize(datetime(2026, 1, 6, 3, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(current_time=early_morning)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=early_morning, gating_context=ctx)
@@ -123,7 +123,7 @@ class TestStage8MarketHours:
         """Market hours check should appear in qualification trace with correct effect."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         tuesday = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(current_time=tuesday)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=tuesday, gating_context=ctx)
@@ -140,7 +140,7 @@ class TestStage9AllowedTickers:
         """Alert for ticker not in allowed list should be skipped."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MNQ1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MNQ1", "source": "REV"}
         ctx = _make_gating_context(allowed_tickers=["MES1", "SPX"])
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -152,7 +152,7 @@ class TestStage9AllowedTickers:
         """Alert for ticker in allowed list should pass."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(allowed_tickers=["MES1", "SPX"])
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -163,7 +163,7 @@ class TestStage9AllowedTickers:
         """Empty allowed tickers list means all tickers are allowed."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MNQ1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MNQ1", "source": "REV"}
         ctx = _make_gating_context(allowed_tickers=[])
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -178,7 +178,7 @@ class TestStage10MaxOpenTrades:
         """Alert when max trades reached should be skipped."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=3, max_open_trades=3)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -190,7 +190,7 @@ class TestStage10MaxOpenTrades:
         """Alert when below max trades should pass."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=2, max_open_trades=3)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -201,7 +201,7 @@ class TestStage10MaxOpenTrades:
         """Alert with no open trades should pass."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=0, max_open_trades=3)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -218,7 +218,6 @@ class TestStage11MacPriceMovement:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {
             "direction": "bearish",
-            "raw_score": 70,
             "ticker": "MES1",
             "source": "MAC",
             "price": 6950.00,
@@ -236,7 +235,6 @@ class TestStage11MacPriceMovement:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {
             "direction": "bearish",
-            "raw_score": 70,
             "ticker": "MES1",
             "source": "MAC",
             "price": 6950.00,
@@ -253,7 +251,6 @@ class TestStage11MacPriceMovement:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {
             "direction": "bullish",
-            "raw_score": 70,
             "ticker": "MES1",
             "source": "MAC",
             "price": 6950.00,
@@ -271,7 +268,6 @@ class TestStage11MacPriceMovement:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {
             "direction": "bullish",
-            "raw_score": 70,
             "ticker": "MES1",
             "source": "MAC",
             "price": 6950.00,
@@ -288,7 +284,6 @@ class TestStage11MacPriceMovement:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {
             "direction": "bearish",
-            "raw_score": 70,
             "ticker": "MES1",
             "source": "REV",
             "price": 6950.00,
@@ -306,7 +301,6 @@ class TestStage11MacPriceMovement:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {
             "direction": "bearish",
-            "raw_score": 70,
             "ticker": "MES1",
             "source": "MAC",
             "price": 6950.00,
@@ -323,7 +317,6 @@ class TestStage11MacPriceMovement:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {
             "direction": "bearish",
-            "raw_score": 70,
             "ticker": "MES1",
             "source": "MAC",
             "price": 6950.00,
@@ -344,7 +337,7 @@ class TestStage12LastEntryTime:
         pt_tz = pytz.timezone("America/Los_Angeles")
         # 12:55 PT, last entry at 12:50
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 55))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time="12:50")
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -357,7 +350,7 @@ class TestStage12LastEntryTime:
         pt_tz = pytz.timezone("America/Los_Angeles")
         # 12:30 PT, last entry at 12:50
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 30))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time="12:50")
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -368,7 +361,7 @@ class TestStage12LastEntryTime:
         """No last entry time configured (backtest mode) should pass."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 55))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time=None)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -380,7 +373,7 @@ class TestStage12LastEntryTime:
         pt_tz = pytz.timezone("America/Los_Angeles")
         # Exactly 12:50 PT
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 50))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time="12:50")
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -396,7 +389,7 @@ class TestStage13RequireApproval:
         """When require_approval is True, trade should require confirmation."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(require_approval=True)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -408,7 +401,7 @@ class TestStage13RequireApproval:
         """When require_approval is False, trade should pass."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(require_approval=False)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -424,7 +417,7 @@ class TestGatingOrder:
         pt_tz = pytz.timezone("America/Los_Angeles")
         # Saturday — market closed
         saturday = pt_tz.localize(datetime(2026, 1, 10, 12, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "SPX", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
         # Both market hours AND max trades would fail
         ctx = _make_gating_context(
             current_time=saturday,
@@ -441,7 +434,7 @@ class TestGatingOrder:
         """Skip actions (Stages 8-11) should take priority over confirmation (12-13)."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MNQ1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MNQ1", "source": "REV"}
         # Ticker not allowed AND require_approval=True
         ctx = _make_gating_context(
             allowed_tickers=["MES1"],
@@ -462,7 +455,7 @@ class TestGatingTraceOutput:
         """When all gates pass, each stage should add a trace step with correct effect."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context()
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
@@ -479,7 +472,7 @@ class TestGatingTraceOutput:
         """When a gate blocks, the trace should show BLOCKED."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         saturday = pt_tz.localize(datetime(2026, 1, 10, 12, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "SPX", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
         ctx = _make_gating_context(current_time=saturday)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=saturday, gating_context=ctx)
@@ -494,7 +487,7 @@ class TestGatingTraceOutput:
         """Confirmation_required action should show in trace result."""
         pt_tz = pytz.timezone("America/Los_Angeles")
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "raw_score": 70, "ticker": "MES1", "source": "REV"}
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(require_approval=True)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)

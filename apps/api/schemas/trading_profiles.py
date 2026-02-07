@@ -167,6 +167,27 @@ class LevelCongestionGateSettings(BaseModel):
     )
 
 
+class ChoppinessGateSettings(BaseModel):
+    """Choppiness gate - blocks trades when choppiness index exceeds threshold (choppy markets = reversals fail)."""
+
+    enabled: bool = Field(False, description="Enable choppiness gate")
+    max_choppiness: float = Field(
+        61.8, ge=0.0, le=100.0, description="Block when choppiness exceeds this threshold"
+    )
+
+
+class AdxExhaustionGateSettings(BaseModel):
+    """ADX exhaustion gate - blocks trades when ADX shows strong trend but NOT exhausting (require trend exhaustion for reversals)."""
+
+    enabled: bool = Field(False, description="Enable ADX exhaustion gate")
+
+
+class ConvictionFadingGateSettings(BaseModel):
+    """Conviction fading gate - blocks trades when opposing conviction is NOT fading."""
+
+    enabled: bool = Field(False, description="Enable conviction fading gate")
+
+
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default."""
 
@@ -187,6 +208,15 @@ class TradeGatesSettings(BaseModel):
         default_factory=lambda: LevelCongestionGateSettings(
             enabled=False, min_opposing_levels=3, scan_distance=20.0
         )
+    )
+    choppiness: ChoppinessGateSettings = Field(
+        default_factory=lambda: ChoppinessGateSettings(enabled=False, max_choppiness=61.8)
+    )
+    adx_exhaustion: AdxExhaustionGateSettings = Field(
+        default_factory=lambda: AdxExhaustionGateSettings(enabled=False)
+    )
+    conviction_fading: ConvictionFadingGateSettings = Field(
+        default_factory=lambda: ConvictionFadingGateSettings(enabled=False)
     )
 
 
@@ -302,12 +332,6 @@ class HLSStrategySettings(BaseModel):
         default=0.5,
         ge=0.1,
         description="How close price must be to level to count as touch",
-    )
-    raw_score: int = Field(
-        default=75,
-        ge=0,
-        le=100,
-        description="Base confidence score for generated alerts",
     )
     exit_strategy: HLSExitStrategy = Field(
         default_factory=HLSExitStrategy,

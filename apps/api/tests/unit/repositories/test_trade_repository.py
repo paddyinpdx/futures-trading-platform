@@ -612,8 +612,8 @@ class TestGetTradeByAlertId:
         # Create confidence record
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score)
-            VALUES ($1, $2, 75)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id)
+            VALUES ($1, $2)
         """,
             confidence_id,
             alert_id,
@@ -904,8 +904,8 @@ class TestCreateTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details)
-            VALUES ($1, $2, 80, '{"boost": 5}')
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+            VALUES ($1, $2, '{"boost": 5}')
         """,
             confidence_id,
             alert_id,
@@ -1013,8 +1013,8 @@ class TestCreatePendingTrade:
         confidence_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score)
-            VALUES ($1, $2, 75)
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id)
+            VALUES ($1, $2)
         """,
             confidence_id,
             alert_id,

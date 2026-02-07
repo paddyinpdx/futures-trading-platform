@@ -225,32 +225,6 @@ def clear_cancelled(run_id: str) -> None:
 # See: plans/qualification-simplification.md Part D
 
 
-def _extract_confidence_from_message(message: str) -> int | None:
-    """Extract raw_score from alert message (pipe-delimited format only)."""
-    if not message or "|" not in message:
-        return None
-
-    parts = message.split("|")
-    source = parts[0].upper() if parts else ""
-
-    # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
-    if source in ("REV", "REVM") and len(parts) >= 6:
-        try:
-            return int(parts[4])
-        except (ValueError, TypeError):
-            return None
-
-    # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (no raw_score)
-    if source == "MAC":
-        return 100  # MAC alerts always use 100
-
-    # FVGREV format: FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH (no raw_score in message)
-    if source == "FVGREV":
-        return 100  # FVGREV alerts always use 100 (high probability setups)
-
-    return None
-
-
 def _create_event_stream(
     prices: list[tuple[datetime, float]],
     alerts: list[TradeAlertForBacktest],
@@ -454,19 +428,7 @@ async def _run_single_day_impl(
         tz=tz,
     )
 
-    # Resolve confidence from stored value or parse from message
-    trade_alerts: list[TradeAlertForBacktest] = []
-    for row in raw_trade_alerts:
-        stored_conf = row.get("stored_confidence")
-        if stored_conf is not None:
-            resolved_confidence = stored_conf
-        else:
-            tv_message = row.get("tv_alert_message")
-            parsed_conf = _extract_confidence_from_message(tv_message) if tv_message else None
-            resolved_confidence = parsed_conf if parsed_conf else 50
-        # Create new TypedDict with confidence field added
-        trade_alert: TradeAlertForBacktest = {**row, "confidence": resolved_confidence}
-        trade_alerts.append(trade_alert)
+    trade_alerts: list[TradeAlertForBacktest] = list(raw_trade_alerts)
     timer.stop("load_alerts")
 
     # =======================================================================

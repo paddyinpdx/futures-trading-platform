@@ -15,28 +15,6 @@ interface AlertStyle {
   bgColor: string
 }
 
-// Map confidence level to badge colors
-function getConfidenceBadgeClass(level: 'excellent' | 'good' | 'poor' | null | undefined): string {
-  switch (level) {
-    case 'excellent':
-      return 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30'
-    case 'good':
-      return 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-400 border-yellow-500/30'
-    case 'poor':
-      return 'bg-red-500/20 text-red-700 dark:text-red-400 border-red-500/30'
-    default:
-      return 'bg-gray-500/20 text-gray-700 dark:text-gray-400 border-gray-500/30'
-  }
-}
-
-// Get confidence level from raw score (for raw score badge only)
-function getRawScoreLevel(score: number | null | undefined): 'excellent' | 'good' | 'poor' | null {
-  if (score == null) return null
-  if (score >= 75) return 'excellent'
-  if (score >= 50) return 'good'
-  return 'poor'
-}
-
 export function AlertCard({ alert }: AlertCardProps) {
   const [showQualification, setShowQualification] = useState(false)
 
@@ -286,32 +264,15 @@ export function AlertCard({ alert }: AlertCardProps) {
         ID: {alert.id.split('-')[0]}
       </button>
 
-      {/* Confidence Badge with Qualification Details */}
-      {(alert.raw_score !== null && alert.raw_score !== undefined && alert.raw_score > 0) && (
-        <TooltipProvider>
-          <div className='flex items-center gap-1.5'>
-            {/* Raw Confidence */}
-            <span
-              className={cn(
-                'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border',
-                getConfidenceBadgeClass(getRawScoreLevel(alert.raw_score)),
-              )}
-            >
-              {alert.raw_score}
-            </span>
-
-            {/* Info Icon - Click to view qualification details */}
-            {qualificationDetails?.qualification_trace && (
-              <button
-                onClick={() => setShowQualification(true)}
-                className='inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer hover:bg-blue-500/30 transition-colors'
-                title='View qualification details'
-              >
-                <Info className='w-3 h-3' />
-              </button>
-            )}
-          </div>
-        </TooltipProvider>
+      {/* Qualification Details Button */}
+      {qualificationDetails?.qualification_trace && (
+        <button
+          onClick={() => setShowQualification(true)}
+          className='inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-500/20 text-blue-600 cursor-pointer hover:bg-blue-500/30 transition-colors'
+          title='View qualification details'
+        >
+          <Info className='w-3 h-3' />
+        </button>
       )}
 
       {/* Qualification Table Dialog */}

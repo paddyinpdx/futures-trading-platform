@@ -521,7 +521,6 @@ class TradeItem(BaseModel):
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
 
     # Qualification data
-    raw_score: Optional[int] = Field(default=None, description="Raw confidence score")
     qualification_details: Optional[Any] = Field(
         default=None, description="Qualification decision details"
     )
@@ -995,8 +994,7 @@ class OpenPosition(BaseModel):
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
     price_source: Optional[str] = Field(default=None, description="Price data source")
 
-    # Confidence/qualification
-    raw_confidence: Optional[int] = Field(default=None, description="Raw confidence from indicator")
+    # Qualification
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
@@ -1082,8 +1080,7 @@ class ClosedPosition(BaseModel):
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
     price_source: Optional[str] = Field(default=None, description="Price data source")
 
-    # Confidence/qualification
-    raw_confidence: Optional[int] = Field(default=None, description="Raw confidence from indicator")
+    # Qualification
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
@@ -1223,9 +1220,6 @@ class TradeAlertItem(BaseModel):
     trade_alert_qualification_id: Optional[Any] = Field(
         default=None, description="UUID of confidence record"
     )
-    raw_score: Optional[int] = Field(
-        default=None, description="Raw confidence score from indicator"
-    )
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
@@ -1312,6 +1306,17 @@ class MarketConditionItem(BaseModel):
         default=None, description="Session progress percentage (0-100)"
     )
     source: Optional[str] = Field(default=None, description="Data source identifier")
+    adx: Optional[float] = Field(default=None, description="ADX trend strength value")
+    adx_exhausted: Optional[bool] = Field(
+        default=None, description="Whether ADX indicates trend exhaustion"
+    )
+    choppiness: Optional[float] = Field(default=None, description="Choppiness index value (0-100)")
+    bull_conviction_fading: Optional[bool] = Field(
+        default=None, description="Whether bullish conviction is fading"
+    )
+    bear_conviction_fading: Optional[bool] = Field(
+        default=None, description="Whether bearish conviction is fading"
+    )
 
     class Config:
         extra = "forbid"

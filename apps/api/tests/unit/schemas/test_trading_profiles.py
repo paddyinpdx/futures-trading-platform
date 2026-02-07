@@ -464,7 +464,6 @@ class TestHLSStrategySettings:
         assert settings.levels == ["PrevHigh", "PrevLow", "PriorRTHHigh", "PriorRTHLow"]
         assert settings.min_travel_points == 20.0
         assert settings.touch_threshold_points == 0.5
-        assert settings.raw_score == 75
 
     def test_exit_strategy_included(self):
         """Exit strategy should be included with defaults."""

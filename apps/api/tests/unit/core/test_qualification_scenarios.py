@@ -40,7 +40,6 @@ def _make_qualifier(gates_config: dict[str, Any] | None = None) -> TradeAlertQua
 def _qualify(
     qualifier: TradeAlertQualifier,
     direction: str = "bullish",
-    raw_score: int = 75,
     price: float = 6000.0,
     levels: dict[str, Any] | None = None,
     market_conditions: dict[str, Any] | None = None,
@@ -48,7 +47,7 @@ def _qualify(
     price_series: list[Any] | None = None,
 ) -> TradeAlertQualificationResult:
     """Run qualification with sensible defaults."""
-    alert: dict[str, Any] = {"direction": direction, "raw_score": raw_score, "price": price}
+    alert: dict[str, Any] = {"direction": direction, "price": price}
     return qualifier.process(
         cast(ParsedTradeAlertDict, alert),
         levels or {},
@@ -67,21 +66,19 @@ class TestNoGatesBaseline:
 
     def test_bullish_alert_qualifies(self):
         q = _make_qualifier()
-        result = _qualify(q, direction="bullish", raw_score=75)
+        result = _qualify(q, direction="bullish")
         assert result.action == "trade"
-        assert result.raw_score == 75
         assert result.skip_reason is None
 
     def test_bearish_alert_qualifies(self):
         q = _make_qualifier()
-        result = _qualify(q, direction="bearish", raw_score=60)
+        result = _qualify(q, direction="bearish")
         assert result.action == "trade"
-        assert result.raw_score == 60
         assert result.skip_reason is None
 
-    def test_low_raw_score_still_qualifies(self):
+    def test_alert_always_qualifies_with_no_gates(self):
         q = _make_qualifier()
-        result = _qualify(q, direction="bullish", raw_score=10)
+        result = _qualify(q, direction="bullish")
         assert result.action == "trade"
 
     def test_freight_train_conditions_ignored_when_gate_disabled(self):

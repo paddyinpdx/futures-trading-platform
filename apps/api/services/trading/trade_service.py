@@ -1583,7 +1583,6 @@ class TradeService:
                 "direction": alert.direction,
                 "price": float(alert.price),
                 "source": alert.source,
-                "raw_score": alert.raw_score,
             },
         )
         return self.qualifier.process(
@@ -1940,7 +1939,6 @@ class TradeService:
                 source=alert.get("source") or "MANUAL",
                 ticker=ticker,
                 direction=direction,
-                raw_score=qualification_result.raw_score,
                 tags=qualification_result.tags or [],
                 context_time=context_time,
                 nearest_support=qualification_result.nearest_support,

@@ -51,7 +51,6 @@ class LevelTouchConfig:
     )
     min_travel_points: float = 20.0  # Price must travel this far toward level from open
     touch_threshold_points: float = 0.5  # Within this many points counts as "touch"
-    raw_score: int = 75  # Base confidence score for generated alerts
 
 
 @dataclass
@@ -248,13 +247,12 @@ class LevelTouchDetector:
             time_context: Optional TimeContext for backtesting
         """
         # Create alert message in same format as TradingView alerts
-        message = f"HLS|{self.ticker}|{direction}|{self.config.raw_score}|{level_name} touch at {touch_price:.2f}"
+        message = f"HLS|{self.ticker}|{direction}|{level_name} touch at {touch_price:.2f}"
 
         alert_input = TradeAlertInput(
             ticker=self.ticker,
             source="HLS",  # Prior RTH High/Low Scalp source
             direction=direction,
-            raw_score=self.config.raw_score,
             price=touch_price,
             message=message,
             icons="HLS",

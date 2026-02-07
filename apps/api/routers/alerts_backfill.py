@@ -269,26 +269,27 @@ def parse_row_by_type(
             raw_direction = alert_parts[2]
 
             # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (5 parts)
-            # ORB format: ORB|TICKER|DIRECTION|RAW_SCORE|PRICE (5 parts, no pattern)
-            # REV format: REV|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE (6 parts)
+            # ORB format: ORB|TICKER|DIRECTION|PRICE (4+ parts)
+            # REV format: REV|TICKER|DIRECTION|PATTERN|PRICE (5+ parts, old format has 6 with score)
             if source == "MAC":
                 if len(alert_parts) < 5:
                     raise ValueError(f"MAC alert needs at least 5 fields: {tv_alert_message}")
-                pattern = alert_parts[3]
                 try:
                     price = Decimal(alert_parts[4])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
-                raw_score = 75  # Default for MAC alerts
             elif source == "ORB":
-                if len(alert_parts) < 5:
-                    raise ValueError(f"ORB alert needs at least 5 fields: {tv_alert_message}")
-                pattern = "ORB"  # ORB doesn't have a pattern field
+                if len(alert_parts) < 4:
+                    raise ValueError(f"ORB alert needs at least 4 fields: {tv_alert_message}")
+                # Support old 5-field format (with score) and new 4-field format
                 try:
-                    raw_score = int(alert_parts[3])
-                    price = Decimal(alert_parts[4])
-                except (InvalidOperation, ValueError) as e:
-                    raise ValueError(f"Invalid number: {e}")
+                    if len(alert_parts) >= 5:
+                        # Old format: ORB|T|D|SCORE|PRICE — skip score, take price
+                        price = Decimal(alert_parts[4])
+                    else:
+                        price = Decimal(alert_parts[3])
+                except InvalidOperation as e:
+                    raise ValueError(f"Invalid price: {e}")
             elif source == "FVGREV":
                 # FVGREV format: FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH (8 parts)
                 if len(alert_parts) < 8:
@@ -297,25 +298,28 @@ def parse_row_by_type(
                     price = Decimal(alert_parts[3])  # Entry price
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
-                pattern = alert_parts[4]  # Reason text
-                raw_score = 100  # FVGREV always uses 100 (high-probability setups)
-                # Note: extreme, zone_low, zone_high are stored in tv_alert_message
-                # and will be parsed by the alert parser when the backtest runs
             else:
-                if len(alert_parts) < 6:
-                    raise ValueError(f"REV alert needs at least 6 fields: {tv_alert_message}")
-                pattern = alert_parts[3]
-                try:
-                    raw_score = int(alert_parts[4])
-                    price = Decimal(alert_parts[5])
-                except (InvalidOperation, ValueError) as e:
-                    raise ValueError(f"Invalid number: {e}")
+                # REV/REVM: support old 6-field (with score) and new 5-field format
+                if len(alert_parts) >= 6:
+                    # Old format: REV|T|D|PATTERN|SCORE|PRICE
+                    try:
+                        price = Decimal(alert_parts[5])
+                    except (InvalidOperation, ValueError) as e:
+                        raise ValueError(f"Invalid number: {e}")
+                elif len(alert_parts) >= 5:
+                    # New format: REV|T|D|PATTERN|PRICE
+                    try:
+                        price = Decimal(alert_parts[4])
+                    except (InvalidOperation, ValueError) as e:
+                        raise ValueError(f"Invalid number: {e}")
+                else:
+                    raise ValueError(f"REV alert needs at least 5 fields: {tv_alert_message}")
         else:
-            # Legacy comma-separated format: source,ticker,direction,price,raw_score,signal_type
-            if len(parts) < 6:
+            # Legacy comma-separated format: source,ticker,direction,price,[raw_score],signal_type
+            if len(parts) < 4:
                 raise ValueError(
-                    f"Missing source prefix. Expected format: SOURCE,ticker,direction,price,raw_score,signal_type. "
-                    f"Got {len(parts)} fields instead of 6. Update your TradingView indicator to include the source prefix (e.g., REV,SPX,bullish,...)"
+                    f"Missing source prefix. Expected format: SOURCE,ticker,direction,price,... "
+                    f"Got {len(parts)} fields. Update your TradingView indicator."
                 )
 
             source = parts[0]
@@ -323,19 +327,11 @@ def parse_row_by_type(
             raw_direction = parts[2]
             try:
                 price = Decimal(parts[3])
-                raw_score = int(parts[4])
             except (InvalidOperation, ValueError) as e:
                 raise ValueError(f"Invalid number: {e}")
 
-            pattern = parts[5] if len(parts) > 5 else ""
-
             # Construct pipe-delimited tv_alert_message matching live webhook format
-            if source.upper() == "MAC":
-                tv_alert_message = f"{source}|{ticker}|{raw_direction}|{pattern}|{price}"
-            else:
-                tv_alert_message = (
-                    f"{source}|{ticker}|{raw_direction}|{pattern}|{raw_score}|{price}"
-                )
+            tv_alert_message = f"{source}|{ticker}|{raw_direction}|{price}"
 
         # Trade alerts use bullish/bearish (market sentiment), not long/short (position direction)
         if raw_direction not in ["bullish", "bearish"]:
@@ -355,7 +351,6 @@ def parse_row_by_type(
             "ticker": ticker,
             "direction": direction,
             "price": price,
-            "raw_score": raw_score,
             "source": source,
             "tv_alert_message": tv_alert_message,
         }
@@ -472,21 +467,26 @@ def parse_row_by_type(
         except (ValueError, IndexError) as e:
             raise ValueError(f"Invalid condition value: {e}")
 
-        return {
-            "created_at": timestamp,
-            "ticker": ticker,
-            "opinion_score": opinion_score,
-            "overextension": overextension,
-            "momentum_state": momentum_state,
-            "volatility_percentile": volatility_percentile,
-            "price_deviation": price_deviation,
-            "volume_surge": volume_surge,
-            "price_structure": price_structure,
-            "time_multiplier": time_multiplier,
-            "session_progress": session_progress,
-            "source": source,
-            "tv_alert_message": message,
-        }
+        return BackfillConditionRow(
+            created_at=timestamp,
+            ticker=ticker,
+            opinion_score=opinion_score,
+            overextension=overextension,
+            momentum_state=momentum_state,
+            volatility_percentile=volatility_percentile,
+            price_deviation=price_deviation,
+            volume_surge=volume_surge,
+            price_structure=price_structure,
+            time_multiplier=time_multiplier,
+            session_progress=session_progress,
+            source=source,
+            tv_alert_message=message,
+            adx=None,
+            adx_exhausted=None,
+            choppiness=None,
+            bull_conviction_fading=None,
+            bear_conviction_fading=None,
+        )
 
     elif data_type == "level_alerts":
         # New format: source,ticker,level_name,level_price,current_price,distance,proximity_type
@@ -693,7 +693,6 @@ async def insert_rows_by_type(
                 ticker=trade_row["ticker"],
                 source=trade_row["source"],
                 direction=trade_row["direction"],
-                raw_score=trade_row["raw_score"],
                 price=float(trade_row["price"]),
                 message=trade_row["tv_alert_message"],
                 timestamp=trade_row["created_at"],

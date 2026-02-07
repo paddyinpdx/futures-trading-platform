@@ -92,7 +92,6 @@ export interface OpenPosition {
   is_live: boolean
   tags: string
   manual: boolean
-  raw_confidence: number | null
   qualification_details: Record<string, unknown> | null
   price_source: string
   target_mode: string
@@ -122,7 +121,6 @@ export interface ClosedPosition {
   exit_reason: string | null
   tags: string
   manual: boolean
-  raw_confidence: number | null
   qualification_details: Record<string, unknown> | null
 }
 
@@ -140,7 +138,6 @@ export interface PendingOrder {
   price_stop_loss: number | null
   breakeven_mode: string | null
   price_breakeven: number | null
-  raw_score: number | null
   is_live: boolean
   approval_required: boolean
   /** Why pending order was cancelled (null if still active) */
@@ -213,7 +210,6 @@ export interface TradeAlertQualifiedEventData {
   source: string
   message: string
   direction: 'bullish' | 'bearish' | null
-  raw_confidence: number
   price: number | null
   icons: string
   timestamp: string
@@ -229,7 +225,6 @@ export interface TradeAlertDisqualifiedEventData {
   source: string
   message: string
   direction: 'bullish' | 'bearish' | null
-  raw_confidence: number
   price: number | null
   icons: string
   timestamp: string

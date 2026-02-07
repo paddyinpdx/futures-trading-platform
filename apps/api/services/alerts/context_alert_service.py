@@ -277,6 +277,11 @@ class ContextAlertService:
                 price_structure=conditions.get("price_structure"),
                 time_multiplier=conditions.get("time_multiplier"),
                 session_progress=conditions.get("session_progress"),
+                adx=conditions.get("adx"),
+                adx_exhausted=conditions.get("adx_exhausted"),
+                choppiness=conditions.get("choppiness"),
+                bull_conviction_fading=conditions.get("bull_conviction_fading"),
+                bear_conviction_fading=conditions.get("bear_conviction_fading"),
             )
 
             log_debug(
@@ -297,6 +302,11 @@ class ContextAlertService:
                 "price_structure": conditions.get("price_structure"),
                 "time_multiplier": conditions.get("time_multiplier"),
                 "session_progress": conditions.get("session_progress"),
+                "adx": conditions.get("adx"),
+                "adx_exhausted": conditions.get("adx_exhausted"),
+                "choppiness": conditions.get("choppiness"),
+                "bull_conviction_fading": conditions.get("bull_conviction_fading"),
+                "bear_conviction_fading": conditions.get("bear_conviction_fading"),
             }
             await get_event_bus().publish(
                 "MarketConditionsChangedEvent",

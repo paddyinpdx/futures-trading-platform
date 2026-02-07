@@ -35,7 +35,6 @@ class TradeAlert:
     icons: Optional[str] = None
 
     # Joined qualification data (optional, from trade_alert_qualifications)
-    raw_score: Optional[int] = None
     qualification_tags: Optional[str] = None
     qualification_id: Optional[UUID] = None
     trade_skip_reason: Optional[str] = None
@@ -61,11 +60,6 @@ class TradeAlert:
     def was_traded(self) -> bool:
         """Alert triggered a trade."""
         return self.traded
-
-    @property
-    def has_raw_score(self) -> bool:
-        """Alert has qualification data (raw_score is set)."""
-        return self.raw_score is not None
 
     @property
     def tags_list(self) -> list[str]:
@@ -94,7 +88,6 @@ class TradeAlert:
             price=Decimal(str(data["price"])),
             tv_alert_message=data["tv_alert_message"],
             icons=data.get("icons"),
-            raw_score=data.get("raw_score"),
             qualification_tags=data.get("tags"),
             # Support both old and new field names during transition
             qualification_id=data.get("trade_alert_qualification_id")
@@ -119,8 +112,7 @@ class TradeAlert:
         }
 
         # Include qualification data if available
-        if self.has_raw_score:
-            result["raw_score"] = self.raw_score
+        if self.qualification_tags:
             result["qualification_tags"] = self.tags_list
 
         return result

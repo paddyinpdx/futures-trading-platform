@@ -54,9 +54,6 @@ from services.alerts import (
 from utils.logger import log_debug, log_error, log_info
 from services.tts_service import select_icons
 
-# Default raw_score for MAC alerts (MA Cross alerts have no score in message)
-MAC_DEFAULT_RAW_SCORE = 75
-
 
 async def handle_context_alert(
     message: str,
@@ -171,6 +168,16 @@ async def handle_context_alert(
             conditions["session_progress"] = (
                 int(cond_parsed["session_progress"]) if cond_parsed["session_progress"] else None
             )
+        if "adx" in cond_parsed:
+            conditions["adx"] = float(cond_parsed["adx"])
+        if "adx_exhausted" in cond_parsed:
+            conditions["adx_exhausted"] = cond_parsed["adx_exhausted"]
+        if "choppiness" in cond_parsed:
+            conditions["choppiness"] = float(cond_parsed["choppiness"])
+        if "bull_conviction_fading" in cond_parsed:
+            conditions["bull_conviction_fading"] = cond_parsed["bull_conviction_fading"]
+        if "bear_conviction_fading" in cond_parsed:
+            conditions["bear_conviction_fading"] = cond_parsed["bear_conviction_fading"]
 
         return await context_service.store_market_conditions(
             ticker=ticker,
@@ -269,8 +276,6 @@ async def handle_trade_alert(
                 parsed["ticker"] = payload["ticker"]
             if payload.get("direction"):
                 parsed["direction"] = payload["direction"]
-            if payload.get("raw_score"):
-                parsed["raw_score"] = int(payload["raw_score"])
             if payload.get("price"):
                 parsed["price"] = float(payload["price"])
             if payload.get("timestamp"):
@@ -325,7 +330,6 @@ async def handle_trade_alert(
                     source=source,
                     message=message,
                     direction=cast(Literal["bullish", "bearish"], direction),
-                    raw_score=parsed.get("raw_score") or 0,
                     price=float(price),
                     icons=icons,
                     timestamp=ts_value,
@@ -344,7 +348,6 @@ async def handle_trade_alert(
 
         elif source.upper() == "MAC":
             # MAC alerts (Golden Cross, Death Cross) - store as trade alerts
-            # MAC alerts have no raw_score in message - use default constant
             direction = parsed.get("direction")
             price = parsed.get("price")
             if not direction or direction not in ("bullish", "bearish") or price is None:
@@ -362,7 +365,6 @@ async def handle_trade_alert(
                 source=source,
                 message=message,
                 direction=cast(Literal["bullish", "bearish"], direction),
-                raw_score=MAC_DEFAULT_RAW_SCORE,
                 price=float(price),
                 icons=icons,
                 timestamp=mac_ts_value,

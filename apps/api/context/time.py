@@ -530,7 +530,12 @@ async def load_time_context(
                 opinion_score,
                 overextension,
                 momentum_state,
-                price_structure
+                price_structure,
+                adx,
+                adx_exhausted,
+                choppiness,
+                bull_conviction_fading,
+                bear_conviction_fading
             FROM conditions
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) = $3
@@ -553,6 +558,11 @@ async def load_time_context(
             overextension=float(row["overextension"]) if row["overextension"] else None,
             momentum_state=row["momentum_state"],
             price_structure=row["price_structure"],
+            adx=float(row["adx"]) if row["adx"] is not None else None,
+            adx_exhausted=row["adx_exhausted"],
+            choppiness=float(row["choppiness"]) if row["choppiness"] is not None else None,
+            bull_conviction_fading=row["bull_conviction_fading"],
+            bear_conviction_fading=row["bear_conviction_fading"],
         )
         for row in conditions_raw
     ]

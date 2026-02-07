@@ -51,7 +51,7 @@ class TestGetTradeAlerts:
         assert "ticker" in alert
         assert "direction" in alert
         assert "timestamp" in alert
-        # raw_score comes from LEFT JOIN with trade_alert_qualifications (may be None)
+        # qualification_details comes from LEFT JOIN with trade_alert_qualifications (may be None)
 
     @pytest.mark.asyncio
     async def test_respects_limit(self, db_with_alerts):
@@ -333,7 +333,6 @@ class TestStoreConfidence:
 
         # Create a mock qualification result
         class MockQualificationResult:
-            raw_score = 75
             action = "trade"
             skip_reason = None
             tags = ["level_support"]
@@ -344,12 +343,13 @@ class TestStoreConfidence:
 
         result = MockQualificationResult()
 
-        conf_id = await repo.store_confidence(alert_id, 75, result)
+        conf_id = await repo.store_confidence(alert_id, result)
 
         assert conf_id is not None
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
-        assert row["raw_score"] == 75
+        assert row is not None
+        assert row["trade_alert_id"] == alert_id
 
     @pytest.mark.asyncio
     async def test_stores_skip_reason_in_column(self, db):
@@ -368,7 +368,6 @@ class TestStoreConfidence:
 
         # Create a mock qualification result with skip
         class MockSkipResult:
-            raw_score = 75
             action = "skip"
             skip_reason = "score 40 < min 49"
             tags = ["below_min_score:40<49"]
@@ -379,7 +378,7 @@ class TestStoreConfidence:
 
         result = MockSkipResult()
 
-        conf_id = await repo.store_confidence(alert_id, 75, result)
+        conf_id = await repo.store_confidence(alert_id, result)
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
         assert row["trade_skip_reason"] == "score 40 < min 49"
@@ -415,7 +414,6 @@ class TestStoreConfidence:
 
         # Create a mock qualification result with skip
         class MockSkipResult:
-            raw_score = 75
             action = "skip"
             skip_reason = "score 40 < min 49"
             tags = ["below_min_score:40<49"]
@@ -426,7 +424,7 @@ class TestStoreConfidence:
 
         result = MockSkipResult()
 
-        conf_id = await repo.store_confidence(alert_id, 75, result, backtest_run_id=backtest_run_id)
+        conf_id = await repo.store_confidence(alert_id, result, backtest_run_id=backtest_run_id)
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
         assert row["trade_skip_reason"] == "score 40 < min 49"
@@ -631,8 +629,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
-            VALUES ($1, $2, 75, '{"action": "trade"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details, created_at)
+            VALUES ($1, $2, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,
@@ -680,8 +678,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
-            VALUES ($1, $2, 75, '{"action": "trade"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details, created_at)
+            VALUES ($1, $2, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,
@@ -729,8 +727,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
-            VALUES ($1, $2, 50, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details, created_at)
+            VALUES ($1, $2, '{"action": "skip", "reason": "Low confidence"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,
@@ -764,8 +762,8 @@ class TestTradeApprovalRequired:
         conf_id = uuid4()
         await db.execute(
             """
-            INSERT INTO trade_alert_qualifications (id, trade_alert_id, raw_score, qualification_details, created_at)
-            VALUES ($1, $2, 75, '{"action": "trade"}'::jsonb, NOW())
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details, created_at)
+            VALUES ($1, $2, '{"action": "trade"}'::jsonb, NOW())
         """,
             conf_id,
             alert_id,

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict RXWbxjlEycQAyVAlYNM02YpGnDhlglJkHjUbcAbxbvuFdViPNP82KXxYHeseKIr
+\restrict aPyYFTwOznxRQSNkMgLIdm1f4Wpy5eMbYtuKUcLeDeXqc8krNfhPDZuJF2J68o9
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -151,6 +151,13 @@ CREATE TABLE public.conditions (
     session_progress integer,
     source character varying(50) DEFAULT 'conditions-0dte'::character varying,
     tv_alert_message text,
+    adx numeric(5,2),
+    adx_exhausted boolean,
+    choppiness numeric(5,2),
+    bull_conviction_fading boolean,
+    bear_conviction_fading boolean,
+    CONSTRAINT check_adx CHECK ((adx >= (0)::numeric)),
+    CONSTRAINT check_choppiness CHECK (((choppiness >= (0)::numeric) AND (choppiness <= (100)::numeric))),
     CONSTRAINT check_momentum_state CHECK ((((momentum_state)::text = ANY ((ARRAY['BullAccel'::character varying, 'BullDecel'::character varying, 'BearAccel'::character varying, 'BearDecel'::character varying])::text[])) OR (momentum_state IS NULL))),
     CONSTRAINT check_opinion_score CHECK (((opinion_score >= 1.0) AND (opinion_score <= 10.0))),
     CONSTRAINT check_volatility_percentile CHECK (((volatility_percentile >= 0) AND (volatility_percentile <= 100)))
@@ -412,13 +419,11 @@ COMMENT ON COLUMN public.system_settings.value IS 'Setting value as JSONB (suppo
 CREATE TABLE public.trade_alert_qualifications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     trade_alert_id uuid NOT NULL,
-    raw_score integer NOT NULL,
     qualification_details jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     qualification_trace jsonb,
     backtest_run_id uuid,
-    trade_skip_reason character varying(100),
-    CONSTRAINT trade_alert_confidences_raw_score_check CHECK ((raw_score >= 0))
+    trade_skip_reason character varying(100)
 );
 
 
@@ -436,13 +441,6 @@ COMMENT ON TABLE public.trade_alert_qualifications IS 'Stores qualification resu
 --
 
 COMMENT ON COLUMN public.trade_alert_qualifications.trade_alert_id IS 'References trade_alerts table (source alert for this qualification)';
-
-
---
--- Name: COLUMN trade_alert_qualifications.raw_score; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_alert_qualifications.raw_score IS 'Original confidence score from TradingView indicator (0-100)';
 
 
 --
@@ -1327,13 +1325,6 @@ CREATE INDEX idx_trade_alert_qualifications_created_at ON public.trade_alert_qua
 
 
 --
--- Name: idx_trade_alert_qualifications_raw_score; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_trade_alert_qualifications_raw_score ON public.trade_alert_qualifications USING btree (raw_score);
-
-
---
 -- Name: idx_trade_alert_qualifications_trace; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1540,5 +1531,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict RXWbxjlEycQAyVAlYNM02YpGnDhlglJkHjUbcAbxbvuFdViPNP82KXxYHeseKIr
+\unrestrict aPyYFTwOznxRQSNkMgLIdm1f4Wpy5eMbYtuKUcLeDeXqc8krNfhPDZuJF2J68o9
 

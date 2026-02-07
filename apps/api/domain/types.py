@@ -113,8 +113,6 @@ class TradeRow(TypedDict, total=False):
     remaining_quantity: int
     initial_quantity: int
     runner_breakeven_triggered: bool
-    # Event-enrichment fields (added for TTS/broadcast, not in DB)
-    raw_score: Optional[int]
 
 
 class TradePnlRow(TypedDict):
@@ -309,7 +307,6 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     ticker: Optional[str]
     direction: Optional[str]  # "bullish" or "bearish"
     pattern_type: Optional[str]
-    raw_score: Optional[int]
     price: Optional[Union[float, Decimal]]  # Can be float from parser or Decimal from DB
     timeframe: Optional[str]
     source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
@@ -483,6 +480,12 @@ class ParsedConditionsAlertDict(TypedDict, total=False):
     price_structure: str
     time_multiplier: float
     session_progress: int
+    # New condition metrics (for qualification gates)
+    adx: float
+    adx_exhausted: bool
+    choppiness: float
+    bull_conviction_fading: bool
+    bear_conviction_fading: bool
 
 
 # Union of all possible context alert return types
@@ -516,7 +519,6 @@ class TradeAlertQualificationRow(TypedDict, total=False):
 
     id: UUID
     trade_alert_id: UUID
-    raw_score: int
     qualification_details: Optional[JsonValue]
     created_at: datetime
     qualification_trace: Optional[JsonValue]
@@ -540,7 +542,6 @@ class TradeAlertWithQualification(TypedDict, total=False):
 
     # From trade_alert_qualifications (joined)
     trade_alert_qualification_id: Optional[UUID]  # Aliased from eq.id
-    raw_score: Optional[int]
     qualification_details: Optional[JsonValue]
     qualification_trace: Optional[JsonValue]
     trade_skip_reason: Optional[str]
@@ -561,8 +562,6 @@ class TradeAlertForBacktest(TypedDict, total=False):
     source: str
     tv_alert_message: str
     timestamp: datetime  # Aliased from created_at
-    stored_confidence: Optional[int]  # From qualification join
-    confidence: int  # Resolved confidence (from stored_confidence or parsed from message)
 
 
 class LevelAlertRow(TypedDict, total=False):
@@ -744,6 +743,11 @@ class ConditionRow(TypedDict, total=False):
     session_progress: Optional[int]
     source: Optional[str]
     tv_alert_message: Optional[str]
+    adx: Optional[Decimal]
+    adx_exhausted: Optional[bool]
+    choppiness: Optional[Decimal]
+    bull_conviction_fading: Optional[bool]
+    bear_conviction_fading: Optional[bool]
 
 
 class ConditionSummaryRow(TypedDict, total=False):
@@ -762,6 +766,11 @@ class ConditionSummaryRow(TypedDict, total=False):
     time_multiplier: Optional[Decimal]
     session_progress: Optional[int]
     source: Optional[str]
+    adx: Optional[Decimal]
+    adx_exhausted: Optional[bool]
+    choppiness: Optional[Decimal]
+    bull_conviction_fading: Optional[bool]
+    bear_conviction_fading: Optional[bool]
 
 
 class ConditionAtTimeRow(TypedDict, total=False):
@@ -778,6 +787,11 @@ class ConditionAtTimeRow(TypedDict, total=False):
     time_multiplier: Optional[Decimal]
     session_progress: Optional[int]
     created_at: datetime
+    adx: Optional[Decimal]
+    adx_exhausted: Optional[bool]
+    choppiness: Optional[Decimal]
+    bull_conviction_fading: Optional[bool]
+    bear_conviction_fading: Optional[bool]
 
 
 # =============================================================================
@@ -1027,6 +1041,25 @@ class LevelCongestionGateConfigDict(TypedDict, total=False):
     scan_distance: float  # Default: 20.0 - distance in points to scan for levels
 
 
+class ChoppinessGateConfigDict(TypedDict, total=False):
+    """Choppiness gate configuration."""
+
+    enabled: bool  # Default: False
+    max_choppiness: float  # Default: 61.8 - block when choppiness > threshold
+
+
+class AdxExhaustionGateConfigDict(TypedDict, total=False):
+    """ADX exhaustion gate configuration."""
+
+    enabled: bool  # Default: False
+
+
+class ConvictionFadingGateConfigDict(TypedDict, total=False):
+    """Conviction fading gate configuration."""
+
+    enabled: bool  # Default: False
+
+
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
@@ -1034,6 +1067,9 @@ class TradeGatesConfigDict(TypedDict, total=False):
     opposing_zone_wall: OpposingZoneWallGateConfigDict
     freight_train: FreightTrainGateConfigDict
     level_congestion: LevelCongestionGateConfigDict
+    choppiness: ChoppinessGateConfigDict
+    adx_exhaustion: AdxExhaustionGateConfigDict
+    conviction_fading: ConvictionFadingGateConfigDict
 
 
 class QualificationConfigDict(TypedDict, total=False):
@@ -1276,6 +1312,11 @@ class ConditionsInputDict(TypedDict, total=False):
     price_structure: Optional[str]
     time_multiplier: Optional[float]
     session_progress: Optional[int]
+    adx: Optional[float]
+    adx_exhausted: Optional[bool]
+    choppiness: Optional[float]
+    bull_conviction_fading: Optional[bool]
+    bear_conviction_fading: Optional[bool]
 
 
 class MarketConditionsDict(TypedDict, total=False):
@@ -1300,6 +1341,12 @@ class MarketConditionsDict(TypedDict, total=False):
     direction: Optional[str]  # "bullish", "bearish", or None
     price_structure: Optional[str]  # "TrendingUp", "TrendingDown", "Ranging", etc.
     last_condition: str  # For display
+    # New condition metrics (for qualification gates)
+    adx: Optional[float]
+    adx_exhausted: Optional[bool]
+    choppiness: Optional[float]
+    bull_conviction_fading: Optional[bool]
+    bear_conviction_fading: Optional[bool]
 
 
 # =============================================================================
@@ -1340,7 +1387,6 @@ class QualificationSignalDict(TypedDict):
     """Signal info at start of qualification."""
 
     direction: str
-    raw_score: int
 
 
 class QualificationResultInfoDict(TypedDict):
@@ -1418,7 +1464,6 @@ class BackfillTradeAlertRow(TypedDict):
     ticker: str
     direction: Literal["bullish", "bearish"]
     price: Decimal
-    raw_score: int
     source: str
     tv_alert_message: str
 
@@ -1463,6 +1508,11 @@ class BackfillConditionRow(TypedDict):
     session_progress: Optional[int]
     source: str
     tv_alert_message: str
+    adx: Optional[float]
+    adx_exhausted: Optional[bool]
+    choppiness: Optional[float]
+    bull_conviction_fading: Optional[bool]
+    bear_conviction_fading: Optional[bool]
 
 
 class BackfillLevelAlertRow(TypedDict):
@@ -1594,6 +1644,11 @@ class TimeContextConditionDict(TypedDict):
     overextension: Optional[float]
     momentum_state: Optional[str]
     price_structure: Optional[str]
+    adx: Optional[float]
+    adx_exhausted: Optional[bool]
+    choppiness: Optional[float]
+    bull_conviction_fading: Optional[bool]
+    bear_conviction_fading: Optional[bool]
 
 
 class CacheStatsDict(TypedDict):

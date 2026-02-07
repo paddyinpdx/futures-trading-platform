@@ -149,7 +149,6 @@ class TradeAlertQualificationResult:
     """Result of trade alert qualification pipeline."""
 
     action: str  # "trade", "skip"
-    raw_score: int
     tags: list[str] = field(default_factory=list)
     skip_reason: Optional[str] = None
 
@@ -163,7 +162,6 @@ class TradeAlertQualificationResult:
     def to_dict(self) -> dict[str, object]:
         return {
             "action": self.action,
-            "raw_score": self.raw_score,
             "tags": self.tags,
             "skip_reason": self.skip_reason,
             "nearest_support": self.nearest_support,
@@ -234,7 +232,7 @@ class TradeAlertQualifier:
         Process a trade alert through the qualification pipeline.
 
         Args:
-            alert: Trade alert dict with direction, raw_score, price
+            alert: Trade alert dict with direction, price
             levels: Current levels dict {name: price}
             current_price: Current underlying price
             fvg_zones: Active FVG zones [{direction, top, bottom}]
@@ -253,13 +251,10 @@ class TradeAlertQualifier:
         config = cast(QualificationConfigDict, {**self.config, **(override_config or {})})
 
         direction = (alert.get("direction") or "").lower()
-        raw_score = alert.get("raw_score")
-        if raw_score is None:
-            raw_score = 0
         tags: list[str] = []
 
         # Initialize trace builder
-        trace = QualificationTrace(direction, raw_score)
+        trace = QualificationTrace(direction)
 
         # Use the alert price for level evaluation
         level_price = current_price
@@ -275,7 +270,6 @@ class TradeAlertQualifier:
         gates_config: TradeGatesConfigDict = config.get("gates") or {}
         gate_result = self._apply_qualification_gates(
             direction=direction,
-            raw_score=raw_score,
             tags=tags,
             gates_config=gates_config,
             market_conditions=market_conditions,
@@ -296,7 +290,6 @@ class TradeAlertQualifier:
         if gating_context is not None:
             op_result = self._apply_trade_gates(
                 alert,
-                raw_score,
                 tags,
                 gating_context,
                 trace,
@@ -308,7 +301,6 @@ class TradeAlertQualifier:
 
         return TradeAlertQualificationResult(
             action="trade",
-            raw_score=raw_score,
             tags=tags,
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
@@ -367,7 +359,6 @@ class TradeAlertQualifier:
     def _apply_qualification_gates(
         self,
         direction: str,
-        raw_score: int,
         tags: list[str],
         gates_config: TradeGatesConfigDict,
         market_conditions: Optional[MarketConditionsDict],
@@ -393,7 +384,6 @@ class TradeAlertQualifier:
         def _make_blocked(skip_reason: str) -> TradeAlertQualificationResult:
             return TradeAlertQualificationResult(
                 action="skip",
-                raw_score=raw_score,
                 tags=tags,
                 skip_reason=skip_reason,
                 nearest_support=nearest_support,
@@ -534,6 +524,129 @@ class TradeAlertQualifier:
                     "Level Congestion Gate",
                     f"Pass ({opposing_count} opposing, need {min_opposing} to block)",
                     against=f"{level_ticker or 'Unknown'}:levels",
+                )
+
+        # --- Gate 5: Choppiness ---
+        choppiness_cfg = gates_config.get("choppiness") or {}
+        if choppiness_cfg.get("enabled", False):
+            chop_value = market_conditions.get("choppiness") if market_conditions else None
+            if chop_value is not None:
+                max_chop = choppiness_cfg.get("max_choppiness", 61.8)
+                if float(chop_value) > max_chop:
+                    tags.append(f"gate:choppiness:blocked:{chop_value}")
+                    trace.add_blocker(
+                        "Choppiness Gate",
+                        f"Choppiness {chop_value:.1f} > {max_chop}",
+                        against=f"{conditions_ticker}:choppiness",
+                        reported_at=conditions_reported_at,
+                    )
+                    return _make_blocked(f"choppiness:{chop_value}")
+                else:
+                    trace.add_step(
+                        "Choppiness Gate",
+                        f"Pass ({chop_value:.1f} <= {max_chop})",
+                        against=f"{conditions_ticker}:choppiness",
+                        reported_at=conditions_reported_at,
+                    )
+            else:
+                trace.add_step(
+                    "Choppiness Gate",
+                    "Pass (no choppiness data)",
+                    against=f"{conditions_ticker}:choppiness",
+                    reported_at=conditions_reported_at,
+                )
+
+        # --- Gate 6: ADX Exhaustion ---
+        adx_cfg = gates_config.get("adx_exhaustion") or {}
+        if adx_cfg.get("enabled", False):
+            adx_exhausted = market_conditions.get("adx_exhausted") if market_conditions else None
+            adx_value = market_conditions.get("adx") if market_conditions else None
+            if adx_exhausted is not None:
+                if not adx_exhausted:
+                    # ADX is strong but NOT exhausting — trend still strong, bad for reversals
+                    tags.append("gate:adx_exhaustion:blocked")
+                    trace.add_blocker(
+                        "ADX Exhaustion Gate",
+                        f"ADX not exhausted (ADX={adx_value})"
+                        if adx_value
+                        else "ADX not exhausted",
+                        against=f"{conditions_ticker}:adx",
+                        reported_at=conditions_reported_at,
+                    )
+                    return _make_blocked("adx_exhaustion:not_exhausted")
+                else:
+                    trace.add_step(
+                        "ADX Exhaustion Gate",
+                        f"Pass (ADX exhausted, ADX={adx_value})"
+                        if adx_value
+                        else "Pass (ADX exhausted)",
+                        against=f"{conditions_ticker}:adx",
+                        reported_at=conditions_reported_at,
+                    )
+            else:
+                trace.add_step(
+                    "ADX Exhaustion Gate",
+                    "Pass (no ADX data)",
+                    against=f"{conditions_ticker}:adx",
+                    reported_at=conditions_reported_at,
+                )
+
+        # --- Gate 7: Conviction Fading ---
+        conviction_cfg = gates_config.get("conviction_fading") or {}
+        if conviction_cfg.get("enabled", False):
+            if market_conditions:
+                bull_fading = market_conditions.get("bull_conviction_fading")
+                bear_fading = market_conditions.get("bear_conviction_fading")
+                if bull_fading is not None or bear_fading is not None:
+                    # For bullish trade: require bear_conviction_fading (opposing conviction weakening)
+                    # For bearish trade: require bull_conviction_fading
+                    if direction == "bullish":
+                        if bear_fading is not None and not bear_fading:
+                            tags.append("gate:conviction_fading:blocked:bear_not_fading")
+                            trace.add_blocker(
+                                "Conviction Fading Gate",
+                                "Bear conviction not fading (bullish trade blocked)",
+                                against=f"{conditions_ticker}:conviction",
+                                reported_at=conditions_reported_at,
+                            )
+                            return _make_blocked("conviction_fading:bear_not_fading")
+                        else:
+                            trace.add_step(
+                                "Conviction Fading Gate",
+                                f"Pass (bear_fading={bear_fading})",
+                                against=f"{conditions_ticker}:conviction",
+                                reported_at=conditions_reported_at,
+                            )
+                    elif direction == "bearish":
+                        if bull_fading is not None and not bull_fading:
+                            tags.append("gate:conviction_fading:blocked:bull_not_fading")
+                            trace.add_blocker(
+                                "Conviction Fading Gate",
+                                "Bull conviction not fading (bearish trade blocked)",
+                                against=f"{conditions_ticker}:conviction",
+                                reported_at=conditions_reported_at,
+                            )
+                            return _make_blocked("conviction_fading:bull_not_fading")
+                        else:
+                            trace.add_step(
+                                "Conviction Fading Gate",
+                                f"Pass (bull_fading={bull_fading})",
+                                against=f"{conditions_ticker}:conviction",
+                                reported_at=conditions_reported_at,
+                            )
+                else:
+                    trace.add_step(
+                        "Conviction Fading Gate",
+                        "Pass (no conviction data)",
+                        against=f"{conditions_ticker}:conviction",
+                        reported_at=conditions_reported_at,
+                    )
+            else:
+                trace.add_step(
+                    "Conviction Fading Gate",
+                    "Pass (no conditions data)",
+                    against=f"{conditions_ticker}:conviction",
+                    reported_at=conditions_reported_at,
                 )
 
         # All qualification gates passed
@@ -744,7 +857,6 @@ class TradeAlertQualifier:
     def _apply_trade_gates(
         self,
         alert: ParsedTradeAlertDict,
-        raw_score: int,
         tags: list[str],
         ctx: TradeGatingContext,
         trace: "QualificationTrace",
@@ -770,7 +882,6 @@ class TradeAlertQualifier:
         ) -> TradeAlertQualificationResult:
             return TradeAlertQualificationResult(
                 action=action,
-                raw_score=raw_score,
                 tags=tags,
                 skip_reason=skip_reason,
                 nearest_support=nearest_support,

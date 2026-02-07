@@ -215,7 +215,6 @@ class TradeAlertStoredEvent:
     source: str
     message: str
     direction: Optional[str]
-    raw_score: int  # Raw score from indicator (pre-qualification)
     price: Optional[float]
     icons: str
     timestamp: datetime
@@ -245,7 +244,6 @@ class TradeAlertQualifiedEvent:
     source: str
     message: str
     direction: Optional[str]
-    raw_score: int
     price: Optional[float]
     icons: str
     timestamp: datetime
@@ -278,7 +276,6 @@ class TradeAlertDisqualifiedEvent:
     source: str
     message: str
     direction: Optional[str]
-    raw_score: int
     price: Optional[float]
     icons: str
     timestamp: datetime

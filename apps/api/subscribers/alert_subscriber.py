@@ -256,7 +256,7 @@ class AlertQualifierSubscriber:
                 else effective_backtest_run_id
             )
             qual_id = await alert_repo.store_early_disqualification(
-                alert_id, event.raw_score, reason, backtest_run_uuid
+                alert_id, reason, backtest_run_uuid
             )
             await self._publish_disqualified(
                 event,
@@ -272,7 +272,6 @@ class AlertQualifierSubscriber:
 
         try:
             alert_ticker = event.ticker
-            raw_score = event.raw_score
             current_price = event.price or 0.0
 
             # Context lookups (levels, zones, conditions) use the POSITION ticker
@@ -286,7 +285,7 @@ class AlertQualifierSubscriber:
             # Preserves: source/ticker validation (done above), max_open_trades gating
             # Skips: level proximity scoring, zone scoring, momentum/conditions scoring
             # =======================================================================
-            if event.skip_qualification and raw_score > 0:
+            if event.skip_qualification:
                 # Minimal gating: check max_open_trades
                 gating_context = await self._build_gating_context(
                     event=event,
@@ -309,7 +308,7 @@ class AlertQualifierSubscriber:
                         else effective_backtest_run_id
                     )
                     qual_id = await alert_repo.store_early_disqualification(
-                        alert_id, raw_score, reason, backtest_run_uuid
+                        alert_id, reason, backtest_run_uuid
                     )
                     await self._publish_disqualified(event, reason, None)
                     return {
@@ -327,28 +326,16 @@ class AlertQualifierSubscriber:
 
                 skip_result = TradeAlertQualificationResult(
                     action="trade",
-                    raw_score=raw_score,
                     tags=[],
                 )
                 qual_id = await alert_repo.store_confidence(
-                    alert_id, raw_score, skip_result, backtest_run_id=effective_backtest_run_id
+                    alert_id, skip_result, backtest_run_id=effective_backtest_run_id
                 )
                 await self._publish_qualified(event, [], skip_result, qual_id)
                 return {
                     "action": "qualified",
                     "qualification_tags": [],
                     "trade_alert_qualification_id": str(qual_id) if qual_id else None,
-                }
-
-            # Skip qualification for alerts without confidence (informational)
-            if raw_score <= 0:
-                log_debug(f"Skipping qualification for informational alert: {event.alert_id}")
-                # Still publish qualified event for downstream
-                await self._publish_qualified(event, [], None)
-                return {
-                    "action": "qualified",
-                    "qualification_tags": [],
-                    "trade_alert_qualification_id": None,
                 }
 
             # Get context data - use time_context if provided (backtesting)
@@ -406,7 +393,6 @@ class AlertQualifierSubscriber:
             result = qualifier.process(
                 alert={
                     "direction": event.direction,
-                    "raw_score": raw_score,
                     "price": current_price,
                     "source": event.source,
                     "ticker": alert_ticker,
@@ -424,14 +410,12 @@ class AlertQualifierSubscriber:
             # Store confidence record and capture the ID
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
             trade_alert_qualification_id = await alert_repo.store_confidence(
-                alert_id, raw_score, result, backtest_run_id=effective_backtest_run_id
+                alert_id, result, backtest_run_id=effective_backtest_run_id
             )
 
             qualification_tags = result.tags
 
-            log_info(
-                f"Alert qualified: raw_score={raw_score}, action={result.action}, tags: {qualification_tags}"
-            )
+            log_info(f"Alert qualified: action={result.action}, tags: {qualification_tags}")
 
             # Check qualification result action
             if result.action == "skip":
@@ -503,7 +487,6 @@ class AlertQualifierSubscriber:
                 source=event.source,
                 message=event.message,
                 direction=event.direction,
-                raw_score=event.raw_score,
                 price=event.price,
                 icons=event.icons,
                 timestamp=datetime.now(pytz.UTC),
@@ -535,7 +518,6 @@ class AlertQualifierSubscriber:
                 source=event.source,
                 message=event.message,
                 direction=event.direction,
-                raw_score=event.raw_score,
                 price=event.price,
                 icons=event.icons,
                 timestamp=datetime.now(pytz.UTC),
@@ -709,7 +691,6 @@ class TradeOpeningSubscriber:
                         "source": event.source,
                         "message": event.message,
                         "direction": event.direction,
-                        "raw_score": event.raw_score,
                         "price": event.price,
                         "icons": event.icons,
                     },
@@ -762,7 +743,6 @@ class TradeOpeningSubscriber:
                 "source": event.source,
                 "message": event.message,
                 "direction": event.direction,
-                "raw_score": event.raw_score,
                 "price": event.price,
                 "icons": event.icons,
             }
@@ -781,7 +761,6 @@ class TradeOpeningSubscriber:
                 qd = event.qualification_details
                 qualification_result = TradeAlertQualificationResult(
                     action=qd.get("action", "trade"),
-                    raw_score=qd.get("raw_score", event.raw_score),
                     tags=qd.get("tags", []),
                     skip_reason=qd.get("skip_reason"),
                     nearest_support=qd.get("nearest_support"),

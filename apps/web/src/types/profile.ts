@@ -74,6 +74,9 @@ export interface TradingProfileSettings {
       opposing_zone_wall?: { enabled: boolean; min_health?: number; max_distance?: number }
       freight_train?: { enabled: boolean }
       level_congestion?: { enabled: boolean; min_opposing_levels?: number; scan_distance?: number }
+      choppiness?: { enabled: boolean; max_choppiness?: number }
+      adx_exhaustion?: { enabled: boolean }
+      conviction_fading?: { enabled: boolean }
     }
   }
   management: {

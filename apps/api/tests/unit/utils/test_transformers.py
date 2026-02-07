@@ -139,7 +139,6 @@ class TestTransformPendingTrade:
             "price_stop_loss": Decimal("6950.00"),
             "breakeven_mode": "price_pct",
             "price_breakeven": None,
-            "raw_score": 75,
             "qualification_details": {"boost": 5},
         }
 

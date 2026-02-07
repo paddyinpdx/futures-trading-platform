@@ -308,7 +308,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 )
                 : (
                   <div className='font-medium'>
-                    {position.alert_source ?? 'N/A'}: {position.raw_confidence ?? 0}
+                    {position.alert_source ?? 'N/A'}
                   </div>
                 )}
             </div>
