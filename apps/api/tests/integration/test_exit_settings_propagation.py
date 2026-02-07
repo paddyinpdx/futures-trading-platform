@@ -207,47 +207,6 @@ class TestStopLossSimplification:
         assert resolved["stop_loss_points"] == 10.0
 
 
-class TestLegacyFormatCompatibility:
-    """
-    Test backward compatibility with legacy ExitCondition format.
-
-    Existing profiles in the database may have stop_loss as an object:
-    {"points_from_entry": -10, "watch_ticker": "MES1", ...}
-
-    The service should extract the points_from_entry value and convert to positive.
-    """
-
-    @pytest.mark.asyncio
-    async def test_legacy_object_format_extracts_points_from_entry(self, db_pool, system_config):
-        """
-        Legacy format with points_from_entry should be extracted to simple positive float.
-        """
-        repos = Repositories(db_pool)
-        service = TradeService(db_pool, system_config)
-        service.repos = repos
-
-        # Legacy format (as might exist in database)
-        legacy_exit_settings = {
-            "stop_loss": {
-                "points_from_entry": -15.0,
-                "watch_ticker": "MES1",
-                "zone_above": 2.0,
-                "zone_below": 2.0,
-            },
-        }
-
-        resolved = service._resolve_exit_settings_from_config(
-            exit_settings=legacy_exit_settings,
-            entry_price=6050.0,
-            direction="bullish",
-        )
-
-        # Should extract the float value and convert to positive
-        assert resolved["stop_loss_points"] == 15.0, (
-            f"Should extract points_from_entry value as positive, got {resolved['stop_loss_points']}"
-        )
-
-
 class TestAllExitTypesPropagate:
     """
     Test that ALL exit types in ExitSettings propagate correctly.

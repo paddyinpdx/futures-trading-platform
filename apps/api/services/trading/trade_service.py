@@ -30,9 +30,6 @@ import asyncpg
 import pytz
 
 from context import TimeContext
-
-# Backward compatibility alias
-TimeContext = TimeContext
 from domain import Trade, TradeAlert
 from domain.types import (
     BreakevenSettingsDict,
@@ -2150,21 +2147,10 @@ class TradeService:
                     ScaleOutSettingsDict, exit_settings.scale_out.model_dump()
                 )
         else:
-            # Legacy dict - use .get() for backward compatibility
-            # Check for both new (stop_loss_points) and old (stop_loss) field names
-            stop_loss_value = exit_settings.get("stop_loss_points") or exit_settings.get(
-                "stop_loss"
-            )
+            # Raw dict from config_snapshot JSONB
+            stop_loss_value = exit_settings.get("stop_loss_points")
             if stop_loss_value is not None:
-                # Handle both float and legacy dict format
-                if isinstance(stop_loss_value, (int, float)):
-                    resolved["stop_loss_points"] = float(stop_loss_value)
-                elif isinstance(stop_loss_value, dict):
-                    # Legacy dict format - extract points_from_entry and convert to positive
-                    points = stop_loss_value.get("points_from_entry")
-                    if isinstance(points, (int, float)):
-                        # Convert to positive (new convention: always positive)
-                        resolved["stop_loss_points"] = abs(float(points))
+                resolved["stop_loss_points"] = float(stop_loss_value)
             if exit_settings.get("breakeven"):
                 resolved["breakeven"] = exit_settings["breakeven"]
             if exit_settings.get("trailing"):

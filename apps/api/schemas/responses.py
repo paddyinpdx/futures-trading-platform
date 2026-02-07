@@ -521,7 +521,7 @@ class TradeItem(BaseModel):
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
 
     # Qualification data
-    qualification_details: Optional[Any] = Field(
+    qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
     alert_source: Optional[str] = Field(

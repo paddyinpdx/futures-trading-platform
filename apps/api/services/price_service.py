@@ -49,9 +49,6 @@ PRICE_POLLING_INTERVAL_SECONDS = 5
 # Tickers to poll for prices
 PRICE_POLLING_TICKERS = ["MES1", "MNQ1", "SPX", "SPY", "QQQ"]
 
-# Legacy alias for backwards compatibility
-PRICE_INTERVAL_SECONDS = PRICE_POLLING_INTERVAL_SECONDS
-
 
 class PriceService:
     """
@@ -241,13 +238,13 @@ class PriceService:
         Args:
             ticker: Ticker symbol (e.g., "SPX")
             target_date: Date to fetch prices for
-            interval_ms: Interval in milliseconds (default: PRICE_INTERVAL_SECONDS * 1000)
+            interval_ms: Interval in milliseconds (default: PRICE_POLLING_INTERVAL_SECONDS * 1000)
 
         Returns:
             List of price dicts: [{"timestamp": datetime, "price": float}, ...]
         """
         if interval_ms is None:
-            interval_ms = PRICE_INTERVAL_SECONDS * 1000
+            interval_ms = PRICE_POLLING_INTERVAL_SECONDS * 1000
 
         tz = pytz.timezone("America/Los_Angeles")
 
@@ -462,5 +459,5 @@ def init_price_service(
         get_kokoro_tts=get_kokoro_tts,
         get_error_service=get_error_service,
     )
-    log_info(f"PriceService initialized (interval={PRICE_INTERVAL_SECONDS}s)")
+    log_info(f"PriceService initialized (interval={PRICE_POLLING_INTERVAL_SECONDS}s)")
     return _price_service

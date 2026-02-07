@@ -101,10 +101,6 @@ LEVEL_SOURCES = {
 # Significant levels for qualification are from these sources
 SIGNIFICANT_LEVEL_SOURCES = ["KDL", "MPL"]
 
-# Legacy aliases (for backward compatibility)
-EXPECTED_STATIC_LEVELS = LEVELS_BY_SOURCE_KDL + LEVELS_BY_SOURCE_MPL
-EXPECTED_DYNAMIC_LEVELS = LEVELS_BY_SOURCE_MA
-
 # Market Conditions fields
 CONDITIONS_FIELDS = [
     "volatility_percentile",  # Blocker if too low

@@ -32,15 +32,12 @@ from domain.types import (
     ParsedZonesAlertDict,
     ProximityAlertResultDict,
 )
-from services.price_cache import SpxPriceCache
+
 from services.alerts._parser import (
     extract_price_from_message,
     parse_context_alert,
     parse_trade_alert,
 )
-
-# Backwards compatibility - use new name internally
-parse_level_alert = parse_context_alert
 from events import (
     ErrorRaisedEvent,
     get_event_bus,
@@ -59,7 +56,6 @@ async def handle_context_alert(
     message: str,
     db_pool,
     trading_engine,
-    spx_price_cache: SpxPriceCache,
     kokoro_tts=None,
 ) -> ContextAlertResult:
     """
@@ -73,14 +69,13 @@ async def handle_context_alert(
         message: Raw alert message from TradingView
         db_pool: Database pool
         trading_engine: Trading engine instance (only for trade monitoring, not storage)
-        spx_price_cache: Dict with keys 'price', 'date', 'timestamp' for SPX open price
         kokoro_tts: Kokoro TTS instance for trade exit announcements
 
     Returns:
         Response dict with status and type
     """
     log_debug(f"DEBUG raw message: {message}")
-    parsed = parse_level_alert(message)
+    parsed = parse_context_alert(message)
 
     if not parsed:
         return {"status": "ok", "type": "context", "error": "parse failed"}
@@ -223,10 +218,6 @@ async def handle_context_alert(
         return {"status": "ok", "type": "zone", "zone_type": zone_type}
 
     return {"status": "ok", "type": parsed["type"]}
-
-
-# Backwards compatibility alias
-handle_level_alert = handle_context_alert
 
 
 async def handle_trade_alert(

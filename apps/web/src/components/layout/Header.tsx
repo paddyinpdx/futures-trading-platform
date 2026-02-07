@@ -71,15 +71,6 @@ export function Header() {
         {/* Ticker Prices Area - hidden in historical mode */}
         {!isHistorical && (
           <div className='ml-6 flex items-center gap-6 border-l pl-6'>
-            {tickerPrices['SPX'] && (
-              <TickerDisplay
-                ticker='SPX'
-                current={tickerPrices['SPX'].current}
-                reference={tickerPrices['SPX'].reference}
-                referenceType={tickerPrices['SPX'].referenceType}
-                timestamp={tickerPrices['SPX'].timestamp}
-              />
-            )}
             {tickerPrices['MES1'] && (
               <TickerDisplay
                 ticker='MES'

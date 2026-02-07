@@ -443,7 +443,7 @@ async def load_time_context(
             market_conditions=cached.market_conditions,
         )
 
-    from services.price_service import PRICE_INTERVAL_SECONDS, get_price_service
+    from services.price_service import PRICE_POLLING_INTERVAL_SECONDS, get_price_service
 
     # Use PriceService if available, otherwise fall back to direct loading
     price_service = get_price_service()
@@ -453,7 +453,7 @@ async def load_time_context(
         price_data = await price_service.get_historical_prices(
             ticker=ticker,
             target_date=backtest_date,
-            interval_ms=PRICE_INTERVAL_SECONDS * 1000,
+            interval_ms=PRICE_POLLING_INTERVAL_SECONDS * 1000,
         )
         prices = [(p["timestamp"], p["price"]) for p in price_data]
     else:
@@ -617,8 +617,3 @@ async def _load_historical_prices_direct(
         backtest_date,
     )
     return [(row["timestamp"], float(row["price"])) for row in prices_raw]
-
-
-# Backward compatibility alias
-HistoricalTimeContext = TimeContext
-load_historical_context = load_time_context

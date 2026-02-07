@@ -23,13 +23,9 @@ from .trade_alert_service import TradeAlertService, AlertResult
 from .context_alert_service import ContextAlertService
 from .level_proximity_alert_service import LevelProximityAlertService
 
-# Backwards compatibility alias (will be removed in future)
-AlertService = TradeAlertService
-
 __all__ = [
     "TradeAlertService",
     "ContextAlertService",
     "LevelProximityAlertService",
-    "AlertService",  # Deprecated alias
     "AlertResult",
 ]

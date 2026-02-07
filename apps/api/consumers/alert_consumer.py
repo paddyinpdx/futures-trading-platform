@@ -17,8 +17,8 @@ import asyncio
 import os
 from typing import Any, Callable, Optional
 
-from handlers.alerts import handle_level_alert, handle_trade_alert
-from services.price_cache import SpxPriceCache
+from handlers.alerts import handle_context_alert, handle_trade_alert
+
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 
@@ -35,7 +35,6 @@ class AlertConsumer:
         get_db_pool: Callable,
         get_trading_engine: Callable,
         get_kokoro_tts: Callable,
-        spx_price_cache: SpxPriceCache,
         is_approval_required_func: Callable,
     ):
         """
@@ -45,13 +44,11 @@ class AlertConsumer:
             get_db_pool: Function to get database pool
             get_trading_engine: Function to get trading engine
             get_kokoro_tts: Function to get TTS engine
-            spx_price_cache: SPX price cache dict
             is_approval_required_func: Function to check approval requirements
         """
         self._get_db_pool = get_db_pool
         self._get_trading_engine = get_trading_engine
         self._get_kokoro_tts = get_kokoro_tts
-        self._spx_price_cache = spx_price_cache
         self._is_approval_required = is_approval_required_func
         self._running = False
         self._tasks: list[asyncio.Task] = []
@@ -185,11 +182,10 @@ class AlertConsumer:
             kokoro_tts = self._get_kokoro_tts()
 
             # Process through existing handler
-            result = await handle_level_alert(
+            result = await handle_context_alert(
                 message=message,
                 db_pool=db_pool,
                 trading_engine=trading_engine,
-                spx_price_cache=self._spx_price_cache,
                 kokoro_tts=kokoro_tts,
             )
 
@@ -208,7 +204,6 @@ async def start_alert_consumers(
     get_db_pool: Callable,
     get_trading_engine: Callable,
     get_kokoro_tts: Callable,
-    spx_price_cache: SpxPriceCache,
     is_approval_required_func: Callable,
 ) -> Optional[AlertConsumer]:
     """
@@ -218,7 +213,6 @@ async def start_alert_consumers(
         get_db_pool: Function to get database pool
         get_trading_engine: Function to get trading engine
         get_kokoro_tts: Function to get TTS engine
-        spx_price_cache: SPX price cache dict
         is_approval_required_func: Function to check approval requirements
 
     Returns:
@@ -247,7 +241,6 @@ async def start_alert_consumers(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
-        spx_price_cache=spx_price_cache,
         is_approval_required_func=is_approval_required_func,
     )
 

@@ -38,7 +38,7 @@ from utils.config import load_config
 from utils.exceptions import KeryxError
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.notification_service import notify
-from services.price_cache import create_spx_price_cache, update_spx_price_cache
+
 from services.price_provider import DbPriceProvider
 from services.tts_service import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
 
@@ -46,9 +46,6 @@ DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
 db_pool: Optional[asyncpg.Pool] = None
 trading_engine: Optional[TradeService] = None
-
-# Cache for SPX opening price (fetched once per day)
-spx_price_cache = create_spx_price_cache()
 
 # --- Configuration ---
 WS_PORT = 8001
@@ -434,15 +431,7 @@ async def startup_event():
     asyncio.create_task(schwab_auth_monitor(_get_trading_engine, _get_kokoro_tts))
     log_info("Schwab auth monitor started", "🔐")
 
-    # Load SPX reference price from database (must complete before accepting requests)
     await get_db_pool()
-    from datetime import datetime
-    from repositories.prices import PriceRepository
-
-    price_repo = PriceRepository(db_pool)
-    today = datetime.now().date()
-    spx_ref_price = await price_repo.get_reference_price_for_date("SPX", "TV-CAG", today)
-    update_spx_price_cache(spx_price_cache, spx_ref_price)
 
     # Initialize event bus and register subscribers
     from events import init_event_bus
@@ -487,7 +476,6 @@ async def startup_event():
         get_db_pool=_get_db_pool,
         get_trading_engine=_get_trading_engine,
         get_kokoro_tts=_get_kokoro_tts,
-        spx_price_cache=spx_price_cache,
         is_approval_required_func=is_approval_required,
     )
 

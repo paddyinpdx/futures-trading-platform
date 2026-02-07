@@ -36,7 +36,7 @@ from domain.types import (
     ParsedZoneItemDict,
     ParsedZonesAlertDict,
 )
-from utils.logger import log_debug, log_info, log_warning
+from utils.logger import log_debug, log_warning
 
 # Level name mappings (indicators now send full names, but keep "price" mapping)
 DEFAULT_LEVEL_NAMES = {
@@ -176,10 +176,6 @@ def is_context_alert(message: str) -> bool:
     return True
 
 
-# Backwards compatibility alias (will be removed in future)
-is_level_alert = is_context_alert
-
-
 def parse_context_alert(
     message: str, level_names: Optional[dict[str, str]] = None
 ) -> Optional[ParsedContextAlertResult]:
@@ -276,10 +272,6 @@ def parse_context_alert(
                 break
 
     return result
-
-
-# Backwards compatibility alias (will be removed in future)
-parse_level_alert = parse_context_alert
 
 
 def _parse_level_alert(
@@ -910,114 +902,3 @@ def extract_price_from_message(message: str) -> Optional[float]:
                 return price
 
     return None
-
-
-# Testing
-if __name__ == "__main__":
-    log_info("=== KDL/MPL Tests (batch key:value format) ===")
-
-    test_kdl = "KDL|MES1!|sett:6050|ph:6075|pl:5980|phb:6027"
-    result = parse_level_alert(test_kdl)
-    log_info(f"KDL: {result}")
-
-    test_mpl = "MPL|MES1!|poc:6045|vah:6060|val:6030"
-    result = parse_level_alert(test_mpl)
-    log_info(f"MPL: {result}")
-
-    log_info("\n=== FVG Tests (zone format) ===")
-
-    test_fvg_bull = "FVG|MES1!|bull|6050|6045"
-    result = parse_level_alert(test_fvg_bull)
-    log_info(f"FVG Bull: {result}")
-
-    test_fvg_bear = "FVG|MES1!|bear|6080|6075"
-    result = parse_level_alert(test_fvg_bear)
-    log_info(f"FVG Bear: {result}")
-
-    log_info("\n=== FVGACTIVE Tests ===")
-
-    test_fvg_active = "FVGACTIVE|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085"
-    result = parse_level_alert(test_fvg_active)
-    log_info(f"FVGACTIVE: {result}")
-
-    log_info("\n=== FVGFILL Tests ===")
-
-    test_fvg_fill = "FVGFILL|MES1!|bull|6050|6045"
-    result = parse_level_alert(test_fvg_fill)
-    log_info(f"FVGFILL: {result}")
-
-    log_info("\n=== MA Tests (single level format) ===")
-
-    test_ma = "MA|MES1!|5m8EMA|6048.75"
-    result = parse_level_alert(test_ma)
-    log_info(f"MA 5m8EMA: {result}")
-
-    test_ma_daily = "MA|MES1!|D21EMA|6100.50"
-    result = parse_level_alert(test_ma_daily)
-    log_info(f"MA D21EMA: {result}")
-
-    log_info("\n=== RVW Tests (Rolling VWAP) ===")
-
-    test_rvw_d = "RVW|MES1!|D|6045.25"
-    result = parse_level_alert(test_rvw_d)
-    log_info(f"RVW Daily: {result}")
-
-    test_rvw_w = "RVW|MES1!|W|6030.00"
-    result = parse_level_alert(test_rvw_w)
-    log_info(f"RVW Weekly: {result}")
-
-    test_rvw_dev = "RVW|MES1!|D+2|6075.00"
-    result = parse_level_alert(test_rvw_dev)
-    log_info(f"RVW +2σ: {result}")
-
-    test_rvw_dev_neg = "RVW|MES1!|D-1|6020.00"
-    result = parse_level_alert(test_rvw_dev_neg)
-    log_info(f"RVW -1σ: {result}")
-
-    log_info("\n=== DVW Tests (Daily VWAP 1-3 day) ===")
-
-    test_dvw_1d = "DVW|MES1!|1D|6045.00"
-    result = parse_level_alert(test_dvw_1d)
-    log_info(f"DVW 1-Day: {result}")
-
-    test_dvw_2d = "DVW|MES1!|2D|6042.75"
-    result = parse_level_alert(test_dvw_2d)
-    log_info(f"DVW 2-Day: {result}")
-
-    log_info("\n=== PRICE Tests (trade management) ===")
-
-    test_price_1m = "PRICE|SPX|1m|6045.25"
-    result = parse_level_alert(test_price_1m)
-    log_info(f"PRICE 1m: {result}")
-
-    test_price_5m = "PRICE|SPX|5m|6048.00"
-    result = parse_level_alert(test_price_5m)
-    log_info(f"PRICE 5m: {result}")
-
-    log_info("\n=== Trade Alert Tests ===")
-
-    test_trades = [
-        "REV|MES1|bullish|Pin Bar|6045.00",
-        "REV|SPX|bearish|Engulfing|6935.88",
-        "REV|NQ1|bullish|Consolidation Breakout|21500.00",
-    ]
-
-    for trade in test_trades:
-        trade_result = parse_trade_alert(trade)
-        log_info(f"Trade: {trade_result}")
-
-    log_info("\n=== MAC (MA Cross) Trade Alert Tests ===")
-
-    test_mac_alerts = [
-        "MAC|MES1!|bullish|Golden Cross|6048.75",
-        "MAC|SPX|bearish|Death Cross|5975.50",
-    ]
-
-    for mac_alert in test_mac_alerts:
-        # First check routing
-        is_level = is_level_alert(mac_alert)
-        log_info(f"MAC is_level_alert: {is_level} (should be False)")
-
-        # Then parse
-        trade_result = parse_trade_alert(mac_alert)
-        log_info(f"MAC Trade: {trade_result}")

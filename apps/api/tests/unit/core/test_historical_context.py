@@ -1,5 +1,5 @@
 """
-Unit tests for HistoricalTimeContext.
+Unit tests for TimeContext.
 
 Tests the context's role as the SINGLE SOURCE OF TRUTH for timestamps
 during backtesting and simulation.
@@ -15,16 +15,13 @@ pydantic = pytest.importorskip("pydantic", reason="pydantic required for histori
 
 from context import TimeContext
 
-# Test uses HistoricalTimeContext name for backward compatibility
-HistoricalTimeContext = TimeContext
 
-
-class TestHistoricalTimeContext:
-    """Tests for HistoricalTimeContext."""
+class TestTimeContext:
+    """Tests for TimeContext."""
 
     def test_create_empty_context(self):
         """Context can be created with just ticker (minimal)."""
-        context = HistoricalTimeContext(ticker="SPX")
+        context = TimeContext(ticker="SPX")
         assert context.current_time is None
         assert context.prices == []
         assert context.levels == []
@@ -34,7 +31,7 @@ class TestHistoricalTimeContext:
     def test_create_context_with_current_time(self):
         """Context can be created with ticker and current_time (for simulation)."""
         now = datetime.now(pytz.UTC)
-        context = HistoricalTimeContext(ticker="SPX", current_time=now)
+        context = TimeContext(ticker="SPX", current_time=now)
         assert context.current_time == now
 
     def test_current_time_is_mutable(self):
@@ -43,7 +40,7 @@ class TestHistoricalTimeContext:
         t1 = tz.localize(datetime(2026, 1, 5, 7, 0, 0))
         t2 = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
 
-        context = HistoricalTimeContext(ticker="SPX", current_time=t1)
+        context = TimeContext(ticker="SPX", current_time=t1)
         assert context.current_time == t1
 
         context.current_time = t2
@@ -54,10 +51,10 @@ class TestHistoricalTimeContext:
         import pytest
 
         with pytest.raises(TypeError, match="missing 1 required keyword-only argument: 'ticker'"):
-            HistoricalTimeContext()
+            TimeContext()
 
 
-class TestHistoricalTimeContextPrices:
+class TestTimeContextPrices:
     """Tests for price lookups."""
 
     @pytest.fixture
@@ -70,7 +67,7 @@ class TestHistoricalTimeContextPrices:
             (tz.localize(datetime(2026, 1, 5, 7, 30, 0)), 6910.0),
             (tz.localize(datetime(2026, 1, 5, 8, 0, 0)), 6915.0),
         ]
-        return HistoricalTimeContext(prices=prices, ticker="SPX")
+        return TimeContext(prices=prices, ticker="SPX")
 
     def test_get_price_no_current_time(self, context_with_prices):
         """Returns None when current_time not set."""
@@ -113,7 +110,7 @@ class TestHistoricalTimeContextPrices:
         assert context_with_prices.get_price_at(ts, "SPX") == 6910.0
 
 
-class TestHistoricalTimeContextLevels:
+class TestTimeContextLevels:
     """Tests for level lookups."""
 
     @pytest.fixture
@@ -140,7 +137,7 @@ class TestHistoricalTimeContextLevels:
                 "display_name": "5m 21 EMA",
             },
         ]
-        return HistoricalTimeContext(levels=levels, ticker="SPX")
+        return TimeContext(levels=levels, ticker="SPX")
 
     def test_get_level_no_current_time(self, context_with_levels):
         """Returns None when current_time not set."""
@@ -169,7 +166,7 @@ class TestHistoricalTimeContextLevels:
         assert levels["5m21EMA"]["price"] == 6890.0
 
 
-class TestHistoricalTimeContextZones:
+class TestTimeContextZones:
     """Tests for FVG zone lookups."""
 
     @pytest.fixture
@@ -192,7 +189,7 @@ class TestHistoricalTimeContextZones:
                 "invalidated_at": tz.localize(datetime(2026, 1, 5, 8, 0, 0)),
             },
         ]
-        return HistoricalTimeContext(zones=zones, ticker="SPX")
+        return TimeContext(zones=zones, ticker="SPX")
 
     def test_get_active_zones_no_current_time(self, context_with_zones):
         """Returns empty list when current_time not set."""
@@ -222,7 +219,7 @@ class TestHistoricalTimeContextZones:
         assert zones[0]["direction"] == "demand"
 
 
-class TestHistoricalTimeContextUsagePattern:
+class TestTimeContextUsagePattern:
     """Tests for typical usage patterns in backtesting."""
 
     def test_update_current_time_during_backtest(self):
@@ -233,7 +230,7 @@ class TestHistoricalTimeContextUsagePattern:
             (tz.localize(datetime(2026, 1, 5, 7, 30, 0)), 6910.0),
             (tz.localize(datetime(2026, 1, 5, 8, 0, 0)), 6920.0),
         ]
-        context = HistoricalTimeContext(prices=prices, ticker="SPX")
+        context = TimeContext(prices=prices, ticker="SPX")
 
         # Simulate backtest loop
         for ts, expected_price in prices:
@@ -245,7 +242,7 @@ class TestHistoricalTimeContextUsagePattern:
         tz = pytz.timezone("America/Los_Angeles")
         signal_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
 
-        context = HistoricalTimeContext(ticker="SPX", current_time=signal_time)
+        context = TimeContext(ticker="SPX", current_time=signal_time)
 
         # In actual code, this would be:
         # await trade_repo.create_trade({
@@ -257,7 +254,7 @@ class TestHistoricalTimeContextUsagePattern:
     def test_minimal_context_for_simulation(self):
         """Simulation can use minimal context with ticker and current_time."""
         now = datetime.now(pytz.UTC)
-        context = HistoricalTimeContext(ticker="SPX", current_time=now)
+        context = TimeContext(ticker="SPX", current_time=now)
 
         # Services should be able to use context even without pre-loaded data
         assert context.current_time == now

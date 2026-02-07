@@ -36,9 +36,6 @@ from domain.types import (
     QualificationConfigDict,
     ZoneRow,
 )
-
-# Backward compatibility alias
-TimeContext = TimeContext
 from services.trading._qualification import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,

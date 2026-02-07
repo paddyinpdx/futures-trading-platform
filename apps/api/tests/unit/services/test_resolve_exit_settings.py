@@ -198,11 +198,11 @@ class TestResolveExitSettingsFromConfig:
         assert "scale_out" in result
 
     # =========================================================================
-    # LEGACY DICT FORMAT TESTS
+    # RAW DICT FORMAT TESTS (from config_snapshot JSONB)
     # =========================================================================
 
-    def test_legacy_dict_stop_loss_float(self, resolver):
-        """Test legacy dict format with float stop loss (new field name)."""
+    def test_dict_stop_loss_float(self, resolver):
+        """Test raw dict format with float stop loss."""
         exit_settings = {
             "stop_loss_points": 10.0,
         }
@@ -212,20 +212,8 @@ class TestResolveExitSettingsFromConfig:
         assert result is not None
         assert result["stop_loss_points"] == 10.0
 
-    def test_legacy_dict_stop_loss_object_with_points_from_entry(self, resolver):
-        """Test legacy dict format with old ExitCondition-style object (backward compat)."""
-        exit_settings = {
-            "stop_loss": {"points_from_entry": -10.0},
-        }
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
-
-        # Should extract points_from_entry value and convert to positive
-        assert result is not None
-        assert result["stop_loss_points"] == 10.0  # Converted to positive
-
-    def test_legacy_dict_with_breakeven(self, resolver):
-        """Test legacy dict with breakeven (passed through as-is)."""
+    def test_dict_with_breakeven(self, resolver):
+        """Test raw dict with breakeven (passed through as-is)."""
         exit_settings = {
             "stop_loss_points": 10.0,
             "breakeven": {
