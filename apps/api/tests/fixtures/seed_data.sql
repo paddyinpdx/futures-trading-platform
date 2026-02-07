@@ -18,11 +18,11 @@ INSERT INTO trading_profiles (name, settings, is_active, is_system, description)
 
 -- Trade Alerts
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('d90b5907-d832-41b0-ac36-f774e357c5d9', '2026-01-28T18:10:02.835730+00:00', 'SPX', 'REV', 'bullish', 6974.13, 'REV|SPX|bullish|Pinbar|91|6974.13', '🟢'),
-  ('0ce494d2-8e9a-404a-9f82-9d571af6bf94', '2026-01-28T18:00:04.757545+00:00', 'SPX', 'REV', 'bullish', 6977.21, 'REV|SPX|bullish|Consolidation Breakout|65|6977.21', '🟢🚀'),
-  ('00843443-304b-4f53-b222-aaf0e7450352', '2026-01-28T17:06:21.726643+00:00', 'SPX', 'REV', 'bearish', 6976.85, 'REV|SPX|bearish|Consolidation Breakdown|69|6976.85', '🔴'),
+  ('d90b5907-d832-41b0-ac36-f774e357c5d9', '2026-01-28T18:10:02.835730+00:00', 'SPX', 'REV', 'bullish', 6974.13, 'REV|SPX|bullish|Pinbar|6974.13', '🟢'),
+  ('0ce494d2-8e9a-404a-9f82-9d571af6bf94', '2026-01-28T18:00:04.757545+00:00', 'SPX', 'REV', 'bullish', 6977.21, 'REV|SPX|bullish|Consolidation Breakout|6977.21', '🟢🚀'),
+  ('00843443-304b-4f53-b222-aaf0e7450352', '2026-01-28T17:06:21.726643+00:00', 'SPX', 'REV', 'bearish', 6976.85, 'REV|SPX|bearish|Consolidation Breakdown|6976.85', '🔴'),
   ('e0d86c80-0101-4903-9503-2da6311954bb', '2026-01-28T15:50:01.533607+00:00', 'SPX', 'MAC', 'bearish', 6981.84, 'MAC|SPX|bearish|Death Cross|6981.84', '🔴💀'),
-  ('1ef40ac2-8f84-46f0-a9f7-f83fdb0d8527', '2026-01-27T21:00:00+00:00', 'SPX', 'REV', 'bearish', 6979.97, 'REV|SPX|bearish|Consolidation Breakdown|74|6979.97', '');
+  ('1ef40ac2-8f84-46f0-a9f7-f83fdb0d8527', '2026-01-27T21:00:00+00:00', 'SPX', 'REV', 'bearish', 6979.97, 'REV|SPX|bearish|Consolidation Breakdown|6979.97', '');
 
 -- Trade Alert Qualifications
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details, qualification_trace, created_at) VALUES
@@ -178,16 +178,16 @@ INSERT INTO prices (created_at, ticker, price, source) VALUES
 -- MES1 trade alerts for 2025-01-15 (synthetic for backtest tests)
 -- Bullish alert at session low, Bearish alert at session high
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('a1111111-1111-1111-1111-111111111111', '2025-01-15T16:45:00+00:00', 'MES1', 'REV', 'bullish', 5959.50, 'REV|MES1!|bullish|Pinbar|75|5959.50', '🟢'),
-  ('a2222222-2222-2222-2222-222222222222', '2025-01-15T19:40:00+00:00', 'MES1', 'REV', 'bearish', 5998.00, 'REV|MES1!|bearish|Pinbar|70|5998.00', '🔴');
+  ('a1111111-1111-1111-1111-111111111111', '2025-01-15T16:45:00+00:00', 'MES1', 'REV', 'bullish', 5959.50, 'REV|MES1!|bullish|Pinbar|5959.50', '🟢'),
+  ('a2222222-2222-2222-2222-222222222222', '2025-01-15T19:40:00+00:00', 'MES1', 'REV', 'bearish', 5998.00, 'REV|MES1!|bearish|Pinbar|5998.00', '🔴');
 
 -- SPX trade alerts for 2025-01-15 (for cross_ticker and default profile tests)
--- Format: REV|ticker|direction|pattern|confidence|price
+-- Format: REV|ticker|direction|pattern|price
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('42b04d06-4906-4558-99e7-db9a77630541', '2025-01-15T16:30:00+00:00', 'SPX', 'REV', 'bearish', 5931.29, 'REV|SPX|bearish|Consolidation Breakdown|69|5931.29', '🔴'),
-  ('e7d5b8ef-67fc-4dc6-baa5-1c5d42b8c0b8', '2025-01-15T19:25:00+00:00', 'SPX', 'REV', 'bullish', 5946.22, 'REV|SPX|bullish|Consolidation Breakout|69|5946.22', '🟢'),
-  ('33852ed5-9033-4b74-acd8-16949d5db303', '2025-01-15T20:50:00+00:00', 'SPX', 'REV', 'bearish', 5957.39, 'REV|SPX|bearish|Multi-Candle Reversal|85|5957.39', '🔴'),
-  ('5e7225e3-955a-494c-8a37-66d7ca5ad541', '2025-01-15T20:55:00+00:00', 'SPX', 'REV', 'bearish', 5954.95, 'REV|SPX|bearish|Multi-Candle Reversal|85|5954.95', '🔴');
+  ('42b04d06-4906-4558-99e7-db9a77630541', '2025-01-15T16:30:00+00:00', 'SPX', 'REV', 'bearish', 5931.29, 'REV|SPX|bearish|Consolidation Breakdown|5931.29', '🔴'),
+  ('e7d5b8ef-67fc-4dc6-baa5-1c5d42b8c0b8', '2025-01-15T19:25:00+00:00', 'SPX', 'REV', 'bullish', 5946.22, 'REV|SPX|bullish|Consolidation Breakout|5946.22', '🟢'),
+  ('33852ed5-9033-4b74-acd8-16949d5db303', '2025-01-15T20:50:00+00:00', 'SPX', 'REV', 'bearish', 5957.39, 'REV|SPX|bearish|Multi-Candle Reversal|5957.39', '🔴'),
+  ('5e7225e3-955a-494c-8a37-66d7ca5ad541', '2025-01-15T20:55:00+00:00', 'SPX', 'REV', 'bearish', 5954.95, 'REV|SPX|bearish|Multi-Candle Reversal|5954.95', '🔴');
 
 -- SPX prices for 2025-01-15 (copied from MES1, same underlying index)
 -- Added for DEFAULT profile tests that use SPX position

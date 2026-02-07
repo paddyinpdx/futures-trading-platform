@@ -710,7 +710,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     Supports formats:
     1. Pipe-delimited REV format: "REV|TICKER|DIRECTION|PATTERN|PRICE"
        - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
-       - Also supports old 6-field format with score (ignored)
     2. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
        - Example: "MAC|SPX|bullish|Golden Cross|6935.88"
     3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH"
@@ -748,22 +747,13 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
             # Parse based on source type
             if result["source"] in ("REV", "REVM") and len(parts) >= 5:
-                # New format: REV|TICKER|DIRECTION|PATTERN|PRICE (5 fields)
-                # Old format: REV|TICKER|DIRECTION|PATTERN|SCORE|PRICE (6 fields, score ignored)
+                # Format: REV|TICKER|DIRECTION|PATTERN|PRICE
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[3]
-                if len(parts) >= 6:
-                    # Old format with score field — ignore score, take price from parts[5]
-                    try:
-                        result["price"] = float(parts[5])
-                    except (ValueError, TypeError):
-                        pass
-                else:
-                    # New format — price is parts[4]
-                    try:
-                        result["price"] = float(parts[4])
-                    except (ValueError, TypeError):
-                        pass
+                try:
+                    result["price"] = float(parts[4])
+                except (ValueError, TypeError):
+                    pass
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "MAC" and len(parts) >= 5:
@@ -777,22 +767,13 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "ORB" and len(parts) >= 4:
-                # New format: ORB|TICKER|DIRECTION|PRICE (4 fields)
-                # Old format: ORB|TICKER|DIRECTION|SCORE|PRICE (5 fields, score ignored)
+                # Format: ORB|TICKER|DIRECTION|PRICE
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = "ORB"
-                if len(parts) >= 5:
-                    # Old format with score field — ignore score, take price from parts[4]
-                    try:
-                        result["price"] = float(parts[4])
-                    except (ValueError, TypeError):
-                        pass
-                else:
-                    # New format — price is parts[3]
-                    try:
-                        result["price"] = float(parts[3])
-                    except (ValueError, TypeError):
-                        pass
+                try:
+                    result["price"] = float(parts[3])
+                except (ValueError, TypeError):
+                    pass
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "FVGREV" and len(parts) >= 8:
@@ -1022,9 +1003,9 @@ if __name__ == "__main__":
     log_info("\n=== Trade Alert Tests ===")
 
     test_trades = [
-        "REV|MES1|bullish|Pin Bar|75|6045.00",
-        "REV|SPX|bearish|Engulfing|82|6935.88",
-        "REV|NQ1|bullish|Consolidation Breakout|65|21500.00",
+        "REV|MES1|bullish|Pin Bar|6045.00",
+        "REV|SPX|bearish|Engulfing|6935.88",
+        "REV|NQ1|bullish|Consolidation Breakout|21500.00",
     ]
 
     for trade in test_trades:

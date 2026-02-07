@@ -261,10 +261,10 @@ async def submit_manual_alert(
     qualification and trade opening flow as real TradingView alerts.
 
     The message should be in TradingView format, e.g.:
-    - "REV|SPX|bullish|Pin Bar|75|6050.25"
-    - "REVM|MES1|bearish|Engulfing|80|5950.00"
+    - "REV|SPX|bullish|Pin Bar|6050.25"
+    - "REVM|MES1|bearish|Engulfing|5950.00"
 
-    Format: SOURCE|TICKER|DIRECTION|PATTERN|RAW_SCORE|PRICE
+    Format: SOURCE|TICKER|DIRECTION|PATTERN|PRICE
 
     SPX alerts are validated to be within regular trading hours (RTH).
     """

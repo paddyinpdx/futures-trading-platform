@@ -784,7 +784,7 @@ class TestBacktestBearishDirection:
                 "REV",
                 "bearish",
                 Decimal("5980.00"),
-                "REV|MES1|bearish|Pin Bar|75|5980.00",
+                "REV|MES1|bearish|Pin Bar|5980.00",
                 test_datetime,
             )
 

@@ -255,7 +255,7 @@ def parse_row_by_type(
 
     if data_type == "trade_alerts":
         # Check if this is the new unified format: timestamp,ALERT_MESSAGE
-        # where ALERT_MESSAGE is pipe-delimited (e.g., "REV|SPX|bullish|Engulfment|65|6935.97")
+        # where ALERT_MESSAGE is pipe-delimited (e.g., "REV|SPX|bullish|Engulfment|6935.97")
         if len(parts) == 1 and "|" in parts[0]:
             # New unified format: alert message is already pipe-delimited
             tv_alert_message = parts[0]
@@ -269,8 +269,8 @@ def parse_row_by_type(
             raw_direction = alert_parts[2]
 
             # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (5 parts)
-            # ORB format: ORB|TICKER|DIRECTION|PRICE (4+ parts)
-            # REV format: REV|TICKER|DIRECTION|PATTERN|PRICE (5+ parts, old format has 6 with score)
+            # ORB format: ORB|TICKER|DIRECTION|PRICE (4 parts)
+            # REV format: REV|TICKER|DIRECTION|PATTERN|PRICE (5 parts)
             if source == "MAC":
                 if len(alert_parts) < 5:
                     raise ValueError(f"MAC alert needs at least 5 fields: {tv_alert_message}")
@@ -281,13 +281,8 @@ def parse_row_by_type(
             elif source == "ORB":
                 if len(alert_parts) < 4:
                     raise ValueError(f"ORB alert needs at least 4 fields: {tv_alert_message}")
-                # Support old 5-field format (with score) and new 4-field format
                 try:
-                    if len(alert_parts) >= 5:
-                        # Old format: ORB|T|D|SCORE|PRICE — skip score, take price
-                        price = Decimal(alert_parts[4])
-                    else:
-                        price = Decimal(alert_parts[3])
+                    price = Decimal(alert_parts[3])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
             elif source == "FVGREV":
@@ -299,21 +294,13 @@ def parse_row_by_type(
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
             else:
-                # REV/REVM: support old 6-field (with score) and new 5-field format
-                if len(alert_parts) >= 6:
-                    # Old format: REV|T|D|PATTERN|SCORE|PRICE
-                    try:
-                        price = Decimal(alert_parts[5])
-                    except (InvalidOperation, ValueError) as e:
-                        raise ValueError(f"Invalid number: {e}")
-                elif len(alert_parts) >= 5:
-                    # New format: REV|T|D|PATTERN|PRICE
-                    try:
-                        price = Decimal(alert_parts[4])
-                    except (InvalidOperation, ValueError) as e:
-                        raise ValueError(f"Invalid number: {e}")
-                else:
+                # REV/REVM: REV|T|D|PATTERN|PRICE (5 fields)
+                if len(alert_parts) < 5:
                     raise ValueError(f"REV alert needs at least 5 fields: {tv_alert_message}")
+                try:
+                    price = Decimal(alert_parts[4])
+                except (InvalidOperation, ValueError) as e:
+                    raise ValueError(f"Invalid number: {e}")
         else:
             # Legacy comma-separated format: source,ticker,direction,price,[raw_score],signal_type
             if len(parts) < 4:

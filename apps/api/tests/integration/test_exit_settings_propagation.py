@@ -84,7 +84,7 @@ class TestStopLossSimplification:
                 "REV",
                 "bullish",
                 Decimal("6050.00"),
-                "REV|MES1|bullish|Test|75|6050.00",
+                "REV|MES1|bullish|Test|6050.00",
             )
 
             await db_pool.execute(
@@ -333,7 +333,7 @@ class TestAllExitTypesPropagate:
                 "REV",
                 "bullish",
                 Decimal("6050.00"),
-                "REV|MES1|bullish|Test|75|6050.00",
+                "REV|MES1|bullish|Test|6050.00",
             )
 
             await db_pool.execute(

@@ -47,7 +47,7 @@ class TestTradeAlertRouting:
             "source": source,
             "direction": "bullish",
             "price": 6050.00,
-            "message": "REV|SPX|bullish|Pin Bar|75|6050.00",
+            "message": "REV|SPX|bullish|Pin Bar|6050.00",
             "icons": "📈",
         }
 
@@ -378,7 +378,7 @@ class TestMixedAlertRouting:
                 "source": "REV",
                 "direction": "bullish",
                 "price": 6050.00,
-                "message": "REV|SPX|bullish|Pin Bar|75|6050.00",
+                "message": "REV|SPX|bullish|Pin Bar|6050.00",
                 "icons": "📈",
             },
             "America/Los_Angeles",
@@ -453,11 +453,11 @@ class TestIsContextAlertRouting:
         from services.alerts._parser import is_context_alert
 
         trade_messages = [
-            "REV|SPX|bullish|Pin Bar|75|6050.00",
-            "REVM|SPX|bearish|Manual|80|6040.00",
+            "REV|SPX|bullish|Pin Bar|6050.00",
+            "REVM|SPX|bearish|Manual|6040.00",
             "MAC|MES1|bullish|Golden Cross|6048.75",
-            "ORB|SPX|bullish|Breakout|70|6060.00",
-            "FVGREV|SPX|bearish|Supply Zone|65|6030.00",
+            "ORB|SPX|bullish|6060.00",
+            "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030",
             "HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25",
         ]
         for msg in trade_messages:
