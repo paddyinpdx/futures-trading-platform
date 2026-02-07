@@ -20,31 +20,10 @@ VALUES (
         "quantity": 10
       },
       "qualification": {
-        "min_qualified_trade_alert_score": 65,
         "alert_types": {
           "rev": true,
           "mac": true,
           "orb": false
-        },
-        "level_alignment": {
-          "max_distance": 30.0,
-          "aligned_bonus": 15,
-          "opposing_penalty": -20,
-          "max_bonus": 25,
-          "max_penalty": -50
-        },
-        "conditions": {
-          "freight_train_penalty": -25,
-          "opinion_boost": {
-            "prime": 20,
-            "developing": 10,
-            "weak": -15
-          },
-          "overextension_boost": {
-            "extreme": 15,
-            "high": 10
-          },
-          "deceleration_boost": 10
         }
       },
       "management": {
