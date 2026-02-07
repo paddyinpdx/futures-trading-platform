@@ -507,14 +507,14 @@ export function TradingProfiles() {
               <Section title='Entry Settings'>
                 <div className='space-y-4'>
                   {/* Trade Alerts - each on its own row with ticker dropdown */}
-                  <div className='space-y-2'>
+                  <div className='space-y-3'>
                     <Label className='text-sm font-medium'>Trade Alerts</Label>
                     <p className='text-xs text-muted-foreground mt-[5px]'>
                       Only enabled trade alerts will show up on the Alerts page.
                     </p>
 
                     {/* Reversals */}
-                    <div className='flex items-center gap-3 ml-4'>
+                    <div className='flex items-center gap-3'>
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
@@ -525,7 +525,7 @@ export function TradingProfiles() {
                               e.target.checked,
                               getAlertTypeTicker('rev'),
                             )}
-                          className='h-3.5 w-3.5'
+                          className='h-4 w-4'
                         />
                         Reversals (REV)
                       </label>
@@ -546,14 +546,14 @@ export function TradingProfiles() {
                     </div>
 
                     {/* 5m 8 EMA Cross (MAC) */}
-                    <div className='flex items-center gap-3 ml-4'>
+                    <div className='flex items-center gap-3'>
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
                           checked={getAlertTypeEnabled('mac', true)}
                           onChange={(e) =>
                             updateMACAlertType(e.target.checked, getAlertTypeTicker('mac'))}
-                          className='h-3.5 w-3.5'
+                          className='h-4 w-4'
                         />
                         5m 8 EMA Cross (MAC)
                       </label>
@@ -570,14 +570,14 @@ export function TradingProfiles() {
                     </div>
 
                     {/* ORB */}
-                    <div className='flex items-center gap-3 ml-4'>
+                    <div className='flex items-center gap-3'>
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
                           checked={getAlertTypeEnabled('orb', false)}
                           onChange={(e) =>
                             updateAlertType('orb', e.target.checked, getAlertTypeTicker('orb'))}
-                          className='h-3.5 w-3.5'
+                          className='h-4 w-4'
                         />
                         Opening Range Breakout (ORB)
                       </label>
@@ -594,13 +594,13 @@ export function TradingProfiles() {
                     </div>
 
                     {/* Prior RTH High/Low Scalp (internal level touch alerts, MES1 only) */}
-                    <div className='flex items-center gap-3 ml-4 h-7'>
+                    <div className='flex items-center gap-3 min-h-[32px]'>
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
                           checked={getAlertTypeEnabled('hls', false)}
                           onChange={(e) => updateAlertType('hls', e.target.checked, 'MES1')}
-                          className='h-3.5 w-3.5'
+                          className='h-4 w-4'
                         />
                         Prior RTH High/Low Scalp (HLS)
                       </label>
@@ -608,7 +608,7 @@ export function TradingProfiles() {
                     </div>
 
                     {/* FVG Reversal */}
-                    <div className='flex items-center gap-3 ml-4'>
+                    <div className='flex items-center gap-3'>
                       <label className='flex items-center gap-2 text-sm w-64'>
                         <input
                           type='checkbox'
@@ -619,7 +619,7 @@ export function TradingProfiles() {
                               e.target.checked,
                               getAlertTypeTicker('fvgrev'),
                             )}
-                          className='h-3.5 w-3.5'
+                          className='h-4 w-4'
                         />
                         FVG Reversal (FVGREV)
                       </label>
@@ -642,11 +642,221 @@ export function TradingProfiles() {
                 </div>
               </Section>
 
+              {/* Qualification Gates */}
+              <Section title='Qualification Gates'>
+                <p className='text-xs text-muted-foreground -mt-2'>
+                  Block trades when market conditions indicate poor setups. All gates disabled by
+                  default.
+                </p>
+                <div className='space-y-3'>
+                  {/* Ranging Market */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.ranging_market?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            ranging_market: {
+                              ...editedSettings.qualification?.gates?.ranging_market,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>Ranging Market</span>
+
+                    {editedSettings.qualification?.gates?.ranging_market?.enabled && (
+                      <label className='flex items-center gap-2 text-sm'>
+                        <input
+                          type='checkbox'
+                          checked={editedSettings.qualification?.gates?.ranging_market
+                            ?.require_acceleration ?? false}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                ranging_market: {
+                                  ...editedSettings.qualification?.gates?.ranging_market,
+                                  enabled: true,
+                                  require_acceleration: e.target.checked,
+                                },
+                              },
+                            })}
+                          className='h-3.5 w-3.5'
+                        />
+                        <span className='text-muted-foreground'>Require acceleration</span>
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Opposing Zone Wall */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.opposing_zone_wall?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            opposing_zone_wall: {
+                              ...editedSettings.qualification?.gates?.opposing_zone_wall,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Opposing Zone Wall
+                    </span>
+
+                    {editedSettings.qualification?.gates?.opposing_zone_wall?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Min health</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.opposing_zone_wall?.min_health
+                            ?? 0.5}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                opposing_zone_wall: {
+                                  ...editedSettings.qualification?.gates?.opposing_zone_wall,
+                                  enabled: true,
+                                  min_health: parseFloat(e.target.value) || 0.5,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='0.1'
+                          min='0'
+                          max='1'
+                        />
+                        <span className='text-sm text-muted-foreground'>Max distance</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.opposing_zone_wall
+                            ?.max_distance
+                            ?? 30}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                opposing_zone_wall: {
+                                  ...editedSettings.qualification?.gates?.opposing_zone_wall,
+                                  enabled: true,
+                                  max_distance: parseFloat(e.target.value) || 30,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='5'
+                          min='0'
+                        />
+                        <span className='text-sm text-muted-foreground'>pts</span>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Freight Train */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.freight_train?.enabled ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            freight_train: { enabled: e.target.checked },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>Freight Train</span>
+                  </div>
+
+                  {/* Level Congestion */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.level_congestion?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            level_congestion: {
+                              ...editedSettings.qualification?.gates?.level_congestion,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Level Congestion
+                    </span>
+
+                    {editedSettings.qualification?.gates?.level_congestion?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Min opposing levels</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.level_congestion
+                            ?.min_opposing_levels ?? 3}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                level_congestion: {
+                                  ...editedSettings.qualification?.gates?.level_congestion,
+                                  enabled: true,
+                                  min_opposing_levels: parseInt(e.target.value) || 3,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          min='1'
+                          max='10'
+                        />
+                        <span className='text-sm text-muted-foreground'>Scan distance</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.level_congestion
+                            ?.scan_distance ?? 30}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                level_congestion: {
+                                  ...editedSettings.qualification?.gates?.level_congestion,
+                                  enabled: true,
+                                  scan_distance: parseFloat(e.target.value) || 30,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='5'
+                          min='0'
+                        />
+                        <span className='text-sm text-muted-foreground'>pts</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </Section>
+
               {/* Exit Settings */}
               <Section title='Exit Settings'>
                 <div className='space-y-3'>
                   {/* Stop Loss - points against trade (always positive) */}
-                  <div className='flex items-center gap-3 py-2'>
+                  <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
                       type='checkbox'
                       checked={editedSettings.management.exit_settings?.stop_loss_points != null}
@@ -683,7 +893,7 @@ export function TradingProfiles() {
                   </div>
 
                   {/* Trailing Stop (immediately below Stop Loss, no border) */}
-                  <div className='flex items-center gap-3 py-2'>
+                  <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
                       type='checkbox'
                       checked={editedSettings.management.exit_settings?.trailing?.enabled ?? false}
@@ -758,7 +968,7 @@ export function TradingProfiles() {
                   </div>
 
                   {/* Breakeven */}
-                  <div className='flex items-center gap-3 py-2'>
+                  <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
                       type='checkbox'
                       checked={editedSettings.management.exit_settings?.breakeven?.enabled ?? false}
@@ -838,7 +1048,7 @@ export function TradingProfiles() {
                   </div>
 
                   {/* Tiered Profit Taking (Scale-Out) */}
-                  <div className='py-2'>
+                  <div>
                     <div className='flex items-center gap-3 mb-2'>
                       <input
                         type='checkbox'
@@ -1067,7 +1277,7 @@ export function TradingProfiles() {
                   </div>
 
                   {/* Loss of 5m 8 EMA */}
-                  <div className='flex items-center gap-3 py-2'>
+                  <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
                       type='checkbox'
                       checked={editedSettings.management.exit_settings?.ema_exit?.enabled ?? false}
