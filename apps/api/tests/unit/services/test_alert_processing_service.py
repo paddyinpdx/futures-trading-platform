@@ -641,70 +641,11 @@ class TestQualifierSkipHandling:
 # =============================================================================
 
 
-class TestConfidenceThreshold:
-    """Tests for minimum confidence threshold check."""
+class TestQualificationAcceptance:
+    """Tests that qualification accepts alerts without score thresholds."""
 
     @pytest.mark.asyncio
     async def test_accepts_trade_alert_with_any_score(
-        self,
-        mock_db_pool,
-        mock_alert_repo,
-        mock_trade_repo,
-        sample_alert,
-        trading_time,
-        time_context,
-    ):
-        mock_qualifier = MagicMock()
-        mock_qualifier.process = MagicMock(
-            return_value=TradeAlertQualificationResult(
-                action="trade",
-                raw_score=70,
-            )
-        )
-
-        system_config = SystemConfig(
-            enabled=True,
-            timezone="America/Los_Angeles",
-            market_open="06:30",
-            market_close="13:00",
-            allowed_tickers=["SPX"],
-        )
-        qualification_config = {}
-
-        with (
-            patch(
-                "services.alert_processing.AlertRepository",
-                return_value=mock_alert_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeRepository",
-                return_value=mock_trade_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeAlertQualifier",
-                return_value=mock_qualifier,
-            ),
-        ):
-            service = TradeAlertProcessingService(
-                mock_db_pool, system_config, None, qualification_config
-            )
-        service.alert_repo = mock_alert_repo
-        service.trade_repo = mock_trade_repo
-        service.qualifier = mock_qualifier
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(sample_alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.action == "ready_to_trade"
-
-    @pytest.mark.asyncio
-    async def test_accepts_trade_alert_with_qualifying_score(
         self,
         mock_db_pool,
         mock_alert_repo,

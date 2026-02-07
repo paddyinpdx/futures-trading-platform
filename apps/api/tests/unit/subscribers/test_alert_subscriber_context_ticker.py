@@ -292,3 +292,8 @@ class TestAlertSubscriberUsesPositionTicker:
 
         # With no gates enabled (default), all alerts qualify
         assert result["action"] == "qualified", f"Unexpected action: {result}"
+        # Verify qualification actually produced meaningful output
+        assert "qualification_tags" in result, "Result should include qualification_tags"
+        assert result["trade_alert_qualification_id"] is not None, (
+            "Qualification should persist and return a qualification ID"
+        )
