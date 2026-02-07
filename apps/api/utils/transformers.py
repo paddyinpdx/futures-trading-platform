@@ -12,6 +12,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from domain.types import PartialExitDict, ScaleOutFieldsDict, TradeExitRow, TradeRow
+from utils.instruments import get_contract_multiplier
 
 
 def serialize_for_json(obj: Any) -> Any:
@@ -214,7 +215,7 @@ def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
 
     Returns base fields that appear in open, closed, and history responses.
     """
-    from utils.instruments import get_contract_multiplier, get_instrument_type
+    from utils.instruments import get_instrument_type
 
     ticker = trade.get("ticker")
     if not ticker:
@@ -370,14 +371,18 @@ def transform_pnl_from_trade(
     Uses 2 decimal places for pnl_pct to accurately represent small percentage
     changes for futures trades (e.g., 0.08% on a 5-point move).
 
-    For scale-out trades with multiple exits, sums the points from each exit
-    (e.g., +5.8 pts + +10.0 pts = +15.8 pts total).
+    Points are the weighted average per contract, derived from pnl_dollars.
+    This correctly handles scale-out trades where exits occur at different prices.
     """
-    # If exits provided, sum the points from all exits
-    if exits and len(exits) > 0:
-        points = round(sum(float(e.get("pnl_points") or 0) for e in exits), 2)
+    pnl_dollars = float(trade.get("pnl_dollars") or 0)
+    ticker = trade.get("ticker", "")
+    initial_qty = trade.get("initial_quantity")
+    quantity = initial_qty if initial_qty is not None else trade.get("quantity", 1)
+    multiplier = get_contract_multiplier(ticker) if ticker else 0
+    if quantity and multiplier:
+        points = round(pnl_dollars / (multiplier * quantity), 2)
     else:
-        # Fallback to entry/exit calculation for single-exit trades
+        # Fallback to entry/exit calculation
         entry_price = float(trade.get("entry_price") or 0)
         exit_price = float(trade.get("exit_price") or entry_price)
         direction = trade.get("direction", "long")

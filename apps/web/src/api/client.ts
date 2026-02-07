@@ -136,6 +136,7 @@ class KeryxAPI {
       total_trades: number
       breakeven_count: number
       total_pnl_dollars: number
+      total_points: number
       exit_breakdown: Record<string, number>
     }>('/trades/stats')
     return {
@@ -143,6 +144,7 @@ class KeryxAPI {
       closed_count: stats.total_trades,
       breakeven_count: stats.breakeven_count,
       total_pnl_dollars: stats.total_pnl_dollars,
+      total_points: stats.total_points,
       exit_breakdown: stats.exit_breakdown,
     }
   }

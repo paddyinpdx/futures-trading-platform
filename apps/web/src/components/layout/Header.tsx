@@ -37,9 +37,9 @@ export function Header() {
     fetchAll()
   }, [fetchAll])
 
-  // Fetch historical P&L and points when in historical mode (only if not already set from backtest)
+  // Fetch historical P&L and points when in historical mode
   useEffect(() => {
-    if (isHistorical && historicalPnL === null) {
+    if (isHistorical) {
       api.getHistoricalSummary(globalDate)
         .then(data => {
           setHistoricalPnL(data.total_pnl_dollars)
@@ -50,7 +50,7 @@ export function Header() {
           setHistoricalPoints(null)
         })
     }
-  }, [isHistorical, globalDate, historicalPnL, setHistoricalPnL, setHistoricalPoints])
+  }, [isHistorical, globalDate, setHistoricalPnL, setHistoricalPoints])
 
   // Determine which P&L and points values to show
   const displayPnL = isHistorical ? historicalPnL : summary?.total_pnl_dollars
@@ -116,7 +116,7 @@ export function Header() {
                       <span className='text-muted-foreground font-normal'>/</span>
                       <span className={displayPoints >= 0 ? 'text-success' : 'text-destructive'}>
                         {displayPoints >= 0 ? '+' : ''}
-                        {displayPoints.toFixed(2)} pts
+                        {displayPoints.toFixed(2)}
                       </span>
                     </>
                   )}

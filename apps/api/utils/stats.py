@@ -13,6 +13,7 @@ from domain.types import (
     TradeRow,
     TradeStatsDict,
 )
+from utils.instruments import get_contract_multiplier
 
 
 def compute_exit_breakdown(trades: list[TradeRow]) -> dict[str, int]:
@@ -158,14 +159,18 @@ def compute_full_trade_stats(trades: list[TradeRow]) -> TradeStatsDict:
     gross_wins = sum(float(t.get("pnl_dollars") or 0) for t in wins)
     gross_losses = abs(sum(float(t.get("pnl_dollars") or 0) for t in losses))
 
-    # Calculate points (direction-aware)
+    # Calculate points as weighted average per contract.
+    # For scale-out trades, entry/exit_price only reflects the last exit.
+    # Deriving from pnl_dollars accounts for all partial exits correctly.
     def calc_points(t: TradeRow) -> float:
-        entry = float(t.get("entry_price") or 0)
-        exit_price = float(t.get("exit_price") or 0)
-        if not entry or not exit_price:
+        pnl_dollars = float(t.get("pnl_dollars") or 0)
+        ticker = t.get("ticker", "")
+        initial_qty = t.get("initial_quantity")
+        quantity = initial_qty if initial_qty is not None else t.get("quantity", 1)
+        multiplier = get_contract_multiplier(ticker) if ticker else 0
+        if not quantity or not multiplier:
             return 0.0
-        diff = exit_price - entry
-        return -diff if t.get("direction") in ("short", "bearish") else diff
+        return pnl_dollars / (multiplier * quantity)
 
     total_points = sum(calc_points(t) for t in trades)
 
@@ -180,7 +185,7 @@ def compute_full_trade_stats(trades: list[TradeRow]) -> TradeStatsDict:
         "breakeven_count": len(breakeven),
         "win_rate": win_rate,
         "total_pnl_dollars": round(total_pnl, 2),
-        "total_points": round(total_points, 1),
+        "total_points": round(total_points, 2),
         "avg_win_dollars": round(gross_wins / len(wins), 2) if wins else 0.0,
         "avg_loss_dollars": round(gross_losses / len(losses), 2) if losses else 0.0,
         "profit_factor": round(gross_wins / gross_losses, 2) if gross_losses > 0 else 0.0,

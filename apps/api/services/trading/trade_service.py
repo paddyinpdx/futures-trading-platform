@@ -2375,12 +2375,14 @@ class TradeService:
             closed_pnl_total = sum(float(trade.get("pnl_dollars") or 0) for trade in closed_trades)
 
             def calc_closed_points(trade_row: TradeRow) -> float:
-                entry = float(trade_row.get("entry_price") or 0)
-                exit_price = float(trade_row.get("exit_price") or 0)
-                if not entry or not exit_price:
+                pnl_dollars = float(trade_row.get("pnl_dollars") or 0)
+                ticker = trade_row.get("ticker", "")
+                initial_qty = trade_row.get("initial_quantity")
+                quantity = initial_qty if initial_qty is not None else trade_row.get("quantity", 1)
+                multiplier = get_contract_multiplier(ticker) if ticker else 0
+                if not quantity or not multiplier:
                     return 0.0
-                diff = exit_price - entry
-                return -diff if trade_row.get("direction") in ("short", "bearish") else diff
+                return pnl_dollars / (multiplier * quantity)
 
             closed_points_total = sum(calc_closed_points(t) for t in closed_trades)
 
