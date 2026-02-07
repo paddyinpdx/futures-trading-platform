@@ -522,7 +522,6 @@ class TradeItem(BaseModel):
 
     # Qualification data
     raw_score: Optional[int] = Field(default=None, description="Raw confidence score")
-    qualified_score: Optional[int] = Field(default=None, description="Qualified confidence score")
     qualification_details: Optional[Any] = Field(
         default=None, description="Qualification decision details"
     )
@@ -998,9 +997,6 @@ class OpenPosition(BaseModel):
 
     # Confidence/qualification
     raw_confidence: Optional[int] = Field(default=None, description="Raw confidence from indicator")
-    qualified_confidence: Optional[int] = Field(
-        default=None, description="Qualified confidence score"
-    )
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
@@ -1088,9 +1084,6 @@ class ClosedPosition(BaseModel):
 
     # Confidence/qualification
     raw_confidence: Optional[int] = Field(default=None, description="Raw confidence from indicator")
-    qualified_confidence: Optional[int] = Field(
-        default=None, description="Qualified confidence score"
-    )
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
@@ -1232,13 +1225,6 @@ class TradeAlertItem(BaseModel):
     )
     raw_score: Optional[int] = Field(
         default=None, description="Raw confidence score from indicator"
-    )
-    qualified_score: Optional[int] = Field(
-        default=None, description="Confidence score after qualification adjustments"
-    )
-    confidence_level: Optional[str] = Field(
-        default=None,
-        description="Confidence level: 'excellent' (>=75), 'good' (>=50), 'poor' (<50)",
     )
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"

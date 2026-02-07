@@ -114,7 +114,7 @@ class TradeRow(TypedDict, total=False):
     initial_quantity: int
     runner_breakeven_triggered: bool
     # Event-enrichment fields (added for TTS/broadcast, not in DB)
-    qualified_score: Optional[int]
+    raw_score: Optional[int]
 
 
 class TradePnlRow(TypedDict):
@@ -257,7 +257,6 @@ class TradeActionResultDict(TypedDict, total=False):
 
     # Present for skip/requires_confirmation
     reason: Optional[str]
-    qualified_confidence: Optional[int]
     qualification_tags: Optional[list[str]]
     qualification: Optional[JsonValue]
 
@@ -518,7 +517,6 @@ class TradeAlertQualificationRow(TypedDict, total=False):
     id: UUID
     trade_alert_id: UUID
     raw_score: int
-    qualified_score: int
     qualification_details: Optional[JsonValue]
     created_at: datetime
     qualification_trace: Optional[JsonValue]
@@ -543,7 +541,6 @@ class TradeAlertWithQualification(TypedDict, total=False):
     # From trade_alert_qualifications (joined)
     trade_alert_qualification_id: Optional[UUID]  # Aliased from eq.id
     raw_score: Optional[int]
-    qualified_score: Optional[int]
     qualification_details: Optional[JsonValue]
     qualification_trace: Optional[JsonValue]
     trade_skip_reason: Optional[str]
@@ -1001,50 +998,42 @@ class BacktestParamsDict(TypedDict, total=False):
 # but the structure itself documents what fields are expected.
 
 
-class LevelAlignmentConfigDict(TypedDict, total=False):
-    """Unified level alignment scoring configuration.
+class RangingMarketGateConfigDict(TypedDict, total=False):
+    """Ranging market gate configuration."""
 
-    Replaces the former separate LevelContextConfigDict and ProximityConfigDict.
-    """
-
-    max_distance: float  # Default: 30.0 - max distance for level scoring (with decay)
-    aligned_bonus: int  # Default: 15 - base bonus per aligned level
-    opposing_penalty: int  # Default: -20 - base penalty per opposing level
-    max_bonus: int  # Default: 25 - cap on positive adjustment
-    max_penalty: int  # Default: -25 - cap on negative adjustment
-    weights: dict[str, float]  # Per-level weight overrides
+    enabled: bool  # Default: False
+    require_acceleration: bool  # Default: False - only block when Ranging AND Accel
 
 
-class ZoneHealthConfigDict(TypedDict, total=False):
-    """Zone health scoring configuration."""
+class OpposingZoneWallGateConfigDict(TypedDict, total=False):
+    """Opposing zone wall gate configuration."""
 
-    aligned_bonus: int  # Default: 40 - bonus near aligned zone
-    opposing_penalty: int  # Default: -50 - penalty near opposing zone
-    max_distance: float  # Default: 50.0 - max scoring distance in points
-
-
-class OpinionBoostConfigDict(TypedDict, total=False):
-    """Opinion score boost configuration."""
-
-    prime: int  # Default: 20 - boost for prime conditions
-    developing: int  # Default: 10 - boost for developing conditions
-    weak: int  # Default: -15 - penalty for weak conditions
+    enabled: bool  # Default: False
+    min_health: float  # Default: 0.5 - minimum zone health (0-1) to block
+    max_distance: float  # Default: 30.0 - max distance in points to consider
 
 
-class OverextensionBoostConfigDict(TypedDict, total=False):
-    """Overextension (rubber band) boost configuration."""
+class FreightTrainGateConfigDict(TypedDict, total=False):
+    """Freight train gate configuration."""
 
-    extreme: int  # Default: 15 - boost for extreme overextension
-    high: int  # Default: 10 - boost for high overextension
+    enabled: bool  # Default: False
 
 
-class ConditionsConfigDict(TypedDict, total=False):
-    """Market conditions scoring configuration."""
+class LevelCongestionGateConfigDict(TypedDict, total=False):
+    """Level congestion gate configuration."""
 
-    freight_train_penalty: int  # Default: -25 - penalty for accelerating momentum
-    deceleration_boost: int  # Default: 10 - boost for decelerating momentum
-    opinion_boost: OpinionBoostConfigDict
-    overextension_boost: OverextensionBoostConfigDict
+    enabled: bool  # Default: False
+    min_opposing_levels: int  # Default: 3 - minimum opposing levels to block
+    scan_distance: float  # Default: 20.0 - distance in points to scan for levels
+
+
+class TradeGatesConfigDict(TypedDict, total=False):
+    """Collection of all trade gate configurations."""
+
+    ranging_market: RangingMarketGateConfigDict
+    opposing_zone_wall: OpposingZoneWallGateConfigDict
+    freight_train: FreightTrainGateConfigDict
+    level_congestion: LevelCongestionGateConfigDict
 
 
 class QualificationConfigDict(TypedDict, total=False):
@@ -1054,20 +1043,12 @@ class QualificationConfigDict(TypedDict, total=False):
     This is the canonical type for qualification config. It captures ALL fields
     that the qualifier accesses, with proper nested structure.
 
-    Required field:
-        min_qualified_trade_alert_score: Must be present, raises ValueError if missing
-
-    All other fields are optional with sensible defaults in the qualifier.
+    All fields are optional with sensible defaults in the qualifier.
+    Gates are disabled by default.
     """
 
-    # === REQUIRED ===
-    # This field MUST be present - qualifier raises ValueError if missing
-    min_qualified_trade_alert_score: int
-
-    # === Nested Configs (optional, default empty dict) ===
-    level_alignment: LevelAlignmentConfigDict
-    zone_health: ZoneHealthConfigDict
-    conditions: ConditionsConfigDict
+    # === Trade Gates (optional, all disabled by default) ===
+    gates: TradeGatesConfigDict
 
 
 class BreakevenSettingsDict(TypedDict, total=False):
@@ -1184,21 +1165,6 @@ class NearestLevelDict(TypedDict):
     price: float
     distance: float
     side: str  # "above" or "below" - where price is relative to level
-
-
-class LevelAlignmentBreakdownDict(TypedDict):
-    """Breakdown of level alignment scoring."""
-
-    name: str
-    price: float
-    distance: float
-    side: str  # "below" or "above"
-    weight: float
-    decay: float  # Distance decay factor (0.0-1.0)
-    role: str  # "support", "resistance", "neutral"
-    contribution: float  # Weighted adjustment value
-    touch_count: int  # Times price tagged this level before the alert
-    freshness: float  # Freshness factor applied (1.0 = fresh, 0.25 = stale)
 
 
 # =============================================================================
@@ -1355,29 +1321,6 @@ class DataCompletenessDict(TypedDict):
     missing: list[str]
 
 
-class LevelAlignmentResultDict(TypedDict):
-    """Return type of _calculate_level_alignment()."""
-
-    score: int
-    raw_score: float
-    breakdown: list["LevelAlignmentBreakdownDict"]
-    nearby_count: int
-
-
-class ZoneHealthBreakdownDict(TypedDict):
-    """Per-zone scoring breakdown for trace/analysis."""
-
-    zone_type: str  # "demand" or "supply"
-    zone_top: float
-    zone_bottom: float
-    zone_depth: float
-    health_ratio: float  # 0.0-1.0
-    damage_bars: int  # number of 5m bars that dealt damage
-    distance: float  # from current price to nearest zone edge
-    distance_decay: float  # 0.0-1.0
-    adjustment: int  # final points added/subtracted
-
-
 # =============================================================================
 # Qualification Trace Types
 # =============================================================================
@@ -1388,7 +1331,6 @@ class QualificationStepDict(TypedDict, total=False):
 
     check: str
     effect: str
-    score_after: int
     against: Optional[str]
     reported_at: Optional[str]  # ISO format string
 
@@ -1397,15 +1339,13 @@ class QualificationSignalDict(TypedDict):
     """Signal info at start of qualification."""
 
     direction: str
-    original_confidence: int
+    raw_score: int
 
 
 class QualificationResultInfoDict(TypedDict):
     """Result info at end of qualification."""
 
     action: str
-    final_confidence: int
-    change: str
 
 
 class QualificationTraceDict(TypedDict):
@@ -1639,6 +1579,7 @@ class TimeContextConditionDict(TypedDict):
     opinion_score: Optional[float]
     overextension: Optional[float]
     momentum_state: Optional[str]
+    price_structure: Optional[str]
 
 
 class CacheStatsDict(TypedDict):

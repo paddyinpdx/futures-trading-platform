@@ -246,7 +246,6 @@ class TradeAlertQualifiedEvent:
     message: str
     direction: Optional[str]
     raw_score: int
-    qualified_score: int
     price: Optional[float]
     icons: str
     timestamp: datetime
@@ -280,7 +279,6 @@ class TradeAlertDisqualifiedEvent:
     message: str
     direction: Optional[str]
     raw_score: int
-    qualified_score: int
     price: Optional[float]
     icons: str
     timestamp: datetime
@@ -445,7 +443,6 @@ class TradeConfirmationRequiredEvent:
 
     alert_id: str
     alert: dict
-    qualified_score: int
     qualification_tags: List[str]
     reason: str
     timestamp: datetime

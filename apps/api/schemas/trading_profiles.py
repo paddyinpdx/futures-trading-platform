@@ -131,111 +131,72 @@ class AlertTypesSettings(BaseModel):
         return self
 
 
-class LevelAlignmentSettings(BaseModel):
-    """Unified level alignment scoring configuration.
+class RangingMarketGateSettings(BaseModel):
+    """Ranging market gate - blocks trades when market structure is Ranging."""
 
-    Replaces the former separate Level Context (Stage 1) and Proximity (Stage 2)
-    stages with a single scoring pass that evaluates all levels within max_distance
-    using distance-weighted decay.
+    enabled: bool = Field(False, description="Enable ranging market gate")
+    require_acceleration: bool = Field(
+        False,
+        description="Only block when Ranging AND momentum is accelerating against trade",
+    )
 
-    Formula per level:
-        contribution = base_adjustment × weight × decay(distance)
 
-    Where:
-        base_adjustment = aligned_bonus (supportive) or opposing_penalty (opposing)
-        weight = per-level importance from DEFAULT_LEVEL_WEIGHTS + overrides
-        decay = max(0, 1 - distance / max_distance) — linear decay
-    """
+class OpposingZoneWallGateSettings(BaseModel):
+    """Opposing zone wall gate - blocks trades near healthy opposing FVG zones."""
 
+    enabled: bool = Field(False, description="Enable opposing zone wall gate")
+    min_health: float = Field(0.5, ge=0.0, le=1.0, description="Minimum zone health (0-1) to block")
     max_distance: float = Field(
-        30.0, description="Max distance (pts) for level scoring. Levels beyond this are ignored."
-    )
-    aligned_bonus: int = Field(
-        15, description="Base bonus per aligned level (support for bullish, resistance for bearish)"
-    )
-    opposing_penalty: int = Field(
-        -20,
-        description="Base penalty per opposing level (resistance for bullish, support for bearish)",
-    )
-    max_bonus: int = Field(25, description="Cap on total positive adjustment")
-    max_penalty: int = Field(-50, description="Cap on total negative adjustment")
-    weights: dict[str, float] = Field(
-        default_factory=dict,
-        description="Per-level weight overrides. Merged with DEFAULT_LEVEL_WEIGHTS (floats 0.5-1.5).",
+        30.0, ge=1.0, description="Max distance in points to consider opposing zones"
     )
 
 
-class ZoneHealthSettings(BaseModel):
-    """Zone health scoring configuration.
+class FreightTrainGateSettings(BaseModel):
+    """Freight train gate - blocks trades when momentum accelerates against trade direction."""
 
-    Zones are treated like FPS characters - starting HP proportional to zone depth,
-    with 5-minute bar closes inside the zone dealing damage.
-    The resulting health ratio (0.0-1.0) scales the scoring adjustment.
-
-    Formula: adjustment = base × health × distance_decay
-    """
-
-    aligned_bonus: int = Field(40, description="Base bonus near aligned zone")
-    opposing_penalty: int = Field(-50, description="Base penalty near opposing zone")
-    max_distance: float = Field(50.0, description="Max distance in points for zone scoring")
+    enabled: bool = Field(False, description="Enable freight train gate")
 
 
-class OpinionBoostSettings(BaseModel):
-    """Opinion-based confidence boosts."""
+class LevelCongestionGateSettings(BaseModel):
+    """Level congestion gate - blocks trades when multiple opposing levels are clustered nearby."""
 
-    prime: int = 20
-    developing: int = 10
-    weak: int = -15
-
-
-class OverextensionBoostSettings(BaseModel):
-    """Overextension-based confidence boosts."""
-
-    extreme: int = 15
-    high: int = 10
-
-
-class ConditionsSettings(BaseModel):
-    """Market condition qualification settings."""
-
-    freight_train_penalty: int = Field(
-        -25, description="Penalty for trading against strong momentum (freight train)"
+    enabled: bool = Field(False, description="Enable level congestion gate")
+    min_opposing_levels: int = Field(3, ge=2, description="Minimum opposing levels to block")
+    scan_distance: float = Field(
+        20.0, ge=1.0, description="Distance in points to scan for opposing levels"
     )
-    opinion_boost: OpinionBoostSettings = Field(default_factory=OpinionBoostSettings)
-    overextension_boost: OverextensionBoostSettings = Field(
-        default_factory=OverextensionBoostSettings
+
+
+class TradeGatesSettings(BaseModel):
+    """Collection of toggleable trade gates. All disabled by default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ranging_market: RangingMarketGateSettings = Field(default_factory=RangingMarketGateSettings)
+    opposing_zone_wall: OpposingZoneWallGateSettings = Field(
+        default_factory=OpposingZoneWallGateSettings
     )
-    deceleration_boost: int = Field(10, description="Bonus for decelerating momentum")
+    freight_train: FreightTrainGateSettings = Field(default_factory=FreightTrainGateSettings)
+    level_congestion: LevelCongestionGateSettings = Field(
+        default_factory=LevelCongestionGateSettings
+    )
 
 
 class QualificationSettings(BaseModel):
     """
-    Signal qualification configuration.
+    Trade alert qualification configuration.
 
-    All fields the TradeAlertQualifier uses are now explicit here.
-    Previously many fields fell back to hardcoded defaults in the qualifier.
+    Uses toggleable binary gates instead of scoring. Each gate can be
+    independently enabled/disabled for backtesting on different market conditions.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    # Required field
-    min_qualified_trade_alert_score: int = Field(
-        ..., ge=0, le=100, description="Minimum qualified score to open trade - REQUIRED"
-    )
-
     # Alert type routing (which tickers/sources trigger trades)
     alert_types: AlertTypesSettings = Field(default_factory=AlertTypesSettings)
 
-    # Nested configuration sections
-    level_alignment: LevelAlignmentSettings = Field(
-        default_factory=LevelAlignmentSettings  # type: ignore[arg-type]  # Pydantic default_factory
-    )
-    zone_health: ZoneHealthSettings = Field(
-        default_factory=ZoneHealthSettings  # type: ignore[arg-type]  # Pydantic default_factory
-    )
-    conditions: ConditionsSettings = Field(
-        default_factory=ConditionsSettings  # type: ignore[arg-type]  # Pydantic default_factory
-    )
+    # Toggleable trade gates (all disabled by default)
+    gates: TradeGatesSettings = Field(default_factory=TradeGatesSettings)
 
 
 class BreakevenSettings(BaseModel):

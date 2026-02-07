@@ -36,7 +36,6 @@ class TradeAlert:
 
     # Joined qualification data (optional, from trade_alert_qualifications)
     raw_score: Optional[int] = None
-    qualified_score: Optional[int] = None
     qualification_tags: Optional[str] = None
     qualification_id: Optional[UUID] = None
     trade_skip_reason: Optional[str] = None
@@ -68,33 +67,6 @@ class TradeAlert:
         """Alert has qualification data (raw_score is set)."""
         return self.raw_score is not None
 
-    # =========================================================================
-    # Score Properties
-    # =========================================================================
-
-    @property
-    def score_adjustment(self) -> Optional[int]:
-        """
-        Difference between qualified and raw score.
-
-        Positive means score was increased, negative means decreased.
-        """
-        if self.raw_score is None or self.qualified_score is None:
-            return None
-        return self.qualified_score - self.raw_score
-
-    @property
-    def was_upgraded(self) -> bool:
-        """Alert was upgraded (qualified_score > raw_score)."""
-        adj = self.score_adjustment
-        return adj is not None and adj > 0
-
-    @property
-    def was_downgraded(self) -> bool:
-        """Alert was downgraded (qualified_score < raw_score)."""
-        adj = self.score_adjustment
-        return adj is not None and adj < 0
-
     @property
     def tags_list(self) -> list[str]:
         """Qualification tags as a list."""
@@ -123,7 +95,6 @@ class TradeAlert:
             tv_alert_message=data["tv_alert_message"],
             icons=data.get("icons"),
             raw_score=data.get("raw_score"),
-            qualified_score=data.get("qualified_score"),
             qualification_tags=data.get("tags"),
             # Support both old and new field names during transition
             qualification_id=data.get("trade_alert_qualification_id")
@@ -150,8 +121,6 @@ class TradeAlert:
         # Include qualification data if available
         if self.has_raw_score:
             result["raw_score"] = self.raw_score
-            result["qualified_score"] = self.qualified_score
             result["qualification_tags"] = self.tags_list
-            result["score_adjustment"] = self.score_adjustment
 
         return result
