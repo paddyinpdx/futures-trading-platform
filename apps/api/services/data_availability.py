@@ -830,17 +830,9 @@ def extract_requirements_from_profile(
     )
     requirements[(req.data_type, req.ticker, req.name)] = req
 
-    # --- Priority 2: Position ticker (core price data) ---
-    # Only check prices for position ticker - we don't support cross-ticker trade management
-    req = DataRequirement(
-        data_type=DataType.PRICES,
-        ticker=position_ticker,
-        source="position.ticker",
-        priority=Priority.POSITION,
-    )
-    requirements[(req.data_type, req.ticker, req.name)] = req
-
-    # --- Priority 3: Exit conditions (levels/zones only, not prices) ---
+    # --- Priority 2: Exit conditions (levels/zones only, not prices) ---
+    # NOTE: Prices removed from DA check (2026-02-08). Price gap detection is now
+    # done during backtest event replay and reported post-run.
     # Note: Current ExitSettings (stop_loss_points, breakeven, trailing, ema_exit)
     # don't have level/zone-based requirements. This call is a no-op but kept for
     # future extensibility if level-based exits are added.
@@ -1324,14 +1316,14 @@ async def _check_trade_alerts_availability(
     all_alerts = await alert_repo.get_trade_alerts_grouped(start_date, end_date)
     ticker_alerts = [row for row in all_alerts if row["ticker"] == ticker]
 
-    # Count usable alerts based on profile config (enabled alert types)
+    # Filter to only sources enabled in the profile
     if usable_pairs:
-        matching_alerts = sum(
-            row["count"] for row in ticker_alerts if (row["source"], row["ticker"]) in usable_pairs
-        )
+        usable_sources = {source for source, _ in usable_pairs}
+        relevant_alerts = [row for row in ticker_alerts if row["source"] in usable_sources]
     else:
-        matching_alerts = sum(row["count"] for row in ticker_alerts)
-    total_alerts = sum(row["count"] for row in ticker_alerts)
+        relevant_alerts = ticker_alerts
+
+    matching_alerts = sum(row["count"] for row in relevant_alerts)
 
     # Count days with at least one usable alert (for coverage calculation)
     if usable_pairs:
@@ -1343,16 +1335,19 @@ async def _check_trade_alerts_availability(
             ticker, None, start_date, end_date
         )
 
-    # Build details breakdown: each source with usability indicator
-    detail_lines = []
+    # Build details: show every enabled source with its count (even if zero)
+    # Build a lookup from source -> count from the DB results
+    source_counts: dict[str, int] = {}
     for row in ticker_alerts:
-        if usable_pairs:
-            is_usable = (row["source"], row["ticker"]) in usable_pairs
-        else:
-            is_usable = True
-        indicator = "\u2713" if is_usable else "\u2717"  # check mark or X
-        qty = row["count"]
-        detail_lines.append(f"{indicator} {row['ticker']}: {qty} {row['source']}")
+        source_counts[row["source"]] = source_counts.get(row["source"], 0) + row["count"]
+
+    # Build comma-delimited source: count list for enabled types
+    if usable_pairs:
+        sorted_sources = sorted({source for source, _ in usable_pairs})
+        source_parts = [f"{s}: {source_counts.get(s, 0)}" for s in sorted_sources]
+        source_summary = ", ".join(source_parts)
+    else:
+        source_summary = "No alert types enabled in profile"
 
     # Count expected trading days (excludes weekends and holidays)
     expected_days = _count_trading_days(start_date, end_date, ticker)
@@ -1366,14 +1361,7 @@ async def _check_trade_alerts_availability(
 
     coverage = (days_with_alerts / expected_days * 100) if expected_days > 0 else 0.0
 
-    # Summary line + breakdown
-    if total_alerts == 0:
-        details = "No trade alerts found"
-    elif detail_lines:
-        summary = f"{matching_alerts} usable of {total_alerts} total"
-        details = f"{summary}\n" + "\n".join(detail_lines)
-    else:
-        details = f"{matching_alerts} trade alert{'s' if matching_alerts != 1 else ''}"
+    details = source_summary
 
     return AvailabilityResult(
         requirement=DataRequirement(

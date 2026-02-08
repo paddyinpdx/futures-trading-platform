@@ -21,6 +21,7 @@ from schemas.backtest import (
     BacktestRunResponse,
     DataAvailabilityResponse,
     PositionConfig,
+    PriceCoverageDay,
 )
 from schemas.trading_profiles import ProfileSettings
 from services.data_availability import check_backtest_requirements
@@ -107,8 +108,23 @@ async def run_backtest(
 
         # Update run record status
         error_msg: str | None = None
+
+        # Parse price coverage from result
+        raw_coverage = result.get("price_coverage", [])
+        price_coverage = (
+            [PriceCoverageDay.model_validate(c) for c in raw_coverage if isinstance(c, dict)]
+            if isinstance(raw_coverage, list)
+            else []
+        )
+
         if "error" not in result:
-            await repos.backtest_runs.complete(run_id)
+            # Persist price coverage to data_availability column
+            da_data: dict[str, JsonValue] | None = (
+                {"price_coverage": cast(JsonValue, [c.model_dump() for c in price_coverage])}
+                if price_coverage
+                else None
+            )
+            await repos.backtest_runs.complete(run_id, data_availability=da_data)
             status = str(result.get("status", "completed"))
         else:
             error_msg = str(result["error"]) if result["error"] is not None else None
@@ -123,6 +139,7 @@ async def run_backtest(
             status=status,
             duration_ms=duration_ms,
             error=error_msg,
+            price_coverage=price_coverage,
         )
 
         return response
@@ -226,17 +243,15 @@ def _validate_backtest_request(
 
     # 4. At least one alert type must be enabled
     alert_types = run_config.qualification.alert_types
-    enabled_alert_types = []
-    if alert_types.rev and alert_types.rev.enabled:
-        enabled_alert_types.append("rev")
-    if alert_types.mac and alert_types.mac.enabled:
-        enabled_alert_types.append("mac")
-    if alert_types.orb and alert_types.orb.enabled:
-        enabled_alert_types.append("orb")
+    enabled_alert_types = [
+        name
+        for name in ("rev", "mac", "orb", "fvgrev", "hls")
+        if getattr(alert_types, name, None) and getattr(alert_types, name).enabled
+    ]
     if not enabled_alert_types:
         errors.append(
             "Profile must have at least one alert type enabled in qualification.alert_types "
-            "(rev, mac, orb, etc.)"
+            "(rev, mac, orb, fvgrev, hls)"
         )
 
     if errors:

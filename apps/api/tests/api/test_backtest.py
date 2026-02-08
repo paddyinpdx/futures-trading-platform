@@ -351,13 +351,12 @@ class TestBacktestProfileTickerResolution:
             assert response.status_code == 200
             data = response.json()
 
-            # The backtest should attempt to use MES1, not SPX
-            # If there's no MES1 data, we should get an error mentioning MES1, not SPX
-            if "error" in data:
-                # Error should reference MES1 (the profile ticker), not SPX
-                assert "MES1" in data["error"] or "No" in data["error"], (
-                    f"Expected error to reference MES1 ticker, got: {data['error']}"
-                )
+            # The backtest should use MES1 (from profile), not SPX.
+            # On a test date with no MES1 alerts, the day is skipped and
+            # the backtest completes without error. If ticker resolution
+            # fell back to SPX, we'd get a different error or SPX trades.
+            assert data.get("error") is None, f"Unexpected error: {data.get('error')}"
+            assert data.get("status") == "completed"
         finally:
             # Cleanup: delete the test profile
             await client.delete(f"trading-profiles/{profile_name}")

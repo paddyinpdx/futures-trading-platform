@@ -84,7 +84,7 @@ See: plans/backtester-event-driven.md for the full design.
 """
 
 from datetime import date, datetime, time as dt_time, timedelta
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Union, cast
 from uuid import UUID
 
 import pytz
@@ -109,6 +109,12 @@ from context import load_time_context
 from events import PriceUpdatedEvent, get_event_bus
 from services.alerts import TradeAlertService
 from services.data_availability import get_backtest_trade_alerts
+from services.historical_prices import (
+    PriceGap,
+    _bucket_timestamp,
+    _calculate_expected_timestamps,
+    _identify_gaps,
+)
 from services.trading.trade_logger import (
     disable_batch_mode,
     enable_batch_mode,
@@ -329,6 +335,7 @@ async def _run_backtest_impl(
     try:
         # Run each date
         dates_processed = []
+        all_price_coverage: list[dict[str, JsonValue]] = []
         for test_date in dates_to_test:
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
@@ -337,12 +344,15 @@ async def _run_backtest_impl(
 
             if "error" not in result:
                 dates_processed.append(test_date.isoformat())
+                day_coverage = result.get("price_coverage")
+                if isinstance(day_coverage, dict):
+                    all_price_coverage.append(day_coverage)
 
         if not dates_processed:
             return {"error": "No dates successfully processed"}
 
         # Return minimal info - all stats come from /trades/stats endpoint
-        return {"status": "completed"}
+        return {"status": "completed", "price_coverage": cast(JsonValue, all_price_coverage)}
     finally:
         disable_backtest_trade_cache()
         event_bus.set_backtest_mode(False)
@@ -431,6 +441,14 @@ async def _run_single_day_impl(
     trade_alerts: list[TradeAlertForBacktest] = list(raw_trade_alerts)
     timer.stop("load_alerts")
 
+    # Skip days with no trade alerts — no trades possible, so TimeContext,
+    # event loop, and price coverage analysis are all wasted work.
+    if not trade_alerts:
+        log_info(f"No trade alerts for {date_str}, skipping")
+        timer.stop("total")
+        timer.log_summary(date_str)
+        return {"status": "completed", "date": date_str, "price_coverage": None}
+
     # =======================================================================
     # LOAD SIMULATION CONTEXT
     # Uses TimeContext for time-aware historical data lookups.
@@ -479,6 +497,73 @@ async def _run_single_day_impl(
     event_stream = _create_event_stream(price_timeline, trade_alerts, tz)
     timer.stop("create_event_stream")
     log_debug(f"Created event stream with {len(event_stream)} events")
+
+    # =======================================================================
+    # PRICE COVERAGE ANALYSIS
+    # Analyze price coverage before the event loop. Uses the same bucketing
+    # and gap detection as historical_prices.py. Reports a per-day summary
+    # with coverage % and only significant gaps (>30s).
+    # =======================================================================
+    SIGNIFICANT_GAP_THRESHOLD = 6  # 6 points = 30 seconds at 5s granularity
+    price_coverage: dict[str, JsonValue] = {}
+    significant_gaps_raw: list[PriceGap] = []  # Raw gaps for trade overlap annotation
+    if price_timeline:
+        covered_buckets = {_bucket_timestamp(ts) for ts, _ in price_timeline}
+        # Only check from first alert time (or market open if no alerts)
+        first_alert_time = None
+        if trade_alerts:
+            earliest_ts = min(
+                (tz.localize(a["timestamp"]) if a["timestamp"].tzinfo is None else a["timestamp"])
+                for a in trade_alerts
+            )
+            first_alert_time = earliest_ts.astimezone(pytz.timezone("America/Los_Angeles")).time()
+        expected = _calculate_expected_timestamps(backtest_date, first_alert_time)
+        all_gaps = _identify_gaps(expected, covered_buckets)
+
+        expected_points = len(expected)
+        total_missing = sum(g.missing_points for g in all_gaps)
+        covered_points = expected_points - total_missing
+        coverage_pct = (
+            round(100 * covered_points / expected_points, 1) if expected_points else 100.0
+        )
+
+        # Split into significant (>30s) and minor gaps
+        significant_gaps_raw = [
+            g for g in all_gaps if g.missing_points >= SIGNIFICANT_GAP_THRESHOLD
+        ]
+        minor_gap_count = len(all_gaps) - len(significant_gaps_raw)
+        minor_missing = total_missing - sum(g.missing_points for g in significant_gaps_raw)
+
+        # Build the start/end time range that was checked
+        check_start = expected[0].strftime("%H:%M") if expected else ""
+        check_end = expected[-1].strftime("%H:%M") if expected else ""
+
+        price_coverage = {
+            "date": date_str,
+            "expected_points": expected_points,
+            "covered_points": covered_points,
+            "coverage_pct": coverage_pct,
+            "check_range": f"{check_start}–{check_end} PT",
+            "significant_gaps": [
+                {
+                    "start": g.start.strftime("%H:%M:%S"),
+                    "end": g.end.strftime("%H:%M:%S"),
+                    "duration": f"{g.missing_points * 5}s",
+                    "missing_points": g.missing_points,
+                }
+                for g in significant_gaps_raw
+            ],
+            "minor_gap_count": minor_gap_count,
+            "minor_missing_points": minor_missing,
+        }
+
+        if total_missing > 0:
+            log_warning(
+                f"Price coverage for {date_str}: {coverage_pct}% "
+                f"({covered_points}/{expected_points}), "
+                f"{len(significant_gaps_raw)} significant gap(s), "
+                f"{minor_gap_count} minor gap(s)"
+            )
 
     # Track which trade alerts have been processed (to avoid duplicate processing)
     processed_alert_ids = set()
@@ -719,6 +804,40 @@ async def _run_single_day_impl(
         clear_cancelled(backtest_run_id)
 
     # =======================================================================
+    # POST-PROCESSING: Check trades, annotate gaps, suppress empty days
+    # =======================================================================
+    if backtest_run_id and price_coverage:
+        from repositories.trades import TradeRepository
+
+        trade_repo = TradeRepository(db_pool)
+        run_uuid = UUID(backtest_run_id) if isinstance(backtest_run_id, str) else backtest_run_id
+        day_start_dt = tz.localize(datetime.combine(backtest_date, dt_time.min))
+        day_end_dt = tz.localize(datetime.combine(backtest_date + timedelta(days=1), dt_time.min))
+        closed_trades = await trade_repo.get_closed_trades_by_run_id(
+            run_uuid, day_start_dt, day_end_dt
+        )
+
+        if not closed_trades:
+            # No trades produced — suppress price coverage for this day (pure noise)
+            price_coverage = {}
+        elif significant_gaps_raw:
+            # Annotate significant gaps with trade activity
+            gap_entries = price_coverage.get("significant_gaps")
+            if isinstance(gap_entries, list):
+                for gap_entry, raw_gap in zip(gap_entries, significant_gaps_raw, strict=True):
+                    if not isinstance(gap_entry, dict):
+                        continue
+                    # raw_gap.start/.end are tz-aware datetimes (PT)
+                    overlapping: list[str] = []
+                    for t in closed_trades:
+                        t_open = t["opened_at"]
+                        t_close = t.get("closed_at") or day_end_dt
+                        if t_open <= raw_gap.end and t_close >= raw_gap.start:
+                            overlapping.append(f"{t['direction']} @ {float(t['entry_price']):.2f}")
+                    if overlapping:
+                        gap_entry["trades_open"] = cast(JsonValue, overlapping)
+
+    # =======================================================================
     # LOG TIMING AND RETURN
     # =======================================================================
     timer.stop("total")
@@ -728,6 +847,7 @@ async def _run_single_day_impl(
     return {
         "status": "completed",
         "date": date_str,
+        "price_coverage": price_coverage if price_coverage else None,
     }
 
 

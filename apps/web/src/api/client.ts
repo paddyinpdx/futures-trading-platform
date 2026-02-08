@@ -42,9 +42,17 @@ class KeryxAPI {
       })
 
       if (!response.ok) {
+        let detail = ''
+        try {
+          const body = await response.json()
+          detail = JSON.stringify(body.detail ?? body)
+        } catch { /* no body */ }
         const errorMsg = `HTTP ${response.status}: ${response.statusText}`
         if (showToast) {
           toast.error(`Request failed: ${errorMsg}`)
+        }
+        if (detail) {
+          console.error(`Response detail: ${detail}`)
         }
         throw new Error(errorMsg)
       }
@@ -464,6 +472,18 @@ class KeryxAPI {
     date_range_start: string
     date_range_end: string
     error?: string
+    price_coverage?: Array<{
+      date: string
+      expected_points: number
+      covered_points: number
+      coverage_pct: number
+      check_range: string
+      significant_gaps: Array<
+        { start: string; end: string; duration: string; missing_points: number }
+      >
+      minor_gap_count: number
+      minor_missing_points: number
+    }>
   }> {
     return this.request('/backtest', {
       method: 'POST',

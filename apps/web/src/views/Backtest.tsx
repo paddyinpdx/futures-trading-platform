@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle } from 'lucide-react'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { formatExitReason, getExitReasonBadgeColor } from '@/utils/exitReasons'
@@ -69,6 +68,17 @@ interface BacktestResult {
   // Aggregate exit stats
   exit_breakdown?: Record<string, number>
   breakeven_count?: number
+  // Price data coverage per day
+  price_coverage?: Array<{
+    date: string
+    expected_points: number
+    covered_points: number
+    coverage_pct: number
+    check_range: string
+    significant_gaps: Array<{ start: string; end: string; duration: string; missing_points: number; trades_open?: string[] }>
+    minor_gap_count: number
+    minor_missing_points: number
+  }>
 }
 
 // localStorage keys
@@ -160,6 +170,7 @@ export function Backtest() {
   // Data availability check state
   const [availabilityResult, setAvailabilityResult] = useState<DataAvailabilityResponse | null>(null)
   const [availabilityLoading, setAvailabilityLoading] = useState(false)
+  const [availabilityCheckedAt, setAvailabilityCheckedAt] = useState<string | null>(null)
 
   // Find the most recent trading day by checking market status
   const getMostRecentTradingDay = useCallback(async (ticker: string): Promise<string> => {
@@ -293,21 +304,12 @@ export function Backtest() {
             } : undefined,
           }
 
-          setResult(results)
-
-          // Check if stored DA is in new format (has ✓/✗ in trade_alerts details)
-          const da = latestRun.data_availability as DataAvailabilityResponse | null
-          const hasNewFormat = da?.requirements?.some(r =>
-            r.data_type === 'trade_alerts' &&
-            (r.details?.includes('✓') || r.details?.includes('✗'))
-          )
-
-          if (da && hasNewFormat) {
-            // New format - use it directly
-            setAvailabilityResult(da)
-            setLastCheckedStartDate(latestRun.date_range_start)
-            setLastCheckedEndDate(latestRun.date_range_end)
+          // Rehydrate price coverage from stored data_availability
+          if (latestRun.data_availability?.price_coverage) {
+            results.price_coverage = latestRun.data_availability.price_coverage
           }
+
+          setResult(results)
 
           if (latestRun.profile_name) {
             setSelectedProfile(latestRun.profile_name)
@@ -397,6 +399,7 @@ export function Backtest() {
       // Use the new profile-aware check-availability endpoint
       const result = await api.checkAvailability(selectedProfile, startDate, endDate)
       setAvailabilityResult(result)
+      setAvailabilityCheckedAt(new Date().toISOString())
       setLastCheckedStartDate(startDate)
       setLastCheckedEndDate(endDate)
     } catch (err) {
@@ -481,7 +484,7 @@ export function Backtest() {
             exit_breakdown: stats.exit_breakdown,
             tag_analysis: stats.tag_analysis,
             breakeven_count: stats.breakeven_count,
-            alerts_processed: stats.alerts_total || 0,
+            alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
           }))
 
         // Aggregate totals from daily stats
@@ -536,6 +539,7 @@ export function Backtest() {
             end: dateEnd,
             days: dailyResults.length
           } : undefined,
+          price_coverage: data.price_coverage,
         }
 
         setResult(results)
@@ -740,6 +744,13 @@ export function Backtest() {
             <Tabs>
               <TabsList>
                 <TabsTrigger
+                  active={resultsTab === 'latest'}
+                  onClick={() => setResultsTab('latest')}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 mr-1" />
+                  Backtest Results
+                </TabsTrigger>
+                <TabsTrigger
                   active={resultsTab === 'profile'}
                   onClick={() => setResultsTab('profile')}
                 >
@@ -752,13 +763,6 @@ export function Backtest() {
                 >
                   <Database className="w-3.5 h-3.5 mr-1" />
                   Available Data
-                </TabsTrigger>
-                <TabsTrigger
-                  active={resultsTab === 'latest'}
-                  onClick={() => setResultsTab('latest')}
-                >
-                  <BarChart3 className="w-3.5 h-3.5 mr-1" />
-                  Backtest Results
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -775,11 +779,28 @@ export function Backtest() {
             )}
           </div>
 
-          {/* Run timestamp subtitle */}
-          {currentRunCompletedAt && (
-            <div className="text-xs text-muted-foreground mb-3 -mt-2">
-              For latest backtest run on {new Date(currentRunCompletedAt).toLocaleString()}
-            </div>
+          {/* Contextual subtitle */}
+          {resultsTab === 'datacheck' ? (
+            availabilityCheckedAt && (
+              <div className="text-xs text-muted-foreground mb-3 -mt-2">
+                For latest data availability check on {new Date(availabilityCheckedAt).toLocaleString()}
+              </div>
+            )
+          ) : (
+            currentRunCompletedAt && (
+              <div className="text-xs text-muted-foreground mb-3 -mt-2 flex items-center gap-2">
+                For latest backtest run on {new Date(currentRunCompletedAt).toLocaleString()}
+                {currentRunId && (
+                  <span
+                    className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20 cursor-pointer hover:text-purple-300 transition-colors"
+                    onClick={() => navigator.clipboard.writeText(currentRunId)}
+                    title={`Backtest: ${currentRunId}`}
+                  >
+                    BT: {currentRunId.substring(0, 8)}
+                  </span>
+                )}
+              </div>
+            )
           )}
 
           {/* Profile Snapshot Tab */}
@@ -901,6 +922,88 @@ export function Backtest() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Price Coverage Report */}
+                  {result.price_coverage && result.price_coverage.length > 0 && (() => {
+                    const totalExpected = result.price_coverage!.reduce((s, d) => s + d.expected_points, 0)
+                    const totalCovered = result.price_coverage!.reduce((s, d) => s + d.covered_points, 0)
+                    const overallPct = totalExpected > 0 ? (100 * totalCovered / totalExpected).toFixed(1) : '100.0'
+                    const totalSigGaps = result.price_coverage!.reduce((s, d) => s + d.significant_gaps.length, 0)
+                    const isHighCoverage = parseFloat(overallPct) >= 95
+
+                    if (isHighCoverage) return (
+                      <details className="p-4 rounded-lg border border-green-500/30 bg-green-500/5">
+                        <summary className="cursor-pointer text-sm font-medium text-green-500">
+                          Price coverage for days which had trades open: {overallPct}% ({totalCovered.toLocaleString()}/{totalExpected.toLocaleString()} points)
+                        </summary>
+                        <div className="mt-3 space-y-3 text-xs">
+                          {result.price_coverage!.map((day, di) => (
+                            <div key={di}>
+                              <div className="font-medium text-muted-foreground mb-1">
+                                {day.date} — {day.coverage_pct}% ({day.check_range})
+                              </div>
+                              {day.significant_gaps.length > 0 && (
+                                <div className="ml-3 space-y-0.5 text-muted-foreground">
+                                  {day.significant_gaps.map((g, gi) => (
+                                    <div key={gi}>
+                                      {g.start} – {g.end} ({g.duration})
+                                      {g.trades_open && g.trades_open.length > 0 && (
+                                        <span className="text-red-400 ml-2">
+                                          — {g.trades_open.join(', ')} open
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {day.minor_gap_count > 0 && (
+                                <div className="ml-3 text-muted-foreground/60">
+                                  + {day.minor_gap_count} minor gap{day.minor_gap_count !== 1 ? 's' : ''} ≤ 30s ({day.minor_missing_points} points)
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )
+
+                    return (
+                      <details className="p-4 rounded-lg border border-yellow-500/30 bg-yellow-500/5">
+                        <summary className="cursor-pointer text-sm font-medium text-yellow-500 flex items-center gap-2">
+                          <AlertTriangle className="h-4 w-4" />
+                          Price coverage for days which had trades open: {overallPct}% ({totalCovered.toLocaleString()}/{totalExpected.toLocaleString()} points){totalSigGaps > 0 && ` — ${totalSigGaps} gap${totalSigGaps !== 1 ? 's' : ''} > 30s`}
+                        </summary>
+                        <div className="mt-3 space-y-3 text-xs">
+                          {result.price_coverage!.map((day, di) => (
+                            <div key={di}>
+                              <div className="font-medium text-muted-foreground mb-1">
+                                {day.date} — {day.coverage_pct}% ({day.check_range})
+                              </div>
+                              {day.significant_gaps.length > 0 && (
+                                <div className="ml-3 space-y-0.5 text-muted-foreground">
+                                  {day.significant_gaps.map((g, gi) => (
+                                    <div key={gi}>
+                                      {g.start} – {g.end} ({g.duration})
+                                      {g.trades_open && g.trades_open.length > 0 && (
+                                        <span className="text-red-400 ml-2">
+                                          — {g.trades_open.join(', ')} open
+                                        </span>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {day.minor_gap_count > 0 && (
+                                <div className="ml-3 text-muted-foreground/60">
+                                  + {day.minor_gap_count} minor gap{day.minor_gap_count !== 1 ? 's' : ''} ≤ 30s ({day.minor_missing_points} points)
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )
+                  })()}
 
                   {/* Exit Breakdown */}
                   {displayedStats.exitBreakdown && Object.keys(displayedStats.exitBreakdown).length > 0 && (
@@ -1054,9 +1157,8 @@ export function Backtest() {
                         </div>
                         <div className="text-xs text-muted-foreground">
                           {(() => {
-                            // Calculate trading days from price requirement's expected field
-                            const priceReq = availabilityResult.requirements.find(r => r.data_type === 'prices')
-                            const days = priceReq ? Math.ceil(priceReq.expected / 4680) : 1
+                            const alertReq = availabilityResult.requirements.find(r => r.data_type === 'trade_alerts')
+                            const days = alertReq?.expected || 1
                             return `${days} trading day${days !== 1 ? 's' : ''}`
                           })()}
                         </div>
@@ -1070,8 +1172,6 @@ export function Backtest() {
                       <thead className="bg-muted/50">
                         <tr>
                           <th className="text-left p-2">Requirement</th>
-                          <th className="text-left p-2">Ticker</th>
-                          <th className="text-left p-2">Coverage</th>
                           <th className="text-left p-2">Details</th>
                         </tr>
                       </thead>
@@ -1079,72 +1179,19 @@ export function Backtest() {
                         {availabilityResult.requirements.map((req, idx) => {
                           // Format requirement name
                           const baseType = req.data_type === 'trade_alerts' ? 'Trade Alerts' :
-                                          req.data_type === 'prices' ? 'Prices' :
                                           req.data_type.charAt(0).toUpperCase() + req.data_type.slice(1)
                           // For levels with source indicators (KDL, MPL, MA), format as "Levels (KDL)"
                           const levelSources = ['KDL', 'MPL', 'MA']
                           const reqName = req.name && levelSources.includes(req.name) ? `${baseType} (${req.name})` : baseType
 
-                          // Calculate coverage display for trade alerts
-                          const getAlertCoverage = (count: number) => {
-                            if (count > 7) return { label: 'Excellent', color: 'text-green-500' }
-                            if (count >= 4) return { label: 'Good', color: 'text-blue-500' }
-                            if (count >= 2) return { label: 'OK', color: 'text-yellow-500' }
-                            return { label: 'Minimal', color: 'text-orange-500' }
-                          }
-
-                          // Check if ticker is a futures contract (MES, MNQ, ES, NQ, etc.)
-                          const isFuturesTicker = (ticker: string) => {
-                            const base = ticker.replace(/[0-9!]+$/, '').toUpperCase()
-                            return ['MES', 'MNQ', 'ES', 'NQ', 'RTY', 'YM'].includes(base)
-                          }
-
-                          // Show warning for futures tickers with low price coverage
-                          const showFuturesWarning = req.data_type === 'prices' &&
-                            req.coverage_pct < 95 &&
-                            isFuturesTicker(req.ticker)
-
                           return (
                             <tr key={idx} className="border-t">
                               <td className="p-2 font-medium">{reqName}</td>
-                              <td className="p-2">{req.ticker}</td>
-                              <td className="p-2">
-                                {req.data_type === 'trade_alerts' ? (
-                                  <span className={getAlertCoverage(req.available).color}>
-                                    {getAlertCoverage(req.available).label}
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1">
-                                    <span className={
-                                      req.coverage_pct >= 90 ? 'text-green-500' :
-                                      req.coverage_pct >= 50 ? 'text-yellow-500' : 'text-red-500'
-                                    }>
-                                      {req.coverage_pct.toFixed(0)}%
-                                    </span>
-                                    {showFuturesWarning && (
-                                      <TooltipProvider>
-                                        <Tooltip>
-                                          <TooltipTrigger asChild>
-                                            <AlertTriangle className="w-4 h-4 text-yellow-500 cursor-help" />
-                                          </TooltipTrigger>
-                                          <TooltipContent className="bg-yellow-600 text-white border-yellow-600 max-w-xs">
-                                            <p>Suggest switching to SPX as the position ticker because ThetaData cannot retrieve historical futures prices.</p>
-                                          </TooltipContent>
-                                        </Tooltip>
-                                      </TooltipProvider>
-                                    )}
-                                  </span>
-                                )}
-                              </td>
                               <td className="p-2 text-muted-foreground whitespace-pre-line">
                                 {req.details.split('\n').map((line, i) => (
                                   <span key={i}>
                                     {i > 0 && <br />}
-                                    {line.startsWith('✓') ? (
-                                      <><span className="text-green-500">✓</span>{line.slice(1)}</>
-                                    ) : line.startsWith('✗') ? (
-                                      <><span className="text-red-500">✗</span>{line.slice(1)}</>
-                                    ) : line}
+                                    {line}
                                   </span>
                                 ))}
                               </td>

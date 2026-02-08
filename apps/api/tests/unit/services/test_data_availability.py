@@ -68,23 +68,22 @@ class TestExtractRequirementsFromProfile:
     """Tests for extracting data requirements from a profile."""
 
     def test_extracts_position_ticker(self, base_profile_settings):
-        """Should always extract position ticker as a price requirement."""
+        """Should always extract position ticker as a trade alerts requirement."""
         requirements = extract_requirements_from_profile(base_profile_settings)
 
-        price_reqs = [r for r in requirements if r.data_type == DataType.PRICES]
-        assert len(price_reqs) >= 1
-        assert any(r.ticker == "MES1" for r in price_reqs)
+        alert_reqs = [r for r in requirements if r.data_type == DataType.TRADE_ALERTS]
+        assert len(alert_reqs) >= 1
+        assert any(r.ticker == "MES1" for r in alert_reqs)
 
-    def test_position_ticker_has_prices_requirement(self, base_profile_settings):
-        """Position ticker should have a PRICES requirement."""
+    def test_position_ticker_has_trade_alerts_requirement(self, base_profile_settings):
+        """Position ticker should have a TRADE_ALERTS requirement."""
         requirements = extract_requirements_from_profile(base_profile_settings)
 
-        # Find the PRICES requirement for position ticker
-        # Note: When exit_settings shares the same ticker, it may have different source
-        price_reqs = [
-            r for r in requirements if r.ticker == "MES1" and r.data_type == DataType.PRICES
+        alert_reqs = [
+            r for r in requirements if r.ticker == "MES1" and r.data_type == DataType.TRADE_ALERTS
         ]
-        assert len(price_reqs) >= 1
+        assert len(alert_reqs) == 1
+        assert alert_reqs[0].priority == Priority.TRADE_ALERTS
 
     def test_restrictions_not_extracted_for_prices(self):
         """Restrictions should NOT add price requirements - only position ticker matters."""
@@ -135,17 +134,16 @@ class TestExtractRequirementsFromProfile:
 
     def test_deduplicates_requirements(self, base_profile_settings):
         """Should not duplicate requirements for the same ticker/type/name."""
-        # NOTE: restrictions field is deprecated; this test just verifies deduplication
         requirements = extract_requirements_from_profile(base_profile_settings)
 
-        # MES1 prices should only appear once
-        mes1_price_reqs = [
-            r for r in requirements if r.ticker == "MES1" and r.data_type == DataType.PRICES
+        # MES1 trade alerts should only appear once
+        mes1_alert_reqs = [
+            r for r in requirements if r.ticker == "MES1" and r.data_type == DataType.TRADE_ALERTS
         ]
-        assert len(mes1_price_reqs) == 1
+        assert len(mes1_alert_reqs) == 1
 
     def test_priority_order_in_extraction(self):
-        """Requirements should be in priority order: trade_alerts, position, exit conditions."""
+        """Requirements should be in priority order: trade_alerts first, then exit conditions."""
         # Use the modern exit_settings.ema_exit structure
         profile = _make_profile(
             {
@@ -169,10 +167,9 @@ class TestExtractRequirementsFromProfile:
         assert requirements[0].data_type == DataType.TRADE_ALERTS
         assert requirements[0].priority == Priority.TRADE_ALERTS
 
-        # Second should be position ticker prices
-        assert requirements[1].ticker == "MES1"
-        assert requirements[1].data_type == DataType.PRICES
-        assert requirements[1].priority == Priority.POSITION
+        # Remaining should be exit conditions (EMA level, level sources, conditions, zones)
+        remaining = requirements[1:]
+        assert all(r.priority == Priority.EXIT_CONDITIONS for r in remaining)
 
         # EMA exit condition should be present
         ema_reqs = [r for r in requirements if "ema" in r.source.lower()]

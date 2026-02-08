@@ -170,7 +170,11 @@ class BacktestRunRepository(BaseRepository):
         assert parsed is not None  # INSERT RETURNING always returns a row
         return parsed
 
-    async def complete(self, run_id: UUID) -> Optional[BacktestRunRow]:
+    async def complete(
+        self,
+        run_id: UUID,
+        data_availability: Optional[dict[str, JsonValue]] = None,
+    ) -> Optional[BacktestRunRow]:
         """
         Mark a run as completed.
 
@@ -178,6 +182,7 @@ class BacktestRunRepository(BaseRepository):
 
         Args:
             run_id: Run ID to update
+            data_availability: Optional data quality info (price coverage) to persist
 
         Returns:
             Updated BacktestRunRow or None if not found
@@ -185,7 +190,8 @@ class BacktestRunRepository(BaseRepository):
         query = """
             UPDATE backtest_runs
             SET status = 'completed',
-                completed_at = NOW()
+                completed_at = NOW(),
+                data_availability = $2
             WHERE id = $1
             RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
@@ -193,7 +199,8 @@ class BacktestRunRepository(BaseRepository):
                       status, started_at, completed_at, error_message,
                       data_availability
         """
-        row = await self.fetchrow(query, run_id)
+        da_json = json.dumps(data_availability) if data_availability else None
+        row = await self.fetchrow(query, run_id, da_json)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
     async def fail(self, run_id: UUID, error_message: str) -> Optional[BacktestRunRow]:

@@ -185,13 +185,32 @@ class BacktestDailyResult(BaseModel):
         extra = "allow"
 
 
-class DataAvailabilityInfo(BaseModel):
-    """Summary of data availability for a backtest."""
+class PriceGapDetail(BaseModel):
+    """A significant gap (>30s) in price data."""
 
-    can_proceed: bool = Field(description="Whether enough data exists to run")
-    has_gaps: bool = Field(default=False, description="Whether there are data gaps")
-    coverage_pct: float = Field(default=0, description="Overall price data coverage percentage")
-    summary: str = Field(default="", description="Human-readable summary")
+    start: str = Field(description="Gap start time (HH:MM:SS PT)")
+    end: str = Field(description="Gap end time (HH:MM:SS PT)")
+    duration: str = Field(description="Gap duration (e.g. '150s')")
+    missing_points: int = Field(description="Number of missing 5-second price points")
+    trades_open: list[str] = Field(
+        default_factory=list,
+        description="Trades open during this gap (e.g., 'long @ 5942.50')",
+    )
+
+
+class PriceCoverageDay(BaseModel):
+    """Price data coverage summary for a single backtest day."""
+
+    date: str = Field(description="Date (YYYY-MM-DD)")
+    expected_points: int = Field(description="Total expected 5-second price points")
+    covered_points: int = Field(description="Number of price points present")
+    coverage_pct: float = Field(description="Coverage percentage")
+    check_range: str = Field(description="Time range checked (e.g. '06:30–13:00 PT')")
+    significant_gaps: list[PriceGapDetail] = Field(
+        default_factory=list, description="Gaps > 30 seconds"
+    )
+    minor_gap_count: int = Field(default=0, description="Number of gaps <= 30 seconds")
+    minor_missing_points: int = Field(default=0, description="Points missing from minor gaps")
 
 
 class BacktestResultResponse(BaseModel):
@@ -210,8 +229,8 @@ class BacktestResultResponse(BaseModel):
         default=None, description="Time taken to run in milliseconds"
     )
     error: Optional[str] = Field(default=None, description="Error message if backtest failed")
-    data_availability: Optional[DataAvailabilityInfo] = Field(
-        default=None, description="Data availability check result (if check was run)"
+    price_coverage: list[PriceCoverageDay] = Field(
+        default_factory=list, description="Price data coverage per day"
     )
 
     class Config:

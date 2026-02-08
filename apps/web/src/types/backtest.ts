@@ -36,7 +36,7 @@ export interface BacktestRun {
   completed_at: string | null
   error_message: string | null
   results: BacktestResults | null
-  data_availability: DataAvailabilityResponse | null
+  data_availability: { price_coverage?: PriceCoverageDay[] } | null
 }
 
 export interface BacktestRunListResponse {
@@ -86,4 +86,17 @@ export interface DataAvailabilityResponse {
   has_gaps: boolean
   summary: string
   requirements: DataRequirement[]
+}
+
+export interface PriceCoverageDay {
+  date: string
+  expected_points: number
+  covered_points: number
+  coverage_pct: number
+  check_range: string
+  significant_gaps: Array<
+    { start: string; end: string; duration: string; missing_points: number; trades_open?: string[] }
+  >
+  minor_gap_count: number
+  minor_missing_points: number
 }
