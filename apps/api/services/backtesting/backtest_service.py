@@ -105,7 +105,7 @@ from domain.types import (
 
 import time
 
-from context import load_time_context
+from context import invalidate_cache_for_date, load_time_context
 from events import PriceUpdatedEvent, get_event_bus
 from services.alerts import TradeAlertService
 from services.data_availability import get_backtest_trade_alerts
@@ -456,6 +456,7 @@ async def _run_single_day_impl(
     # The DA checker handles backfilling from ThetaData if data is missing.
     # =======================================================================
     timer.start("load_time_context")
+    invalidate_cache_for_date(trade_ticker, backtest_date)
     time_context = await load_time_context(
         db_pool,
         backtest_date,

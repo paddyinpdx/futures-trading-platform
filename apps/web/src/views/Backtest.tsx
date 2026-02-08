@@ -447,9 +447,10 @@ export function Backtest() {
       if (data.error) {
         setError(data.error)
       } else {
-        // Store run_id for profile snapshot tab
+        // Store run_id and completion timestamp for header display
         if (data.run_id) {
           setCurrentRunId(data.run_id)
+          setCurrentRunCompletedAt(new Date().toISOString())
         }
 
         // Backtest response is minimal - fetch stats from /trades/stats (SINGLE SOURCE OF TRUTH)
