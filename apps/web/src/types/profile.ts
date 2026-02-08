@@ -69,7 +69,7 @@ export interface TradingProfileSettings {
       fvgrev?: AlertTypeConfig | boolean // FVG zone reversal alerts
     }
     gates?: {
-      ranging_market?: { enabled: boolean; mode?: 'all' | 'opposing_momentum' }
+      ranging_market?: { enabled: boolean; mode?: 'block_all' | 'block_opposing_momentum_only' }
       opposing_zone_wall?: { enabled: boolean; min_health?: number; max_distance?: number }
       freight_train?: { enabled: boolean }
       level_congestion?: { enabled: boolean; min_opposing_levels?: number; scan_distance?: number }

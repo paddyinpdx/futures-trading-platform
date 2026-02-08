@@ -169,10 +169,10 @@ class TestQualificationGates:
         assert result.action == "trade"
 
     def test_opposing_momentum_blocks_on_opposing_accel(self):
-        """opposing_momentum mode, bullish trade + BearAccel should block."""
+        """block_opposing_momentum_only mode, bullish trade + BearAccel should block."""
         config = {
             "gates": {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         }
         qualifier = self._make_qualifier(config)
@@ -191,10 +191,10 @@ class TestQualificationGates:
         assert "ranging_market" in result.skip_reason
 
     def test_opposing_momentum_passes_on_aligned_accel(self):
-        """opposing_momentum mode, bullish trade + BullAccel should pass (aligned)."""
+        """block_opposing_momentum_only mode, bullish trade + BullAccel should pass (aligned)."""
         config = {
             "gates": {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         }
         qualifier = self._make_qualifier(config)
@@ -212,10 +212,10 @@ class TestQualificationGates:
         assert result.action == "trade"
 
     def test_opposing_momentum_passes_on_decel(self):
-        """opposing_momentum mode, Ranging + BearDecel should pass (decel is not accel)."""
+        """block_opposing_momentum_only mode, Ranging + BearDecel should pass (decel is not accel)."""
         config = {
             "gates": {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         }
         qualifier = self._make_qualifier(config)

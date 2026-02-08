@@ -120,9 +120,10 @@ class RangingMarketGateSettings(BaseModel):
     """Ranging market gate - blocks trades when market structure is Ranging."""
 
     enabled: bool = Field(False, description="Enable ranging market gate")
-    require_acceleration: bool = Field(
-        False,
-        description="Only block when Ranging AND momentum is accelerating against trade",
+    mode: Literal["block_all", "block_opposing_momentum_only"] = Field(
+        "block_all",
+        description="block_all: block any trade when Ranging. "
+        "block_opposing_momentum_only: only block when Ranging AND momentum accelerates against trade direction.",
     )
 
 
@@ -179,7 +180,7 @@ class TradeGatesSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ranging_market: RangingMarketGateSettings = Field(
-        default_factory=lambda: RangingMarketGateSettings(enabled=False, require_acceleration=False)
+        default_factory=lambda: RangingMarketGateSettings(enabled=False, mode="block_all")
     )
     opposing_zone_wall: OpposingZoneWallGateSettings = Field(
         default_factory=lambda: OpposingZoneWallGateSettings(

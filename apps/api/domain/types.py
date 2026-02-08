@@ -1016,7 +1016,7 @@ class RangingMarketGateConfigDict(TypedDict, total=False):
     """Ranging market gate configuration."""
 
     enabled: bool  # Default: False
-    mode: str  # "all" (default) | "opposing_momentum"
+    mode: str  # "block_all" (default) | "block_opposing_momentum_only"
     require_acceleration: bool  # DEPRECATED - old profiles may still have this
 
 

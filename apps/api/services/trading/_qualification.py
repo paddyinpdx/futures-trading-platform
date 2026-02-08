@@ -401,11 +401,13 @@ class TradeAlertQualifier:
         # --- Gate 1: Ranging Market ---
         ranging_cfg = gates_config.get("ranging_market") or {}
         if ranging_cfg.get("enabled", False):
-            # Resolve mode: new "mode" field takes precedence over deprecated "require_acceleration"
+            # Resolve mode: "mode" field is primary, fall back to deprecated "require_acceleration"
             ranging_mode = ranging_cfg.get("mode")
             if ranging_mode is None:
                 ranging_mode = (
-                    "opposing_momentum" if ranging_cfg.get("require_acceleration", False) else "all"
+                    "block_opposing_momentum_only"
+                    if ranging_cfg.get("require_acceleration", False)
+                    else "block_all"
                 )
 
             price_structure = (
@@ -413,7 +415,7 @@ class TradeAlertQualifier:
             )
             if price_structure is not None:
                 if price_structure == "Ranging":
-                    if ranging_mode == "opposing_momentum":
+                    if ranging_mode == "block_opposing_momentum_only":
                         mom_state = (
                             market_conditions.get("momentum_state") if market_conditions else None
                         )

@@ -551,14 +551,14 @@ export function TradingProfiles() {
                             type='radio'
                             name='ranging_market_mode'
                             checked={(editedSettings.qualification?.gates?.ranging_market?.mode
-                              ?? 'all') === 'all'}
+                              ?? 'block_all') === 'block_all'}
                             onChange={() =>
                               updateQualification({
                                 gates: {
                                   ...editedSettings.qualification?.gates,
                                   ranging_market: {
                                     enabled: true,
-                                    mode: 'all',
+                                    mode: 'block_all',
                                   },
                                 },
                               })}
@@ -571,20 +571,22 @@ export function TradingProfiles() {
                             type='radio'
                             name='ranging_market_mode'
                             checked={editedSettings.qualification?.gates?.ranging_market?.mode
-                              === 'opposing_momentum'}
+                              === 'block_opposing_momentum_only'}
                             onChange={() =>
                               updateQualification({
                                 gates: {
                                   ...editedSettings.qualification?.gates,
                                   ranging_market: {
                                     enabled: true,
-                                    mode: 'opposing_momentum',
+                                    mode: 'block_opposing_momentum_only',
                                   },
                                 },
                               })}
                             className='h-3.5 w-3.5'
                           />
-                          <span className='text-muted-foreground'>Opposing momentum only</span>
+                          <span className='text-muted-foreground'>
+                            Block opposing momentum only
+                          </span>
                         </label>
                       </div>
                     )}

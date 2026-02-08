@@ -175,7 +175,7 @@ class TestRangingMarketScenarios:
         """Ranging + BearAccel blocks bullish trade (opposing momentum)."""
         q = _make_qualifier(
             {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         )
         result = _qualify(
@@ -193,7 +193,7 @@ class TestRangingMarketScenarios:
         """Ranging + BullAccel blocks bearish trade (opposing momentum)."""
         q = _make_qualifier(
             {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         )
         result = _qualify(
@@ -211,7 +211,7 @@ class TestRangingMarketScenarios:
         """Ranging + BullAccel passes bullish trade (aligned momentum)."""
         q = _make_qualifier(
             {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         )
         result = _qualify(
@@ -229,7 +229,7 @@ class TestRangingMarketScenarios:
         """Ranging + BearAccel passes bearish trade (aligned momentum)."""
         q = _make_qualifier(
             {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         )
         result = _qualify(
@@ -247,7 +247,7 @@ class TestRangingMarketScenarios:
         """Ranging + BearDecel passes (no acceleration = no block)."""
         q = _make_qualifier(
             {
-                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
             }
         )
         result = _qualify(
@@ -261,8 +261,8 @@ class TestRangingMarketScenarios:
         assert result.action == "trade"
         assert result.skip_reason is None
 
-    def test_backward_compat_require_acceleration_maps_to_opposing_momentum(self):
-        """Old require_acceleration: true config still works via opposing_momentum mode."""
+    def test_backward_compat_require_acceleration_maps_to_block_opposing_momentum_only(self):
+        """Old require_acceleration: true config still works via block_opposing_momentum_only mode."""
         q = _make_qualifier(
             {
                 "ranging_market": {"enabled": True, "require_acceleration": True},
