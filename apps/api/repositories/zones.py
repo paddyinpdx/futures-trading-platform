@@ -276,7 +276,10 @@ class ZoneRepository(BaseRepository):
         self, ticker: str, start_date: date, end_date: date
     ) -> List[ZoneSummaryRow]:
         """
-        Get active zones in date range with full data for distance filtering.
+        Get zones that were active at any point during the date range.
+
+        A zone is active during the range if it was created on or before end_date
+        AND was not invalidated before start_date.
 
         Args:
             ticker: Ticker symbol
@@ -299,14 +302,14 @@ class ZoneRepository(BaseRepository):
                 'zones' as source
             FROM zones
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
-              AND invalidated_at IS NULL
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+              AND (invalidated_at IS NULL
+                   OR DATE(invalidated_at AT TIME ZONE 'America/Los_Angeles') >= $3)
             ORDER BY created_at DESC
             """,
             ticker,
-            start_date,
             end_date,
+            start_date,
         )
         return cast(List[ZoneSummaryRow], rows)
 

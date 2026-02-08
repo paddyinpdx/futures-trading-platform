@@ -1320,18 +1320,18 @@ async def _check_trade_alerts_availability(
     """
     alert_repo = AlertRepository(db_pool)
 
-    # Get all trade alerts in the date range, grouped by ticker and source
+    # Get trade alerts for the position ticker only, grouped by source
     all_alerts = await alert_repo.get_trade_alerts_grouped(start_date, end_date)
+    ticker_alerts = [row for row in all_alerts if row["ticker"] == ticker]
 
-    # Count usable alerts based on profile config
+    # Count usable alerts based on profile config (enabled alert types)
     if usable_pairs:
         matching_alerts = sum(
-            row["count"] for row in all_alerts if (row["source"], row["ticker"]) in usable_pairs
+            row["count"] for row in ticker_alerts if (row["source"], row["ticker"]) in usable_pairs
         )
     else:
-        # Fallback: simple ticker matching
-        matching_alerts = sum(row["count"] for row in all_alerts if row["ticker"] == ticker)
-    total_alerts = sum(row["count"] for row in all_alerts)
+        matching_alerts = sum(row["count"] for row in ticker_alerts)
+    total_alerts = sum(row["count"] for row in ticker_alerts)
 
     # Count days with at least one usable alert (for coverage calculation)
     if usable_pairs:
@@ -1343,14 +1343,13 @@ async def _check_trade_alerts_availability(
             ticker, None, start_date, end_date
         )
 
-    # Build details breakdown: each ticker+source with usability indicator
-    # Format: [check/block] [ticker] [qty] [source]
+    # Build details breakdown: each source with usability indicator
     detail_lines = []
-    for row in all_alerts:
+    for row in ticker_alerts:
         if usable_pairs:
             is_usable = (row["source"], row["ticker"]) in usable_pairs
         else:
-            is_usable = row["ticker"] == ticker
+            is_usable = True
         indicator = "\u2713" if is_usable else "\u2717"  # check mark or X
         qty = row["count"]
         detail_lines.append(f"{indicator} {row['ticker']}: {qty} {row['source']}")

@@ -215,10 +215,7 @@ export function AlertCard({ alert }: AlertCardProps) {
 
   const style = getAlertStyle()
 
-  // Qualification badge: green if qualified (action=trade), red if disqualified (action=skip)
   const hasQualTrace = !!qualificationDetails?.qualification_trace
-  const qualAction = qualificationDetails?.action
-  const qualIsPass = qualAction === 'trade'
 
   return (
     <div
@@ -265,22 +262,6 @@ export function AlertCard({ alert }: AlertCardProps) {
         ID: {alert.id.split('-')[0]}
       </button>
 
-      {/* Qualification Badge */}
-      {hasQualTrace && (
-        <button
-          onClick={() => setShowQualification(true)}
-          className={cn(
-            'px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap border cursor-pointer transition-colors',
-            qualIsPass
-              ? 'bg-green-500/20 text-green-600 dark:text-green-400 border-green-500/30 hover:bg-green-500/30'
-              : 'bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/30 hover:bg-red-500/30',
-          )}
-          title='View qualification details'
-        >
-          {qualIsPass ? 'Qual ✓' : 'Qual ✗'}
-        </button>
-      )}
-
       {/* Qualification Table Dialog */}
       {hasQualTrace && (
         <QualificationTable
@@ -303,9 +284,17 @@ export function AlertCard({ alert }: AlertCardProps) {
               <TooltipTrigger asChild>
                 {qualificationDetails?.action === 'skip'
                   ? (
-                    <span className='px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap cursor-pointer'>
+                    <button
+                      onClick={() => hasQualTrace && setShowQualification(true)}
+                      className={cn(
+                        'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+                        hasQualTrace
+                          ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                          : 'cursor-default',
+                      )}
+                    >
                       ⊘ Blocked
-                    </span>
+                    </button>
                   )
                   : (
                     <span className='px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap cursor-pointer'>
@@ -323,14 +312,30 @@ export function AlertCard({ alert }: AlertCardProps) {
         ? (
           alert.trade_approval_required
             ? (
-              <span className='px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap'>
+              <button
+                onClick={() => hasQualTrace && setShowQualification(true)}
+                className={cn(
+                  'px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap',
+                  hasQualTrace
+                    ? 'cursor-pointer hover:bg-orange-500/30 transition-colors'
+                    : 'cursor-default',
+                )}
+              >
                 ! Pending
-              </span>
+              </button>
             )
             : (
-              <span className='px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap'>
+              <button
+                onClick={() => hasQualTrace && setShowQualification(true)}
+                className={cn(
+                  'px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap',
+                  hasQualTrace
+                    ? 'cursor-pointer hover:bg-emerald-500/30 transition-colors'
+                    : 'cursor-default',
+                )}
+              >
                 ✓ Trade
-              </span>
+              </button>
             )
         )
         : null}
