@@ -28,6 +28,7 @@ VALUES (
       },
       "management": {
         "max_open_trades": 3,
+        "daily_loss_limit": null,
         "last_entry_time": "12:50",
         "exit_settings": {
           "stop_loss_points": 10.0,
@@ -38,8 +39,8 @@ VALUES (
           },
           "trailing": {
             "enabled": false,
-            "trigger_pct": 30,
-            "trail_pct": 15
+            "trigger_points": 10,
+            "trail_points": 5
           },
           "ema_exit": {
             "enabled": true,

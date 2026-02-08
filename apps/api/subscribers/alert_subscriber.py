@@ -270,6 +270,53 @@ class AlertQualifierSubscriber:
                 "trade_alert_qualification_id": str(qual_id),
             }
 
+        # =======================================================================
+        # DAILY LOSS CIRCUIT BREAKER
+        # Blocks new trades when cumulative realized losses exceed daily limit.
+        # Does NOT close existing trades — prevents compounding on bad days.
+        # =======================================================================
+        daily_loss_limit = settings.management.daily_loss_limit
+        if daily_loss_limit is not None:
+            from repositories.trades import TradeRepository
+
+            # Determine today_start
+            tz = pytz.timezone(
+                profile_config_service.system_config.get("timezone", "America/Los_Angeles")
+            )
+            if event.time_context and event.time_context.current_time:
+                current_time = event.time_context.current_time
+            else:
+                current_time = datetime.now(tz)
+            today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
+
+            trade_repo = TradeRepository(db_pool)
+            backtest_run_uuid = (
+                UUID(effective_backtest_run_id)
+                if isinstance(effective_backtest_run_id, str)
+                else effective_backtest_run_id
+            )
+            realized_pnl = await trade_repo.get_daily_realized_pnl(today_start, backtest_run_uuid)
+
+            if realized_pnl <= -daily_loss_limit:
+                reason = (
+                    f"daily_loss_limit_reached: "
+                    f"${abs(realized_pnl):.0f} lost (limit: ${daily_loss_limit:.0f})"
+                )
+                log_info(f"Circuit breaker triggered for alert {event.alert_id}: {reason}")
+                alert_id = (
+                    UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                )
+                qual_id = await alert_repo.store_early_disqualification(
+                    alert_id, reason, backtest_run_uuid
+                )
+                await self._publish_disqualified(event, reason=reason, result=None)
+                return {
+                    "action": "disqualified",
+                    "reason": reason,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": str(qual_id),
+                }
+
         try:
             alert_ticker = event.ticker
             current_price = event.price or 0.0

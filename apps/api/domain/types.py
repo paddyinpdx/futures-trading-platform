@@ -1108,11 +1108,11 @@ class BreakevenSettingsDict(TypedDict, total=False):
 
 
 class TrailingSettingsDict(TypedDict, total=False):
-    """Trailing stop configuration."""
+    """Trailing stop configuration (points-based)."""
 
     enabled: bool
-    trigger_pct: float
-    trail_pct: float
+    trigger_points: float
+    trail_points: float
 
 
 class EMAExitSettingsDict(TypedDict, total=False):

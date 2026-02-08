@@ -269,16 +269,16 @@ def check_breakeven(
 
 def check_trailing_stop(
     settings: Optional[TrailingSettings],
-    pnl_pct: float,
-    peak_pnl_pct: float,
+    pnl_points: float,
+    peak_pnl_points: float,
 ) -> Optional[str]:
     """
-    Check if trailing stop is triggered.
+    Check if trailing stop is triggered (points-based).
 
     Args:
-        settings: TrailingSettings with trigger_pct and trail_pct
-        pnl_pct: Current P&L percentage
-        peak_pnl_pct: Peak P&L percentage achieved
+        settings: TrailingSettings with trigger_points and trail_points
+        pnl_points: Current P&L in points (price difference from entry)
+        peak_pnl_points: Peak P&L in points achieved
 
     Returns:
         "trailing_stop" if triggered, None otherwise
@@ -286,20 +286,20 @@ def check_trailing_stop(
     if settings is None or not settings.enabled:
         return None
 
-    trigger_pct = settings.trigger_pct
-    trail_pct = settings.trail_pct
+    trigger_points = settings.trigger_points
+    trail_points = settings.trail_points
 
     # Only activate trailing after peak reaches trigger
-    if peak_pnl_pct < trigger_pct:
+    if peak_pnl_points < trigger_points:
         return None
 
     # Calculate trailing stop level
-    trailing_stop_level = peak_pnl_pct - trail_pct
+    trailing_stop_level = peak_pnl_points - trail_points
 
     # Check if P&L dropped to trailing stop
-    if pnl_pct <= trailing_stop_level:
+    if pnl_points <= trailing_stop_level:
         log_debug(
-            f"Trailing stop hit: P&L {pnl_pct:.1f}% <= trailing level {trailing_stop_level:.1f}%"
+            f"Trailing stop hit: P&L {pnl_points:.2f}pts <= trailing level {trailing_stop_level:.2f}pts"
         )
         return "trailing_stop"
 

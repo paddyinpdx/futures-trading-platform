@@ -241,8 +241,8 @@ class TestAllExitTypesPropagate:
             },
             "trailing": {
                 "enabled": True,
-                "trigger_pct": 30.0,
-                "trail_pct": 15.0,
+                "trigger_points": 10.0,
+                "trail_points": 5.0,
             },
             "ema_exit": {
                 "enabled": True,
@@ -327,7 +327,7 @@ class TestAllExitTypesPropagate:
             assert resolved["stop_loss_points"] == 10.0
             assert resolved["breakeven"]["enabled"] is True
             assert resolved["breakeven"]["trigger_value"] == 15.0
-            assert resolved["trailing"]["trigger_pct"] == 30.0
+            assert resolved["trailing"]["trigger_points"] == 10.0
             assert resolved["ema_exit"]["period"] == 8
             assert resolved["scale_out"]["enabled"] is True
             assert len(resolved["scale_out"]["targets"]) == 2

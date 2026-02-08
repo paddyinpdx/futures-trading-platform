@@ -124,8 +124,8 @@ class TestProfileWithExitSettings:
                 "stop_loss_points": 10.0,
                 "trailing": {
                     "enabled": True,
-                    "trigger_pct": 30.0,
-                    "trail_pct": 15.0,
+                    "trigger_points": 10.0,
+                    "trail_points": 5.0,
                 },
             },
         )
@@ -141,7 +141,7 @@ class TestProfileWithExitSettings:
 
         assert exit_settings["stop_loss_points"] == 10.0
         assert exit_settings["trailing"]["enabled"] is True
-        assert exit_settings["trailing"]["trigger_pct"] == 30.0
+        assert exit_settings["trailing"]["trigger_points"] == 10.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_with_trailing")
@@ -458,8 +458,8 @@ class TestShortPositionExitSettings:
                 "stop_loss_points": 15.0,
                 "trailing": {
                     "enabled": True,
-                    "trigger_pct": 25.0,  # Trigger after 25% of target reached
-                    "trail_pct": 10.0,  # Trail by 10%
+                    "trigger_points": 8.0,  # Activate after 8 points profit
+                    "trail_points": 4.0,  # Trail by 4 points
                 },
             },
         )
@@ -473,8 +473,8 @@ class TestShortPositionExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         assert exit_settings["trailing"]["enabled"] is True
-        assert exit_settings["trailing"]["trigger_pct"] == 25.0
-        assert exit_settings["trailing"]["trail_pct"] == 10.0
+        assert exit_settings["trailing"]["trigger_points"] == 8.0
+        assert exit_settings["trailing"]["trail_points"] == 4.0
 
         await client.delete("/trading-profiles/test_short_trailing")
 
@@ -539,8 +539,8 @@ class TestShortPositionExitSettings:
                 },
                 "trailing": {
                     "enabled": True,
-                    "trigger_pct": 40.0,
-                    "trail_pct": 15.0,
+                    "trigger_points": 15.0,
+                    "trail_points": 7.0,
                 },
                 "ema_exit": {
                     "enabled": True,

@@ -403,19 +403,19 @@ class TestCheckTrailingStopTrigger:
     """Tests for trailing stop trigger logic."""
 
     def test_trailing_triggers_when_pnl_drops_below_trail(self):
-        """Trailing stop triggers when P&L drops trail_pct below peak."""
+        """Trailing stop triggers when P&L drops trail_points below peak."""
         settings = TrailingSettings(
             enabled=True,
-            trigger_pct=30.0,  # Activate at 30% profit
-            trail_pct=15.0,  # Trail 15% behind peak
+            trigger_points=10.0,  # Activate after 10 points profit
+            trail_points=5.0,  # Trail 5 points behind peak
         )
-        # Peak was 35%, current is 19% (dropped 16% from peak)
-        # Trailing stop level = 35 - 15 = 20%
-        # 19% <= 20%, so should trigger
+        # Peak was 12pts, current is 6pts (dropped 6pts from peak)
+        # Trailing stop level = 12 - 5 = 7pts
+        # 6pts <= 7pts, so should trigger
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=19.0,
-            peak_pnl_pct=35.0,
+            pnl_points=6.0,
+            peak_pnl_points=12.0,
         )
         assert result == "trailing_stop"
 
@@ -423,16 +423,16 @@ class TestCheckTrailingStopTrigger:
         """Trailing stop does not trigger when P&L is above trail level."""
         settings = TrailingSettings(
             enabled=True,
-            trigger_pct=30.0,
-            trail_pct=15.0,
+            trigger_points=10.0,
+            trail_points=5.0,
         )
-        # Peak was 35%, current is 22% (dropped 13% from peak)
-        # Trailing stop level = 35 - 15 = 20%
-        # 22% > 20%, should not trigger
+        # Peak was 12pts, current is 8pts (dropped 4pts from peak)
+        # Trailing stop level = 12 - 5 = 7pts
+        # 8pts > 7pts, should not trigger
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=22.0,
-            peak_pnl_pct=35.0,
+            pnl_points=8.0,
+            peak_pnl_points=12.0,
         )
         assert result is None
 
@@ -440,14 +440,14 @@ class TestCheckTrailingStopTrigger:
         """Trailing stop triggers when P&L equals trail level exactly."""
         settings = TrailingSettings(
             enabled=True,
-            trigger_pct=30.0,
-            trail_pct=15.0,
+            trigger_points=10.0,
+            trail_points=5.0,
         )
-        # Peak was 35%, trail level = 20%, current is exactly 20%
+        # Peak was 12pts, trail level = 7pts, current is exactly 7pts
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=20.0,
-            peak_pnl_pct=35.0,
+            pnl_points=7.0,
+            peak_pnl_points=12.0,
         )
         assert result == "trailing_stop"
 
@@ -459,32 +459,32 @@ class TestCheckTrailingStopActivation:
         """Trailing stop does not activate if peak never reached trigger."""
         settings = TrailingSettings(
             enabled=True,
-            trigger_pct=30.0,
-            trail_pct=15.0,
+            trigger_points=10.0,
+            trail_points=5.0,
         )
-        # Peak was only 25%, hasn't reached trigger_pct of 30%
+        # Peak was only 8pts, hasn't reached trigger_points of 10
         # Even if P&L dropped a lot, trailing is not active yet
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=10.0,  # Dropped from 25% to 10%
-            peak_pnl_pct=25.0,
+            pnl_points=3.0,  # Dropped from 8 to 3
+            peak_pnl_points=8.0,
         )
         assert result is None
 
     def test_trailing_activates_at_exact_trigger(self):
-        """Trailing stop activates when peak reaches exactly trigger_pct."""
+        """Trailing stop activates when peak reaches exactly trigger_points."""
         settings = TrailingSettings(
             enabled=True,
-            trigger_pct=30.0,
-            trail_pct=15.0,
+            trigger_points=10.0,
+            trail_points=5.0,
         )
-        # Peak reached exactly 30%, trailing is now active
-        # Trail level = 30 - 15 = 15%
-        # Current 14% <= 15%, should trigger
+        # Peak reached exactly 10pts, trailing is now active
+        # Trail level = 10 - 5 = 5pts
+        # Current 4pts <= 5pts, should trigger
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=14.0,
-            peak_pnl_pct=30.0,
+            pnl_points=4.0,
+            peak_pnl_points=10.0,
         )
         assert result == "trailing_stop"
 
@@ -496,13 +496,13 @@ class TestCheckTrailingStopDisabled:
         """Disabled trailing stop should return None."""
         settings = TrailingSettings(
             enabled=False,
-            trigger_pct=30.0,
-            trail_pct=15.0,
+            trigger_points=10.0,
+            trail_points=5.0,
         )
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=10.0,
-            peak_pnl_pct=50.0,  # Would trigger if enabled
+            pnl_points=8.0,
+            peak_pnl_points=15.0,  # Would trigger if enabled
         )
         assert result is None
 
@@ -510,8 +510,8 @@ class TestCheckTrailingStopDisabled:
         """None settings should return None."""
         result = check_trailing_stop(
             settings=None,
-            pnl_pct=10.0,
-            peak_pnl_pct=50.0,
+            pnl_points=8.0,
+            peak_pnl_points=15.0,
         )
         assert result is None
 
@@ -523,14 +523,14 @@ class TestCheckTrailingStopEdgeCases:
         """No trigger when P&L equals peak (hasn't dropped at all)."""
         settings = TrailingSettings(
             enabled=True,
-            trigger_pct=30.0,
-            trail_pct=15.0,
+            trigger_points=10.0,
+            trail_points=5.0,
         )
         # P&L at peak, no drop yet
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=40.0,
-            peak_pnl_pct=40.0,
+            pnl_points=15.0,
+            peak_pnl_points=15.0,
         )
         assert result is None
 
@@ -538,15 +538,15 @@ class TestCheckTrailingStopEdgeCases:
         """Trailing triggers even with negative P&L after peak reached trigger."""
         settings = TrailingSettings(
             enabled=True,
-            trigger_pct=30.0,
-            trail_pct=15.0,
+            trigger_points=10.0,
+            trail_points=5.0,
         )
-        # Peak was 35% (above trigger), but P&L dropped to -5%
-        # Trail level = 35 - 15 = 20%
-        # -5% <= 20%, should trigger
+        # Peak was 12pts (above trigger), but P&L dropped to -2pts
+        # Trail level = 12 - 5 = 7pts
+        # -2pts <= 7pts, should trigger
         result = check_trailing_stop(
             settings=settings,
-            pnl_pct=-5.0,
-            peak_pnl_pct=35.0,
+            pnl_points=-2.0,
+            peak_pnl_points=12.0,
         )
         assert result == "trailing_stop"

@@ -19,11 +19,11 @@ export interface BreakevenSettings {
   lock_pct?: number
 }
 
-// Trailing stop settings
+// Trailing stop settings (points-based)
 export interface TrailingSettings {
   enabled: boolean
-  trigger_pct: number // P&L % to activate trailing (e.g., 15)
-  trail_pct: number // Points behind peak to trail (e.g., 5)
+  trigger_points: number // Points of profit to activate trailing (e.g., 10)
+  trail_points: number // Points behind peak to trail (e.g., 5)
 }
 
 // EMA exit settings
@@ -83,6 +83,7 @@ export interface TradingProfileSettings {
     exit_settings?: ExitSettings
     // Other settings
     max_open_trades?: number
+    daily_loss_limit?: number | null
     eod_risk_close?: {
       enabled: boolean
       minutes_before_close?: number

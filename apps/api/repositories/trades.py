@@ -475,6 +475,65 @@ class TradeRepository(BaseRepository):
         """
         return cast(list[TradePnlRow], await self.fetch(query, today_start))
 
+    async def get_daily_realized_pnl(
+        self,
+        today_start: datetime,
+        backtest_run_id: Optional[UUID] = None,
+    ) -> float:
+        """
+        Get total realized P&L for closed trades since today_start.
+
+        Used by daily loss circuit breaker to determine if loss limit is exceeded.
+
+        In backtest mode (cache enabled), iterates cache to avoid DB round-trip.
+
+        Args:
+            today_start: Start of trading day (timezone-aware datetime)
+            backtest_run_id: If provided, filter to this backtest run
+
+        Returns:
+            Sum of pnl_dollars for closed trades (negative = losses), 0.0 if none
+        """
+        if _bt_cache is not None:
+            total = 0.0
+            for t in _bt_cache.values():
+                if t.get("status") != "closed":
+                    continue
+                closed_at = t.get("closed_at")
+                if closed_at is None or closed_at < today_start:
+                    continue
+                if backtest_run_id and t.get("backtest_run_id") != backtest_run_id:
+                    continue
+                pnl = t.get("pnl_dollars")
+                if pnl is not None:
+                    total += float(pnl)
+            return total
+
+        if backtest_run_id:
+            result = await self.fetchval(
+                """
+                SELECT COALESCE(SUM(pnl_dollars), 0)
+                FROM trades
+                WHERE status = 'closed'
+                AND closed_at >= $1
+                AND backtest_run_id = $2
+                """,
+                today_start,
+                backtest_run_id,
+            )
+        else:
+            result = await self.fetchval(
+                """
+                SELECT COALESCE(SUM(pnl_dollars), 0)
+                FROM trades
+                WHERE status = 'closed'
+                AND closed_at >= $1
+                AND backtest_run_id IS NULL
+                """,
+                today_start,
+            )
+        return float(result or 0)
+
     async def get_non_backtest_closed_trades_after(
         self, created_after: datetime, day_start: datetime, day_end: datetime
     ) -> List[TradeRow]:

@@ -236,11 +236,13 @@ class BreakevenSettings(BaseModel):
 
 
 class TrailingSettings(BaseModel):
-    """Trailing stop configuration."""
+    """Trailing stop configuration (points-based)."""
 
     enabled: bool = False
-    trigger_pct: float = Field(30.0, description="Start trailing after this % profit")
-    trail_pct: float = Field(15.0, description="Trail this % behind peak")
+    trigger_points: float = Field(
+        10.0, description="Activate trailing after this many points of profit"
+    )
+    trail_points: float = Field(5.0, description="Trail this many points behind peak")
 
 
 # === HLS (Prior RTH High/Low Scalp) Strategy Settings ===
@@ -493,6 +495,11 @@ class ManagementSettings(BaseModel):
     restrictions: list[RestrictionCriterion] = Field(
         default_factory=list,
         description="Auto-trade restrictions - if any condition not met, trade requires approval",
+    )
+    daily_loss_limit: Optional[float] = Field(
+        default=None,
+        ge=0,
+        description="Daily realized loss limit in dollars. Blocks new trades when exceeded. None = disabled.",
     )
 
 

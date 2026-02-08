@@ -226,8 +226,10 @@ class TradeMonitoringService:
             # Calculate P&L based on direction
             if direction == "long":
                 pnl_pct = (current_price - entry_price) / entry_price * 100
+                pnl_points = current_price - entry_price
             else:  # short
                 pnl_pct = (entry_price - current_price) / entry_price * 100
+                pnl_points = entry_price - current_price
 
             # Track peak P&L
             if pnl_pct > peak_pnl:
@@ -443,34 +445,37 @@ class TradeMonitoringService:
                                     if isinstance(exit_settings.trailing, TrailingSettings)
                                     else TrailingSettings(**exit_settings.trailing)
                                 )
+                                # Derive peak P&L in points from stored peak_pnl (pct)
+                                peak_pnl_points = peak_pnl / 100 * entry_price
+
                                 # Log when trailing mode activates (peak reaches trigger)
                                 # Track in result to avoid repeat logging in same monitoring cycle
                                 if (
                                     trailing_settings.enabled
-                                    and peak_pnl >= trailing_settings.trigger_pct
+                                    and peak_pnl_points >= trailing_settings.trigger_points
                                     and trade["id"] not in result.trailing_activations
                                 ):
                                     await trade_logger.log_trailing_activated(
                                         trade_id=trade["id"],
-                                        pnl_pct=pnl_pct,
-                                        activation_pct=trailing_settings.trigger_pct,
-                                        trail_pct=trailing_settings.trail_pct,
+                                        pnl_points=pnl_points,
+                                        trigger_points=trailing_settings.trigger_points,
+                                        trail_points=trailing_settings.trail_points,
                                         context_time=context_time,
                                     )
                                     result.trailing_activations.append(trade["id"])
 
                                 trailing_result = check_trailing_stop(
                                     settings=trailing_settings,
-                                    pnl_pct=pnl_pct,
-                                    peak_pnl_pct=peak_pnl,
+                                    pnl_points=pnl_points,
+                                    peak_pnl_points=peak_pnl_points,
                                 )
                                 if trailing_result:
                                     log_info(
-                                        f"Trailing stop triggered: P&L {pnl_pct:.1f}%, peak {peak_pnl:.1f}%"
+                                        f"Trailing stop triggered: P&L {pnl_points:.2f}pts, peak {peak_pnl_points:.2f}pts"
                                     )
                                     await trade_logger.log_exit_triggered(
                                         trade_id=trade["id"],
-                                        reason=f"trailing_stop (P&L {pnl_pct:.1f}%, peak was {peak_pnl:.1f}%)",
+                                        reason=f"trailing_stop (P&L {pnl_points:.2f}pts, peak was {peak_pnl_points:.2f}pts)",
                                         exit_price=current_price,
                                         context_time=context_time,
                                     )
@@ -487,10 +492,11 @@ class TradeMonitoringService:
                             # Error already reported by critical_section
                             # PROTECTIVE EXIT: If trailing was already activated, exit protectively
                             # Check if peak_pnl reached trigger (meaning trailing was activated)
+                            protective_peak_points = peak_pnl / 100 * entry_price
                             trailing_was_activated = (
                                 exit_settings.trailing
                                 and exit_settings.trailing.enabled
-                                and peak_pnl >= exit_settings.trailing.trigger_pct
+                                and protective_peak_points >= exit_settings.trailing.trigger_points
                             )
                             if trailing_was_activated:
                                 log_warning(

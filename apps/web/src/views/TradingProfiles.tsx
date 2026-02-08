@@ -39,9 +39,12 @@ export function TradingProfiles() {
       setLoading(true)
       const data = await api.getTradingProfiles()
       setProfiles(data.profiles)
-      // Auto-select first profile if none selected
+      // Auto-select BACKTEST profile, then fall back to first
       if (!selectedProfile && data.profiles.length > 0) {
-        selectProfile(data.profiles[0])
+        const backtestProfile = data.profiles.find(
+          (p: TradingProfile) => p.name === 'BACKTEST',
+        )
+        selectProfile(backtestProfile ?? data.profiles[0])
       }
     } catch (error) {
       console.error('Failed to fetch profiles:', error)
@@ -447,6 +450,23 @@ export function TradingProfiles() {
                       max={10}
                     />
                   </div>
+                  <div className='flex items-center gap-2'>
+                    <Label>Daily Loss Limit ($):</Label>
+                    <input
+                      type='number'
+                      value={editedSettings.management.daily_loss_limit ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        updateManagement({
+                          daily_loss_limit: val === '' ? null : parseFloat(val) || null,
+                        })
+                      }}
+                      className='w-20 px-2 py-1 border rounded-md bg-background text-sm'
+                      min={0}
+                      step={50}
+                      placeholder='Off'
+                    />
+                  </div>
                 </div>
               </Section>
 
@@ -495,6 +515,75 @@ export function TradingProfiles() {
                   <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-1'>
                     Market Regime
                   </p>
+                  {/* Choppiness */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.choppiness?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            choppiness: {
+                              ...editedSettings.qualification?.gates?.choppiness,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Choppiness
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Choppiness Gate</p>
+                          <p>
+                            Blocks when Choppiness Index is too high (choppy, non-directional
+                            market). Scale 0–100: 0–38 directional, 38–61.8 transitional, 61.8–100
+                            choppy. Uses COND indicator's choppiness value. Missing data = pass.
+                          </p>
+                          <p className='mt-1 text-blue-200'>
+                            Setting: max_choppiness threshold (default 61.8).
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    {editedSettings.qualification?.gates?.choppiness?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Max</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.choppiness
+                            ?.max_choppiness ?? 61.8}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                choppiness: {
+                                  ...editedSettings.qualification?.gates?.choppiness,
+                                  enabled: true,
+                                  max_choppiness: parseFloat(e.target.value) || 61.8,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='0.1'
+                          min='0'
+                          max='100'
+                        />
+                      </>
+                    )}
+                  </div>
+
                   {/* Ranging Market */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
@@ -592,18 +681,20 @@ export function TradingProfiles() {
                     )}
                   </div>
 
-                  {/* Choppiness */}
+                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
+                    Momentum & Conviction
+                  </p>
+                  {/* Conviction Fading */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
                       type='checkbox'
-                      checked={editedSettings.qualification?.gates?.choppiness?.enabled
+                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
                         ?? false}
                       onChange={(e) =>
                         updateQualification({
                           gates: {
                             ...editedSettings.qualification?.gates,
-                            choppiness: {
-                              ...editedSettings.qualification?.gates?.choppiness,
+                            conviction_fading: {
                               enabled: e.target.checked,
                             },
                           },
@@ -611,7 +702,7 @@ export function TradingProfiles() {
                       className='h-4 w-4'
                     />
                     <span className='text-sm font-medium text-white w-40'>
-                      Choppiness
+                      Conviction Fading
                     </span>
                     <TooltipProvider>
                       <Tooltip>
@@ -621,49 +712,18 @@ export function TradingProfiles() {
                           </span>
                         </TooltipTrigger>
                         <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Choppiness Gate</p>
+                          <p className='font-medium mb-1'>Conviction Fading Gate</p>
                           <p>
-                            Blocks when Choppiness Index is too high (choppy, non-directional
-                            market). Scale 0–100: 0–38 directional, 38–61.8 transitional, 61.8–100
-                            choppy. Uses COND indicator's choppiness value. Missing data = pass.
-                          </p>
-                          <p className='mt-1 text-blue-200'>
-                            Setting: max_choppiness threshold (default 61.8).
+                            Blocks trades when opposing conviction is NOT fading. Bullish trades
+                            require bear_conviction_fading = true (bears losing steam). Bearish
+                            trades require bull_conviction_fading = true. Uses COND indicator's
+                            conviction fading booleans. Missing data = pass.
                           </p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
-
-                    {editedSettings.qualification?.gates?.choppiness?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Max</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.choppiness
-                            ?.max_choppiness ?? 61.8}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                choppiness: {
-                                  ...editedSettings.qualification?.gates?.choppiness,
-                                  enabled: true,
-                                  max_choppiness: parseFloat(e.target.value) || 61.8,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='0.1'
-                          min='0'
-                          max='100'
-                        />
-                      </>
-                    )}
                   </div>
 
-                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
-                    Momentum & Trend
-                  </p>
                   {/* Freight Train */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
@@ -733,46 +793,6 @@ export function TradingProfiles() {
                             ADX (0–100) measures trend strength. When adx_exhausted = false, trend
                             is still strong — bad for reversals. Only passes when ADX is dropping.
                             Uses COND indicator's adx_exhausted boolean. Missing data = pass.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
-
-                  {/* Conviction Fading */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            conviction_fading: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      Conviction Fading
-                    </span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Conviction Fading Gate</p>
-                          <p>
-                            Blocks trades when opposing conviction is NOT fading. Bullish trades
-                            require bear_conviction_fading = true (bears losing steam). Bearish
-                            trades require bull_conviction_fading = true. Uses COND indicator's
-                            conviction fading booleans. Missing data = pass.
                           </p>
                         </TooltipContent>
                       </Tooltip>
@@ -969,14 +989,14 @@ export function TradingProfiles() {
               <Section title='Entry Settings'>
                 <div className='space-y-4'>
                   {/* Trade Alerts */}
-                  <div className='space-y-3'>
+                  <div className='space-y-[21px]'>
                     <Label className='text-sm font-medium'>Trade Alerts</Label>
                     <p className='text-xs text-muted-foreground mt-[5px]'>
                       Only enabled trade alerts matching the position ticker will be processed.
                     </p>
 
                     {/* Reversals */}
-                    <label className='flex items-center gap-2 text-sm'>
+                    <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
                         checked={getAlertTypeEnabled('rev', true)}
@@ -987,7 +1007,7 @@ export function TradingProfiles() {
                     </label>
 
                     {/* 5m 8 EMA Cross (MAC) */}
-                    <label className='flex items-center gap-2 text-sm'>
+                    <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
                         checked={getAlertTypeEnabled('mac', true)}
@@ -998,7 +1018,7 @@ export function TradingProfiles() {
                     </label>
 
                     {/* ORB */}
-                    <label className='flex items-center gap-2 text-sm'>
+                    <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
                         checked={getAlertTypeEnabled('orb', false)}
@@ -1009,7 +1029,7 @@ export function TradingProfiles() {
                     </label>
 
                     {/* Prior RTH High/Low Scalp */}
-                    <label className='flex items-center gap-2 text-sm'>
+                    <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
                         checked={getAlertTypeEnabled('hls', false)}
@@ -1020,7 +1040,7 @@ export function TradingProfiles() {
                     </label>
 
                     {/* FVG Reversal */}
-                    <label className='flex items-center gap-2 text-sm'>
+                    <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
                         checked={getAlertTypeEnabled('fvgrev', false)}
@@ -1085,11 +1105,12 @@ export function TradingProfiles() {
                             trailing: {
                               ...editedSettings.management.exit_settings?.trailing,
                               enabled: e.target.checked,
-                              trigger_pct:
-                                editedSettings.management.exit_settings?.trailing?.trigger_pct
-                                  ?? 30,
-                              trail_pct:
-                                editedSettings.management.exit_settings?.trailing?.trail_pct ?? 15,
+                              trigger_points:
+                                editedSettings.management.exit_settings?.trailing?.trigger_points
+                                  ?? 10,
+                              trail_points:
+                                editedSettings.management.exit_settings?.trailing?.trail_points
+                                  ?? 5,
                             },
                           },
                         })}
@@ -1102,8 +1123,8 @@ export function TradingProfiles() {
                         <span className='text-sm text-muted-foreground'>Trigger at</span>
                         <input
                           type='number'
-                          value={editedSettings.management.exit_settings?.trailing?.trigger_pct
-                            ?? 30}
+                          value={editedSettings.management.exit_settings?.trailing?.trigger_points
+                            ?? 10}
                           onChange={(e) =>
                             updateManagement({
                               exit_settings: {
@@ -1111,21 +1132,22 @@ export function TradingProfiles() {
                                 trailing: {
                                   ...editedSettings.management.exit_settings?.trailing,
                                   enabled: true,
-                                  trigger_pct: parseFloat(e.target.value) || 30,
-                                  trail_pct:
-                                    editedSettings.management.exit_settings?.trailing?.trail_pct
-                                      ?? 15,
+                                  trigger_points: parseFloat(e.target.value) || 10,
+                                  trail_points:
+                                    editedSettings.management.exit_settings?.trailing?.trail_points
+                                      ?? 5,
                                 },
                               },
                             })}
                           className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='5'
+                          step='1'
                         />
-                        <span className='text-sm text-muted-foreground w-8 -mr-[7px]'>%</span>
+                        <span className='text-sm text-muted-foreground w-8 -mr-[7px]'>pts</span>
                         <span className='text-sm text-muted-foreground'>Trail by</span>
                         <input
                           type='number'
-                          value={editedSettings.management.exit_settings?.trailing?.trail_pct ?? 15}
+                          value={editedSettings.management.exit_settings?.trailing?.trail_points
+                            ?? 5}
                           onChange={(e) =>
                             updateManagement({
                               exit_settings: {
@@ -1133,17 +1155,17 @@ export function TradingProfiles() {
                                 trailing: {
                                   ...editedSettings.management.exit_settings?.trailing,
                                   enabled: true,
-                                  trigger_pct:
-                                    editedSettings.management.exit_settings?.trailing?.trigger_pct
-                                      ?? 30,
-                                  trail_pct: parseFloat(e.target.value) || 15,
+                                  trigger_points: editedSettings.management.exit_settings?.trailing
+                                    ?.trigger_points
+                                    ?? 10,
+                                  trail_points: parseFloat(e.target.value) || 5,
                                 },
                               },
                             })}
                           className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='5'
+                          step='1'
                         />
-                        <span className='text-sm text-muted-foreground w-8'>%</span>
+                        <span className='text-sm text-muted-foreground w-8'>pts</span>
                       </>
                     )}
                   </div>

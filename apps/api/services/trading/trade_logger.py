@@ -358,15 +358,15 @@ class TradeLogger:
     async def log_trailing_activated(
         self,
         trade_id: UUID,
-        pnl_pct: float,
-        activation_pct: float,
-        trail_pct: float,
+        pnl_points: float,
+        trigger_points: float,
+        trail_points: float,
         context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log when trailing stop mode becomes active."""
         return await self.log(
             trade_id,
-            f"TRAILING ACTIVATED: P&L hit {pnl_pct:+.1f}% (threshold {activation_pct}%), trailing by {trail_pct}%",
+            f"TRAILING ACTIVATED: P&L hit {pnl_points:+.2f}pts (threshold {trigger_points}pts), trailing by {trail_points}pts",
             context_time,
         )
 

@@ -101,8 +101,8 @@ class TestResolveExitSettingsFromConfig:
             stop_loss_points=10.0,
             trailing=TrailingSettings(
                 enabled=True,
-                trigger_pct=30.0,
-                trail_pct=15.0,
+                trigger_points=10.0,
+                trail_points=5.0,
             ),
         )
 
@@ -110,8 +110,8 @@ class TestResolveExitSettingsFromConfig:
 
         assert "trailing" in result
         assert result["trailing"]["enabled"] is True
-        assert result["trailing"]["trigger_pct"] == 30.0
-        assert result["trailing"]["trail_pct"] == 15.0
+        assert result["trailing"]["trigger_points"] == 10.0
+        assert result["trailing"]["trail_points"] == 5.0
 
     def test_typed_exit_settings_with_ema_exit(self, resolver):
         """Test typed ExitSettings with EMA exit (passed through)."""
@@ -170,8 +170,8 @@ class TestResolveExitSettingsFromConfig:
             ),
             trailing=TrailingSettings(
                 enabled=True,
-                trigger_pct=30.0,
-                trail_pct=5.0,
+                trigger_points=10.0,
+                trail_points=5.0,
             ),
             ema_exit=EMAExitSettings(
                 enabled=True,
@@ -234,8 +234,8 @@ class TestResolveExitSettingsFromConfig:
             "stop_loss_points": 10.0,
             "trailing": {
                 "enabled": True,
-                "trigger_pct": 30.0,
-                "trail_pct": 5.0,
+                "trigger_points": 10.0,
+                "trail_points": 5.0,
             },
         }
 
@@ -469,8 +469,8 @@ class TestResolveExitSettings:
                         },
                         "trailing": {
                             "enabled": True,
-                            "trigger_pct": 30.0,
-                            "trail_pct": 15.0,
+                            "trigger_points": 10.0,
+                            "trail_points": 5.0,
                         },
                         "ema_exit": {
                             "enabled": True,
@@ -510,7 +510,7 @@ class TestResolveExitSettings:
 
         # Verify non-price settings are passed through
         assert result["breakeven"]["enabled"] is True
-        assert result["trailing"]["trigger_pct"] == 30.0
+        assert result["trailing"]["trigger_points"] == 10.0
         assert result["ema_exit"]["timeframe"] == "5m"
         assert result["scale_out"]["enabled"] is True
         assert len(result["scale_out"]["targets"]) == 2
