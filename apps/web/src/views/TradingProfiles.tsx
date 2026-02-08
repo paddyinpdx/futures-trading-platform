@@ -287,12 +287,12 @@ export function TradingProfiles() {
   const currentTicker = editedSettings?.position?.ticker || 'SPX'
 
   // Helper to get alert type enabled state (handles both old bool and new object format)
-  const getAlertTypeEnabled = (alertType: string, defaultEnabled: boolean = true): boolean => {
+  const getAlertTypeEnabled = (alertType: string): boolean => {
     const config = editedSettings.qualification.alert_types
       ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    if (config === undefined) return defaultEnabled
+    if (config === undefined) return false
     if (typeof config === 'boolean') return config
-    return config?.enabled ?? defaultEnabled
+    return config?.enabled ?? false
   }
 
   // Helper to update alert type enabled state
@@ -999,7 +999,7 @@ export function TradingProfiles() {
                     <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
-                        checked={getAlertTypeEnabled('rev', true)}
+                        checked={getAlertTypeEnabled('rev')}
                         onChange={(e) => updateAlertType('rev', e.target.checked)}
                         className='h-4 w-4'
                       />
@@ -1010,7 +1010,7 @@ export function TradingProfiles() {
                     <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
-                        checked={getAlertTypeEnabled('mac', true)}
+                        checked={getAlertTypeEnabled('mac')}
                         onChange={(e) => updateAlertType('mac', e.target.checked)}
                         className='h-4 w-4'
                       />
@@ -1021,7 +1021,7 @@ export function TradingProfiles() {
                     <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
-                        checked={getAlertTypeEnabled('orb', false)}
+                        checked={getAlertTypeEnabled('orb')}
                         onChange={(e) => updateAlertType('orb', e.target.checked)}
                         className='h-4 w-4'
                       />
@@ -1032,7 +1032,7 @@ export function TradingProfiles() {
                     <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
-                        checked={getAlertTypeEnabled('hls', false)}
+                        checked={getAlertTypeEnabled('hls')}
                         onChange={(e) => updateAlertType('hls', e.target.checked)}
                         className='h-4 w-4'
                       />
@@ -1043,7 +1043,7 @@ export function TradingProfiles() {
                     <label className='flex items-center gap-[14px] text-sm'>
                       <input
                         type='checkbox'
-                        checked={getAlertTypeEnabled('fvgrev', false)}
+                        checked={getAlertTypeEnabled('fvgrev')}
                         onChange={(e) => updateAlertType('fvgrev', e.target.checked)}
                         className='h-4 w-4'
                       />
