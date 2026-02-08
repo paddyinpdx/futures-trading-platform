@@ -523,36 +523,70 @@ export function TradingProfiles() {
                         </TooltipTrigger>
                         <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
                           <p className='font-medium mb-1'>Ranging Market Gate</p>
-                          <p>
-                            Blocks trades when COND indicator reports price_structure = "Ranging".
-                            With "Require acceleration" checked, only blocks when ranging AND
-                            momentum is accelerating (BullAccel / BearAccel). Missing data = pass.
+                          <p className='mb-1'>
+                            Blocks trades when the market is ranging. Uses{' '}
+                            <span className='font-mono text-xs'>price_structure</span> and{' '}
+                            <span className='font-mono text-xs'>momentum_state</span>{' '}
+                            from the COND indicator.
                           </p>
+                          <p className='mb-1'>
+                            <strong>Block all:</strong>{' '}
+                            Blocks any trade when price_structure = "Ranging".
+                          </p>
+                          <p className='mb-1'>
+                            <strong>Opposing momentum only:</strong>{' '}
+                            Only blocks when ranging AND momentum is accelerating against the trade
+                            direction (e.g., bullish trade + BearAccel = blocked, bullish trade +
+                            BullAccel = pass).
+                          </p>
+                          <p className='text-blue-200 text-xs'>Missing data = pass.</p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
 
                     {editedSettings.qualification?.gates?.ranging_market?.enabled && (
-                      <label className='flex items-center gap-2 text-sm'>
-                        <input
-                          type='checkbox'
-                          checked={editedSettings.qualification?.gates?.ranging_market
-                            ?.require_acceleration ?? false}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                ranging_market: {
-                                  ...editedSettings.qualification?.gates?.ranging_market,
-                                  enabled: true,
-                                  require_acceleration: e.target.checked,
+                      <div className='flex items-center gap-3 text-sm'>
+                        <label className='flex items-center gap-1.5 cursor-pointer'>
+                          <input
+                            type='radio'
+                            name='ranging_market_mode'
+                            checked={(editedSettings.qualification?.gates?.ranging_market?.mode
+                              ?? 'all') === 'all'}
+                            onChange={() =>
+                              updateQualification({
+                                gates: {
+                                  ...editedSettings.qualification?.gates,
+                                  ranging_market: {
+                                    enabled: true,
+                                    mode: 'all',
+                                  },
                                 },
-                              },
-                            })}
-                          className='h-3.5 w-3.5'
-                        />
-                        <span className='text-muted-foreground'>Require acceleration</span>
-                      </label>
+                              })}
+                            className='h-3.5 w-3.5'
+                          />
+                          <span className='text-muted-foreground'>Block all</span>
+                        </label>
+                        <label className='flex items-center gap-1.5 cursor-pointer'>
+                          <input
+                            type='radio'
+                            name='ranging_market_mode'
+                            checked={editedSettings.qualification?.gates?.ranging_market?.mode
+                              === 'opposing_momentum'}
+                            onChange={() =>
+                              updateQualification({
+                                gates: {
+                                  ...editedSettings.qualification?.gates,
+                                  ranging_market: {
+                                    enabled: true,
+                                    mode: 'opposing_momentum',
+                                  },
+                                },
+                              })}
+                            className='h-3.5 w-3.5'
+                          />
+                          <span className='text-muted-foreground'>Opposing momentum only</span>
+                        </label>
+                      </div>
                     )}
                   </div>
 

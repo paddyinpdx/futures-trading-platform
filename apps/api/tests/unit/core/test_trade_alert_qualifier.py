@@ -168,11 +168,11 @@ class TestQualificationGates:
 
         assert result.action == "trade"
 
-    def test_ranging_with_require_acceleration_blocks_on_accel(self):
-        """require_acceleration=True, Ranging + BearAccel should block."""
+    def test_opposing_momentum_blocks_on_opposing_accel(self):
+        """opposing_momentum mode, bullish trade + BearAccel should block."""
         config = {
             "gates": {
-                "ranging_market": {"enabled": True, "require_acceleration": True},
+                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
             }
         }
         qualifier = self._make_qualifier(config)
@@ -190,11 +190,32 @@ class TestQualificationGates:
         assert result.action == "skip"
         assert "ranging_market" in result.skip_reason
 
-    def test_ranging_with_require_acceleration_passes_on_decel(self):
-        """require_acceleration=True, Ranging + BearDecel should pass (decel is not accel)."""
+    def test_opposing_momentum_passes_on_aligned_accel(self):
+        """opposing_momentum mode, bullish trade + BullAccel should pass (aligned)."""
         config = {
             "gates": {
-                "ranging_market": {"enabled": True, "require_acceleration": True},
+                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
+            }
+        }
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish"}
+        market_conditions = {"price_structure": "Ranging", "momentum_state": "BullAccel"}
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            market_conditions=market_conditions,
+            alert_time=self._make_alert_time(),
+        )
+
+        assert result.action == "trade"
+
+    def test_opposing_momentum_passes_on_decel(self):
+        """opposing_momentum mode, Ranging + BearDecel should pass (decel is not accel)."""
+        config = {
+            "gates": {
+                "ranging_market": {"enabled": True, "mode": "opposing_momentum"},
             }
         }
         qualifier = self._make_qualifier(config)

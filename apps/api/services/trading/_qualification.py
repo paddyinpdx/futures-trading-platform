@@ -401,22 +401,31 @@ class TradeAlertQualifier:
         # --- Gate 1: Ranging Market ---
         ranging_cfg = gates_config.get("ranging_market") or {}
         if ranging_cfg.get("enabled", False):
+            # Resolve mode: new "mode" field takes precedence over deprecated "require_acceleration"
+            ranging_mode = ranging_cfg.get("mode")
+            if ranging_mode is None:
+                ranging_mode = (
+                    "opposing_momentum" if ranging_cfg.get("require_acceleration", False) else "all"
+                )
+
             price_structure = (
                 market_conditions.get("price_structure") if market_conditions else None
             )
             if price_structure is not None:
                 if price_structure == "Ranging":
-                    require_accel = ranging_cfg.get("require_acceleration", False)
-                    if require_accel:
+                    if ranging_mode == "opposing_momentum":
                         mom_state = (
                             market_conditions.get("momentum_state") if market_conditions else None
                         )
-                        is_accel = mom_state in ("BullAccel", "BearAccel")
-                        if is_accel:
+                        # Determine if momentum opposes the trade direction
+                        is_opposing = (direction == "bullish" and mom_state == "BearAccel") or (
+                            direction == "bearish" and mom_state == "BullAccel"
+                        )
+                        if is_opposing:
                             tags.append(f"gate:ranging_market:blocked:{mom_state}")
                             trace.add_blocker(
                                 "Ranging Market Gate",
-                                f"Ranging + {mom_state}",
+                                f"Ranging + opposing {mom_state}",
                                 against=f"{conditions_ticker}:price_structure",
                                 reported_at=conditions_reported_at,
                             )
@@ -424,7 +433,7 @@ class TradeAlertQualifier:
                         else:
                             trace.add_step(
                                 "Ranging Market Gate",
-                                f"Ranging but no acceleration ({mom_state or 'N/A'})",
+                                f"Ranging but momentum not opposing ({mom_state or 'N/A'})",
                                 against=f"{conditions_ticker}:price_structure",
                                 reported_at=conditions_reported_at,
                             )
