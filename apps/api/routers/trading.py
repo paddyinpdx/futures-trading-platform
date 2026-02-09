@@ -186,15 +186,22 @@ async def get_trade_stats(
     # Compute full stats using shared function
     stats = compute_full_trade_stats(closed_trades, exits_by_trade)
 
-    # For today, also get open trade info
+    # Get open trade info — includes carry-forward from past backtest runs
     open_count = 0
     breakeven_count = 0
-    if is_today:
-        latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
-        if latest_run:
-            backtest_trades = await repos.trades.get_open_trades_by_run_id(
-                latest_run["id"], today_start=day_start
-            )
+    latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+    if not latest_run:
+        # No backtest covers this date — check for open trades from a past run
+        fallback_run = await repos.backtest_runs.get_latest_completed_before(target_date)
+        if fallback_run:
+            carry_forward = await repos.trades.get_open_trades_by_run_id(fallback_run["id"])
+            if carry_forward:
+                latest_run = fallback_run
+
+    if latest_run:
+        # For backtest runs, get all open trades in the run (no day filter)
+        backtest_trades = await repos.trades.get_open_trades_by_run_id(latest_run["id"])
+        if is_today:
             completed_at = latest_run.get("completed_at")
             if completed_at is not None:
                 live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
@@ -204,10 +211,14 @@ async def get_trade_stats(
             else:
                 open_trades = backtest_trades
         else:
-            open_trades = await repos.trades.get_open_trades_non_backtest(today_start=day_start)
+            open_trades = backtest_trades
+    elif is_today:
+        open_trades = await repos.trades.get_open_trades_non_backtest(today_start=day_start)
+    else:
+        open_trades = []
 
-        open_count = len(open_trades)
-        breakeven_count = sum(1 for t in open_trades if t.get("breakeven_triggered", False))
+    open_count = len(open_trades)
+    breakeven_count = sum(1 for t in open_trades if t.get("breakeven_triggered", False))
 
     # Get alert stats for this date (follows Effective State)
     alert_stats = await repos.get_alert_stats_for_date(target_date, day_start)
@@ -259,12 +270,22 @@ async def get_open_trades(
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     today_date = today_start.date()
 
-    # Apply backtest run filtering
+    # Apply backtest run filtering — includes carry-forward from past runs
     latest_run = await repos.backtest_runs.get_latest_for_date(today_date)
+    is_carry_forward = False
+    if not latest_run:
+        # No backtest covers today — check for open trades from a past run
+        fallback_run = await repos.backtest_runs.get_latest_completed_before(today_date)
+        if fallback_run:
+            carry_forward = await repos.trades.get_open_trades_by_run_id(fallback_run["id"])
+            if carry_forward:
+                latest_run = fallback_run
+                is_carry_forward = True
 
     if latest_run:
+        # Carry-forward: don't filter by today_start (trades were opened in the past)
         backtest_trades = await repos.trades.get_open_trades_by_run_id(
-            latest_run["id"], today_start=today_start
+            latest_run["id"], today_start=None if is_carry_forward else today_start
         )
         completed_at = latest_run.get("completed_at")
         if completed_at is not None:

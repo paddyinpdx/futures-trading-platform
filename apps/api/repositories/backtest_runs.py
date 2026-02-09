@@ -117,6 +117,34 @@ class BacktestRunRepository(BaseRepository):
         row = await self.fetchrow(query, target_date)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
+    async def get_latest_completed_before(self, target_date: date) -> Optional[BacktestRunRow]:
+        """
+        Get the most recently completed backtest run that ended before target_date.
+
+        Used as a fallback when get_latest_for_date returns None but there may
+        be open trades carrying forward from a past backtest.
+
+        Args:
+            target_date: Only consider runs whose date_range_end < this date
+
+        Returns:
+            Latest completed BacktestRunRow or None
+        """
+        query = """
+            SELECT id, profile_name, config_snapshot,
+                   date_range_start, date_range_end,
+                   ticker, quantity,
+                   status, started_at, completed_at, error_message,
+                   data_availability, equity_metrics
+            FROM backtest_runs
+            WHERE status = 'completed'
+              AND date_range_end < $1
+            ORDER BY completed_at DESC
+            LIMIT 1
+        """
+        row = await self.fetchrow(query, target_date)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
+
     async def create(  # type: ignore[explicit-any]  # JSONB config input
         self,
         config_snapshot: dict[str, Any],

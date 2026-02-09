@@ -116,7 +116,13 @@ from services.historical_prices import (
     _calculate_expected_timestamps,
     _identify_gaps,
 )
-from utils.instruments import get_contract_multiplier, get_futures_multiplier, get_instrument_type
+from utils.instruments import (
+    get_contract_multiplier,
+    get_futures_multiplier,
+    get_instrument_type,
+    is_futures_ticker,
+    is_market_hours_for_ticker,
+)
 from utils.logger import log_debug, log_info, log_warning
 from utils.stats import (
     compute_aggregate_equity_metrics,
@@ -347,11 +353,17 @@ async def _run_backtest_impl(
         dates_processed = []
         all_price_coverage: list[dict[str, JsonValue]] = []
         all_equity_metrics: dict[str, JsonValue] = {}
-        for test_date in dates_to_test:
+        for i, test_date in enumerate(dates_to_test):
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
 
-            result = await _run_single_day_impl(params, db_pool, trading_engine, config)
+            result = await _run_single_day_impl(
+                params,
+                db_pool,
+                trading_engine,
+                config,
+                is_last_day=(i == len(dates_to_test) - 1),
+            )
 
             if "error" not in result:
                 dates_processed.append(test_date.isoformat())
@@ -425,6 +437,8 @@ async def _run_single_day_impl(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     trading_engine: TradingEngineProtocol,
     config: SystemConfigDict,
+    *,
+    is_last_day: bool = True,
 ) -> dict[str, JsonValue]:
     """Run backtest for a single day."""
     from repositories.trades import has_open_or_pending_trades
@@ -460,6 +474,7 @@ async def _run_single_day_impl(
     log_info(
         f"Backtest: trading {trade_ticker} ({instrument_type})"
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
+        + (" [extended hours]" if allow_extended_hours else "")
     )
 
     # Initialize timing instrumentation
@@ -623,6 +638,7 @@ async def _run_single_day_impl(
 
     # Track whether we've started processing alerts
     # (used to skip price events before first alert - nothing to monitor yet)
+    has_open_carryover = False
     has_processed_alerts = False
 
     # Equity curve tracking — computed from trade cache during event loop
@@ -647,6 +663,21 @@ async def _run_single_day_impl(
     # =======================================================================
     backtest_run_id = params.get("backtest_run_id")
     cancelled = False
+
+    # When extended hours are enabled, trades carry over between days. If there
+    # are open trades from previous days, we must process price events from the
+    # start so their exits (stop loss, take profit) can trigger.
+    if allow_extended_hours and backtest_run_id:
+        from repositories.trades import _bt_cache
+
+        if _bt_cache:
+            has_open_carryover = any(
+                t.get("status") in ("open", "pending")
+                and str(t.get("backtest_run_id")) == backtest_run_id
+                for t in _bt_cache.values()
+            )
+            if has_open_carryover:
+                has_processed_alerts = True
 
     # Skip trade logging entirely during backtest (no formatting, no accumulation, no DB writes)
     from services.trading.trade_logger import enable_skip_mode
@@ -681,10 +712,12 @@ async def _run_single_day_impl(
             if event_type == "price":
                 # OPTIMIZATION: Skip price events before first trade alert
                 # No trades can exist yet, so nothing to monitor
-                if first_alert_ts and ts_tz < first_alert_ts:
+                # (bypassed when trades carried over from previous day)
+                if first_alert_ts and ts_tz < first_alert_ts and not has_open_carryover:
                     continue
 
                 # OPTIMIZATION: Skip price events until we've processed at least one alert
+                # (has_processed_alerts is pre-set to True when trades carry over)
                 if not has_processed_alerts:
                     continue
 
@@ -778,7 +811,14 @@ async def _run_single_day_impl(
 
             alert_time = ts_tz
 
-            if current_time >= trading_engine.market_close:
+            # Skip alerts outside trading session
+            # Extended hours: use is_market_hours_for_ticker() which handles
+            # maintenance window (14:15-15:00) and Friday close (17:00)
+            # RTH: simple cutoff at market_close (13:00)
+            if allow_extended_hours and is_futures_ticker(trade_ticker):
+                if not is_market_hours_for_ticker(trade_ticker, ts_tz, allow_extended_hours=True):
+                    continue
+            elif current_time >= trading_engine.market_close:
                 continue
 
             # Update time context for this alert
@@ -812,7 +852,8 @@ async def _run_single_day_impl(
         # TradeMonitoringService EOD logic fires even if the last real
         # price tick arrived a few seconds early. Idempotent: if no
         # trades are open, check_exits is a no-op.
-        # Skip when allow_extended_hours is enabled — no auto-EOD close.
+        # Skipped when allow_extended_hours is enabled — trades carry
+        # over between days (no EOD concept in extended hours).
         # ===================================================================
         if has_processed_alerts and price_timeline and not cancelled and not allow_extended_hours:
             last_price = price_timeline[-1][1]
@@ -939,8 +980,10 @@ async def _run_single_day_impl(
             run_uuid, day_start_dt, day_end_dt
         )
 
-        if not closed_trades:
+        if not closed_trades and not allow_extended_hours:
             # No trades produced — suppress price coverage for this day (pure noise)
+            # With extended hours, trades carry over between days, so intermediate
+            # days may have 0 closed trades but still had meaningful trade activity.
             price_coverage = {}
         elif significant_gaps_raw:
             # Annotate significant gaps with trade activity

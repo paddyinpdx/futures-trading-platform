@@ -38,6 +38,7 @@ interface BacktestResult {
   alerts_processed: number
   alerts_by_source?: Record<string, number>
   alerts_skipped: number
+  open_count?: number
   total_trades: number
   wins: number
   losses: number
@@ -58,6 +59,7 @@ interface BacktestResult {
     pnl_dollars: number
     points?: number
     alerts_processed?: number
+    open_count?: number
     win_rate?: number
     tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
     exit_breakdown?: Record<string, number>
@@ -146,11 +148,12 @@ export function Backtest() {
       return {
         alerts: result.alerts_processed,
         trades: result.total_trades,
+        openCount: result.open_count || 0,
         wins: result.wins,
         losses: result.losses,
         winRate: result.win_rate,
         points: result.total_points,
-        pnl: result.total_pnl_dollars,
+        pnl: aggregate?.final_pnl ?? result.total_pnl_dollars,
         tagAnalysis: result.tag_analysis || {},
         exitBreakdown: result.exit_breakdown || {},
         breakevenCount: result.breakeven_count || 0,
@@ -170,11 +173,12 @@ export function Backtest() {
     return {
       alerts: dayResult.alerts_processed || 0,
       trades: dayResult.trades,
+      openCount: dayResult.open_count || 0,
       wins: dayResult.wins,
       losses: dayResult.losses,
       winRate: dayResult.win_rate ?? 0,  // Use API value (excludes breakeven)
       points: dayResult.points || 0,
-      pnl: dayResult.pnl_dollars,
+      pnl: dayEquity?.final_pnl ?? dayResult.pnl_dollars,
       tagAnalysis: dayResult.tag_analysis || {},
       exitBreakdown: dayResult.exit_breakdown || {},
       breakevenCount: dayResult.breakeven_count || 0,
@@ -274,7 +278,8 @@ export function Backtest() {
               exit_breakdown: stats.exit_breakdown,
               tag_analysis: stats.tag_analysis,
               breakeven_count: stats.breakeven_count,
-              alerts_processed: 0, // Not tracked in /trades/stats
+              alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
+              open_count: stats.open_count || 0,
             }))
 
           // Aggregate totals from daily stats
@@ -284,6 +289,9 @@ export function Backtest() {
           const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
           const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
           const totalBreakeven = dailyResults.reduce((sum, d) => sum + (d.breakeven_count || 0), 0)
+          const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
+          // Open count: use max (each day reports total open for the run, not per-day)
+          const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
 
           // Aggregate exit breakdown
           const exitBreakdown: Record<string, number> = {}
@@ -316,7 +324,8 @@ export function Backtest() {
             win_rate: decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0,
             total_pnl_dollars: totalPnl,
             total_points: totalPoints,
-            alerts_processed: 0, // Not tracked in /trades/stats
+            alerts_processed: totalAlerts,
+            open_count: totalOpen,
             exit_breakdown: exitBreakdown,
             tag_analysis: tagAnalysis,
             breakeven_count: totalBreakeven,
@@ -515,6 +524,7 @@ export function Backtest() {
             tag_analysis: stats.tag_analysis,
             breakeven_count: stats.breakeven_count,
             alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
+            open_count: stats.open_count || 0,
           }))
 
         // Aggregate totals from daily stats
@@ -525,6 +535,8 @@ export function Backtest() {
         const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
         const totalBreakeven = dailyResults.reduce((sum, d) => sum + (d.breakeven_count || 0), 0)
         const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
+        // Open count: use max (each day reports total open for the run, not per-day)
+        const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
 
         // Aggregate exit breakdown
         const exitBreakdown: Record<string, number> = {}
@@ -560,6 +572,7 @@ export function Backtest() {
           total_pnl_dollars: totalPnl,
           total_points: totalPoints,
           alerts_processed: totalAlerts,
+          open_count: totalOpen,
           exit_breakdown: exitBreakdown,
           tag_analysis: tagAnalysis,
           breakeven_count: totalBreakeven,
@@ -932,7 +945,7 @@ export function Backtest() {
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
                         <span className="text-muted-foreground">Trades:</span>
-                        <span className="font-medium">{displayedStats.trades}</span>
+                        <span className="font-medium">{displayedStats.trades}{displayedStats.openCount > 0 ? <span className="text-yellow-500 ml-1">({displayedStats.openCount} open)</span> : ''}</span>
                       </div>
                       <div className="text-border">|</div>
                       <div className="flex items-center gap-2">
@@ -1099,11 +1112,12 @@ export function Backtest() {
                         <option value="all">All Days ({result.daily_results.length} days)</option>
                         {result.daily_results.map((day) => {
                           const dayEquity = result.equity_metrics?.[day.date]
+                          const pnl = dayEquity?.final_pnl ?? day.pnl_dollars
                           const peakStr = dayEquity && dayEquity.max_profit > 0 ? ` | Peak +$${dayEquity.max_profit.toFixed(0)}` : ''
                           const ddStr = dayEquity && dayEquity.max_drawdown < 0 ? ` | DD $${dayEquity.max_drawdown.toFixed(0)}` : ''
                           return (
                             <option key={day.date} value={day.date}>
-                              {day.date} — {day.trades} trades, ${day.pnl_dollars >= 0 ? '+' : ''}{day.pnl_dollars}{peakStr}{ddStr}
+                              {day.date} — {day.trades} trades, ${pnl >= 0 ? '+' : ''}{pnl}{peakStr}{ddStr}
                             </option>
                           )
                         })}

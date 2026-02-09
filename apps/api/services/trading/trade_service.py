@@ -2240,11 +2240,21 @@ class TradeService:
         today_date = today_start.date()
 
         latest_run = await self.repos.backtest_runs.get_latest_for_date(today_date)
+        is_carry_forward = False
+        if not latest_run:
+            # No backtest covers today — check for open trades from a past run
+            fallback_run = await self.repos.backtest_runs.get_latest_completed_before(today_date)
+            if fallback_run:
+                carry_forward = await self.trade_repo.get_open_trades_by_run_id(fallback_run["id"])
+                if carry_forward:
+                    latest_run = fallback_run
+                    is_carry_forward = True
 
         if latest_run:
             # Get backtest trades
+            # Carry-forward: don't filter by today_start (trades were opened in the past)
             backtest_trades = await self.trade_repo.get_open_trades_by_run_id(
-                latest_run["id"], today_start=today_start
+                latest_run["id"], today_start=None if is_carry_forward else today_start
             )
             # Also get any non-backtest trades opened after the backtest completed
             completed_at = latest_run.get("completed_at")
