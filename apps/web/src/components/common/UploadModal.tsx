@@ -16,7 +16,7 @@ type DataType = 'trade_alerts' | 'levels' | 'zones' | 'conditions' | 'level_aler
 interface UploadModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  dataType: DataType
+  dataType?: DataType
   onSuccess?: (dateRange: { start: string; end: string }) => void
 }
 
@@ -100,7 +100,10 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
     try {
       const uploadResult = await api.uploadBackfill(file, dataType)
       setResult(uploadResult)
-      toast.success(`Imported ${uploadResult.inserted} ${dataTypeLabels[dataType].toLowerCase()}`)
+      const label = dataType
+        ? dataTypeLabels[dataType]
+        : (dataTypeLabels[uploadResult.data_type as DataType] ?? uploadResult.data_type)
+      toast.success(`Imported ${uploadResult.inserted} ${label.toLowerCase()}`)
       onSuccess?.(uploadResult.date_range)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload file')
@@ -131,7 +134,7 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <Upload className='w-5 h-5' />
-            Upload {dataTypeLabels[dataType]}
+            Upload {dataType ? dataTypeLabels[dataType] : 'CSV'}
           </DialogTitle>
         </DialogHeader>
 

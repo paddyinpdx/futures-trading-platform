@@ -152,7 +152,7 @@ export function Alerts() {
             variant='outline'
             size='sm'
             onClick={() => setShowTradeAlertsUpload(true)}
-            title='Upload Trade Alerts CSV'
+            title='Upload CSV (auto-detects type)'
           >
             <Upload className='w-4 h-4' />
           </Button>
@@ -393,7 +393,6 @@ export function Alerts() {
       <UploadModal
         open={showTradeAlertsUpload}
         onOpenChange={setShowTradeAlertsUpload}
-        dataType='trade_alerts'
         onSuccess={(dateRange) => {
           // Set the date picker to the start of the uploaded range
           setGlobalDate(dateRange.start)
