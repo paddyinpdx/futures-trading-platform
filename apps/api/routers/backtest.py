@@ -124,7 +124,14 @@ async def run_backtest(
                 if price_coverage
                 else None
             )
-            await repos.backtest_runs.complete(run_id, data_availability=da_data)
+            # Persist equity metrics (per-day equity curve + summary)
+            raw_equity = result.get("equity_metrics")
+            em_data: dict[str, JsonValue] | None = (
+                raw_equity if isinstance(raw_equity, dict) else None
+            )
+            await repos.backtest_runs.complete(
+                run_id, data_availability=da_data, equity_metrics=em_data
+            )
             status = str(result.get("status", "completed"))
         else:
             error_msg = str(result["error"]) if result["error"] is not None else None

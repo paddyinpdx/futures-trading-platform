@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict mzxEfxy8L803ztA7iIC4nu44evIpsMlZAbQTM9U5e6nhS7YumJtjAnzHgc2UE1Z
+\restrict fyRjj7gxza5iYTncDlMKUBQCsnCg4gigAuaZzsVJ8Imdd2QCA1nUEicxQuZjNCg
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -56,6 +56,7 @@ CREATE TABLE public.backtest_runs (
     completed_at timestamp with time zone,
     error_message text,
     data_availability jsonb,
+    equity_metrics jsonb,
     CONSTRAINT check_backtest_status CHECK (((status)::text = ANY ((ARRAY['running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])))
 );
 
@@ -1531,5 +1532,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict mzxEfxy8L803ztA7iIC4nu44evIpsMlZAbQTM9U5e6nhS7YumJtjAnzHgc2UE1Z
+\unrestrict fyRjj7gxza5iYTncDlMKUBQCsnCg4gigAuaZzsVJ8Imdd2QCA1nUEicxQuZjNCg
 

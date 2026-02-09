@@ -155,6 +155,7 @@ class BacktestRunResponse(BaseModel):
     completed_at: Optional[datetime]
     error_message: Optional[str]
     data_availability: Optional[dict[str, Any]] = None
+    equity_metrics: Optional[dict[str, Any]] = None
 
 
 class BacktestRunListResponse(BaseModel):

@@ -79,6 +79,15 @@ interface BacktestResult {
     minor_gap_count: number
     minor_missing_points: number
   }>
+  // Per-day equity metrics (max profit, max drawdown, curve)
+  equity_metrics?: Record<string, {
+    max_profit: number
+    max_profit_ts: number | null
+    max_drawdown: number
+    max_drawdown_ts: number | null
+    final_pnl: number
+    curve: [number, number][]
+  }>
 }
 
 // localStorage keys
@@ -130,6 +139,10 @@ export function Backtest() {
     if (!result) return null
 
     if (selectedDay === 'all' || !result.daily_results) {
+      // Use pre-computed cumulative aggregate from backend (chained daily curves)
+      const aggregate = result.equity_metrics?.['_aggregate']
+      const aggMaxProfit = aggregate?.max_profit ?? null
+      const aggMaxDrawdown = aggregate?.max_drawdown ?? null
       return {
         alerts: result.alerts_processed,
         trades: result.total_trades,
@@ -141,11 +154,18 @@ export function Backtest() {
         tagAnalysis: result.tag_analysis || {},
         exitBreakdown: result.exit_breakdown || {},
         breakevenCount: result.breakeven_count || 0,
+        maxProfit: aggMaxProfit,
+        maxDrawdown: aggMaxDrawdown,
+        maxProfitTs: null as number | null,
+        maxDrawdownTs: null as number | null,
       }
     }
 
     const dayResult = result.daily_results.find(d => d.date === selectedDay)
     if (!dayResult) return null
+
+    // Get equity metrics for this specific day
+    const dayEquity = result.equity_metrics?.[selectedDay]
 
     return {
       alerts: dayResult.alerts_processed || 0,
@@ -158,6 +178,10 @@ export function Backtest() {
       tagAnalysis: dayResult.tag_analysis || {},
       exitBreakdown: dayResult.exit_breakdown || {},
       breakevenCount: dayResult.breakeven_count || 0,
+      maxProfit: dayEquity?.max_profit ?? null,
+      maxDrawdown: dayEquity?.max_drawdown ?? null,
+      maxProfitTs: dayEquity?.max_profit_ts ?? null,
+      maxDrawdownTs: dayEquity?.max_drawdown_ts ?? null,
     }
   }, [result, selectedDay])
 
@@ -307,6 +331,11 @@ export function Backtest() {
           // Rehydrate price coverage from stored data_availability
           if (latestRun.data_availability?.price_coverage) {
             results.price_coverage = latestRun.data_availability.price_coverage
+          }
+
+          // Rehydrate equity metrics from stored run
+          if (latestRun.equity_metrics) {
+            results.equity_metrics = latestRun.equity_metrics as BacktestResult['equity_metrics']
           }
 
           setResult(results)
@@ -541,6 +570,18 @@ export function Backtest() {
             days: dailyResults.length
           } : undefined,
           price_coverage: data.price_coverage,
+        }
+
+        // Fetch equity metrics from the completed run record
+        if (data.run_id) {
+          try {
+            const run = await api.getBacktestRun(data.run_id)
+            if (run.equity_metrics) {
+              results.equity_metrics = run.equity_metrics as BacktestResult['equity_metrics']
+            }
+          } catch {
+            // Non-critical - equity metrics are optional
+          }
         }
 
         setResult(results)
@@ -921,6 +962,24 @@ export function Backtest() {
                           {displayedStats.pnl >= 0 ? '+' : ''}${displayedStats.pnl.toFixed(0)}
                         </span>
                       </div>
+                      {displayedStats.maxProfit != null && displayedStats.maxProfit > 0 && (
+                        <>
+                          <div className="text-border">|</div>
+                          <div className="flex items-center gap-2" title={displayedStats.maxProfitTs ? `at ${new Date(displayedStats.maxProfitTs).toLocaleTimeString()}` : undefined}>
+                            <span className="text-muted-foreground">Peak:</span>
+                            <span className="font-medium text-green-500">+${displayedStats.maxProfit.toFixed(0)}</span>
+                          </div>
+                        </>
+                      )}
+                      {displayedStats.maxDrawdown != null && displayedStats.maxDrawdown < 0 && (
+                        <>
+                          <div className="text-border">|</div>
+                          <div className="flex items-center gap-2" title={displayedStats.maxDrawdownTs ? `at ${new Date(displayedStats.maxDrawdownTs).toLocaleTimeString()}` : undefined}>
+                            <span className="text-muted-foreground">Max DD:</span>
+                            <span className="font-medium text-red-500">${displayedStats.maxDrawdown.toFixed(0)}</span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -1038,11 +1097,16 @@ export function Backtest() {
                         className="flex-1 bg-background border border-input rounded-md px-3 py-2 text-sm"
                       >
                         <option value="all">All Days ({result.daily_results.length} days)</option>
-                        {result.daily_results.map((day) => (
-                          <option key={day.date} value={day.date}>
-                            {day.date} — {day.trades} trades, ${day.pnl_dollars >= 0 ? '+' : ''}{day.pnl_dollars}
-                          </option>
-                        ))}
+                        {result.daily_results.map((day) => {
+                          const dayEquity = result.equity_metrics?.[day.date]
+                          const peakStr = dayEquity && dayEquity.max_profit > 0 ? ` | Peak +$${dayEquity.max_profit.toFixed(0)}` : ''
+                          const ddStr = dayEquity && dayEquity.max_drawdown < 0 ? ` | DD $${dayEquity.max_drawdown.toFixed(0)}` : ''
+                          return (
+                            <option key={day.date} value={day.date}>
+                              {day.date} — {day.trades} trades, ${day.pnl_dollars >= 0 ? '+' : ''}{day.pnl_dollars}{peakStr}{ddStr}
+                            </option>
+                          )
+                        })}
                       </select>
                       <Button
                         onClick={() => {

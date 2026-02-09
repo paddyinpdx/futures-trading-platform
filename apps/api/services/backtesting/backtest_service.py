@@ -121,8 +121,13 @@ from services.trading.trade_logger import (
     flush_batch,
     get_batch_size,
 )
-from utils.instruments import get_futures_multiplier, get_instrument_type
+from utils.instruments import get_contract_multiplier, get_futures_multiplier, get_instrument_type
 from utils.logger import log_debug, log_info, log_warning
+from utils.stats import (
+    compute_aggregate_equity_metrics,
+    compute_equity_snapshot,
+    derive_equity_metrics,
+)
 
 
 # =============================================================================
@@ -336,6 +341,7 @@ async def _run_backtest_impl(
         # Run each date
         dates_processed = []
         all_price_coverage: list[dict[str, JsonValue]] = []
+        all_equity_metrics: dict[str, JsonValue] = {}
         for test_date in dates_to_test:
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
@@ -347,12 +353,29 @@ async def _run_backtest_impl(
                 day_coverage = result.get("price_coverage")
                 if isinstance(day_coverage, dict):
                     all_price_coverage.append(day_coverage)
+                day_equity = result.get("equity_metrics")
+                if isinstance(day_equity, dict):
+                    all_equity_metrics[test_date.isoformat()] = cast(JsonValue, day_equity)
 
         if not dates_processed:
             return {"error": "No dates successfully processed"}
 
+        # Compute cumulative equity metrics across all days
+        if len(all_equity_metrics) > 1:
+            # Filter to actual day entries (dicts with curve data)
+            day_entries = {
+                k: v for k, v in all_equity_metrics.items() if isinstance(v, dict) and "curve" in v
+            }
+            if day_entries:
+                agg_metrics = compute_aggregate_equity_metrics(day_entries)
+                all_equity_metrics["_aggregate"] = cast(JsonValue, agg_metrics)
+
         # Return minimal info - all stats come from /trades/stats endpoint
-        return {"status": "completed", "price_coverage": cast(JsonValue, all_price_coverage)}
+        return {
+            "status": "completed",
+            "price_coverage": cast(JsonValue, all_price_coverage),
+            "equity_metrics": cast(JsonValue, all_equity_metrics) if all_equity_metrics else None,
+        }
     finally:
         disable_backtest_trade_cache()
         event_bus.set_backtest_mode(False)
@@ -588,6 +611,15 @@ async def _run_single_day_impl(
     # (used to skip price events before first alert - nothing to monitor yet)
     has_processed_alerts = False
 
+    # Equity curve tracking — computed from trade cache during event loop
+    equity_curve: list[list[float]] = []
+    contract_multiplier = get_contract_multiplier(trade_ticker)
+    # Day bounds for filtering trades (multi-day backtests share one cache)
+    day_start_utc = tz.localize(datetime.combine(backtest_date, dt_time.min)).astimezone(pytz.utc)
+    day_end_utc = tz.localize(
+        datetime.combine(backtest_date + timedelta(days=1), dt_time.min)
+    ).astimezone(pytz.utc)
+
     # Track last processed price timestamp for downsampling
     # Price data may be at 1-second intervals (Databento) but we only need 5-second checks
     last_price_ts: datetime | None = None
@@ -669,6 +701,30 @@ async def _run_single_day_impl(
                     ),
                 )
                 timer.stop("price_event")
+
+                # Capture equity snapshot from trade cache
+                from repositories.trades import _bt_cache, _bt_exits
+
+                if _bt_cache is not None and backtest_run_id:
+                    day_trades = [
+                        t
+                        for t in _bt_cache.values()
+                        if str(t.get("backtest_run_id")) == backtest_run_id
+                        and t.get("opened_at") is not None
+                        and day_start_utc <= t["opened_at"] < day_end_utc
+                    ]
+                    realized = 0.0
+                    for t in day_trades:
+                        if t["status"] == "closed":
+                            realized += float(t.get("pnl_dollars") or 0)
+                        else:
+                            for ex in (_bt_exits or {}).get(str(t["id"]), []):
+                                realized += float(ex.get("pnl_dollars") or 0)
+                    open_trades = [t for t in day_trades if t["status"] == "open"]
+                    equity = compute_equity_snapshot(
+                        open_trades, realized, price, contract_multiplier
+                    )
+                    equity_curve.append([ts_tz.timestamp() * 1000, equity])
 
                 continue  # Done with price event
 
@@ -775,6 +831,31 @@ async def _run_single_day_impl(
                         )
                 timer.stop("eod_safety_net")
 
+            # Final equity snapshot after EOD close
+            if backtest_run_id:
+                from repositories.trades import _bt_cache, _bt_exits
+
+                if _bt_cache is not None:
+                    day_trades = [
+                        t
+                        for t in _bt_cache.values()
+                        if str(t.get("backtest_run_id")) == backtest_run_id
+                        and t.get("opened_at") is not None
+                        and day_start_utc <= t["opened_at"] < day_end_utc
+                    ]
+                    realized = 0.0
+                    for t in day_trades:
+                        if t["status"] == "closed":
+                            realized += float(t.get("pnl_dollars") or 0)
+                        else:
+                            for ex in (_bt_exits or {}).get(str(t["id"]), []):
+                                realized += float(ex.get("pnl_dollars") or 0)
+                    open_trades = [t for t in day_trades if t["status"] == "open"]
+                    equity = compute_equity_snapshot(
+                        open_trades, realized, last_price, contract_multiplier
+                    )
+                    equity_curve.append([eod_dt.timestamp() * 1000, equity])
+
     finally:
         # =======================================================================
         # CLEANUP: Flush batched trade logs and disable batch mode
@@ -845,10 +926,18 @@ async def _run_single_day_impl(
     timer.log_summary(date_str)
     log_info(f"[TIMING] price_events_skipped: {price_events_skipped}")
 
+    # Derive equity metrics from curve
+    equity_metrics: dict[str, JsonValue] = {}
+    if equity_curve:
+        raw_metrics = derive_equity_metrics(equity_curve)
+        equity_metrics = cast(dict[str, JsonValue], raw_metrics)
+        equity_metrics["curve"] = cast(JsonValue, equity_curve)
+
     return {
         "status": "completed",
         "date": date_str,
         "price_coverage": price_coverage if price_coverage else None,
+        "equity_metrics": equity_metrics if equity_metrics else None,
     }
 
 

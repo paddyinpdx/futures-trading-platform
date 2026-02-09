@@ -31,22 +31,24 @@ export function formatExitReason(reason: string): string {
  * Get text color class for exit reason (used in Dashboard inline display)
  */
 export function getExitReasonColor(reason: string): string {
+  // Colors match the Exit Settings section on the Trading Profiles page
   const colors: Record<string, string> = {
-    target: 'text-green-500',
-    stop_loss: 'text-red-500',
-    breakeven: 'text-blue-500',
-    breakeven_exit: 'text-blue-500',
-    trailing_stop: 'text-yellow-500',
-    ema_exit: 'text-orange-500',
+    target: 'text-green-600',
+    stop_loss: 'text-red-600',
+    breakeven: 'text-amber-600',
+    breakeven_exit: 'text-amber-600',
+    trailing_stop: 'text-purple-600',
+    ema_exit: 'text-cyan-600',
+    lost_ema: 'text-cyan-600',
     eod_close: 'text-muted-foreground',
-    direction_change: 'text-muted-foreground',
+    direction_change: 'text-sky-500',
     manual: 'text-muted-foreground',
     // Scale-out exit reasons
-    target_1: 'text-green-500',
-    target_2: 'text-green-500',
-    target_3: 'text-green-500',
-    runner_be_exit: 'text-blue-500',
-    scale_out: 'text-green-500',
+    target_1: 'text-green-600',
+    target_2: 'text-green-600',
+    target_3: 'text-green-600',
+    runner_be_exit: 'text-amber-600',
+    scale_out: 'text-green-600',
   }
   return colors[reason] || 'text-muted-foreground'
 }
@@ -55,22 +57,24 @@ export function getExitReasonColor(reason: string): string {
  * Get badge color classes for exit reason (used in Backtest badges)
  */
 export function getExitReasonBadgeColor(reason: string): string {
+  // Colors match the Exit Settings section on the Trading Profiles page
   const colors: Record<string, string> = {
-    target: 'border-green-500 text-green-500',
-    stop_loss: 'border-red-500 text-red-500',
-    breakeven: 'border-blue-500 text-blue-500',
-    breakeven_exit: 'border-blue-500 text-blue-500',
-    trailing_stop: 'border-yellow-500 text-yellow-500',
-    ema_exit: 'border-orange-500 text-orange-500',
+    target: 'border-green-600 text-green-600',
+    stop_loss: 'border-red-600 text-red-600',
+    breakeven: 'border-amber-600 text-amber-600',
+    breakeven_exit: 'border-amber-600 text-amber-600',
+    trailing_stop: 'border-purple-600 text-purple-600',
+    ema_exit: 'border-cyan-600 text-cyan-600',
+    lost_ema: 'border-cyan-600 text-cyan-600',
     eod_close: 'border-gray-500 text-gray-500',
-    direction_change: 'border-gray-500 text-gray-500',
+    direction_change: 'border-sky-500 text-sky-500',
     manual: 'border-gray-500 text-gray-500',
     // Scale-out exit reasons
-    target_1: 'border-green-500 text-green-500',
-    target_2: 'border-green-500 text-green-500',
-    target_3: 'border-green-500 text-green-500',
-    runner_be_exit: 'border-blue-500 text-blue-500',
-    scale_out: 'border-green-500 text-green-500',
+    target_1: 'border-green-600 text-green-600',
+    target_2: 'border-green-600 text-green-600',
+    target_3: 'border-green-600 text-green-600',
+    runner_be_exit: 'border-amber-600 text-amber-600',
+    scale_out: 'border-green-600 text-green-600',
   }
   return colors[reason] || 'border-muted-foreground text-muted-foreground'
 }

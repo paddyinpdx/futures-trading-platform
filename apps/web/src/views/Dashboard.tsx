@@ -10,7 +10,17 @@ import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore
 import { useSystemStore } from '@/stores/useSystemStore'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip as ChartTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 
 // Shared stats interface - same data for today and historical
 interface TradeStats {
@@ -37,6 +47,15 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(false)
+
+  // Equity metrics from backtest run (peak P&L, max drawdown, curve)
+  const [equityMetrics, setEquityMetrics] = useState<
+    {
+      max_profit: number
+      max_drawdown: number
+      curve: [number, number][]
+    } | null
+  >(null)
 
   // Historical positions (for the positions grid when viewing past dates)
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
@@ -66,6 +85,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         if (abortController.signal.aborted) return
         setStats(statsData)
         setHistoricalPositions([])
+        setEquityMetrics(null)
       } else {
         // For historical: fetch both positions and stats from API
         const [positions, statsData] = await Promise.all([
@@ -77,6 +97,29 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
         setHistoricalPositions(positions)
         setStats(statsData)
+
+        // Fetch equity metrics from backtest run if positions have a backtest_run_id
+        const btPosition = positions.find(p => p.backtest_run_id)
+        if (btPosition?.backtest_run_id) {
+          try {
+            const run = await api.getBacktestRun(btPosition.backtest_run_id)
+            if (abortController.signal.aborted) return
+            const dayMetrics = run.equity_metrics?.[globalDate]
+            if (dayMetrics) {
+              setEquityMetrics({
+                max_profit: dayMetrics.max_profit,
+                max_drawdown: dayMetrics.max_drawdown,
+                curve: dayMetrics.curve || [],
+              })
+            } else {
+              setEquityMetrics(null)
+            }
+          } catch {
+            setEquityMetrics(null)
+          }
+        } else {
+          setEquityMetrics(null)
+        }
       }
     } catch (error) {
       if (abortController.signal.aborted) return
@@ -135,6 +178,15 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
   }
 
+  // Transform equity curve for Recharts (must be before early return)
+  const equityCurveData = useMemo(() => {
+    if (!equityMetrics?.curve || equityMetrics.curve.length === 0) return []
+    return equityMetrics.curve.map(([ts, equity]) => ({
+      time: new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+      equity: Math.round(equity * 100) / 100,
+    }))
+  }, [equityMetrics])
+
   // Loading state
   const isLoading = isToday
     ? (loading && openPositions.length === 0 && closedPositions.length === 0) || statsLoading
@@ -157,7 +209,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   return (
     <div className='space-y-6'>
       {/* Stats Row - Consistent format for today and historical */}
-      <div className='grid gap-4 md:grid-cols-5'>
+      <div className={`grid gap-4 ${equityMetrics ? 'md:grid-cols-7' : 'md:grid-cols-5'}`}>
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
             <CardTitle className='text-sm font-medium'>Total Trades</CardTitle>
@@ -218,6 +270,32 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           </CardContent>
         </Card>
 
+        {equityMetrics && equityMetrics.max_profit > 0 && (
+          <Card>
+            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+              <CardTitle className='text-sm font-medium'>Peak P&L</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className='text-2xl font-bold text-green-500'>
+                +${equityMetrics.max_profit.toFixed(0)}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {equityMetrics && equityMetrics.max_drawdown < 0 && (
+          <Card>
+            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+              <CardTitle className='text-sm font-medium'>Max Drawdown</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className='text-2xl font-bold text-red-500'>
+                ${equityMetrics.max_drawdown.toFixed(0)}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
             <CardTitle className='text-sm font-medium'>Win Rate</CardTitle>
@@ -230,49 +308,99 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </Card>
       </div>
 
-      {/* Trade Alert Types - show when there are closed positions */}
-      {displayedClosedPositions.length > 0 && (() => {
-        const typeCounts: Record<string, number> = {}
-        for (const pos of displayedClosedPositions) {
-          const source = pos.alert_source || 'Manual'
-          typeCounts[source] = (typeCounts[source] || 0) + 1
-        }
-        return Object.keys(typeCounts).length > 0 && (
-          <Card>
-            <CardContent className='py-4'>
-              <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-                <span className='font-semibold'>Trade Alert Types</span>
-                {Object.entries(typeCounts)
-                  .sort(([, a], [, b]) => b - a)
-                  .map(([source, count]) => {
-                    const info = ALERT_TYPE_MAP[source.toUpperCase()]
-                    const icon = info?.icon ?? '📢'
-                    return (
-                      <span key={source} className={getAlertTypeColor(source)}>
-                        {icon} {source}: {count}
-                      </span>
-                    )
-                  })}
-              </div>
-            </CardContent>
-          </Card>
-        )
-      })()}
-
-      {/* Exit Breakdown - show when there are closed positions */}
-      {stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0 && (
+      {/* Trade Alert Types + Exit Breakdown - combined card */}
+      {(displayedClosedPositions.length > 0
+        || (stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0)) && (
         <Card>
-          <CardContent className='py-4'>
-            <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-              <span className='font-semibold'>Exit Breakdown</span>
-              {Object.entries(stats.exit_breakdown)
-                .sort(([, a], [, b]) => b - a)
-                .map(([reason, count]) => (
-                  <span key={reason} className={getExitReasonColor(reason)}>
-                    {formatExitReason(reason)}: {count}
-                  </span>
-                ))}
-            </div>
+          <CardContent className='py-4 space-y-3'>
+            {/* Trade Alert Types */}
+            {displayedClosedPositions.length > 0 && (() => {
+              const typeCounts: Record<string, number> = {}
+              for (const pos of displayedClosedPositions) {
+                const source = pos.alert_source || 'Manual'
+                typeCounts[source] = (typeCounts[source] || 0) + 1
+              }
+              return Object.keys(typeCounts).length > 0 && (
+                <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
+                  <span className='font-semibold'>Trade Alert Types</span>
+                  {Object.entries(typeCounts)
+                    .sort(([, a], [, b]) => b - a)
+                    .map(([source, count]) => {
+                      const info = ALERT_TYPE_MAP[source.toUpperCase()]
+                      const icon = info?.icon ?? '📢'
+                      return (
+                        <span key={source} className={getAlertTypeColor(source)}>
+                          {icon} {source}: {count}
+                        </span>
+                      )
+                    })}
+                </div>
+              )
+            })()}
+            {/* Exit Breakdown */}
+            {stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0 && (
+              <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
+                <span className='font-semibold'>Exit Breakdown</span>
+                {Object.entries(stats.exit_breakdown)
+                  .sort(([, a], [, b]) => b - a)
+                  .map(([reason, count]) => (
+                    <span key={reason} className={getExitReasonColor(reason)}>
+                      {formatExitReason(reason)}: {count}
+                    </span>
+                  ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Equity Curve Chart - show when curve data available */}
+      {equityMetrics?.curve && equityMetrics.curve.length > 0 && (
+        <Card>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium'>Equity Curve</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ResponsiveContainer width='100%' height={250}>
+              <AreaChart data={equityCurveData}>
+                <CartesianGrid strokeDasharray='3 3' stroke='#374151' />
+                <XAxis
+                  dataKey='time'
+                  stroke='#9CA3AF'
+                  style={{ fontSize: '11px' }}
+                  interval='preserveStartEnd'
+                />
+                <YAxis
+                  stroke='#9CA3AF'
+                  style={{ fontSize: '11px' }}
+                  tickFormatter={(v: number) => `$${v}`}
+                />
+                <ChartTooltip
+                  contentStyle={{
+                    backgroundColor: '#1F2937',
+                    border: '1px solid #374151',
+                    borderRadius: '6px',
+                    color: '#F3F4F6',
+                  }}
+                  labelStyle={{ color: '#9CA3AF', marginBottom: '4px' }}
+                  formatter={(value: number) => [`$${value.toFixed(2)}`, 'Equity']}
+                />
+                <ReferenceLine y={0} stroke='#6B7280' strokeDasharray='3 3' />
+                <defs>
+                  <linearGradient id='equityGradient' x1='0' y1='0' x2='0' y2='1'>
+                    <stop offset='5%' stopColor='#3B82F6' stopOpacity={0.3} />
+                    <stop offset='95%' stopColor='#3B82F6' stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <Area
+                  type='monotone'
+                  dataKey='equity'
+                  stroke='#3B82F6'
+                  strokeWidth={2}
+                  fill='url(#equityGradient)'
+                />
+              </AreaChart>
+            </ResponsiveContainer>
           </CardContent>
         </Card>
       )}

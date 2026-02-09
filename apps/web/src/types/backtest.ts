@@ -22,6 +22,15 @@ export interface BacktestResults {
   daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
 }
 
+export interface EquityDayMetrics {
+  max_profit: number
+  max_profit_ts: number | null
+  max_drawdown: number
+  max_drawdown_ts: number | null
+  final_pnl: number
+  curve: [number, number][] // [ts_ms, equity]
+}
+
 export interface BacktestRun {
   id: string
   profile_name: string | null
@@ -37,6 +46,7 @@ export interface BacktestRun {
   error_message: string | null
   results: BacktestResults | null
   data_availability: { price_coverage?: PriceCoverageDay[] } | null
+  equity_metrics: Record<string, EquityDayMetrics> | null
 }
 
 export interface BacktestRunListResponse {

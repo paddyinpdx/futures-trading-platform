@@ -6,6 +6,7 @@ Used by both TradeStatsService and the backtester.
 """
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from domain.types import (
@@ -16,6 +17,125 @@ from domain.types import (
     TradeStatsDict,
 )
 from utils.instruments import get_contract_multiplier
+
+
+def compute_equity_snapshot(
+    open_trades: list[TradeRow],
+    realized_pnl: float,
+    current_price: float,
+    multiplier: int,
+) -> float:
+    """Compute total equity (realized + unrealized) at a point in time.
+
+    Args:
+        open_trades: List of currently open trade dicts
+        realized_pnl: Total realized P&L from closed trades and partial exits
+        current_price: Current market price
+        multiplier: Contract multiplier (e.g. 5 for MES)
+
+    Returns:
+        Total equity (realized + unrealized) rounded to 2 decimal places
+    """
+    unrealized = 0.0
+    for trade in open_trades:
+        entry = float(trade["entry_price"])
+        remaining = trade.get("remaining_quantity") or trade.get("initial_quantity") or 1
+        if trade["direction"] == "long":
+            unrealized += (current_price - entry) * remaining * multiplier
+        else:
+            unrealized += (entry - current_price) * remaining * multiplier
+    return round(realized_pnl + unrealized, 2)
+
+
+def derive_equity_metrics(
+    curve: list[list[float]],
+) -> dict[str, float | str | None]:
+    """Derive max profit, max drawdown, and final P&L from equity curve.
+
+    Args:
+        curve: List of [timestamp_ms, equity] pairs in chronological order
+
+    Returns:
+        Dict with max_profit, max_profit_ts, max_drawdown, max_drawdown_ts, final_pnl
+    """
+    if not curve:
+        return {
+            "max_profit": 0.0,
+            "max_profit_ts": None,
+            "max_drawdown": 0.0,
+            "max_drawdown_ts": None,
+            "final_pnl": 0.0,
+        }
+
+    max_profit = 0.0
+    max_profit_ts: float | None = None
+    max_drawdown = 0.0
+    max_drawdown_ts: float | None = None
+    peak_equity = 0.0
+
+    for ts_ms, equity in curve:
+        # Track max profit (highest equity)
+        if equity > max_profit:
+            max_profit = equity
+            max_profit_ts = ts_ms
+
+        # Track peak for drawdown calculation
+        if equity > peak_equity:
+            peak_equity = equity
+
+        # Drawdown = decline from peak (negative value)
+        drawdown = equity - peak_equity
+        if drawdown < max_drawdown:
+            max_drawdown = drawdown
+            max_drawdown_ts = ts_ms
+
+    final_pnl = curve[-1][1]
+
+    return {
+        "max_profit": round(max_profit, 2),
+        "max_profit_ts": max_profit_ts,
+        "max_drawdown": round(max_drawdown, 2),
+        "max_drawdown_ts": max_drawdown_ts,
+        "final_pnl": round(final_pnl, 2),
+    }
+
+
+def compute_aggregate_equity_metrics(
+    daily_metrics: dict[str, dict[str, Any]],
+) -> dict[str, float | str | None]:
+    """Compute cumulative equity metrics across multiple days.
+
+    Each day's equity curve starts from $0. To get the true cumulative peak and
+    drawdown, we chain daily curves by offsetting each day's equity values by
+    the cumulative final_pnl of all prior days.
+
+    Without this, taking max(per-day peak) produces nonsense like
+    Peak $6,956 with total P&L $11,544 — the peak must be >= final P&L.
+
+    Args:
+        daily_metrics: Dict mapping date string -> day metrics dict.
+            Each must have "curve" (list of [ts_ms, equity] pairs) and "final_pnl".
+            Keys starting with "_" are skipped (e.g., "_aggregate").
+
+    Returns:
+        Dict with max_profit, max_profit_ts, max_drawdown, max_drawdown_ts, final_pnl
+        (same shape as derive_equity_metrics output).
+    """
+    cumulative_curve: list[list[float]] = []
+    cumulative_offset = 0.0
+    for date_key in sorted(k for k in daily_metrics if not k.startswith("_")):
+        day_data = daily_metrics[date_key]
+        curve = day_data.get("curve")
+        if isinstance(curve, list):
+            for point in curve:
+                if isinstance(point, list) and len(point) == 2:
+                    cumulative_curve.append([point[0], point[1] + cumulative_offset])
+        cumulative_offset += float(day_data.get("final_pnl") or 0)
+
+    if not cumulative_curve:
+        return derive_equity_metrics([])
+
+    return derive_equity_metrics(cumulative_curve)
 
 
 def compute_exit_breakdown(

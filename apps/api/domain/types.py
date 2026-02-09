@@ -893,6 +893,7 @@ class BacktestRunRow(TypedDict, total=False):
     completed_at: Optional[datetime]
     error_message: Optional[str]
     data_availability: Optional[JsonValue]
+    equity_metrics: Optional[JsonValue]
 
 
 # =============================================================================
