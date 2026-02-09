@@ -468,7 +468,7 @@ export function TradingProfiles() {
                     />
                   </div>
                   <div
-                    className='flex items-center gap-2'
+                    className='flex items-center gap-2 self-end pb-1'
                     title='When enabled, trades can be opened outside RTH (up to 14:15 PT, after 15:00 PT). EOD auto-close is disabled. Extended hours alerts are visible in the Alerts view.'
                   >
                     <input
