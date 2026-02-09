@@ -1,6 +1,5 @@
 import { api } from '@/api/client'
 import type { PartialExit, Position, ScaleOutTarget } from '@/api/types'
-import { QualificationTable, type QualificationTrace } from '@/components/alerts/QualificationTable'
 import { PriceAge } from '@/components/common/PriceAge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -75,7 +74,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const [showPriceEditor, setShowPriceEditor] = useState(false)
   const [priceEditorMode, setPriceEditorMode] = useState<'target' | 'stop'>('target')
   const [showLogs, setShowLogs] = useState(false)
-  const [showQualification, setShowQualification] = useState(false)
 
   const direction = position.direction
   // For closed trades with exits breakdown, hide redundant Exit/Target/Stop/ExitReason sections
@@ -185,27 +183,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                 Manual
               </span>
             )}
-          {(() => {
-            const qualDetails = position.qualification_details
-            const qualTrace = qualDetails?.qualification_trace
-            if (!qualTrace) return null
-            const qualAction = (qualDetails as Record<string, unknown>)?.action
-            const qualIsPass = qualAction === 'trade'
-            return (
-              <button
-                onClick={() => setShowQualification(true)}
-                className={cn(
-                  'px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap border cursor-pointer transition-colors',
-                  qualIsPass
-                    ? 'bg-green-500/20 text-green-600 dark:text-green-400 border-green-500/30 hover:bg-green-500/30'
-                    : 'bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/30 hover:bg-red-500/30',
-                )}
-                title='View qualification details'
-              >
-                {qualIsPass ? 'Qual ✓' : 'Qual ✗'}
-              </button>
-            )
-          })()}
         </div>
       </CardHeader>
       <CardContent>
@@ -660,15 +637,6 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
         tradeId={position.id}
         ticker={position.ticker}
       />
-
-      {position.qualification_details?.qualification_trace && (
-        <QualificationTable
-          trace={position.qualification_details.qualification_trace as QualificationTrace}
-          isOpen={showQualification}
-          onClose={() => setShowQualification(false)}
-          ticker={position.ticker}
-        />
-      )}
     </Card>
   )
 }

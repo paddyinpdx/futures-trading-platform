@@ -336,14 +336,14 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       </div>
 
       {/* Trade Alert Types + Exit Breakdown - combined card */}
-      {(displayedClosedPositions.length > 0
+      {(openPositions.length > 0 || displayedClosedPositions.length > 0
         || (stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0)) && (
         <Card>
           <CardContent className='py-4 space-y-3'>
             {/* Trade Alert Types */}
-            {displayedClosedPositions.length > 0 && (() => {
+            {(openPositions.length > 0 || displayedClosedPositions.length > 0) && (() => {
               const typeCounts: Record<string, number> = {}
-              for (const pos of displayedClosedPositions) {
+              for (const pos of [...openPositions, ...displayedClosedPositions]) {
                 const source = pos.alert_source || 'Manual'
                 typeCounts[source] = (typeCounts[source] || 0) + 1
               }

@@ -7,6 +7,7 @@ import { formatDateForTitle } from '@/lib/utils'
 import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { Send, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -35,7 +36,7 @@ export function Alerts() {
   }
 
   // Manual alert form state
-  const [manualTicker, setManualTicker] = useState('SPX')
+  const [manualTicker, setManualTicker] = useState('MES1!')
   const [manualDirection, setManualDirection] = useState<'bullish' | 'bearish'>('bullish')
   const [manualPattern, setManualPattern] = useState('')
   const [manualConfidence, setManualConfidence] = useState(70)
@@ -172,7 +173,6 @@ export function Alerts() {
                 onChange={(e) => setManualTicker(e.target.value)}
                 className='px-2 py-1.5 text-sm bg-background border border-border rounded cursor-pointer w-20'
               >
-                <option value='SPX'>SPX</option>
                 <option value='MES1!'>MES</option>
                 <option value='MNQ1!'>MNQ</option>
               </select>
@@ -260,7 +260,7 @@ export function Alerts() {
           <div className='relative w-64'>
             <input
               type='text'
-              placeholder='Filter by text (e.g., MES)...'
+              placeholder='Filter by text (e.g., REV)...'
               value={tradeableSearchText}
               onChange={(e) => setTradeableSearchText(e.target.value)}
               className='px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full'
@@ -284,6 +284,30 @@ export function Alerts() {
                 : `Only trade alerts enabled in the active profile are shown.`}
             </span>
           )}
+
+          {/* Alert type counts */}
+          {tradeableAlerts.length > 0 && (() => {
+            const typeCounts: Record<string, number> = {}
+            for (const alert of tradeableAlerts) {
+              typeCounts[alert.source] = (typeCounts[alert.source] || 0) + 1
+            }
+            return (
+              <div className='ml-auto flex items-center gap-x-4'>
+                <span className='text-sm text-white'>Total: {tradeableAlerts.length}</span>
+                {Object.entries(typeCounts)
+                  .sort(([, a], [, b]) => b - a)
+                  .map(([source, count]) => {
+                    const info = ALERT_TYPE_MAP[source.toUpperCase()]
+                    const icon = info?.icon ?? '📢'
+                    return (
+                      <span key={source} className={`text-sm ${getAlertTypeColor(source)}`}>
+                        {icon} {source}: {count}
+                      </span>
+                    )
+                  })}
+              </div>
+            )
+          })()}
         </div>
 
         {/* Trade Alerts List */}
