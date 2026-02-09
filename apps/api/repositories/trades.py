@@ -43,6 +43,17 @@ def enable_backtest_trade_cache() -> None:
     _bt_cache_generation = 0
 
 
+def get_open_trades_from_cache() -> list[TradeRow]:
+    """Get still-open trades from the backtest cache.
+
+    Used to flush peak/drawdown values to DB before disabling the cache.
+    Returns empty list if cache is not enabled.
+    """
+    if _bt_cache is None:
+        return []
+    return [t for t in _bt_cache.values() if t.get("status") == "open"]
+
+
 def disable_backtest_trade_cache() -> None:
     """Disable and clear the in-memory trade cache."""
     global _bt_cache, _bt_exits, _bt_cache_generation
@@ -798,10 +809,19 @@ class TradeRepository(BaseRepository):
         """
         Update trade's peak P&L percentage.
 
+        In backtest mode, only updates cache (final state written at trade close,
+        or flushed for still-open trades when the backtest completes).
+
         Args:
             trade_id: The trade UUID
             peak_pnl_pct: New peak P&L percentage
         """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["peak_pnl_pct"] = peak_pnl_pct
+            return
+
         await self.execute(
             "UPDATE trades SET peak_pnl_pct = $1 WHERE id = $2", peak_pnl_pct, trade_id
         )
@@ -810,10 +830,19 @@ class TradeRepository(BaseRepository):
         """
         Update trade's maximum drawdown percentage.
 
+        In backtest mode, only updates cache (final state written at trade close,
+        or flushed for still-open trades when the backtest completes).
+
         Args:
             trade_id: The trade UUID
             max_drawdown_pct: New max drawdown percentage
         """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["max_drawdown_pct"] = max_drawdown_pct
+            return
+
         await self.execute(
             "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2", max_drawdown_pct, trade_id
         )

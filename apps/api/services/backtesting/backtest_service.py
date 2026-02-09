@@ -328,7 +328,11 @@ async def _run_backtest_impl(
 
     # Prime config cache + enable event bus fast path for backtest
     # Lazy import to avoid circular: backtest_service → subscribers → tts_service → backtesting
-    from repositories.trades import disable_backtest_trade_cache, enable_backtest_trade_cache
+    from repositories.trades import (
+        disable_backtest_trade_cache,
+        enable_backtest_trade_cache,
+        get_open_trades_from_cache,
+    )
     from subscribers.alert_subscriber import (
         cache_backtest_config,
         clear_backtest_config_cache,
@@ -394,6 +398,17 @@ async def _run_backtest_impl(
             "equity_metrics": cast(JsonValue, all_equity_metrics) if all_equity_metrics else None,
         }
     finally:
+        # Flush peak/drawdown for still-open trades before discarding cache
+        open_trades = get_open_trades_from_cache()
+        if open_trades:
+            async with db_pool.acquire() as conn:
+                for t in open_trades:
+                    await conn.execute(
+                        "UPDATE trades SET peak_pnl_pct = $1, max_drawdown_pct = $2 WHERE id = $3",
+                        t.get("peak_pnl_pct", 0),
+                        t.get("max_drawdown_pct", 0),
+                        t["id"],
+                    )
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
         set_backtest_fast_path(False)

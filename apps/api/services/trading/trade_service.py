@@ -1106,18 +1106,13 @@ class TradeService:
             allow_extended_hours=allow_extended_hours,
         )
 
-        # Detect backtest mode - skip intermediate stat updates to reduce DB writes
-        # Final stats are computed at trade close anyway
-        is_backtest = time_context is not None
+        # Apply peak P&L updates (repo handles cache vs DB based on backtest mode)
+        for trade_id, peak_pnl in result.peak_pnl_updates:
+            await self.trade_repo.update_peak_pnl(trade_id, peak_pnl)
 
-        if not is_backtest:
-            # Apply peak P&L updates (live trading only - intermediate stats matter)
-            for trade_id, peak_pnl in result.peak_pnl_updates:
-                await self.trade_repo.update_peak_pnl(trade_id, peak_pnl)
-
-            # Apply max drawdown updates (live trading only)
-            for trade_id, drawdown in result.max_drawdown_updates:
-                await self.trade_repo.update_max_drawdown(trade_id, drawdown)
+        # Apply max drawdown updates
+        for trade_id, drawdown in result.max_drawdown_updates:
+            await self.trade_repo.update_max_drawdown(trade_id, drawdown)
 
         # Apply runner breakeven triggers (scale-out)
         for trade_id in result.runner_be_triggers:
@@ -2240,7 +2235,6 @@ class TradeService:
         today_date = today_start.date()
 
         latest_run = await self.repos.backtest_runs.get_latest_for_date(today_date)
-        is_carry_forward = False
         if not latest_run:
             # No backtest covers today — check for open trades from a past run
             fallback_run = await self.repos.backtest_runs.get_latest_completed_before(today_date)
@@ -2248,14 +2242,12 @@ class TradeService:
                 carry_forward = await self.trade_repo.get_open_trades_by_run_id(fallback_run["id"])
                 if carry_forward:
                     latest_run = fallback_run
-                    is_carry_forward = True
 
         if latest_run:
-            # Get backtest trades
-            # Carry-forward: don't filter by today_start (trades were opened in the past)
-            backtest_trades = await self.trade_repo.get_open_trades_by_run_id(
-                latest_run["id"], today_start=None if is_carry_forward else today_start
-            )
+            # Get all open trades for this run — run_id is sufficient filter.
+            # No today_start filter: carryover trades were opened on prior days
+            # but must still appear (matches REST /trades/open behavior).
+            backtest_trades = await self.trade_repo.get_open_trades_by_run_id(latest_run["id"])
             # Also get any non-backtest trades opened after the backtest completed
             completed_at = latest_run.get("completed_at")
             if completed_at is not None:

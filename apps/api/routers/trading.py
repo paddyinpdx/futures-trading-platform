@@ -331,12 +331,12 @@ async def get_open_trades(
             pnl_pct = -pnl_pct
 
         contract_multiplier = get_contract_multiplier(ticker)
-        # Unrealized P&L is for remaining contracts only
-        unrealized_pnl_dollars = (
-            (ticker_current_price - entry_price) * contract_multiplier * remaining_qty
-        )
+        # Points (direction-adjusted price difference)
+        price_diff = ticker_current_price - entry_price
         if trade.get("direction") == "short":
-            unrealized_pnl_dollars = -unrealized_pnl_dollars
+            price_diff = -price_diff
+        # Unrealized P&L is for remaining contracts only
+        unrealized_pnl_dollars = price_diff * contract_multiplier * remaining_qty
 
         # Get partial exits and calculate realized P&L
         partial_exits = exits_by_trade.get(trade["id"], [])
@@ -360,6 +360,7 @@ async def get_open_trades(
         position = transform_base_trade_fields(trade)
         position["price_updated_at"] = datetime.now(pytz.UTC).isoformat()
         position["current_price"] = round(ticker_current_price, 2)
+        position["points"] = round(price_diff, 2)
         position["pnl_pct"] = round(pnl_pct)
         position["pnl_dollars"] = round(unrealized_pnl_dollars, 2)
         position["peak_pnl_pct"] = round(peak_pnl_pct)
