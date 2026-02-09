@@ -392,7 +392,6 @@ class EODRiskCloseSettings(BaseModel):
     minutes_before_close: int = Field(
         1, description="Close positions this many minutes before market close"
     )
-    min_itm_points: float = Field(5.0, description="Minimum ITM points to trigger early close")
 
 
 class RestrictionCriterion(BaseModel):
@@ -488,9 +487,7 @@ class ManagementSettings(BaseModel):
         description="Require confirmation for new trades after this time (HH:MM in PT)",
     )
     eod_risk_close: EODRiskCloseSettings = Field(
-        default_factory=lambda: EODRiskCloseSettings(
-            enabled=True, minutes_before_close=1, min_itm_points=5.0
-        )
+        default_factory=lambda: EODRiskCloseSettings(enabled=True, minutes_before_close=1)
     )
     restrictions: list[RestrictionCriterion] = Field(
         default_factory=list,

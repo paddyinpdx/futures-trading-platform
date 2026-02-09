@@ -51,9 +51,9 @@ export const useErrorStore = create<ErrorStore>((set, get) => ({
         return { errors: updated, unreadCount: state.unreadCount + 1 }
       }
 
-      // New error: add to beginning
+      // New error: add to beginning, cap at 100
       return {
-        errors: [error, ...state.errors],
+        errors: [error, ...state.errors].slice(0, 100),
         unreadCount: state.unreadCount + 1,
       }
     })

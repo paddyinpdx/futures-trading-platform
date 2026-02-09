@@ -96,8 +96,10 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
         return state // Don't add duplicate
       }
 
+      // Cap at 100 to prevent unbounded memory growth — alerts are
+      // persisted server-side and re-fetched on page load anyway
       return {
-        alerts: [alert, ...state.alerts],
+        alerts: [alert, ...state.alerts].slice(0, 100),
       }
     })
   },

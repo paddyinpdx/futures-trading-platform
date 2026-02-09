@@ -43,6 +43,7 @@ def _setup_logger() -> logging.Logger:
     logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
     logging.getLogger("asyncpg").setLevel(logging.WARNING)
     logging.getLogger("watchfiles").setLevel(logging.WARNING)
+    logging.getLogger("websockets").setLevel(logging.ERROR)
 
     return app_logger
 

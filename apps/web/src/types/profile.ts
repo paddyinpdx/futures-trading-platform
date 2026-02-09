@@ -89,7 +89,6 @@ export interface TradingProfileSettings {
     eod_risk_close?: {
       enabled: boolean
       minutes_before_close?: number
-      min_itm_points?: number
     }
     restrictions?: RestrictionCriterion[]
   }

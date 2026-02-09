@@ -51,8 +51,7 @@ VALUES (
         },
         "eod_risk_close": {
           "enabled": true,
-          "minutes_before_close": 1,
-          "min_itm_points": 5.0
+          "minutes_before_close": 1
         }
       }
     }'::jsonb,

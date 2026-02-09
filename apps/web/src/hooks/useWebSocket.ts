@@ -148,34 +148,27 @@ export function useWebSocket() {
       },
 
       // Trade Lifecycle Events - fetch fresh data from REST API (authoritative source)
-      TradePendingEvent: (data) => {
-        console.log('[App] Trade pending:', data)
-        fetchAll() // REST authoritative - fetch complete data
+      TradePendingEvent: () => {
+        fetchAll()
       },
 
-      TradeTriggeredEvent: (data) => {
-        console.log('[App] Trade triggered:', data)
-        fetchAll() // REST authoritative - fetch complete data
+      TradeTriggeredEvent: () => {
+        fetchAll()
       },
 
-      TradeOpenedEvent: (data) => {
-        console.log('[App] Trade opened:', data)
-        fetchAll() // REST authoritative - fetch complete data
+      TradeOpenedEvent: () => {
+        fetchAll()
       },
 
-      TradeClosedEvent: (data) => {
-        console.log('[App] Trade closed:', data)
-        fetchAll() // REST authoritative - fetch complete data
+      TradeClosedEvent: () => {
+        fetchAll()
       },
 
-      TradeScaleOutEvent: (data) => {
-        console.log('[App] Trade scale-out:', data)
-        fetchAll() // REST authoritative - fetch complete data
+      TradeScaleOutEvent: () => {
+        fetchAll()
       },
 
       TradeSettingsChangedEvent: (data) => {
-        console.log('[App] Trade updated:', data)
-        // For individual position updates
         if (data.id) {
           updatePosition(data.id, data)
         }
@@ -183,7 +176,6 @@ export function useWebSocket() {
 
       // Alert Events
       TradeAlertQualifiedEvent: (data) => {
-        console.log('[App] Trade alert qualified:', data.message)
         addAlert({
           id: data.alert_id,
           ticker: data.ticker,
@@ -200,12 +192,6 @@ export function useWebSocket() {
       },
 
       TradeAlertDisqualifiedEvent: (data) => {
-        console.log(
-          '[App] Trade alert disqualified:',
-          data.message,
-          '-',
-          data.disqualification_reason,
-        )
         addAlert({
           id: data.alert_id,
           ticker: data.ticker,
@@ -222,14 +208,11 @@ export function useWebSocket() {
       },
 
       // Market Events
-      MarketConditionsChangedEvent: (data) => {
-        console.log('[App] Market conditions changed:', data)
-        // TODO: Update conditions store if needed
+      MarketConditionsChangedEvent: () => {
+        // Conditions are displayed via REST API fetch, no action needed
       },
 
       GapDetectedEvent: (data) => {
-        console.log('[App] Gap detected:', data)
-        // Only track SPX gaps
         if (data.ticker === 'SPX') {
           useSystemStore.getState().setGaps([data])
         }
@@ -237,7 +220,6 @@ export function useWebSocket() {
 
       // Error Events
       ErrorRaisedEvent: (data) => {
-        console.error('[App] Server error:', data.message, data.context ? `(${data.context})` : '')
         addError({
           id: data.id,
           message: data.message,
@@ -260,7 +242,6 @@ export function useWebSocket() {
 
       // Confirmation Events
       TradeConfirmationRequiredEvent: (data) => {
-        console.log('[App] Trade confirmation required:', data)
         setPendingTrade({
           alert_id: data.alert_id,
           alert: data.alert,
