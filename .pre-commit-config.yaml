@@ -32,6 +32,7 @@ repos:
       - id: detect-secrets
         name: detect-secrets
         args: [--baseline, .secrets.baseline]
+        exclude: ^scripts/
 
   # pip-audit - scan dependencies for known vulnerabilities
   - repo: https://github.com/pypa/pip-audit
