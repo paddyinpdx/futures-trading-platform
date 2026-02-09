@@ -20,20 +20,36 @@ TradeOpeningSubscriber:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Optional, cast
+from typing import TYPE_CHECKING, Callable, Optional, cast
 from uuid import UUID
 
+import asyncpg
 import pytz
 
 from domain.types import (
+    ExitSettingsDict,
+    FVGZoneDict,
+    JsonValue,
     MarketConditionsDict,
+    NearestLevelDict,
+    ParsedTradeAlertDict,
     QualificationConfigDict,
     QualificationHandlerResultDict,
+    SystemConfigDict,
+    TradeOpeningHandlerResultDict,
     TradeRow,
 )
 
 if TYPE_CHECKING:
-    from services.trading._qualification import TradeAlertQualificationResult, TradeGatingContext
+    from context.time import TimeContext
+    from services.error_service import ErrorService
+    from services.profile_config import ProfileConfigService
+    from services.trading import TradeService
+    from services.trading._qualification import (
+        TradeAlertQualificationResult,
+        TradeAlertQualifier,
+        TradeGatingContext,
+    )
 from events import (
     EventBus,
     TradeAlertStoredEvent,
@@ -43,7 +59,7 @@ from events import (
 )
 from repositories.backtest_runs import BacktestRunRepository
 from repositories.prices import PriceRepository
-from schemas.trading_profiles import ExitSettings, PositionSettings, ProfileSettings
+from schemas.trading_profiles import PositionSettings, ProfileSettings
 from services.data_availability import _build_usable_alert_pairs
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
@@ -98,7 +114,7 @@ def get_qual_batch_size() -> int:
     return _get_size()
 
 
-async def flush_qual_batch(db_pool: Any) -> int:
+async def flush_qual_batch(db_pool: asyncpg.Pool) -> int:
     """Flush batched qualification records to DB. Returns count flushed."""
     from repositories.alerts import flush_qual_batch as _flush
 
@@ -115,30 +131,17 @@ class AlertQualifierSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable[..., Any],
-        get_profile_config_service: Callable[..., Any],
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_db_pool: Callable[[], asyncpg.Pool | None],
+        get_profile_config_service: Callable[[], ProfileConfigService | None],
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
-        """
-        Initialize alert qualifier.
-
-        Args:
-            get_db_pool: Function returning database connection pool
-            get_profile_config_service: Function returning ProfileConfigService instance
-            get_error_service: Function returning ErrorService instance for error reporting
-        """
         self.get_db_pool = get_db_pool
         self.get_profile_config_service = get_profile_config_service
         self.get_error_service = get_error_service
 
-    def _create_qualifier(self, settings: ProfileSettings, system_config: dict[str, Any]):
-        """
-        Create a fresh qualifier instance with current config.
-
-        Args:
-            settings: Validated ProfileSettings from profile
-            system_config: System config (contains timezone)
-        """
+    def _create_qualifier(
+        self, settings: ProfileSettings, system_config: SystemConfigDict
+    ) -> TradeAlertQualifier:
         from services.trading._qualification import TradeAlertQualifier
 
         tz = pytz.timezone(system_config.get("timezone", "America/Los_Angeles"))
@@ -218,7 +221,7 @@ class AlertQualifierSubscriber:
                     }
 
                 config_snapshot = backtest_run.get("config_snapshot")
-                if not config_snapshot:
+                if not isinstance(config_snapshot, dict):
                     log_warning(f"Backtest run {event.backtest_run_id} has no config_snapshot")
                     return {
                         "action": "error",
@@ -484,7 +487,7 @@ class AlertQualifierSubscriber:
                 },
                 levels=levels,
                 current_price=current_price,
-                fvg_zones=fvg_zones,
+                fvg_zones=cast(list[FVGZoneDict], fvg_zones),
                 market_conditions=market_conditions,
                 level_ticker=context_ticker,
                 gating_context=gating_context,
@@ -504,10 +507,11 @@ class AlertQualifierSubscriber:
 
             # Check qualification result action
             if result.action == "skip":
-                await self._publish_disqualified(event, result.skip_reason, result)
+                skip_reason = result.skip_reason or "unknown"
+                await self._publish_disqualified(event, skip_reason, result)
                 return {
                     "action": "disqualified",
-                    "reason": result.skip_reason,
+                    "reason": skip_reason,
                     "qualification_tags": qualification_tags,
                     "trade_alert_qualification_id": str(trade_alert_qualification_id)
                     if trade_alert_qualification_id
@@ -578,7 +582,9 @@ class AlertQualifierSubscriber:
                 trade_alert_qualification_id=str(trade_alert_qualification_id)
                 if trade_alert_qualification_id
                 else None,
-                qualification_details=result.to_dict() if result else None,
+                qualification_details=cast(dict[str, JsonValue], result.to_dict())
+                if result
+                else None,
                 qualification_tags=tags,
                 trade_opened=False,  # Not yet - TradeOpeningSubscriber handles this
                 trade_id=None,
@@ -607,7 +613,9 @@ class AlertQualifierSubscriber:
                 icons=event.icons,
                 timestamp=datetime.now(pytz.UTC),
                 disqualification_reason=reason,
-                qualification_details=result.to_dict() if result else None,
+                qualification_details=cast(dict[str, JsonValue], result.to_dict())
+                if result
+                else None,
                 # Propagate backtest context
                 time_context=event.time_context,
                 backtest_run_id=event.backtest_run_id,
@@ -618,8 +626,8 @@ class AlertQualifierSubscriber:
         self,
         event: TradeAlertStoredEvent,
         settings: ProfileSettings,
-        system_config: dict[str, Any],
-        db_pool: Any,
+        system_config: SystemConfigDict,
+        db_pool: asyncpg.Pool | None,
         ticker: str,
     ) -> TradeGatingContext:
         """
@@ -728,10 +736,10 @@ class TradeOpeningSubscriber:
 
     def __init__(
         self,
-        get_trading_engine: Callable[..., Any],
-        get_profile_config_service: Callable[..., Any],
-        get_db_pool: Callable[..., Any],
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_trading_engine: Callable[[], TradeService | None],
+        get_profile_config_service: Callable[[], ProfileConfigService | None],
+        get_db_pool: Callable[[], asyncpg.Pool | None],
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_trading_engine = get_trading_engine
         self.get_profile_config_service = get_profile_config_service
@@ -742,11 +750,11 @@ class TradeOpeningSubscriber:
         self,
         event: TradeAlertQualifiedEvent,
         skip_late_entry_check: bool = False,
-        time_context: Any = None,
+        time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
         backtest_run_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
-    ) -> dict[str, Any]:
+    ) -> TradeOpeningHandlerResultDict:
         """
         Dispatch a qualified alert to the appropriate action.
 
@@ -780,7 +788,7 @@ class TradeOpeningSubscriber:
         # Read action from qualification pipeline result
         qualification_action = "trade"  # default for backward compatibility
         if event.qualification_details:
-            qualification_action = event.qualification_details.get("action", "trade")
+            qualification_action = str(event.qualification_details.get("action", "trade"))
 
         ticker = event.ticker
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -792,7 +800,7 @@ class TradeOpeningSubscriber:
 
         # Handle confirmation_required: publish event and return
         if qualification_action == "confirmation_required":
-            skip_reason = (
+            skip_reason = str(
                 event.qualification_details.get("skip_reason", "requires_confirmation")
                 if event.qualification_details
                 else "requires_confirmation"
@@ -846,15 +854,14 @@ class TradeOpeningSubscriber:
                             else effective_backtest_run_id
                         )
                         backtest_run = await backtest_repo.get_by_id(run_id) if run_id else None
-                        if backtest_run and backtest_run.get("config_snapshot"):
+                        snapshot = backtest_run.get("config_snapshot") if backtest_run else None
+                        if isinstance(snapshot, dict):
                             try:
-                                settings = profile_config_service.validate_snapshot(
-                                    backtest_run["config_snapshot"]
-                                )
+                                settings = profile_config_service.validate_snapshot(snapshot)
                             except ProfileValidationError as e:
                                 log_warning(f"Invalid config_snapshot for backtest: {e}")
 
-            alert_data = {
+            alert_data: ParsedTradeAlertDict = {
                 "ticker": ticker,
                 "source": event.source,
                 "message": event.message,
@@ -876,20 +883,26 @@ class TradeOpeningSubscriber:
 
                 qd = event.qualification_details
                 qualification_result = TradeAlertQualificationResult(
-                    action=qd.get("action", "trade"),
-                    tags=qd.get("tags", []),
-                    skip_reason=qd.get("skip_reason"),
-                    nearest_support=qd.get("nearest_support"),
-                    nearest_resistance=qd.get("nearest_resistance"),
+                    action=str(qd.get("action", "trade")),
+                    tags=cast(list[str], qd.get("tags", [])),
+                    skip_reason=cast(Optional[str], qd.get("skip_reason")),
+                    nearest_support=cast(Optional[NearestLevelDict], qd.get("nearest_support")),
+                    nearest_resistance=cast(
+                        Optional[NearestLevelDict], qd.get("nearest_resistance")
+                    ),
                 )
 
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
-            effective_exit_settings: ExitSettings | None = None
+            effective_exit_settings: ExitSettingsDict | None = None
             if is_backtest and settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
-                effective_exit_settings = settings.management.exit_settings
+                if settings.management.exit_settings:
+                    effective_exit_settings = cast(
+                        ExitSettingsDict,
+                        settings.management.exit_settings.model_dump(),
+                    )
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,
@@ -944,21 +957,11 @@ class TradeOpeningSubscriber:
 
 def register_alert_subscribers(
     event_bus: EventBus,
-    get_db_pool: Callable[..., Any],
-    get_profile_config_service: Callable[..., Any],
-    get_trading_engine: Optional[Callable[..., Any]] = None,
-    get_error_service: Optional[Callable[..., Any]] = None,
+    get_db_pool: Callable[[], asyncpg.Pool | None],
+    get_profile_config_service: Callable[[], ProfileConfigService | None],
+    get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
+    get_error_service: Optional[Callable[[], ErrorService | None]] = None,
 ) -> None:
-    """
-    Register alert-related subscribers.
-
-    Args:
-        event_bus: EventBus instance
-        get_db_pool: Function returning database connection pool
-        get_profile_config_service: Function returning ProfileConfigService instance
-        get_trading_engine: Function returning trading engine
-        get_error_service: Function returning ErrorService instance for error reporting
-    """
     # Alert qualifier - qualifies stored alerts
     qualifier = AlertQualifierSubscriber(
         get_db_pool=get_db_pool,

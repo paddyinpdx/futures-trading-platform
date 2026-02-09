@@ -13,7 +13,7 @@ See: plans/solid-refactoring-plan.md for integration roadmap.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional
+from typing import Optional
 
 
 class OrderStatus(Enum):
@@ -205,7 +205,7 @@ class BrokerInterface(ABC):
         pass
 
     @abstractmethod
-    def get_positions(self, account_hash: str) -> List[dict]:
+    def get_positions(self, account_hash: str) -> list[dict[str, object]]:
         """
         Get current positions for account.
 
@@ -259,5 +259,5 @@ class SimulatedBroker(BrokerInterface):
     def get_order_status(self, order_id: str, account_hash: str) -> OrderStatusResult:
         raise NotImplementedError("Simulated broker doesn't have real orders")
 
-    def get_positions(self, account_hash: str) -> List[dict]:
+    def get_positions(self, account_hash: str) -> list[dict[str, object]]:
         raise NotImplementedError("Simulated broker doesn't track real positions")

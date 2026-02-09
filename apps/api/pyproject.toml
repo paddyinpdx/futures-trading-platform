@@ -90,8 +90,13 @@ no_implicit_optional = true
 # Stricter checks for core modules (aligned with pre-commit hook file patterns)
 [[tool.mypy.overrides]]
 module = [
+    "brokers.*",
+    "consumers.*",
+    "events.*",
+    "schedulers.*",
     "schemas.*",
     "domain.*",
+    "subscribers.*",
     "utils.transformers",
     "utils.stats",
     "utils.tts_formatters",
@@ -104,14 +109,20 @@ disallow_any_generics = true  # No bare dict, list, etc.
 # Strictest checks - no explicit Any allowed (internal code)
 # Phase 1 complete: domain.*, repositories.*
 # Phase 2 complete (2026-02-04): services.*, handlers.*, routers.*
+# Phase 3 complete (2026-02-09): subscribers.*, events.*, brokers.*, consumers.*, schedulers.*
 [[tool.mypy.overrides]]
 module = [
+    "brokers.*",
+    "consumers.*",
     "context.*",
     "domain.*",
+    "events.*",
     "repositories.*",
+    "schedulers.*",
     "services.*",
     "handlers.*",
     "routers.*",
+    "subscribers.*",
 ]
 disallow_any_explicit = true
 disallow_any_generics = true  # No bare dict, list, set, tuple, etc.

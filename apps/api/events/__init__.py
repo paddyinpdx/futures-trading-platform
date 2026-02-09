@@ -25,7 +25,7 @@ from events.bus import EventBus, get_event_bus, init_event_bus
 # Redis bus imports are lazy to avoid requiring redis package for tests
 # Import these directly from events.redis_bus when needed:
 #   from events.redis_bus import RedisEventBus, get_redis_bus, init_redis_bus, ...
-def __getattr__(name):
+def __getattr__(name: str) -> object:
     """Lazy import for Redis bus components."""
     redis_exports = {
         "RedisEventBus",

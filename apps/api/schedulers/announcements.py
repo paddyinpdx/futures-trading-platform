@@ -5,19 +5,26 @@ Time-based announcements:
 - announcement_scheduler: Scheduled announcements from voice.yml
 """
 
+from __future__ import annotations
+
 import asyncio
 import traceback
 from datetime import date, datetime
 from datetime import time as dt_time
-from typing import Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import pytz
 
 from utils.logger import log_debug, log_error, log_info
 from services.tts_service import DEFAULT_VOICE, process_and_broadcast_alert
 
+if TYPE_CHECKING:
+    from utils.tts import Kokoro
 
-async def announcement_scheduler(voice_config: dict[str, Any], get_kokoro_tts):
+
+async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
+    voice_config: dict[str, Any], get_kokoro_tts: Callable[[], Kokoro | None]
+) -> None:
     """
     Triggers scheduled announcements from voice.yml.
 

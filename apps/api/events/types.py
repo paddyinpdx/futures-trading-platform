@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from domain.types import TradeRow
+from domain.types import JsonValue, TradeRow
 
 if TYPE_CHECKING:
     from context import TimeContext
@@ -248,7 +248,7 @@ class TradeAlertQualifiedEvent:
     icons: str
     timestamp: datetime
     trade_alert_qualification_id: Optional[str] = None  # UUID of stored qualification record
-    qualification_details: Optional[dict] = None
+    qualification_details: Optional[dict[str, JsonValue]] = None
     qualification_tags: Optional[List[str]] = None
     # If a trade was opened as a result
     trade_opened: bool = False
@@ -280,7 +280,7 @@ class TradeAlertDisqualifiedEvent:
     icons: str
     timestamp: datetime
     disqualification_reason: str
-    qualification_details: Optional[dict] = None
+    qualification_details: Optional[dict[str, JsonValue]] = None
     # For backtesting: provides historical data lookups
     time_context: Optional["TimeContext"] = None
     # Backtest run ID: when present, use profile from backtest_runs table
@@ -329,7 +329,7 @@ class MarketConditionsChangedEvent:
     """
 
     ticker: str
-    conditions: dict  # opinion_score, momentum, volatility, etc.
+    conditions: dict[str, JsonValue]  # opinion_score, momentum, volatility, etc.
     timestamp: datetime
 
 
@@ -416,7 +416,7 @@ class ErrorRaisedEvent:
     context: Optional[str] = None  # e.g., "alert_processing", "trade_execution"
     severity: str = "error"  # "critical", "error", "warning"
     error_code: Optional[str] = None  # e.g., "EMA_CHECK_FAILED"
-    details: Optional[dict] = None  # Additional context (trade_id, ticker, etc.)
+    details: Optional[dict[str, JsonValue]] = None  # Additional context (trade_id, ticker, etc.)
     traceback: Optional[str] = None  # Full stack trace (for critical errors)
     id: Optional[str] = None  # Database ID for unique error (for dismiss functionality)
 
@@ -439,7 +439,7 @@ class TradeConfirmationRequiredEvent:
     """
 
     alert_id: str
-    alert: dict
+    alert: dict[str, JsonValue]
     qualification_tags: List[str]
     reason: str
     timestamp: datetime

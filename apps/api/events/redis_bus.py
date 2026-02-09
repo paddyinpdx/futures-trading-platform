@@ -17,14 +17,18 @@ Consumer Groups:
 - api-consumers - Main API processing group for alerts
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import os
+from collections.abc import Awaitable
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from typing import Callable, Optional, cast
 
 import redis.asyncio as redis
 
+from domain.types import JsonValue
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 # Stream names
@@ -38,10 +42,10 @@ CONSUMER_GROUP_API = "api-consumers"
 DEFAULT_REDIS_URL = "redis://localhost:6379"
 
 
-def _serialize_for_redis(data: Any) -> str:
+def _serialize_for_redis(data: object) -> str:
     """Serialize data for Redis storage (convert to JSON string)."""
 
-    def serialize_value(v):
+    def serialize_value(v: object) -> JsonValue:
         if isinstance(v, datetime):
             return v.isoformat()
         if hasattr(v, "__dict__"):
@@ -52,7 +56,7 @@ def _serialize_for_redis(data: Any) -> str:
             return {k: serialize_value(val) for k, val in v.items()}
         if isinstance(v, (list, tuple)):
             return [serialize_value(item) for item in v]
-        return v
+        return cast(JsonValue, v)  # Primitives (str, int, float, bool, None)
 
     if hasattr(data, "__dict__"):
         data = {k: serialize_value(v) for k, v in data.__dict__.items() if not k.startswith("_")}
@@ -61,9 +65,9 @@ def _serialize_for_redis(data: Any) -> str:
     return json.dumps(data, default=str)
 
 
-def _deserialize_from_redis(data: str) -> dict[str, Any]:
+def _deserialize_from_redis(data: str) -> dict[str, JsonValue]:
     """Deserialize data from Redis storage."""
-    result: dict[str, Any] = json.loads(data)
+    result: dict[str, JsonValue] = json.loads(data)
     return result
 
 
@@ -76,7 +80,7 @@ class RedisEventBus:
     - Pub/Sub: Ephemeral broadcast channels (for UI updates)
     """
 
-    def __init__(self, redis_url: Optional[str] = None):
+    def __init__(self, redis_url: Optional[str] = None) -> None:
         """
         Initialize Redis event bus.
 
@@ -84,12 +88,12 @@ class RedisEventBus:
             redis_url: Redis connection URL. Defaults to REDIS_URL env var or localhost.
         """
         self._redis_url = redis_url or os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
-        self._redis: Optional[redis.Redis] = None
+        self._redis: Optional[redis.Redis[str]] = None
         self._pubsub: Optional[redis.client.PubSub] = None
-        self._pubsub_task: Optional[asyncio.Task] = None
-        self._pubsub_handlers: Dict[str, List[Callable]] = {}
-        self._stream_handlers: Dict[str, List[Callable]] = {}
-        self._consumer_tasks: Dict[str, asyncio.Task] = {}
+        self._pubsub_task: Optional[asyncio.Task[None]] = None
+        self._pubsub_handlers: dict[str, list[Callable[..., Awaitable[object]]]] = {}  # type: ignore[explicit-any]  # Generic handler
+        self._stream_handlers: dict[str, list[Callable[..., Awaitable[object]]]] = {}  # type: ignore[explicit-any]  # Generic handler
+        self._consumer_tasks: dict[str, asyncio.Task[None]] = {}
         self._instance_id = os.getpid()
         self._shutdown = False
 
@@ -118,7 +122,7 @@ class RedisEventBus:
             self._redis = None
             return False
 
-    async def disconnect(self):
+    async def disconnect(self) -> None:
         """Disconnect from Redis and cleanup."""
         self._shutdown = True
 
@@ -160,7 +164,7 @@ class RedisEventBus:
     # Stream Operations (Durable - for alerts)
     # =========================================================================
 
-    async def publish_stream(self, stream: str, data: Any) -> Optional[str]:
+    async def publish_stream(self, stream: str, data: object) -> Optional[str]:
         """
         Publish message to a Redis Stream (durable).
 
@@ -187,15 +191,15 @@ class RedisEventBus:
             log_error(f"Failed to publish to stream {stream}: {e}")
             return None
 
-    async def consume_stream(
+    async def consume_stream(  # type: ignore[explicit-any]  # Generic handler Callable
         self,
         stream: str,
         group: str,
-        handler: Callable,
+        handler: Callable[..., Awaitable[object]],
         consumer_name: Optional[str] = None,
         batch_size: int = 10,
         block_ms: int = 5000,
-    ):
+    ) -> None:
         """
         Start consuming from a Redis Stream with consumer group.
 
@@ -243,7 +247,7 @@ class RedisEventBus:
         consumer: str,
         batch_size: int,
         block_ms: int,
-    ):
+    ) -> None:
         """Internal consumer loop for stream processing."""
         while not self._shutdown:
             try:
@@ -306,7 +310,7 @@ class RedisEventBus:
     # Pub/Sub Operations (Ephemeral - for UI updates)
     # =========================================================================
 
-    async def publish_pubsub(self, channel: str, data: Any) -> int:
+    async def publish_pubsub(self, channel: str, data: object) -> int:
         """
         Publish message to a Redis Pub/Sub channel (ephemeral).
 
@@ -330,7 +334,9 @@ class RedisEventBus:
             log_error(f"Failed to publish to channel {channel}: {e}")
             return 0
 
-    async def subscribe_pubsub(self, channel: str, handler: Callable):
+    async def subscribe_pubsub(  # type: ignore[explicit-any]  # Generic handler Callable
+        self, channel: str, handler: Callable[..., Awaitable[object]]
+    ) -> None:
         """
         Subscribe to a Redis Pub/Sub channel.
 
@@ -363,7 +369,7 @@ class RedisEventBus:
         if self._pubsub_task is None:
             self._pubsub_task = asyncio.create_task(self._pubsub_loop())
 
-    async def _pubsub_loop(self):
+    async def _pubsub_loop(self) -> None:
         """Internal pubsub listener loop."""
         while not self._shutdown and self._pubsub:
             try:
@@ -444,7 +450,7 @@ async def init_redis_bus(redis_url: Optional[str] = None) -> RedisEventBus:
     return _redis_bus
 
 
-async def close_redis_bus():
+async def close_redis_bus() -> None:
     """Close the global RedisEventBus instance."""
     global _redis_bus
     if _redis_bus:

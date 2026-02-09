@@ -47,19 +47,19 @@ TOKEN_URL = "https://api.schwabapi.com/v1/oauth/token"
 # =============================================================================
 
 
-def load_tokens() -> Optional[dict[str, Any]]:
+def load_tokens() -> Optional[dict[str, Any]]:  # type: ignore[explicit-any]  # External API
     """Load tokens from file."""
     try:
         path = Path(TOKEN_FILE)
         if path.exists():
             with open(path, "r") as f:
-                return cast(dict[str, Any], json.load(f))  # JSON file format
+                return cast(dict[str, Any], json.load(f))  # type: ignore[explicit-any]  # External API
     except (OSError, json.JSONDecodeError) as e:
         log_error(f"Failed to load tokens: {e}")
     return None
 
 
-def save_tokens(tokens: dict[str, Any]) -> None:
+def save_tokens(tokens: dict[str, Any]) -> None:  # type: ignore[explicit-any]  # External API
     """Save tokens to file with metadata in schwab-py format."""
     try:
         path = Path(TOKEN_FILE)
@@ -99,7 +99,7 @@ def get_access_token() -> Optional[str]:
         return None
 
     # Extract OAuth data from wrapped format
-    tokens: dict[str, Any] = token_file.get("token", {})
+    tokens: dict[str, Any] = token_file.get("token", {})  # type: ignore[explicit-any]  # External API
 
     # Check if expired
     expires_at = token_file.get("expires_at")
@@ -112,7 +112,7 @@ def get_access_token() -> Optional[str]:
             log_info("Access token expired, refreshing...")
             new_tokens = refresh_tokens(str(tokens.get("refresh_token", "")))
             if new_tokens:
-                inner_tokens: dict[str, Any] = new_tokens.get("token", {})
+                inner_tokens: dict[str, Any] = new_tokens.get("token", {})  # type: ignore[explicit-any]  # External API
                 access_token = inner_tokens.get("access_token")
                 return str(access_token) if access_token else None
             return None
@@ -121,7 +121,7 @@ def get_access_token() -> Optional[str]:
     return str(access_token) if access_token else None
 
 
-def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:
+def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:  # type: ignore[explicit-any]  # External API
     """Use refresh token to get new access token."""
     if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
         log_error("Schwab credentials not configured")
@@ -145,7 +145,7 @@ def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:
             notify("Schwab token refresh failed, re-authentication required")
             return None
 
-        tokens: dict[str, Any] = cast(dict[str, Any], response.json())  # External API
+        tokens: dict[str, Any] = cast(dict[str, Any], response.json())  # type: ignore[explicit-any]  # External API
         save_tokens(tokens)
         log_info("Tokens refreshed successfully")
         return tokens
@@ -161,7 +161,7 @@ def refresh_tokens(refresh_token: str) -> Optional[dict[str, Any]]:
 
 
 @router.get("/login")
-async def schwab_login():
+async def schwab_login() -> RedirectResponse:
     """
     Start the Schwab OAuth flow.
     Redirects to Schwab's login page.
@@ -188,7 +188,7 @@ async def schwab_callback(
     code: str = Query(None, description="Authorization code from Schwab"),
     error: str = Query(None, description="Error from Schwab"),
     error_description: str = Query(None),
-):
+) -> HTMLResponse:
     """
     Handle OAuth callback from Schwab.
     Exchanges the authorization code for access/refresh tokens.
@@ -278,7 +278,7 @@ async def schwab_callback(
 
 
 @router.get("/status")
-async def schwab_status():
+async def schwab_status() -> dict[str, object]:
     """Check the current status of Schwab tokens."""
     # First check if credentials are configured
     if not SCHWAB_CLIENT_ID or not SCHWAB_CLIENT_SECRET:
@@ -383,7 +383,7 @@ async def schwab_status():
 
 
 @router.post("/refresh")
-async def schwab_refresh():
+async def schwab_refresh() -> dict[str, object]:
     """Manually trigger a token refresh."""
     token_file = load_tokens()
 
@@ -413,7 +413,7 @@ async def schwab_refresh():
 
 
 @router.get("/health")
-async def schwab_health():
+async def schwab_health() -> dict[str, object]:
     """
     Health check endpoint - verifies Schwab API connectivity.
 

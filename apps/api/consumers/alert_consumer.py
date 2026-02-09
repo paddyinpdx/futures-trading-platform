@@ -13,13 +13,22 @@ This allows the module to be imported even when redis package isn't installed,
 and the actual redis connection only happens when start_alert_consumers() is called.
 """
 
+from __future__ import annotations
+
 import asyncio
 import os
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from handlers.alerts import handle_context_alert, handle_trade_alert
 
+from domain.types import JsonValue
 from utils.logger import log_debug, log_error, log_info, log_warning
+
+if TYPE_CHECKING:
+    import asyncpg
+
+    from services.trading import TradeService
+    from utils.tts import Kokoro
 
 
 class AlertConsumer:
@@ -32,11 +41,11 @@ class AlertConsumer:
 
     def __init__(
         self,
-        get_db_pool: Callable,
-        get_trading_engine: Callable,
-        get_kokoro_tts: Callable,
-        is_approval_required_func: Callable,
-    ):
+        get_db_pool: Callable[[], asyncpg.Pool | None],
+        get_trading_engine: Callable[[], TradeService | None],
+        get_kokoro_tts: Callable[[], Kokoro | None],
+        is_approval_required_func: Callable[[], bool],
+    ) -> None:
         """
         Initialize the alert consumer.
 
@@ -51,9 +60,9 @@ class AlertConsumer:
         self._get_kokoro_tts = get_kokoro_tts
         self._is_approval_required = is_approval_required_func
         self._running = False
-        self._tasks: list[asyncio.Task] = []
+        self._tasks: list[asyncio.Task[object]] = []
 
-    async def start(self):
+    async def start(self) -> None:
         """Start consuming from all alert streams."""
         if self._running:
             log_warning("AlertConsumer already running")
@@ -99,7 +108,7 @@ class AlertConsumer:
 
         log_info("Alert consumers started (trade + level streams)")
 
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop consuming alerts."""
         self._running = False
         for task in self._tasks:
@@ -111,7 +120,9 @@ class AlertConsumer:
         self._tasks.clear()
         log_info("Alert consumers stopped")
 
-    async def _handle_trade_alert_message(self, message_id: str, data: dict[str, Any]):
+    async def _handle_trade_alert_message(
+        self, message_id: str, data: dict[str, JsonValue]
+    ) -> None:
         """
         Process a trade alert from Redis Stream.
 
@@ -137,7 +148,7 @@ class AlertConsumer:
 
             # Process through existing handler
             result = await handle_trade_alert(
-                message=message,
+                message=str(message),
                 payload=None,  # No payload from Redis
                 db_pool=db_pool,
                 trading_engine=trading_engine,
@@ -157,7 +168,9 @@ class AlertConsumer:
             log_error(f"Error processing trade alert {message_id}: {e}")
             # Don't re-raise - message was acked by the consumer loop
 
-    async def _handle_level_alert_message(self, message_id: str, data: dict[str, Any]):
+    async def _handle_level_alert_message(
+        self, message_id: str, data: dict[str, JsonValue]
+    ) -> None:
         """
         Process a level alert from Redis Stream.
 
@@ -183,7 +196,7 @@ class AlertConsumer:
 
             # Process through existing handler
             result = await handle_context_alert(
-                message=message,
+                message=str(message),
                 db_pool=db_pool,
                 trading_engine=trading_engine,
                 kokoro_tts=kokoro_tts,
@@ -201,10 +214,10 @@ _alert_consumer: Optional[AlertConsumer] = None
 
 
 async def start_alert_consumers(
-    get_db_pool: Callable,
-    get_trading_engine: Callable,
-    get_kokoro_tts: Callable,
-    is_approval_required_func: Callable,
+    get_db_pool: Callable[[], asyncpg.Pool | None],
+    get_trading_engine: Callable[[], TradeService | None],
+    get_kokoro_tts: Callable[[], Kokoro | None],
+    is_approval_required_func: Callable[[], bool],
 ) -> Optional[AlertConsumer]:
     """
     Start the alert consumers (called from main.py startup).
@@ -248,7 +261,7 @@ async def start_alert_consumers(
     return _alert_consumer
 
 
-async def stop_alert_consumers():
+async def stop_alert_consumers() -> None:
     """Stop the alert consumers (called from main.py shutdown)."""
     global _alert_consumer
 

@@ -10,7 +10,7 @@ Imports are lazy to avoid loading redis module when REDIS_URL is not configured.
 __all__ = ["AlertConsumer", "start_alert_consumers", "stop_alert_consumers"]
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> object:
     """Lazy import for consumer components - only loads redis when actually needed."""
     exports = {"AlertConsumer", "start_alert_consumers", "stop_alert_consumers"}
 

@@ -290,7 +290,7 @@ class ContextAlertService:
             )
 
             # Publish market conditions event (triggers WebSocket broadcast)
-            conditions_data = {
+            conditions_data: dict[str, JsonValue] = {
                 "ticker": ticker,
                 "opinion_score": conditions["opinion_score"],
                 "overextension": conditions["overextension"],

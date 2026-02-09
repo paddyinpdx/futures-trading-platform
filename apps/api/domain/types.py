@@ -950,21 +950,27 @@ class ErrorEventSummary(TypedDict, total=False):
 
 
 class SystemConfigDict(TypedDict, total=False):
-    """System configuration from config/system.yml.
+    """System configuration dict used in two contexts:
 
-    Core fields (always present in system.yml):
-    - trading: Main trading configuration block
-    - logging: Logging configuration
-
-    Optional fields:
-    - trade_alert_qualification: Qualification config overrides
+    1. Top-level YAML config (load_config): has trading, logging keys
+    2. Flattened trading config (ProfileConfigService): has timezone, allowed_tickers, etc.
+       Built in main.py via SystemConfig.model_dump() + trade_alert_qualification.
     """
 
-    # Core fields from system.yml
-    trading: JsonValue  # Nested trading config (accounts, timing, etc.)
+    # Top-level YAML keys (used by load_config in utils/config.py)
+    trading: JsonValue  # Nested trading config block
     logging: JsonValue  # Logging configuration
 
-    # Optional override fields (used by backtesting)
+    # Flattened trading config fields (from SystemConfig.model_dump())
+    live_trading: bool
+    timezone: str
+    market_open: str
+    market_close: str
+    accounts: list[JsonValue]  # list of AccountConfig dicts
+    active_account: str
+    allowed_tickers: list[str]
+
+    # Added from YAML config
     trade_alert_qualification: JsonValue
 
 
@@ -1419,6 +1425,18 @@ class QualificationHandlerResultDict(TypedDict, total=False):
     reason: str  # Error/disqualification reason
     qualification_tags: list[str]
     trade_alert_qualification_id: Optional[str]
+
+
+class TradeOpeningHandlerResultDict(TypedDict, total=False):
+    """Return type for TradeOpeningSubscriber.handle().
+
+    Contains the synchronous trade opening outcome used by backtester.
+    Event bus ignores return value.
+    """
+
+    action: str  # "opened", "skip", "confirmation_required", "error", "approval_required"
+    reason: Optional[str]
+    trade: Optional[TradeRow]
 
 
 # =============================================================================

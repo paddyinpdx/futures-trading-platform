@@ -66,14 +66,14 @@ class SchwabClient:
         self._underlying_price_cache: dict[str, float] = {}  # Per-symbol price cache
         self._token_mtime: Optional[float] = None  # Track token file modification time
 
-    def reload_client(self):
+    def reload_client(self) -> None:
         """Force reload of Schwab client (e.g., after token refresh)."""
         log_info("🔄 Reloading Schwab client...")
         self._client = None
         self._token_mtime = None
         self._ensure_client()
 
-    def _ensure_client(self):
+    def _ensure_client(self) -> None:
         """Lazy initialization of Schwab API client with auto-reload on token change."""
         # Check if token file was modified since last load
         try:
@@ -318,7 +318,7 @@ class SchwabClient:
             log_error(f"Error cancelling order: {e}")
             return False
 
-    def get_positions(self) -> list[dict[str, Any]]:
+    def get_positions(self) -> list[dict[str, Any]]:  # type: ignore[explicit-any]  # External API
         """
         Get current positions in account.
 
@@ -336,8 +336,8 @@ class SchwabClient:
                 self.account_hash, fields=client.Client.Account.Fields.POSITIONS
             )
 
-            account_data: dict[str, Any] = response.json()  # External API response
-            positions: list[dict[str, Any]] = account_data.get("securitiesAccount", {}).get(
+            account_data: dict[str, Any] = response.json()  # type: ignore[explicit-any]  # External API
+            positions: list[dict[str, Any]] = account_data.get("securitiesAccount", {}).get(  # type: ignore[explicit-any]  # External API
                 "positions", []
             )
 
@@ -351,7 +351,7 @@ class SchwabClient:
     # HELPERS
     # =========================================================================
 
-    def _extract_order_id_from_response(self, response: Any) -> str:  # External API response
+    def _extract_order_id_from_response(self, response: Any) -> str:  # type: ignore[explicit-any]  # External API
         """Extract order ID from place_order response."""
         try:
             # Order ID is in Location header

@@ -24,10 +24,14 @@ Usage:
     )
 """
 
-import asyncio
-from typing import TYPE_CHECKING, Any, Callable, Optional, cast
+from __future__ import annotations
 
-from domain.types import JsonValue
+import asyncio
+from typing import TYPE_CHECKING, Callable, Optional, cast
+
+import asyncpg
+
+from domain.types import JsonValue, TradeRow
 from services.broadcaster import send_to_frontend, should_suppress_broadcast
 from events import (
     ErrorRaisedEvent,
@@ -58,7 +62,12 @@ from utils.tts_formatters import (
 )
 
 if TYPE_CHECKING:
+    from kokoro_onnx import Kokoro
+
+    from services.error_service import ErrorService
     from services.level_touch_detector import LevelTouchDetector
+    from services.profile_config import ProfileConfigService
+    from services.trading import TradeService
 
 
 # =============================================================================
@@ -67,7 +76,7 @@ if TYPE_CHECKING:
 
 
 async def broadcast_positions_pnl_update(
-    get_trading_engine: Callable[..., Any],
+    get_trading_engine: Callable[[], TradeService | None],
     ticker: str = "unknown",
 ) -> None:
     """
@@ -97,7 +106,7 @@ async def broadcast_positions_pnl_update(
             f"pnl=${pnl_update.get('summary', {}).get('total_pnl_dollars', 0):.2f}"
         )
 
-    await send_to_frontend("PositionsSnapshotEvent", pnl_update)
+    await send_to_frontend("PositionsSnapshotEvent", cast(dict[str, JsonValue], pnl_update))
 
 
 # =============================================================================
@@ -108,7 +117,7 @@ async def broadcast_positions_pnl_update(
 class PriceUpdatedSubscriber:
     """Broadcasts price updates to WebSocket clients."""
 
-    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
+    def __init__(self, get_error_service: Optional[Callable[[], ErrorService | None]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
@@ -147,10 +156,10 @@ class TradeMonitoringSubscriber:
 
     def __init__(
         self,
-        get_trading_engine: Callable[..., Any],
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
-        get_profile_config_service: Optional[Callable[..., Any]] = None,
+        get_trading_engine: Callable[[], TradeService | None],
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
+        get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
     ):
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
@@ -195,7 +204,7 @@ class TradeMonitoringSubscriber:
             if is_backtest
             else (self.get_kokoro_tts() if self.get_kokoro_tts is not None else None)
         )
-        closed_trades: list[Any] = []
+        closed_trades: list[TradeRow] = []
 
         try:
             # Trigger pending limit orders that hit their price
@@ -249,9 +258,9 @@ class PositionsSnapshotSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Callable[..., Any],
-        get_trading_engine: Callable[..., Any],
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_db_pool: Callable[[], asyncpg.Pool | None],
+        get_trading_engine: Callable[[], TradeService | None],
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -290,10 +299,10 @@ class TradePendingSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable[..., Any]] = None,
-        get_trading_engine: Optional[Callable[..., Any]] = None,
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
+        get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -340,9 +349,9 @@ class TradeTriggeredSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable[..., Any]] = None,
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_kokoro_tts = get_kokoro_tts
@@ -383,10 +392,10 @@ class TradeOpenedSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable[..., Any]] = None,
-        get_trading_engine: Optional[Callable[..., Any]] = None,
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
+        get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -429,10 +438,10 @@ class TradeClosedSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable[..., Any]] = None,
-        get_trading_engine: Optional[Callable[..., Any]] = None,
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
+        get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
@@ -476,9 +485,9 @@ class TradeScaleOutSubscriber:
 
     def __init__(
         self,
-        get_trading_engine: Optional[Callable[..., Any]] = None,
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
@@ -539,7 +548,7 @@ class TradeScaleOutSubscriber:
 class TradeSettingsChangedSubscriber:
     """Handles TradeSettingsChangedEvent: WebSocket broadcast only (no TTS for settings changes)."""
 
-    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
+    def __init__(self, get_error_service: Optional[Callable[[], ErrorService | None]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeSettingsChangedEvent) -> None:
@@ -568,7 +577,7 @@ class TradeSettingsChangedSubscriber:
 class TradeAlertQualifiedSubscriber:
     """Forwards qualified trade alert events to frontend."""
 
-    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
+    def __init__(self, get_error_service: Optional[Callable[[], ErrorService | None]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeAlertQualifiedEvent) -> None:
@@ -610,7 +619,7 @@ class TradeAlertQualifiedSubscriber:
 class TradeAlertDisqualifiedSubscriber:
     """Forwards disqualified trade alert events to frontend."""
 
-    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
+    def __init__(self, get_error_service: Optional[Callable[[], ErrorService | None]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: TradeAlertDisqualifiedEvent) -> None:
@@ -652,8 +661,8 @@ class TradeAlertTTSSubscriber:
 
     def __init__(
         self,
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_kokoro_tts = get_kokoro_tts
         self.get_error_service = get_error_service
@@ -699,9 +708,9 @@ class ProfileConfigChangedSubscriber:
 
     def __init__(
         self,
-        get_profile_config_service: Optional[Callable[..., Any]] = None,
-        get_kokoro_tts: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
+        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_profile_config_service = get_profile_config_service
         self.get_kokoro_tts = get_kokoro_tts
@@ -749,7 +758,7 @@ class ProfileConfigChangedSubscriber:
 class MarketConditionsChangedSubscriber:
     """Broadcasts market conditions updates to WebSocket clients."""
 
-    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
+    def __init__(self, get_error_service: Optional[Callable[[], ErrorService | None]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: MarketConditionsChangedEvent) -> None:
@@ -779,7 +788,7 @@ class MarketConditionsChangedSubscriber:
 class GapDetectedSubscriber:
     """Forwards gap detection events to frontend."""
 
-    def __init__(self, get_error_service: Optional[Callable[..., Any]] = None):
+    def __init__(self, get_error_service: Optional[Callable[[], ErrorService | None]] = None):
         self.get_error_service = get_error_service
 
     async def handle(self, event: GapDetectedEvent) -> None:
@@ -889,9 +898,9 @@ class LevelTouchSubscriber:
 
     def __init__(
         self,
-        get_db_pool: Optional[Callable[..., Any]] = None,
-        get_profile_config_service: Optional[Callable[..., Any]] = None,
-        get_error_service: Optional[Callable[..., Any]] = None,
+        get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
+        get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
+        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         """
         Initialize level touch subscriber.
@@ -1017,11 +1026,11 @@ class LevelTouchSubscriber:
 
 def register_subscribers(
     event_bus: EventBus,
-    get_trading_engine: Optional[Callable[..., Any]] = None,
-    get_db_pool: Optional[Callable[..., Any]] = None,
-    get_kokoro_tts: Optional[Callable[..., Any]] = None,
-    get_profile_config_service: Optional[Callable[..., Any]] = None,
-    get_error_service: Optional[Callable[..., Any]] = None,
+    get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
+    get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
+    get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
+    get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
+    get_error_service: Optional[Callable[[], ErrorService | None]] = None,
 ) -> None:
     """
     Register all event subscribers.

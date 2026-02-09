@@ -5,14 +5,21 @@ Monitors Schwab authentication status and alerts if failed/expired.
 Only alerts during market hours.
 """
 
+from __future__ import annotations
+
 import asyncio
 from datetime import datetime, time
+from typing import TYPE_CHECKING, Callable
 
 import pytz
 
 from services.broadcaster import send_to_frontend
 from utils.logger import log_error, log_info, log_warning
 from services.tts_service import process_and_broadcast_alert, select_voice
+
+if TYPE_CHECKING:
+    from services.trading import TradeService
+    from utils.tts import Kokoro
 
 
 def is_market_hours() -> bool:
@@ -32,7 +39,7 @@ def is_market_hours() -> bool:
     return market_open <= current_time <= market_close
 
 
-async def broadcast_auth_status(authenticated: bool, message: str):
+async def broadcast_auth_status(authenticated: bool, message: str) -> None:
     """Broadcast auth status to web app for banner display."""
     await send_to_frontend(
         "SchwabAuthStatus",
@@ -44,7 +51,10 @@ async def broadcast_auth_status(authenticated: bool, message: str):
     )
 
 
-async def schwab_auth_monitor(get_trading_engine, get_kokoro_tts):
+async def schwab_auth_monitor(
+    get_trading_engine: Callable[[], TradeService | None],
+    get_kokoro_tts: Callable[[], Kokoro | None],
+) -> None:
     """
     Monitor Schwab authentication and alert if failed.
 

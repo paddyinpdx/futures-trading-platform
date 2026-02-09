@@ -36,11 +36,22 @@ Redis Integration:
     - UI events: Published to "events:ui" channel
 """
 
+from __future__ import annotations
+
 import asyncio
 import os
-from typing import Any, Callable, Dict, List, Optional
+from collections.abc import Awaitable
+from datetime import datetime
+from typing import TYPE_CHECKING, Callable, Optional, cast
 
+import asyncpg
+
+from domain.types import JsonValue
 from utils.logger import log_debug, log_error
+
+if TYPE_CHECKING:
+    from repositories.events import EventRepository
+    from services.error_service import ErrorService
 
 # Event types that should NOT be persisted (too frequent)
 _SKIP_PERSISTENCE = {"PriceUpdatedEvent"}
@@ -63,26 +74,26 @@ class EventBus:
     when Redis is available and configured.
     """
 
-    def __init__(self):
-        self._subscribers: Dict[str, List[Callable]] = {}
-        self._db_pool = None
-        self._event_repo = None
-        self._error_service = None
+    def __init__(self) -> None:
+        self._subscribers: dict[str, list[Callable[..., Awaitable[object]]]] = {}  # type: ignore[explicit-any]  # Generic event handler
+        self._db_pool: asyncpg.Pool | None = None
+        self._event_repo: EventRepository | None = None
+        self._error_service: ErrorService | None = None
         self._redis_enabled = os.environ.get("REDIS_URL") is not None
         self._backtest_mode = False
 
-    def set_db_pool(self, db_pool) -> None:
+    def set_db_pool(self, db_pool: asyncpg.Pool) -> None:
         """Set the database pool for event persistence."""
         from repositories.events import EventRepository
 
         self._db_pool = db_pool
         self._event_repo = EventRepository(db_pool)
 
-    def set_error_service(self, error_service) -> None:
+    def set_error_service(self, error_service: ErrorService) -> None:
         """Set the error service for reporting handler failures."""
         self._error_service = error_service
 
-    def _extract_event_timestamp(self, event: Any) -> Any:
+    def _extract_event_timestamp(self, event: object) -> datetime | None:
         """
         Extract timestamp from event for database persistence.
 
@@ -98,11 +109,11 @@ class EventBus:
         if hasattr(event, "time_context") and event.time_context is not None:
             ctx = event.time_context
             if hasattr(ctx, "current_time") and ctx.current_time is not None:
-                return ctx.current_time
+                return cast(datetime, ctx.current_time)
 
         # Fall back to event's timestamp field
         if hasattr(event, "timestamp") and event.timestamp is not None:
-            return event.timestamp
+            return cast(datetime, event.timestamp)
 
         # Let database use NOW()
         return None
@@ -115,28 +126,28 @@ class EventBus:
         """
         self._backtest_mode = enabled
 
-    def subscribe(self, event_type: str, handler: Callable) -> None:
+    def subscribe(self, event_type: str, handler: Callable[..., Awaitable[object]]) -> None:  # type: ignore[explicit-any]  # Generic event handler
         """
         Subscribe to an event type.
 
         Args:
             event_type: Event class name (e.g., "PriceUpdatedEvent")
             handler: Async function to call when event is published.
-                     Signature: async def handler(event_data: Any) -> None
+                     Signature: async def handler(event_data) -> None
         """
         if event_type not in self._subscribers:
             self._subscribers[event_type] = []
         self._subscribers[event_type].append(handler)
         log_debug(f"Subscribed {handler.__name__} to {event_type}")
 
-    def unsubscribe(self, event_type: str, handler: Callable) -> None:
+    def unsubscribe(self, event_type: str, handler: Callable[..., Awaitable[object]]) -> None:  # type: ignore[explicit-any]  # Generic event handler
         """Remove a handler from an event type."""
         if event_type in self._subscribers:
             self._subscribers[event_type] = [
                 h for h in self._subscribers[event_type] if h != handler
             ]
 
-    async def publish(self, event_type: str, data: Any) -> None:
+    async def publish(self, event_type: str, data: object) -> None:
         """
         Publish an event to all subscribers.
 
@@ -162,6 +173,7 @@ class EventBus:
         handlers = self._subscribers.get(event_type, [])
 
         # Format payload for logging and persistence (serialize for JSON)
+        raw_payload: object
         if hasattr(data, "__dict__"):
             raw_payload = {k: v for k, v in data.__dict__.items() if not k.startswith("_")}
         else:
@@ -193,10 +205,10 @@ class EventBus:
             return
 
         # Call all handlers concurrently
-        tasks = []
+        tasks: list[asyncio.Task[object]] = []
         for handler in handlers:
             try:
-                task = asyncio.create_task(handler(data))
+                task: asyncio.Task[object] = asyncio.create_task(handler(data))  # type: ignore[arg-type]  # Handlers are async def (Coroutine)
                 tasks.append(task)
             except Exception as e:  # noqa: BLE001 - event bus boundary
                 log_error(f"Error creating task for {handler.__name__}: {e}")
@@ -223,7 +235,9 @@ class EventBus:
                         except Exception:  # noqa: BLE001 - don't fail on error reporting
                             pass
 
-    async def _publish_to_redis(self, event_type: str, data: Any, payload: dict[str, Any]):
+    async def _publish_to_redis(
+        self, event_type: str, data: object, payload: dict[str, JsonValue]
+    ) -> None:
         """
         Publish event to Redis Pub/Sub for cross-process communication.
 
@@ -252,7 +266,7 @@ class EventBus:
         except Exception as e:  # noqa: BLE001 - Redis publish failure (non-critical)
             log_debug(f"Redis pub/sub publish failed (non-critical): {e}")
 
-    async def subscribe_redis_channel(self, channel: str, event_type: str):
+    async def subscribe_redis_channel(self, channel: str, event_type: str) -> None:
         """
         Subscribe to a Redis Pub/Sub channel and route messages to local handlers.
 
@@ -272,7 +286,7 @@ class EventBus:
             if not redis_bus.is_connected:
                 return
 
-            async def redis_handler(channel_name: str, data: dict[str, Any]):
+            async def redis_handler(channel_name: str, data: dict[str, JsonValue]) -> None:
                 """Route Redis message to local event handlers."""
                 handlers = self._subscribers.get(event_type, [])
                 for handler in handlers:
