@@ -718,7 +718,7 @@ class AlertQualifierSubscriber:
             system_timezone=timezone,
             current_market_price=current_market_price,
             opposing_trade_count=opposing_trade_count,
-            allow_extended_hours=settings.management.allow_extended_hours,
+            allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,
         )
 
 

@@ -265,10 +265,12 @@ class TradeAlertProcessingService:
             except Exception:  # noqa: BLE001 - graceful fallback to defaults
                 pass
 
-        # Check market hours (ticker-aware, respects allow_extended_hours)
+        # Check market hours (ticker-aware, respects allow_opening_trades_during_extended_hours)
         ticker = alert.get("ticker") or ""
         check_datetime = self._get_check_datetime(alert, simulation_timestamp)
-        allow_extended = management.allow_extended_hours if management else False
+        allow_extended = (
+            management.allow_opening_trades_during_extended_hours if management else False
+        )
 
         if not is_market_hours_for_ticker(
             ticker, check_datetime, self.system_config.timezone, allow_extended

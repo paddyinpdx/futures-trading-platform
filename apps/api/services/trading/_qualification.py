@@ -188,7 +188,7 @@ class TradeGatingContext:
     system_timezone: str  # For market hours check
     current_market_price: Optional[float]  # Fresh price for MAC check
     opposing_trade_count: int = 0  # Open trades in opposite direction to alert
-    allow_extended_hours: bool = False  # From profile management settings
+    allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
 
 
 class TradeAlertQualifier:
@@ -904,7 +904,10 @@ class TradeAlertQualifier:
 
         # === Stage 8: Market hours ===
         if not is_market_hours_for_ticker(
-            ticker, ctx.current_time, ctx.system_timezone, ctx.allow_extended_hours
+            ticker,
+            ctx.current_time,
+            ctx.system_timezone,
+            ctx.allow_opening_trades_during_extended_hours,
         ):
             reason = "outside_market_hours"
             trace.add_blocker("Market Hours", f"Outside market hours for {ticker}")

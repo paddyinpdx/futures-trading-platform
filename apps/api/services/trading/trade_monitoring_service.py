@@ -158,7 +158,7 @@ class TradeMonitoringService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
-        allow_extended_hours: bool = False,
+        close_trades_at_end_of_rth: bool = True,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
@@ -166,13 +166,14 @@ class TradeMonitoringService:
         Evaluates exits in priority order:
         1. Condition-based exits (stop/target, breakeven, trailing)
         2. EMA loss exits
-        3. EOD close (1 minute before market close) - only if no other exit triggered
+        3. EOD close (1 minute before market close) - only if close_trades_at_end_of_rth is True
 
         Args:
             ticker: Ticker symbol to check
             current_price: Current price
             time_context: TimeContext providing current_time. If None, creates one with current time.
             account_name: Filter by account (e.g., "Backtest")
+            close_trades_at_end_of_rth: If True, auto-close trades 1 min before market close
 
         Returns:
             TradeMonitoringResult with exit decisions (not applied yet)
@@ -205,8 +206,8 @@ class TradeMonitoringService:
         check_time_of_day = check_time.time()
 
         # Track if we're at EOD close time (1 min before market close)
-        # No EOD close when extended hours is enabled — trades carry over
-        is_eod_close_time = not allow_extended_hours and check_time_of_day >= self.eod_exit_time
+        # No EOD close when close_trades_at_end_of_rth is disabled — trades carry over
+        is_eod_close_time = close_trades_at_end_of_rth and check_time_of_day >= self.eod_exit_time
         if is_eod_close_time:
             log_info(
                 f"EOD close time reached ({check_time_of_day}), will check exits then close remaining"

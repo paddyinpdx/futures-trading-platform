@@ -174,27 +174,31 @@ class TradeMonitoringSubscriber:
 
         is_backtest = event.time_context is not None
 
-        # Resolve allow_extended_hours from profile (live) or cached config (backtest)
-        allow_extended_hours = False
+        # Resolve extended hours flags from profile (live) or cached config (backtest)
+        allow_opening_ext = False
+        close_at_eod = True
         if is_backtest and event.backtest_run_id:
             from subscribers.alert_subscriber import get_cached_backtest_config
 
             cached = get_cached_backtest_config(str(event.backtest_run_id))
             if cached:
-                allow_extended_hours = cached.management.allow_extended_hours
+                allow_opening_ext = cached.management.allow_opening_trades_during_extended_hours
+                close_at_eod = cached.management.close_trades_at_end_of_rth
         elif not is_backtest and self.get_profile_config_service:
             pcs = self.get_profile_config_service()
             if pcs:
                 try:
                     mgmt = await pcs.get_management_settings()
                     if mgmt:
-                        allow_extended_hours = mgmt.allow_extended_hours
+                        allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
+                        close_at_eod = mgmt.close_trades_at_end_of_rth
                 except Exception:  # noqa: BLE001 - graceful fallback
                     pass
 
         # Only check during market hours for this ticker (skip check for backtests)
+        # Need extended hours if opening trades in ext hours OR if trades carry over (no EOD close)
         if not is_backtest and not is_market_hours_for_ticker(
-            event.ticker, allow_extended_hours=allow_extended_hours
+            event.ticker, allow_extended_hours=(allow_opening_ext or not close_at_eod)
         ):
             return
 
@@ -216,7 +220,7 @@ class TradeMonitoringSubscriber:
                 event.price,
                 time_context=event.time_context,
                 account_name=event.account_name,
-                allow_extended_hours=allow_extended_hours,
+                close_trades_at_end_of_rth=close_at_eod,
             )
             closed_trades.extend(closed or [])
 
@@ -924,20 +928,20 @@ class LevelTouchSubscriber:
         if event.time_context is not None:
             return
 
-        # Read allow_extended_hours from active profile
-        allow_extended = False
+        # Read allow_opening_trades_during_extended_hours from active profile
+        allow_opening_ext = False
         if self.get_profile_config_service:
             pcs = self.get_profile_config_service()
             if pcs:
                 try:
                     mgmt = await pcs.get_management_settings()
                     if mgmt:
-                        allow_extended = mgmt.allow_extended_hours
+                        allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
                 except Exception:  # noqa: BLE001 - graceful fallback
                     pass
 
         # Only check during market hours
-        if not is_market_hours_for_ticker(event.ticker, allow_extended_hours=allow_extended):
+        if not is_market_hours_for_ticker(event.ticker, allow_extended_hours=allow_opening_ext):
             return
 
         # Get config from profile (lazy initialization)

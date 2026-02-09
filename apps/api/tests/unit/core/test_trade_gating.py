@@ -125,7 +125,9 @@ class TestStage8MarketHours:
         # Tuesday 3 PM PT — outside RTH but within extended futures session (after maintenance)
         afternoon = pt_tz.localize(datetime(2026, 1, 6, 15, 0))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(current_time=afternoon, allow_extended_hours=True)
+        ctx = _make_gating_context(
+            current_time=afternoon, allow_opening_trades_during_extended_hours=True
+        )
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=afternoon, gating_context=ctx)
 

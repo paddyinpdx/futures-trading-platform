@@ -233,7 +233,7 @@ async def get_alerts(
             try:
                 mgmt = await pcs.get_management_settings()
                 if mgmt:
-                    rth_only = not mgmt.allow_extended_hours
+                    rth_only = not mgmt.allow_opening_trades_during_extended_hours
             except Exception:  # noqa: BLE001 - graceful fallback, show all
                 pass
 

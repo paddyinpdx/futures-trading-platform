@@ -6,7 +6,7 @@ single source of truth for all trading configuration.
 """
 
 from datetime import datetime
-from typing import Literal, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -501,11 +501,26 @@ class ManagementSettings(BaseModel):
         ge=0,
         description="Daily realized loss limit in dollars. Blocks new trades when exceeded. None = disabled.",
     )
-    allow_extended_hours: bool = Field(
+    allow_opening_trades_during_extended_hours: bool = Field(
         default=False,
-        description="Allow trading outside RTH. Extends futures hours to 14:15 PT / 15:00+ PT, "
-        "disables auto-EOD close, and shows extended hours alerts in UI.",
+        description="Allow opening new trades outside RTH. Extends futures hours to 14:15 PT / 15:00+ PT "
+        "and shows extended hours alerts in UI.",
     )
+    close_trades_at_end_of_rth: bool = Field(
+        default=True,
+        description="Auto-close all open trades 1 minute before market close. "
+        "When disabled, trades carry over past RTH.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_extended_hours(cls, data: Any) -> Any:
+        """Migrate old allow_extended_hours to new split fields."""
+        if isinstance(data, dict) and "allow_extended_hours" in data:
+            old = data.pop("allow_extended_hours")
+            data.setdefault("allow_opening_trades_during_extended_hours", old)
+            data.setdefault("close_trades_at_end_of_rth", not old)
+        return data
 
 
 class ProfileSettings(BaseModel):

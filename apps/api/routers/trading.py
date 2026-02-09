@@ -816,7 +816,7 @@ async def open_manual_trade(
         try:
             mgmt = await pcs.get_management_settings()
             if mgmt:
-                allow_extended = mgmt.allow_extended_hours
+                allow_extended = mgmt.allow_opening_trades_during_extended_hours
         except Exception:  # noqa: BLE001 - graceful fallback
             pass
     if not is_market_hours_for_ticker(body.ticker, allow_extended_hours=allow_extended):

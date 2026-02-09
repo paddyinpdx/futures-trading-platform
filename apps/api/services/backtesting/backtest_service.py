@@ -423,9 +423,13 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
     This is a temporary bridge until _run_single_day_impl is refactored
     to use BacktestRunConfig directly.
     """
-    allow_extended = False
+    allow_opening_ext = False
+    close_at_eod = True
     if run_config.config_settings:
-        allow_extended = run_config.config_settings.management.allow_extended_hours
+        allow_opening_ext = (
+            run_config.config_settings.management.allow_opening_trades_during_extended_hours
+        )
+        close_at_eod = run_config.config_settings.management.close_trades_at_end_of_rth
 
     params: BacktestParamsDict = {
         "date": run_config.date_start.isoformat(),
@@ -438,7 +442,8 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
         },
         "trade_alert_qualification": run_config.qualification,
         "skip_qualification": run_config.skip_qualification,
-        "allow_extended_hours": allow_extended,
+        "allow_opening_trades_during_extended_hours": allow_opening_ext,
+        "close_trades_at_end_of_rth": close_at_eod,
     }
 
     if run_config.backtest_run_id:
@@ -484,12 +489,16 @@ async def _run_single_day_impl(
         if futures_multiplier is None:
             return {"error": f"{trade_ticker} is not a recognized futures ticker"}
 
-    allow_extended_hours = bool(params.get("allow_extended_hours", False))
+    allow_opening_trades_during_extended_hours = bool(
+        params.get("allow_opening_trades_during_extended_hours", False)
+    )
+    close_trades_at_end_of_rth = bool(params.get("close_trades_at_end_of_rth", True))
 
     log_info(
         f"Backtest: trading {trade_ticker} ({instrument_type})"
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
-        + (" [extended hours]" if allow_extended_hours else "")
+        + (" [ext hours opening]" if allow_opening_trades_during_extended_hours else "")
+        + (" [no EOD close]" if not close_trades_at_end_of_rth else "")
     )
 
     # Initialize timing instrumentation
@@ -679,10 +688,10 @@ async def _run_single_day_impl(
     backtest_run_id = params.get("backtest_run_id")
     cancelled = False
 
-    # When extended hours are enabled, trades carry over between days. If there
-    # are open trades from previous days, we must process price events from the
-    # start so their exits (stop loss, take profit) can trigger.
-    if allow_extended_hours and backtest_run_id:
+    # When trades carry over (no EOD close), there may be open trades from
+    # previous days. We must process price events from the start so their
+    # exits (stop loss, take profit) can trigger.
+    if not close_trades_at_end_of_rth and backtest_run_id:
         from repositories.trades import _bt_cache
 
         if _bt_cache:
@@ -827,10 +836,10 @@ async def _run_single_day_impl(
             alert_time = ts_tz
 
             # Skip alerts outside trading session
-            # Extended hours: use is_market_hours_for_ticker() which handles
+            # Extended hours opening: use is_market_hours_for_ticker() which handles
             # maintenance window (14:15-15:00) and Friday close (17:00)
             # RTH: simple cutoff at market_close (13:00)
-            if allow_extended_hours and is_futures_ticker(trade_ticker):
+            if allow_opening_trades_during_extended_hours and is_futures_ticker(trade_ticker):
                 if not is_market_hours_for_ticker(trade_ticker, ts_tz, allow_extended_hours=True):
                     continue
             elif current_time >= trading_engine.market_close:
@@ -867,10 +876,10 @@ async def _run_single_day_impl(
         # TradeMonitoringService EOD logic fires even if the last real
         # price tick arrived a few seconds early. Idempotent: if no
         # trades are open, check_exits is a no-op.
-        # Skipped when allow_extended_hours is enabled — trades carry
-        # over between days (no EOD concept in extended hours).
+        # Skipped when close_trades_at_end_of_rth is disabled — trades carry
+        # over between days.
         # ===================================================================
-        if has_processed_alerts and price_timeline and not cancelled and not allow_extended_hours:
+        if has_processed_alerts and price_timeline and not cancelled and close_trades_at_end_of_rth:
             last_price = price_timeline[-1][1]
             mc = trading_engine.market_close
             eod_minute = mc.minute - 1
@@ -995,7 +1004,7 @@ async def _run_single_day_impl(
             run_uuid, day_start_dt, day_end_dt
         )
 
-        if not closed_trades and not allow_extended_hours:
+        if not closed_trades and close_trades_at_end_of_rth:
             # No trades produced — suppress price coverage for this day (pure noise)
             # With extended hours, trades carry over between days, so intermediate
             # days may have 0 closed trades but still had meaningful trade activity.

@@ -1007,7 +1007,8 @@ class BacktestParamsDict(TypedDict, total=False):
     eod_risk_close: JsonValue
 
     # Management settings
-    allow_extended_hours: bool
+    allow_opening_trades_during_extended_hours: bool
+    close_trades_at_end_of_rth: bool
 
     # Optional - added conditionally
     backtest_run_id: str

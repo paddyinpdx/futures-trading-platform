@@ -467,18 +467,40 @@ export function TradingProfiles() {
                       placeholder='Off'
                     />
                   </div>
+                </div>
+                <div className='flex flex-wrap gap-x-6 gap-y-2 mt-2'>
                   <div
-                    className='flex items-center gap-2 self-end pb-1'
-                    title='When enabled, trades can be opened outside RTH (up to 14:15 PT, after 15:00 PT). EOD auto-close is disabled. Extended hours alerts are visible in the Alerts view.'
+                    className='flex items-center gap-2'
+                    title='When enabled, new trades can be opened outside RTH (up to 14:15 PT, after 15:00 PT). Extended hours alerts are visible in the Alerts view.'
                   >
                     <input
                       type='checkbox'
-                      id='allow_extended_hours'
-                      checked={editedSettings.management.allow_extended_hours ?? false}
-                      onChange={(e) => updateManagement({ allow_extended_hours: e.target.checked })}
+                      id='allow_opening_trades_during_extended_hours'
+                      checked={editedSettings.management.allow_opening_trades_during_extended_hours
+                        ?? false}
+                      onChange={(e) =>
+                        updateManagement({
+                          allow_opening_trades_during_extended_hours: e.target.checked,
+                        })}
                       className='h-4 w-4'
                     />
-                    <Label htmlFor='allow_extended_hours'>Allow extended hours trading</Label>
+                    <Label htmlFor='allow_opening_trades_during_extended_hours'>
+                      Allow opening trades during extended hours
+                    </Label>
+                  </div>
+                  <div
+                    className='flex items-center gap-2'
+                    title='When enabled, all open trades are auto-closed 1 minute before market close. Disable to let trades carry over past RTH.'
+                  >
+                    <input
+                      type='checkbox'
+                      id='close_trades_at_end_of_rth'
+                      checked={editedSettings.management.close_trades_at_end_of_rth ?? true}
+                      onChange={(e) =>
+                        updateManagement({ close_trades_at_end_of_rth: e.target.checked })}
+                      className='h-4 w-4'
+                    />
+                    <Label htmlFor='close_trades_at_end_of_rth'>Close trades at end of RTH</Label>
                   </div>
                 </div>
               </Section>

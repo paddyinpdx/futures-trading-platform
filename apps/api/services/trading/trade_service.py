@@ -1045,7 +1045,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
-        allow_extended_hours: bool = False,
+        close_trades_at_end_of_rth: bool = True,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
@@ -1057,7 +1057,7 @@ class TradeService:
             current_price: Current price
             time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Filter by account (e.g., "Backtest")
-            allow_extended_hours: If True, skip EOD auto-close
+            close_trades_at_end_of_rth: If True, auto-close trades at EOD
 
         Returns:
             TradeMonitoringResult with exit decisions
@@ -1067,7 +1067,7 @@ class TradeService:
             current_price=current_price,
             time_context=time_context,
             account_name=account_name,
-            allow_extended_hours=allow_extended_hours,
+            close_trades_at_end_of_rth=close_trades_at_end_of_rth,
         )
 
     async def check_and_apply_exits(
@@ -1076,7 +1076,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
-        allow_extended_hours: bool = False,
+        close_trades_at_end_of_rth: bool = True,
     ) -> list[TradeRow]:
         """
         Check open trades for exits and apply all resulting changes.
@@ -1092,7 +1092,7 @@ class TradeService:
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Optional account filter
-            allow_extended_hours: If True, skip EOD auto-close
+            close_trades_at_end_of_rth: If True, auto-close trades at EOD
 
         Returns:
             List of closed trades
@@ -1103,7 +1103,7 @@ class TradeService:
             current_price,
             time_context=time_context,
             account_name=account_name,
-            allow_extended_hours=allow_extended_hours,
+            close_trades_at_end_of_rth=close_trades_at_end_of_rth,
         )
 
         # Apply peak P&L updates (repo handles cache vs DB based on backtest mode)
@@ -1175,7 +1175,7 @@ class TradeService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
-        allow_extended_hours: bool = False,
+        close_trades_at_end_of_rth: bool = True,
     ) -> list[TradeRow]:
         """
         Check open trades against current price for stop/target.
@@ -1188,7 +1188,7 @@ class TradeService:
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Optional account filter
-            allow_extended_hours: If True, skip EOD auto-close
+            close_trades_at_end_of_rth: If True, auto-close trades at EOD
 
         Returns:
             List of closed trades
@@ -1198,7 +1198,7 @@ class TradeService:
             current_price,
             time_context=time_context,
             account_name=account_name,
-            allow_extended_hours=allow_extended_hours,
+            close_trades_at_end_of_rth=close_trades_at_end_of_rth,
         )
 
     async def get_open_trades_by_run_id(self, run_id: UUID) -> list[TradeRow]:

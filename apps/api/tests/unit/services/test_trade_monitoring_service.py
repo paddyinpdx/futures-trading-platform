@@ -686,10 +686,10 @@ class TestShortEmaExitNeedsReclaim:
 
 class TestEodCloseExtendedHours:
     """
-    Test EOD close behavior with allow_extended_hours.
+    Test EOD close behavior with close_trades_at_end_of_rth.
 
     RTH (default): EOD close at 12:59 PT (1 min before market close)
-    Extended hours: NO EOD close — trades carry over between days.
+    close_trades_at_end_of_rth=False: NO EOD close — trades carry over between days.
     """
 
     @pytest.fixture
@@ -724,7 +724,7 @@ class TestEodCloseExtendedHours:
                 ticker="MES1",
                 current_price=6960.0,
                 time_context=mock_time_context,
-                allow_extended_hours=False,
+                close_trades_at_end_of_rth=True,
             )
 
         assert len(result.exits) == 1
@@ -745,7 +745,7 @@ class TestEodCloseExtendedHours:
                 ticker="MES1",
                 current_price=6960.0,
                 time_context=mock_time_context,
-                allow_extended_hours=True,
+                close_trades_at_end_of_rth=False,
             )
 
         assert len(result.exits) == 0
@@ -765,7 +765,7 @@ class TestEodCloseExtendedHours:
                 ticker="MES1",
                 current_price=6960.0,
                 time_context=mock_time_context,
-                allow_extended_hours=True,
+                close_trades_at_end_of_rth=False,
             )
 
         assert len(result.exits) == 0
@@ -785,7 +785,7 @@ class TestEodCloseExtendedHours:
                 ticker="MES1",
                 current_price=6960.0,
                 time_context=mock_time_context,
-                allow_extended_hours=True,
+                close_trades_at_end_of_rth=False,
             )
 
         assert len(result.exits) == 0
@@ -811,7 +811,7 @@ class TestEodCloseExtendedHours:
                 ticker="MES1",
                 current_price=stop_price,
                 time_context=mock_time_context,
-                allow_extended_hours=True,
+                close_trades_at_end_of_rth=False,
             )
 
         assert len(result.exits) == 1
@@ -835,7 +835,7 @@ class TestEodCloseExtendedHours:
                 ticker="MES1",
                 current_price=stop_price,
                 time_context=mock_time_context,
-                allow_extended_hours=True,
+                close_trades_at_end_of_rth=False,
             )
 
         assert len(result.exits) == 1
