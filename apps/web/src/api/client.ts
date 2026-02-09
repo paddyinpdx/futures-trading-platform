@@ -173,6 +173,7 @@ class KeryxAPI {
   // Full trade stats (unified endpoint) - SINGLE SOURCE OF TRUTH for all stats
   async getTradeStats(date?: string): Promise<{
     date: string
+    backtest_run_id: string | null
     total_trades: number
     wins: number
     losses: number

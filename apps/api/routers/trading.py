@@ -225,6 +225,7 @@ async def get_trade_stats(
 
     return TradeStatsResponse(
         date=target_date.isoformat(),
+        backtest_run_id=str(latest_run["id"]) if latest_run else None,
         total_trades=stats["total_trades"],
         wins=stats["wins"],
         losses=stats["losses"],
@@ -272,7 +273,6 @@ async def get_open_trades(
 
     # Apply backtest run filtering — includes carry-forward from past runs
     latest_run = await repos.backtest_runs.get_latest_for_date(today_date)
-    is_carry_forward = False
     if not latest_run:
         # No backtest covers today — check for open trades from a past run
         fallback_run = await repos.backtest_runs.get_latest_completed_before(today_date)
@@ -280,13 +280,11 @@ async def get_open_trades(
             carry_forward = await repos.trades.get_open_trades_by_run_id(fallback_run["id"])
             if carry_forward:
                 latest_run = fallback_run
-                is_carry_forward = True
 
     if latest_run:
-        # Carry-forward: don't filter by today_start (trades were opened in the past)
-        backtest_trades = await repos.trades.get_open_trades_by_run_id(
-            latest_run["id"], today_start=None if is_carry_forward else today_start
-        )
+        # No today_start filter: open positions should always be visible
+        # regardless of when they were opened (status='open' is sufficient)
+        backtest_trades = await repos.trades.get_open_trades_by_run_id(latest_run["id"])
         completed_at = latest_run.get("completed_at")
         if completed_at is not None:
             live_trades_after = await repos.trades.get_open_trades_non_backtest_after(

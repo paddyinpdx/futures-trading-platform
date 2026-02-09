@@ -856,6 +856,11 @@ class TradeStatsResponse(BaseModel):
     open_count: int = Field(default=0, description="Number of currently open trades (today only)")
     breakeven_count: int = Field(default=0, description="Open trades at breakeven (today only)")
 
+    # Backtest context
+    backtest_run_id: Optional[str] = Field(
+        default=None, description="Backtest run ID when stats include backtest data"
+    )
+
     # Alert counts (trade alerts received and processed)
     alerts_total: int = Field(default=0, description="Total trade alerts received")
     alerts_traded: int = Field(default=0, description="Alerts that resulted in trades")

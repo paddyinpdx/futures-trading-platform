@@ -85,7 +85,29 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         if (abortController.signal.aborted) return
         setStats(statsData)
         setHistoricalPositions([])
-        setEquityMetrics(null)
+
+        // Fetch equity metrics from backtest run if one covers today
+        if (statsData.backtest_run_id) {
+          try {
+            const todayStr = globalDate
+            const run = await api.getBacktestRun(statsData.backtest_run_id)
+            if (abortController.signal.aborted) return
+            const dayMetrics = run.equity_metrics?.[todayStr]
+            if (dayMetrics) {
+              setEquityMetrics({
+                max_profit: dayMetrics.max_profit,
+                max_drawdown: dayMetrics.max_drawdown,
+                curve: dayMetrics.curve || [],
+              })
+            } else {
+              setEquityMetrics(null)
+            }
+          } catch {
+            setEquityMetrics(null)
+          }
+        } else {
+          setEquityMetrics(null)
+        }
       } else {
         // For historical: fetch both positions and stats from API
         const [positions, statsData] = await Promise.all([
@@ -223,11 +245,15 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Win / Loss</CardTitle>
+            <CardTitle className='text-sm font-medium'>Win / Loss / BE</CardTitle>
           </CardHeader>
           <CardContent>
             <div className='text-2xl font-bold'>
-              {stats ? `${stats.wins}W / ${stats.losses}L / ${breakevens}BE` : '0W / 0L / 0BE'}
+              <span className='text-green-500'>{stats?.wins ?? 0}</span>
+              {' / '}
+              <span className='text-red-500'>{stats?.losses ?? 0}</span>
+              {' / '}
+              <span className='text-blue-500'>{breakevens}</span>
             </div>
           </CardContent>
         </Card>
@@ -412,7 +438,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           {pendingOrders.length === 0
             ? (
               <Card>
-                <CardContent className='flex items-center justify-center h-32'>
+                <CardContent className='flex items-center justify-center !p-3'>
                   <p className='text-muted-foreground'>No pending orders</p>
                 </CardContent>
               </Card>
@@ -450,7 +476,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           {openPositions.length === 0
             ? (
               <Card>
-                <CardContent className='flex items-center justify-center h-32'>
+                <CardContent className='flex items-center justify-center !p-3'>
                   <p className='text-muted-foreground'>No open positions</p>
                 </CardContent>
               </Card>
@@ -517,7 +543,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           <div>
             <h2 className='text-2xl font-bold mb-4'>Trades</h2>
             <Card>
-              <CardContent className='flex items-center justify-center h-32'>
+              <CardContent className='flex items-center justify-center !p-3'>
                 <p className='text-muted-foreground'>No trades found for this date</p>
               </CardContent>
             </Card>

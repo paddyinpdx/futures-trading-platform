@@ -626,9 +626,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                   title='Close Position'
                   description={`Are you sure you want to close this ${position.ticker} ${
                     direction === 'long' ? 'LONG' : 'SHORT'
-                  } position? Current P&L: ${position.pnl_pct > 0 ? '+' : ''}${
-                    position.pnl_pct.toFixed(1)
-                  }%`}
+                  } position?`}
                   confirmText='Close Position'
                   cancelText='Keep Open'
                   variant='destructive'

@@ -29,6 +29,7 @@ from domain.types import (
     MarketConditionsDict,
     QualificationConfigDict,
     QualificationHandlerResultDict,
+    TradeRow,
 )
 
 if TYPE_CHECKING:
@@ -641,11 +642,29 @@ class AlertQualifierSubscriber:
             current_time = datetime.now(tz)
 
         # Fetch open trade count and compute opposing trades
+        # Backtest: only this run's trades. Live: Effective State (latest backtest + live).
         open_trade_count = 0
         opposing_trade_count = 0
         if db_pool:
             trade_repo = TradeRepository(db_pool)
-            open_trades = await trade_repo.get_open_trades_by_ticker(None, True)
+            if is_backtest and event.backtest_run_id:
+                open_trades = await trade_repo.get_open_trades_by_run_id(
+                    UUID(event.backtest_run_id)
+                )
+            else:
+                from repositories.backtest_runs import BacktestRunRepository
+
+                bt_repo = BacktestRunRepository(db_pool)
+                target_date = current_time.date()
+                latest_run = await bt_repo.get_latest_for_date(target_date)
+                if not latest_run:
+                    latest_run = await bt_repo.get_latest_completed_before(target_date)
+
+                backtest_trades: list[TradeRow] = []
+                if latest_run:
+                    backtest_trades = await trade_repo.get_open_trades_by_run_id(latest_run["id"])
+                live_trades = await trade_repo.get_open_trades_non_backtest()
+                open_trades = backtest_trades + live_trades
             open_trade_count = len(open_trades)
 
             # Count trades opposing the alert direction (they'll be closed by
