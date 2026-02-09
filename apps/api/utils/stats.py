@@ -52,6 +52,10 @@ def derive_equity_metrics(
 ) -> dict[str, float | str | None]:
     """Derive max profit, max drawdown, and final P&L from equity curve.
 
+    Max drawdown = the most negative equity value (deepest underwater point).
+    This measures the worst absolute loss at any moment — the psychological
+    pain of being in a hole — not the peak-to-trough decline.
+
     Args:
         curve: List of [timestamp_ms, equity] pairs in chronological order
 
@@ -71,7 +75,6 @@ def derive_equity_metrics(
     max_profit_ts: float | None = None
     max_drawdown = 0.0
     max_drawdown_ts: float | None = None
-    peak_equity = 0.0
 
     for ts_ms, equity in curve:
         # Track max profit (highest equity)
@@ -79,14 +82,9 @@ def derive_equity_metrics(
             max_profit = equity
             max_profit_ts = ts_ms
 
-        # Track peak for drawdown calculation
-        if equity > peak_equity:
-            peak_equity = equity
-
-        # Drawdown = decline from peak (negative value)
-        drawdown = equity - peak_equity
-        if drawdown < max_drawdown:
-            max_drawdown = drawdown
+        # Track max underwater (most negative equity value)
+        if equity < max_drawdown:
+            max_drawdown = equity
             max_drawdown_ts = ts_ms
 
     final_pnl = curve[-1][1]

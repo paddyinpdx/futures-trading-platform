@@ -158,29 +158,29 @@ class TestDeriveEquityMetrics:
     def test_drawdown_from_peak(self):
         curve = [
             [1000.0, 100.0],  # Peak
-            [2000.0, 60.0],  # Drawdown of -40
+            [2000.0, 60.0],  # Dip but still positive
             [3000.0, 80.0],  # Recovery
         ]
         result = derive_equity_metrics(curve)
         assert result["max_profit"] == 100.0
         assert result["max_profit_ts"] == 1000.0
-        assert result["max_drawdown"] == -40.0
-        assert result["max_drawdown_ts"] == 2000.0
+        assert result["max_drawdown"] == 0.0  # Never went underwater
+        assert result["max_drawdown_ts"] is None
         assert result["final_pnl"] == 80.0
 
     def test_deeper_second_drawdown(self):
         curve = [
             [1000.0, 50.0],
             [2000.0, 100.0],  # First peak
-            [3000.0, 70.0],  # DD -30 from 100
+            [3000.0, 70.0],  # Dip but still positive
             [4000.0, 120.0],  # New peak
-            [5000.0, 60.0],  # DD -60 from 120 (deeper)
+            [5000.0, 60.0],  # Dip but still positive
         ]
         result = derive_equity_metrics(curve)
         assert result["max_profit"] == 120.0
         assert result["max_profit_ts"] == 4000.0
-        assert result["max_drawdown"] == -60.0
-        assert result["max_drawdown_ts"] == 5000.0
+        assert result["max_drawdown"] == 0.0  # Never went underwater
+        assert result["max_drawdown_ts"] is None
         assert result["final_pnl"] == 60.0
 
     def test_all_negative(self):
@@ -198,12 +198,12 @@ class TestDeriveEquityMetrics:
         curve = [
             [1000.0, 0.0],
             [2000.0, 25.0],
-            [3000.0, -10.0],  # Peak-to-trough: 25 → -10 = -35
+            [3000.0, -10.0],  # Underwater
             [4000.0, 50.0],
         ]
         result = derive_equity_metrics(curve)
         assert result["max_profit"] == 50.0
-        assert result["max_drawdown"] == -35.0  # From peak of 25 to trough of -10
+        assert result["max_drawdown"] == -10.0  # Deepest underwater point
         assert result["max_drawdown_ts"] == 3000.0
         assert result["final_pnl"] == 50.0
 
@@ -329,8 +329,8 @@ class TestRealisticTradingScenarios:
         # Peak was at T3 when only t1 and t2 open and price favored t1
         assert metrics["max_profit"] == 412.50
         assert metrics["final_pnl"] == -468.75
-        # Max drawdown from peak of 412.50 to trough of -468.75
-        assert metrics["max_drawdown"] == -881.25
+        # Max underwater: equity hit -468.75 at T4
+        assert metrics["max_drawdown"] == -468.75
 
     def test_day_isolation_only_current_day_trades(self):
         """Verify that equity snapshot only includes trades from the current day.
@@ -484,8 +484,7 @@ class TestComputeAggregateEquityMetrics:
 
         assert result["final_pnl"] == 700.0
         # Cumulative trough: -1000 + 500 offset = -500
-        # Drawdown from peak 2000: -500 - 2000 = -2500
-        assert result["max_drawdown"] == -2500.0
+        assert result["max_drawdown"] == -500.0
 
     def test_three_days_cumulative_offset(self):
         """Three days to verify offset accumulates correctly.

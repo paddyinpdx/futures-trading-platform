@@ -204,6 +204,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const equityCurveData = useMemo(() => {
     if (!equityMetrics?.curve || equityMetrics.curve.length === 0) return []
     return equityMetrics.curve.map(([ts, equity]) => ({
+      ts,
       time: new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
       equity: Math.round(equity * 100) / 100,
     }))
@@ -409,6 +410,17 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                     color: '#F3F4F6',
                   }}
                   labelStyle={{ color: '#9CA3AF', marginBottom: '4px' }}
+                  labelFormatter={(_label, payload) => {
+                    const ts = payload?.[0]?.payload?.ts
+                    if (ts) {
+                      return new Date(ts).toLocaleTimeString('en-US', {
+                        hour: 'numeric',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })
+                    }
+                    return _label
+                  }}
                   formatter={(value: number) => [`$${value.toFixed(2)}`, 'Equity']}
                 />
                 <ReferenceLine y={0} stroke='#6B7280' strokeDasharray='3 3' />

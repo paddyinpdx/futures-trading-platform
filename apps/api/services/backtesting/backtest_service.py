@@ -878,17 +878,29 @@ async def _run_single_day_impl(
         # trades are open, check_exits is a no-op.
         # Skipped when close_trades_at_end_of_rth is disabled — trades carry
         # over between days.
+        # Skipped for same-day backtests when market hasn't reached EOD yet.
         # ===================================================================
-        if has_processed_alerts and price_timeline and not cancelled and close_trades_at_end_of_rth:
+        mc = trading_engine.market_close
+        eod_minute = mc.minute - 1
+        eod_hour = mc.hour
+        if eod_minute < 0:
+            eod_minute = 59
+            eod_hour -= 1
+        eod_exit_time = dt_time(eod_hour, eod_minute)
+        eod_dt = tz.localize(datetime.combine(backtest_date, eod_exit_time))
+        market_past_eod = datetime.now(tz) >= eod_dt
+
+        if not market_past_eod and has_processed_alerts and close_trades_at_end_of_rth:
+            log_info(f"Skipping EOD close: market still open (EOD at {eod_exit_time})")
+
+        if (
+            has_processed_alerts
+            and price_timeline
+            and not cancelled
+            and close_trades_at_end_of_rth
+            and market_past_eod
+        ):
             last_price = price_timeline[-1][1]
-            mc = trading_engine.market_close
-            eod_minute = mc.minute - 1
-            eod_hour = mc.hour
-            if eod_minute < 0:
-                eod_minute = 59
-                eod_hour -= 1
-            eod_exit_time = dt_time(eod_hour, eod_minute)
-            eod_dt = tz.localize(datetime.combine(backtest_date, eod_exit_time))
             time_context.current_time = eod_dt
             timer.start("eod_close")
             await get_event_bus().publish(
