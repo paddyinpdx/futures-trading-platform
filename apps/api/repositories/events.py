@@ -130,7 +130,7 @@ class EventRepository:
                     """
                     INSERT INTO events (event_type, payload, error_hash, occurrence_count, first_seen_at, created_at)
                     VALUES ('ErrorRaisedEvent', $1, $2, 1, NOW(), NOW())
-                    ON CONFLICT (error_hash) DO UPDATE SET
+                    ON CONFLICT (error_hash) WHERE error_hash IS NOT NULL DO UPDATE SET
                         occurrence_count = events.occurrence_count + 1,
                         created_at = NOW(),
                         payload = EXCLUDED.payload
