@@ -5,7 +5,7 @@ Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
     - TRADE: Actionable alerts that may trigger trades (REV, REVM, MAC, ORB, FVGREV)
-    - CONTEXT: Market data used for trade qualification (KDL, MPL, MA, FVGACTIVE, FVGFILL, etc.)
+    - CONTEXT: Market data used for trade qualification (KDL, MPL, MA, FVGNEW, FVGFILL, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
 """
 
@@ -19,7 +19,7 @@ TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV"}
 CONTEXT_ALERT_SOURCES = {
     "KDL",  # Key Daily Levels
     "MPL",  # Market Profile Levels
-    "FVGACTIVE",  # FVG batch update
+    "FVGNEW",  # FVG new zone confirmed
     "FVGFILL",  # FVG fill notification
     "MA",  # Moving Averages
     "RVW",  # Rolling VWAP

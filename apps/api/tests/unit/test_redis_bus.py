@@ -140,7 +140,7 @@ class TestAlertRouting:
         "KDL",
         "MPL",
         "FVG",
-        "FVGACTIVE",
+        "FVGNEW",
         "FVGFILL",
         "MA",
         "RVW",

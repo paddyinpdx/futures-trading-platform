@@ -184,7 +184,7 @@ class TestContextAlertRouting:
     """
     Test that CONTEXT alerts are stored correctly via repositories.
 
-    CONTEXT alert sources: KDL, MPL, MA, RVW, DVW, FVGACTIVE, FVGFILL, COND
+    CONTEXT alert sources: KDL, MPL, MA, RVW, DVW, FVGNEW, FVGFILL, COND
     Target tables: levels, zones, conditions, gaps
     """
 
@@ -458,7 +458,7 @@ class TestServiceConsistency:
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
         "MPL",
-        "FVGACTIVE",
+        "FVGNEW",
         "FVGFILL",
         "MA",
         "RVW",

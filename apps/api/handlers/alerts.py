@@ -28,7 +28,7 @@ from domain.types import (
     ParsedLevelsAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedZoneFillAlertDict,
-    ParsedZonesAlertDict,
+    ParsedZoneNewAlertDict,
     ProximityAlertResultDict,
 )
 
@@ -110,11 +110,17 @@ async def handle_context_alert(
     # Create context alert service for data storage
     context_service = ContextAlertService(db_pool)
 
-    # Handle active zone updates (FVGACTIVE)
-    if parsed["type"] == "zones":
-        zones_parsed = cast(ParsedZonesAlertDict, parsed)
-        zones = zones_parsed.get("zones", [])
-        return await context_service.store_zones_batch(ticker, zones, source, message)
+    # Handle new zone notifications (FVGNEW)
+    if parsed["type"] == "zone_new":
+        zone_new_parsed = cast(ParsedZoneNewAlertDict, parsed)
+        return await context_service.store_zone(
+            ticker=ticker,
+            zone_type=zone_new_parsed["zone_type"],
+            top_price=zone_new_parsed["top_price"],
+            bottom_price=zone_new_parsed["bottom_price"],
+            source=source,
+            message=message,
+        )
 
     # Handle zone fill notifications (FVGFILL)
     if parsed["type"] == "zone_fill":

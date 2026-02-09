@@ -57,7 +57,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "RVW": "levels",
     "DVW": "levels",
     # Zones
-    "FVGACTIVE": "zones",
+    "FVGNEW": "zones",
     "FVGFILL": "zones",
     # Conditions
     "COND": "conditions",
@@ -339,39 +339,27 @@ def parse_row_by_type(
             zone_parts = tv_alert_message.split("|")
             source = zone_parts[0].upper()
 
-            # FVGACTIVE: batch snapshot of all active zones
-            # Format: FVGACTIVE|ticker|demand|top|bottom;supply|top|bottom;...
-            if source == "FVGACTIVE":
-                if len(zone_parts) < 3:
-                    raise ValueError(f"FVGACTIVE needs at least 3 fields: {tv_alert_message}")
+            # FVGNEW: single new zone confirmed
+            # Format: FVGNEW|ticker|demand|top|bottom
+            if source == "FVGNEW":
+                if len(zone_parts) < 5:
+                    raise ValueError(f"FVGNEW needs 5 fields: {tv_alert_message}")
                 ticker = zone_parts[1].replace("!", "")
-                zones_str = "|".join(zone_parts[2:])
-                zone_entries = zones_str.split(";")
-                zone_rows: list[BackfillRow] = []
-                for entry in zone_entries:
-                    entry_parts = entry.split("|")
-                    if len(entry_parts) < 3:
-                        continue
-                    zone_name = entry_parts[0].lower()  # demand or supply
-                    try:
-                        top_price = Decimal(entry_parts[1])
-                        bottom_price = Decimal(entry_parts[2])
-                    except InvalidOperation:
-                        continue
-                    zone_rows.append(
-                        BackfillZoneRow(
-                            created_at=timestamp,
-                            ticker=ticker,
-                            name=zone_name,
-                            top_price=top_price,
-                            bottom_price=bottom_price,
-                            source="FVG",
-                            tv_alert_message=tv_alert_message,
-                        )
-                    )
-                if not zone_rows:
-                    raise ValueError(f"No valid zones in FVGACTIVE: {tv_alert_message}")
-                return zone_rows
+                zone_name = zone_parts[2].lower()  # demand or supply
+                try:
+                    top_price = Decimal(zone_parts[3])
+                    bottom_price = Decimal(zone_parts[4])
+                except InvalidOperation as e:
+                    raise ValueError(f"Invalid price: {e}")
+                return BackfillZoneRow(
+                    created_at=timestamp,
+                    ticker=ticker,
+                    name=zone_name,
+                    top_price=top_price,
+                    bottom_price=bottom_price,
+                    source="FVG",
+                    tv_alert_message=tv_alert_message,
+                )
 
             # FVGFILL: zone invalidation
             # Format: FVGFILL|ticker|demand|top|bottom

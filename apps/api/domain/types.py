@@ -393,24 +393,18 @@ class ParsedZoneAlertDict(TypedDict):
     source: str  # "FVG"
 
 
-class ParsedZoneItemDict(TypedDict):
-    """Single zone item in parsed zones alert (from FVGACTIVE)."""
+class ParsedZoneNewAlertDict(TypedDict):
+    """
+    Output of _parse_fvg_new_alert() for FVGNEW alerts.
 
+    Notification that a new FVG zone was confirmed. type is always "zone_new".
+    """
+
+    type: str  # "zone_new"
+    ticker: str
     zone_type: str  # "demand" or "supply"
     top_price: float
     bottom_price: float
-
-
-class ParsedZonesAlertDict(TypedDict):
-    """
-    Output of _parse_fvg_active_alert() for FVGACTIVE alerts.
-
-    Contains all active/unfilled FVG zones. type is always "zones".
-    """
-
-    type: str  # "zones"
-    ticker: str
-    zones: list[ParsedZoneItemDict]
     source: str  # "FVG"
 
 
@@ -492,7 +486,7 @@ class ParsedConditionsAlertDict(TypedDict, total=False):
 ParsedContextAlertResult = Union[
     ParsedLevelsAlertDict,
     ParsedZoneAlertDict,
-    ParsedZonesAlertDict,
+    ParsedZoneNewAlertDict,
     ParsedZoneFillAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedPriceAlertDict,
@@ -1304,14 +1298,6 @@ class GapMetadataDict(TypedDict, total=False):
     fill_price: float
 
 
-class ZoneBatchItemDict(TypedDict):
-    """Single zone item for batch storage (FVGACTIVE)."""
-
-    zone_type: str  # "bull_fvg", "bear_fvg", etc.
-    top_price: float
-    bottom_price: float
-
-
 class ConditionsInputDict(TypedDict, total=False):
     """Input dict for storing market conditions (COND alerts)."""
 
@@ -1454,7 +1440,7 @@ class ContextAlertResult(TypedDict, total=False):
 
     # Common fields (always present)
     status: str  # "ok" or "error"
-    type: str  # "level", "levels", "zone", "zones", "zone_fill", "market_conditions"
+    type: str  # "level", "levels", "zone", "zone_new", "zone_fill", "market_conditions"
 
     # Single item operations
     name: str  # level name (store_level)
@@ -1462,7 +1448,7 @@ class ContextAlertResult(TypedDict, total=False):
     zone_type: str  # zone type (store_zone, invalidate_zone)
 
     # Batch operations
-    count: int  # number of items stored (store_levels_batch, store_zones_batch)
+    count: int  # number of items stored (store_levels_batch)
 
     # Market conditions
     ticker: str  # ticker symbol

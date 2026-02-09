@@ -3,7 +3,7 @@ Context Alert Service - Handles CONTEXT alerts (market data updates)
 
 Stores market context data used for trade alert qualification:
 - Levels (KDL, MPL, MA, RVW, DVW) → levels table
-- Zones (FVGACTIVE, FVGFILL) → zones table
+- Zones (FVGNEW, FVGFILL) → zones table
 - Conditions (COND) → conditions table
 - Gaps (KDL) → gaps table
 - Price updates (PRICE) → in-memory only (trade monitoring)
@@ -30,7 +30,6 @@ from domain.types import (
     ContextAlertResult,
     GapMetadataDict,
     JsonValue,
-    ZoneBatchItemDict,
 )
 from events import MarketConditionsChangedEvent, get_event_bus
 from repositories.alerts import AlertRepository
@@ -50,7 +49,7 @@ class ContextAlertService:
     - MA: Moving Averages (EMAs, SMAs at various timeframes)
     - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
     - DVW: Daily VWAP (1-3 day anchored VWAPs)
-    - FVGACTIVE: FVG batch update (all active zones)
+    - FVGNEW: FVG new zone confirmed (single zone insert)
     - FVGFILL: FVG fill notification (zone invalidation)
     - COND: Market conditions (opinion score, momentum, volatility)
     - PRICE: Price updates (for trade monitoring, in-memory only)
@@ -154,39 +153,39 @@ class ContextAlertService:
         log_debug(f"Stored {len(levels)} levels for {ticker}")
         return {"status": "ok", "type": "levels", "count": len(levels)}
 
-    async def store_zones_batch(
+    async def store_zone(
         self,
         ticker: str,
-        zones: list[ZoneBatchItemDict],
+        zone_type: str,
+        top_price: float,
+        bottom_price: float,
         source: str,
         message: str = "",
     ) -> ContextAlertResult:
         """
-        Store a batch of zones (FVGACTIVE).
+        Store a single new zone (FVGNEW).
 
         Args:
             ticker: Ticker symbol
-            zones: List of zone dicts with zone_type, top_price, bottom_price
+            zone_type: Zone type ("demand" or "supply")
+            top_price: Top price of zone
+            bottom_price: Bottom price of zone
             source: Alert source (FVG)
             message: Original alert message
 
         Returns:
-            Response dict with count
+            Response dict with status
         """
-        stored = 0
-        for zone in zones:
-            await self.alert_repo.store_zone(
-                ticker,
-                zone["zone_type"],
-                zone["top_price"],
-                zone["bottom_price"],
-                source,
-                message,
-            )
-            stored += 1
-
-        log_info(f"Level Received: {ticker} | {stored} zones from {source}", "📊")
-        return {"status": "ok", "type": "zones", "count": stored}
+        await self.alert_repo.store_zone(
+            ticker,
+            zone_type,
+            top_price,
+            bottom_price,
+            source,
+            message,
+        )
+        log_info(f"Zone New: {ticker} | {zone_type} {bottom_price} - {top_price}", "📊")
+        return {"status": "ok", "type": "zone_new", "zone_type": zone_type}
 
     async def invalidate_zone(
         self,

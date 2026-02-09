@@ -31,8 +31,7 @@ from domain.types import (
     ParsedSingleLevelAlertDict,
     ParsedTradeAlertDict,
     ParsedZoneFillAlertDict,
-    ParsedZoneItemDict,
-    ParsedZonesAlertDict,
+    ParsedZoneNewAlertDict,
 )
 from utils.logger import log_debug, log_warning
 
@@ -227,8 +226,8 @@ def parse_context_alert(
         if result:
             result["source"] = "MPL"
 
-    elif alert_type == "FVGACTIVE":
-        result = _parse_fvg_active_alert(ticker, parts[2:])
+    elif alert_type == "FVGNEW":
+        result = _parse_fvg_new_alert(ticker, parts[2:], message)
 
     elif alert_type == "FVGFILL":
         result = _parse_fvg_fill_alert(ticker, parts[2:], message)
@@ -340,42 +339,34 @@ def _parse_level_alert(
     return result
 
 
-def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[ParsedZonesAlertDict]:
+def _parse_fvg_new_alert(
+    ticker: str, parts: list[str], message: str = ""
+) -> Optional[ParsedZoneNewAlertDict]:
     """
-    Parse FVGACTIVE (all currently active/unfilled FVG zones).
+    Parse FVGNEW (notification that a new FVG zone was confirmed).
 
-    Format: FVGACTIVE|MES1!|demand|6045|6040;supply|6080|6075;supply|6090|6085
+    Format: FVGNEW|MES1!|demand|6045|6040
     """
-    if len(parts) < 1 or not parts[0]:
+    if len(parts) < 3:
+        log_warning(f"Skipping invalid FVGNEW alert: missing parts. Message: {message}")
         return None
 
-    # Parts come in as a single string with semicolon separators
-    zones_str = "|".join(parts)  # Rejoin in case pipe was in data
-    zone_entries = zones_str.split(";")
+    try:
+        zone_type = parts[0].lower()  # demand or supply
+        top_price = float(parts[1])
+        bottom_price = float(parts[2])
 
-    zones: list[ParsedZoneItemDict] = []
-    for entry in zone_entries:
-        entry_parts = entry.split("|")
-        if len(entry_parts) < 3:
-            continue
-
-        try:
-            zone_type = entry_parts[0].lower()  # demand or supply
-            top_price = float(entry_parts[1])
-            bottom_price = float(entry_parts[2])
-
-            zones.append(
-                ParsedZoneItemDict(
-                    zone_type=zone_type, top_price=top_price, bottom_price=bottom_price
-                )
-            )
-        except (ValueError, IndexError):
-            continue
-
-    if not zones:
+        return ParsedZoneNewAlertDict(
+            type="zone_new",
+            ticker=ticker,
+            zone_type=zone_type,
+            top_price=top_price,
+            bottom_price=bottom_price,
+            source="FVG",
+        )
+    except (ValueError, IndexError) as e:
+        log_warning(f"Skipping invalid FVGNEW alert values: {e}. Message: {message}")
         return None
-
-    return ParsedZonesAlertDict(type="zones", ticker=ticker, zones=zones, source="FVG")
 
 
 def _parse_fvg_fill_alert(
