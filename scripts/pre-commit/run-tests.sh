@@ -18,6 +18,7 @@ TEST_DB_PORT="5441"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_FILE="$PROJECT_ROOT/docker-compose.test.yml"
+MARKER_FILE="$PROJECT_ROOT/.tests-passed"
 
 # Activate project venv if it exists
 if [ -f "$PROJECT_ROOT/venv-client/bin/activate" ]; then
@@ -404,6 +405,37 @@ if [ "$VERBOSE" = true ]; then
 fi
 
 printf "${GREEN}All checks passed.${NC}\n"
+
+# Write marker for content-hash skip (only when no -k filter was used)
+HAS_K_FILTER=false
+for arg in $PYTEST_ARGS; do
+    [ "$arg" = "-k" ] && HAS_K_FILTER=true
+done
+
+if [ "$HAS_K_FILTER" = false ]; then
+    HASH=$(git -C "$PROJECT_ROOT" diff HEAD -- apps/ 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
+
+    # Merge with existing cached suites if hash matches
+    EXISTING_SUITES=""
+    if [ -f "$MARKER_FILE" ]; then
+        SAVED_HASH=$(head -1 "$MARKER_FILE")
+        if [ "$SAVED_HASH" = "$HASH" ]; then
+            EXISTING_SUITES=$(tail -n +2 "$MARKER_FILE" | tr '\n' ' ')
+        fi
+    fi
+
+    # Write hash on line 1, then deduplicated suite names
+    {
+        echo "$HASH"
+        {
+            for s in $EXISTING_SUITES; do echo "$s"; done
+            [ "$RUN_UNIT" = true ] && echo "unit"
+            [ "$RUN_API" = true ] && echo "api"
+            [ "$RUN_WEBHOOK" = true ] && echo "webhook"
+            [ "$RUN_WEB" = true ] && echo "web"
+        } | sort -u
+    } > "$MARKER_FILE"
+fi
 
 # Explicit cleanup (unset trap first to avoid duplicate cleanup message)
 trap - EXIT

@@ -22,6 +22,7 @@ apps/api/data/
 venv-client/
 
 .hypothesis/
+.tests-passed
 db/backups/
 
 # Test reports (ephemeral)

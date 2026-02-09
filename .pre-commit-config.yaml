@@ -83,10 +83,10 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      # Run all tests (unit + API + webhook + frontend)
+      # Run tests scoped to changed files (skips if already passed for same changes)
       - id: pytest
-        name: pytest (unit + API + webhook + frontend tests)
-        entry: scripts/pre-commit/run-tests.sh
+        name: pytest (scoped tests)
+        entry: scripts/pre-commit/run-tests-smart.sh
         language: script
         types_or: [python, ts, tsx]
         files: ^apps/(api|webhook|shared|web)/
