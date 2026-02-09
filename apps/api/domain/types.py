@@ -286,6 +286,7 @@ class FVGRevAlertMetadata(TypedDict):
     cancel_pending_price: float  # Extreme low/high that invalidates setup
     zone_low: float  # FVG zone lower boundary
     zone_high: float  # FVG zone upper boundary
+    confirm_time: str  # ISO datetime in PT, e.g. "2026-02-07T08:24:00"
 
 
 class ParsedTradeAlertDict(TypedDict, total=False):
@@ -390,7 +391,7 @@ class ParsedZoneAlertDict(TypedDict):
     ticker: str
     top_price: float
     bottom_price: float
-    source: str  # "FVG"
+    source: str  # "FVGNEW" or "FVGFILL"
 
 
 class ParsedZoneNewAlertDict(TypedDict):
@@ -405,7 +406,7 @@ class ParsedZoneNewAlertDict(TypedDict):
     zone_type: str  # "demand" or "supply"
     top_price: float
     bottom_price: float
-    source: str  # "FVG"
+    source: str  # "FVGNEW"
 
 
 class ParsedZoneFillAlertDict(TypedDict):
@@ -421,7 +422,7 @@ class ParsedZoneFillAlertDict(TypedDict):
     direction: str  # "bull" or "bear"
     top_price: float
     bottom_price: float
-    source: str  # "FVG"
+    source: str  # "FVGFILL"
 
 
 class ParsedSingleLevelAlertDict(TypedDict):

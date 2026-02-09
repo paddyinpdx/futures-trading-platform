@@ -277,6 +277,16 @@ def parse_row_by_type(
 
         direction = cast(Literal["bullish", "bearish"], raw_direction)
 
+        # For FVGREV, override timestamp with the 1m confirmation time
+        # (CSV rows use the 1H bar close time, which is ~30-60 min late)
+        if source == "FVGREV":
+            metadata = parsed.get("metadata")
+            if metadata and metadata.get("confirm_time"):
+                try:
+                    timestamp = datetime.fromisoformat(str(metadata["confirm_time"]))
+                except ValueError:
+                    pass  # Keep original timestamp
+
         result: BackfillTradeAlertRow = {
             "created_at": timestamp,
             "ticker": ticker,
@@ -357,7 +367,7 @@ def parse_row_by_type(
                     name=zone_name,
                     top_price=top_price,
                     bottom_price=bottom_price,
-                    source="FVG",
+                    source="FVGNEW",
                     tv_alert_message=tv_alert_message,
                 )
 

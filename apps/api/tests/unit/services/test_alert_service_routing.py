@@ -423,7 +423,7 @@ class TestIsContextAlertRouting:
             "REVM|SPX|bearish|Manual|6040.00",
             "MAC|MES1|bullish|Golden Cross|6048.75",
             "ORB|SPX|bullish|6060.00",
-            "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030",
+            "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030|2026-02-07T08:24:00",
             "HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25",
         ]
         for msg in trade_messages:

@@ -362,7 +362,7 @@ def _parse_fvg_new_alert(
             zone_type=zone_type,
             top_price=top_price,
             bottom_price=bottom_price,
-            source="FVG",
+            source="FVGNEW",
         )
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid FVGNEW alert values: {e}. Message: {message}")
@@ -393,7 +393,7 @@ def _parse_fvg_fill_alert(
             direction=zone_type,
             top_price=top_price,
             bottom_price=bottom_price,
-            source="FVG",
+            source="FVGFILL",
         )
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid FVGFILL alert values: {e}. Message: {message}")
@@ -712,9 +712,9 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result  # Fully parsed, no need for fallback parsing
 
-            elif result["source"] == "FVGREV" and len(parts) >= 8:
-                # FVGREV format: FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH
-                # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900
+            elif result["source"] == "FVGREV" and len(parts) >= 9:
+                # FVGREV format: FVGREV|TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
+                # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|2026-02-07T08:24:00
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[4]  # Reason text
                 try:
@@ -727,6 +727,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         "cancel_pending_price": float(parts[5]),  # Extreme (stop reference)
                         "zone_low": float(parts[6]),
                         "zone_high": float(parts[7]),
+                        "confirm_time": parts[8],
                     }
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
