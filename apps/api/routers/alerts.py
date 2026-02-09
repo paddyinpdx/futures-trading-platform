@@ -225,12 +225,25 @@ async def get_alerts(
     else:
         # Resolve source+ticker filter from profile settings
         pairs, source_filter = await _resolve_source_filter(repos, parsed_start, parsed_end)
+
+        # Determine if we should filter to RTH-only alerts
+        rth_only = False
+        pcs = get_profile_config_service()
+        if pcs:
+            try:
+                mgmt = await pcs.get_management_settings()
+                if mgmt:
+                    rth_only = not mgmt.allow_extended_hours
+            except Exception:  # noqa: BLE001 - graceful fallback, show all
+                pass
+
         trade_alerts = await repos.alerts.get_trade_alerts(
             start_date=parsed_start,
             end_date=parsed_end,
             limit=limit,
             offset=offset,
             source_ticker_pairs=pairs,
+            rth_only=rth_only,
         )
         items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 

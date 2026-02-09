@@ -671,8 +671,19 @@ async def open_manual_trade(
     Bypasses confidence threshold and max trades check.
     Does not create alert or confidence entries.
     """
-    # Check if market is open (ticker-aware: futures have extended hours)
-    if not is_market_hours_for_ticker(body.ticker):
+    # Check if market is open (respects allow_extended_hours from active profile)
+    allow_extended = False
+    from services.profile_config import get_profile_config_service
+
+    pcs = get_profile_config_service()
+    if pcs:
+        try:
+            mgmt = await pcs.get_management_settings()
+            if mgmt:
+                allow_extended = mgmt.allow_extended_hours
+        except Exception:  # noqa: BLE001 - graceful fallback
+            pass
+    if not is_market_hours_for_ticker(body.ticker, allow_extended_hours=allow_extended):
         raise ValidationError(
             "Cannot open trades outside market hours",
             code="MARKET_CLOSED",

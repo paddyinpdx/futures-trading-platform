@@ -150,10 +150,12 @@ class TradeMonitoringSubscriber:
         get_trading_engine: Callable[..., Any],
         get_kokoro_tts: Optional[Callable[..., Any]] = None,
         get_error_service: Optional[Callable[..., Any]] = None,
+        get_profile_config_service: Optional[Callable[..., Any]] = None,
     ):
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
         self.get_error_service = get_error_service
+        self.get_profile_config_service = get_profile_config_service
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Check trades on price update (if market hours or backtesting)."""
@@ -163,8 +165,28 @@ class TradeMonitoringSubscriber:
 
         is_backtest = event.time_context is not None
 
+        # Resolve allow_extended_hours from profile (live) or cached config (backtest)
+        allow_extended_hours = False
+        if is_backtest and event.backtest_run_id:
+            from subscribers.alert_subscriber import get_cached_backtest_config
+
+            cached = get_cached_backtest_config(str(event.backtest_run_id))
+            if cached:
+                allow_extended_hours = cached.management.allow_extended_hours
+        elif not is_backtest and self.get_profile_config_service:
+            pcs = self.get_profile_config_service()
+            if pcs:
+                try:
+                    mgmt = await pcs.get_management_settings()
+                    if mgmt:
+                        allow_extended_hours = mgmt.allow_extended_hours
+                except Exception:  # noqa: BLE001 - graceful fallback
+                    pass
+
         # Only check during market hours for this ticker (skip check for backtests)
-        if not is_backtest and not is_market_hours_for_ticker(event.ticker):
+        if not is_backtest and not is_market_hours_for_ticker(
+            event.ticker, allow_extended_hours=allow_extended_hours
+        ):
             return
 
         # Skip TTS during backtesting
@@ -185,6 +207,7 @@ class TradeMonitoringSubscriber:
                 event.price,
                 time_context=event.time_context,
                 account_name=event.account_name,
+                allow_extended_hours=allow_extended_hours,
             )
             closed_trades.extend(closed or [])
 
@@ -892,8 +915,20 @@ class LevelTouchSubscriber:
         if event.time_context is not None:
             return
 
+        # Read allow_extended_hours from active profile
+        allow_extended = False
+        if self.get_profile_config_service:
+            pcs = self.get_profile_config_service()
+            if pcs:
+                try:
+                    mgmt = await pcs.get_management_settings()
+                    if mgmt:
+                        allow_extended = mgmt.allow_extended_hours
+                except Exception:  # noqa: BLE001 - graceful fallback
+                    pass
+
         # Only check during market hours
-        if not is_market_hours_for_ticker(event.ticker):
+        if not is_market_hours_for_ticker(event.ticker, allow_extended_hours=allow_extended):
             return
 
         # Get config from profile (lazy initialization)
@@ -1008,6 +1043,7 @@ def register_subscribers(
             get_trading_engine=get_trading_engine,
             get_kokoro_tts=get_kokoro_tts,
             get_error_service=get_error_service,
+            get_profile_config_service=get_profile_config_service,
         )
         event_bus.subscribe("PriceUpdatedEvent", monitoring.handle)
 

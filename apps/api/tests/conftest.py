@@ -371,14 +371,24 @@ class TestDataHelper:
         price: float = 6000.0,
         source: str = "REV",
     ) -> str:
-        """Create a test alert and return its ID."""
+        """Create a test alert and return its ID.
+
+        Uses a fixed RTH timestamp so the alert is visible regardless of
+        the allow_extended_hours profile setting (rth_only filter).
+        """
+        from datetime import datetime, timezone
+
+        # Monday 10:00 AM PT = 18:00 UTC (within RTH 06:30-13:00 PT)
+        rth_timestamp = datetime(2026, 1, 5, 18, 0, 0, tzinfo=timezone.utc)
+
         alert_id = uuid4()
         await self.pool.execute(
             """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             """,
             alert_id,
+            rth_timestamp,
             ticker,
             source,
             direction,

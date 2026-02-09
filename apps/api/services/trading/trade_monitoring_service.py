@@ -158,6 +158,7 @@ class TradeMonitoringService:
         current_price: float,
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
+        allow_extended_hours: bool = False,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
@@ -204,7 +205,8 @@ class TradeMonitoringService:
         check_time_of_day = check_time.time()
 
         # Track if we're at EOD close time (1 min before market close)
-        is_eod_close_time = check_time_of_day >= self.eod_exit_time
+        # Skip EOD auto-close when extended hours is enabled
+        is_eod_close_time = not allow_extended_hours and check_time_of_day >= self.eod_exit_time
         if is_eod_close_time:
             log_info(
                 f"EOD close time reached ({check_time_of_day}), will check exits then close remaining"

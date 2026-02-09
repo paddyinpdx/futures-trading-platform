@@ -188,19 +188,31 @@ class TestIsMarketHoursForTicker:
         dt = self._make_datetime(2026, 1, 3, 10, 0)
         assert is_market_hours_for_ticker("SPX", dt) is False
 
-    # Futures market hours tests (23 hours: Sun 6pm PT - Fri 5pm PT)
+    # Futures default behavior: RTH only (same as stocks)
 
-    def test_futures_open_monday_morning(self):
-        """Futures should be open Monday morning."""
-        # Monday 3:00 AM PT (24 hour trading)
-        dt = self._make_datetime(2026, 1, 5, 3, 0)
+    def test_futures_default_rth_open(self):
+        """Futures should be open during RTH by default."""
+        # Monday 10:00 AM PT
+        dt = self._make_datetime(2026, 1, 5, 10, 0)
         assert is_market_hours_for_ticker("MES1", dt) is True
 
-    def test_futures_open_monday_evening(self):
-        """Futures should be open Monday evening."""
+    def test_futures_default_closed_before_rth(self):
+        """Futures default: closed before RTH (6:30 AM PT)."""
+        # Monday 3:00 AM PT
+        dt = self._make_datetime(2026, 1, 5, 3, 0)
+        assert is_market_hours_for_ticker("MES1", dt) is False
+
+    def test_futures_default_closed_after_rth(self):
+        """Futures default: closed after RTH (1:00 PM PT)."""
+        # Monday 2:00 PM PT
+        dt = self._make_datetime(2026, 1, 5, 14, 0)
+        assert is_market_hours_for_ticker("MES1", dt) is False
+
+    def test_futures_default_closed_evening(self):
+        """Futures default: closed in evening."""
         # Monday 10:00 PM PT
         dt = self._make_datetime(2026, 1, 5, 22, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is True
+        assert is_market_hours_for_ticker("MES1", dt) is False
 
     def test_futures_closed_saturday(self):
         """Futures should be closed all day Saturday."""
@@ -208,28 +220,10 @@ class TestIsMarketHoursForTicker:
         dt = self._make_datetime(2026, 1, 3, 12, 0)
         assert is_market_hours_for_ticker("MES1", dt) is False
 
-    def test_futures_closed_sunday_before_open(self):
-        """Futures should be closed Sunday before 6pm PT."""
-        # Sunday 3:00 PM PT
-        dt = self._make_datetime(2026, 1, 4, 15, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is False
-
-    def test_futures_open_sunday_after_6pm(self):
-        """Futures should be open Sunday after 6pm PT."""
+    def test_futures_closed_sunday(self):
+        """Futures should be closed Sunday (default RTH)."""
         # Sunday 7:00 PM PT
         dt = self._make_datetime(2026, 1, 4, 19, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is True
-
-    def test_futures_open_friday_before_5pm(self):
-        """Futures should be open Friday before 5pm PT."""
-        # Friday 4:00 PM PT
-        dt = self._make_datetime(2026, 1, 2, 16, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is True
-
-    def test_futures_closed_friday_after_5pm(self):
-        """Futures should be closed Friday after 5pm PT."""
-        # Friday 6:00 PM PT
-        dt = self._make_datetime(2026, 1, 2, 18, 0)
         assert is_market_hours_for_ticker("MES1", dt) is False
 
     def test_futures_ticker_with_bang(self):
@@ -242,3 +236,55 @@ class TestIsMarketHoursForTicker:
         # Just verify it doesn't crash
         result = is_market_hours_for_ticker("SPX")
         assert isinstance(result, bool)
+
+    # Extended hours tests (allow_extended_hours=True)
+
+    def test_extended_futures_rth_open(self):
+        """Extended: futures during RTH should be allowed."""
+        dt = self._make_datetime(2026, 1, 5, 10, 0)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+
+    def test_extended_futures_before_maintenance(self):
+        """Extended: futures at 14:00 PT should be allowed (before maintenance)."""
+        dt = self._make_datetime(2026, 1, 5, 14, 0)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+
+    def test_extended_futures_during_maintenance(self):
+        """Extended: futures at 14:30 PT should be blocked (maintenance window)."""
+        dt = self._make_datetime(2026, 1, 5, 14, 30)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+
+    def test_extended_futures_after_maintenance(self):
+        """Extended: futures at 15:30 PT should be allowed (post-maintenance)."""
+        dt = self._make_datetime(2026, 1, 5, 15, 30)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+
+    def test_extended_futures_friday_after_close(self):
+        """Extended: futures at 18:00 PT Friday should be blocked (after extended close)."""
+        dt = self._make_datetime(2026, 1, 2, 18, 0)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+
+    def test_extended_futures_monday_afternoon(self):
+        """Extended: futures at 16:00 PT Mon-Thu should be allowed."""
+        dt = self._make_datetime(2026, 1, 5, 16, 0)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+
+    def test_extended_stocks_always_rth(self):
+        """Extended: stocks at 14:00 PT should be blocked (stocks always RTH)."""
+        dt = self._make_datetime(2026, 1, 5, 14, 0)
+        assert is_market_hours_for_ticker("SPX", dt, allow_extended_hours=True) is False
+
+    def test_extended_futures_before_rth(self):
+        """Extended: futures before 6:30 AM PT should be blocked."""
+        dt = self._make_datetime(2026, 1, 5, 5, 0)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+
+    def test_extended_futures_friday_before_close(self):
+        """Extended: futures at 16:00 PT Friday should be allowed."""
+        dt = self._make_datetime(2026, 1, 2, 16, 0)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+
+    def test_extended_futures_weekend_closed(self):
+        """Extended: futures still closed on weekends."""
+        dt = self._make_datetime(2026, 1, 3, 10, 0)
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False

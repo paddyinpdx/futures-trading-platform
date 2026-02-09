@@ -84,6 +84,7 @@ export interface TradingProfileSettings {
     // Other settings
     max_open_trades?: number
     daily_loss_limit?: number | null
+    allow_extended_hours?: boolean
     eod_risk_close?: {
       enabled: boolean
       minutes_before_close?: number

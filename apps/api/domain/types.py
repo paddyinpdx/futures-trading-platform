@@ -1000,6 +1000,9 @@ class BacktestParamsDict(TypedDict, total=False):
     exit_on_loss_of_ema: JsonValue
     eod_risk_close: JsonValue
 
+    # Management settings
+    allow_extended_hours: bool
+
     # Optional - added conditionally
     backtest_run_id: str
     skip_qualification: bool

@@ -232,21 +232,25 @@ def is_market_hours_for_ticker(
     ticker: str,
     check_time: Optional[datetime] = None,
     timezone: str = "America/Los_Angeles",
+    allow_extended_hours: bool = False,
 ) -> bool:
     """
     Check if market is open for a given ticker.
 
-    Options (SPX, SPY):
-        - RTH only: 6:30 AM - 1:00 PM PT, Monday-Friday
+    Default (allow_extended_hours=False):
+        ALL tickers use RTH: 6:30 AM - 1:00 PM PT, Monday-Friday.
+        This includes futures — they are restricted to RTH by default.
 
-    Futures (MES1, MNQ1):
-        - 23-hour trading: Sunday 6pm PT to Friday 5pm PT
-        - Closed: Friday 5pm - Sunday 6pm PT (weekend)
+    Extended (allow_extended_hours=True, futures only):
+        0630-1415 PT and 1500+ PT (Mon-Thu), 0630-1415 and 1500-1700 PT (Fri).
+        CME maintenance window (1415-1500 PT) is always blocked.
+        Stocks remain RTH-only even with extended hours enabled.
 
     Args:
         ticker: Symbol like SPX, MES1!, etc.
         check_time: Optional datetime to check. If None, uses current time.
         timezone: Timezone for hours (default: America/Los_Angeles)
+        allow_extended_hours: If True, enable extended futures hours
 
     Returns:
         True if market is open for this ticker
@@ -258,32 +262,36 @@ def is_market_hours_for_ticker(
     if now.tzinfo is None:
         now = tz.localize(now)
 
+    # Convert to PT for all comparisons
+    pt_tz = pytz.timezone("America/Los_Angeles")
+    now_pt = now.astimezone(pt_tz)
+
     instrument_type = get_instrument_type(ticker)
-    weekday = now.weekday()  # Monday=0, Sunday=6
-    current_time = now.time()
+    weekday = now_pt.weekday()  # Monday=0, Sunday=6
+    current_time = now_pt.time()
 
-    if instrument_type == "future":
-        # Futures: 23-hour trading, Sunday 6pm PT to Friday 5pm PT
-        # Closed: Saturday all day, Sunday before 6pm, Friday after 5pm
+    # Weekends: always closed
+    if weekday >= 5:
+        return False
 
-        if weekday == 5:  # Saturday - always closed
+    if instrument_type == "future" and allow_extended_hours:
+        # Extended futures: 0630-1415 PT, then 1500+ PT (skip maintenance)
+        rth_open = time(6, 30)
+        maintenance_start = time(14, 15)
+        maintenance_end = time(15, 0)
+        friday_close = time(17, 0)
+
+        if current_time < rth_open:
             return False
-
-        if weekday == 6:  # Sunday - open after 6pm
-            return current_time >= time(18, 0)
-
-        if weekday == 4:  # Friday - close at 5pm
-            return current_time < time(17, 0)
-
-        # Monday-Thursday: open 24 hours (technically closes briefly for maintenance)
+        if maintenance_start <= current_time < maintenance_end:
+            return False
+        if weekday == 4 and current_time >= friday_close:
+            return False
         return True
 
-    else:
-        # Stocks (Phase 2): assume RTH like options for now
-        if weekday >= 5:
-            return False
-        hours = MARKET_HOURS["stock"]
-        return hours["open"] <= current_time < hours["close"]
+    # Default: RTH for all tickers (including futures)
+    hours = MARKET_HOURS["stock"]
+    return hours["open"] <= current_time < hours["close"]
 
 
 # Market calendar configuration

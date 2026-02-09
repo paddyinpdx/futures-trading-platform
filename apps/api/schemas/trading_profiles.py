@@ -501,6 +501,11 @@ class ManagementSettings(BaseModel):
         ge=0,
         description="Daily realized loss limit in dollars. Blocks new trades when exceeded. None = disabled.",
     )
+    allow_extended_hours: bool = Field(
+        default=False,
+        description="Allow trading outside RTH. Extends futures hours to 14:15 PT / 15:00+ PT, "
+        "disables auto-EOD close, and shows extended hours alerts in UI.",
+    )
 
 
 class ProfileSettings(BaseModel):

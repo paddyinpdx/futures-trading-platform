@@ -107,15 +107,27 @@ class TestStage8MarketHours:
 
         assert result.action == "trade"
 
-    def test_futures_extended_hours_passes(self, qualifier):
-        """Futures during extended hours (Mon-Fri) should pass."""
+    def test_futures_default_rth_blocked_outside(self, qualifier):
+        """Futures default: blocked outside RTH (3 AM PT)."""
         pt_tz = pytz.timezone("America/Los_Angeles")
-        # Tuesday 3 AM PT — stocks closed but futures open
+        # Tuesday 3 AM PT — outside RTH
         early_morning = pt_tz.localize(datetime(2026, 1, 6, 3, 0))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(current_time=early_morning)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=early_morning, gating_context=ctx)
+
+        assert result.action == "skip"
+
+    def test_futures_extended_hours_passes(self, qualifier):
+        """Futures during extended hours (Mon-Fri) should pass with allow_extended_hours."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        # Tuesday 3 PM PT — outside RTH but within extended futures session (after maintenance)
+        afternoon = pt_tz.localize(datetime(2026, 1, 6, 15, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(current_time=afternoon, allow_extended_hours=True)
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=afternoon, gating_context=ctx)
 
         assert result.action == "trade"
 

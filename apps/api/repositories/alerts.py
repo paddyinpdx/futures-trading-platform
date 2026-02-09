@@ -112,6 +112,7 @@ class AlertRepository(BaseRepository):
         limit: int = 100,
         offset: int = 0,
         source_ticker_pairs: Optional[set[tuple[str, str]]] = None,
+        rth_only: bool = False,
     ) -> list[TradeAlertWithQualification]:
         """
         Get trade alerts with optional date filtering.
@@ -128,6 +129,7 @@ class AlertRepository(BaseRepository):
             limit: Maximum number of results
             offset: Number of results to skip
             source_ticker_pairs: Optional set of (source, ticker) pairs to filter by
+            rth_only: If True, only return alerts created during RTH (0630-1300 PT, weekdays)
 
         Returns:
             List of trade alert dicts with confidence info
@@ -154,6 +156,14 @@ class AlertRepository(BaseRepository):
             params.append(sources_list)
             params.append(tickers_list)
             param_idx += 2
+
+        # Filter to RTH hours only (0630-1300 PT, weekdays)
+        if rth_only:
+            date_conditions.append(
+                "EXTRACT(DOW FROM a.created_at AT TIME ZONE 'America/Los_Angeles') BETWEEN 1 AND 5"
+                " AND (a.created_at AT TIME ZONE 'America/Los_Angeles')::time >= '06:30'"
+                " AND (a.created_at AT TIME ZONE 'America/Los_Angeles')::time < '13:00'"
+            )
 
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 

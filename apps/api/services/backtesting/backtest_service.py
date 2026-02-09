@@ -396,6 +396,10 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
     This is a temporary bridge until _run_single_day_impl is refactored
     to use BacktestRunConfig directly.
     """
+    allow_extended = False
+    if run_config.config_settings:
+        allow_extended = run_config.config_settings.management.allow_extended_hours
+
     params: BacktestParamsDict = {
         "date": run_config.date_start.isoformat(),
         "ticker": run_config.position.ticker,
@@ -407,6 +411,7 @@ def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
         },
         "trade_alert_qualification": run_config.qualification,
         "skip_qualification": run_config.skip_qualification,
+        "allow_extended_hours": allow_extended,
     }
 
     if run_config.backtest_run_id:
@@ -449,6 +454,8 @@ async def _run_single_day_impl(
         futures_multiplier = get_futures_multiplier(trade_ticker)
         if futures_multiplier is None:
             return {"error": f"{trade_ticker} is not a recognized futures ticker"}
+
+    allow_extended_hours = bool(params.get("allow_extended_hours", False))
 
     log_info(
         f"Backtest: trading {trade_ticker} ({instrument_type})"
@@ -805,8 +812,9 @@ async def _run_single_day_impl(
         # TradeMonitoringService EOD logic fires even if the last real
         # price tick arrived a few seconds early. Idempotent: if no
         # trades are open, check_exits is a no-op.
+        # Skip when allow_extended_hours is enabled — no auto-EOD close.
         # ===================================================================
-        if has_processed_alerts and price_timeline and not cancelled:
+        if has_processed_alerts and price_timeline and not cancelled and not allow_extended_hours:
             last_price = price_timeline[-1][1]
             mc = trading_engine.market_close
             eod_minute = mc.minute - 1

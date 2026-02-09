@@ -467,6 +467,19 @@ export function TradingProfiles() {
                       placeholder='Off'
                     />
                   </div>
+                  <div
+                    className='flex items-center gap-2'
+                    title='When enabled, trades can be opened outside RTH (up to 14:15 PT, after 15:00 PT). EOD auto-close is disabled. Extended hours alerts are visible in the Alerts view.'
+                  >
+                    <input
+                      type='checkbox'
+                      id='allow_extended_hours'
+                      checked={editedSettings.management.allow_extended_hours ?? false}
+                      onChange={(e) => updateManagement({ allow_extended_hours: e.target.checked })}
+                      className='h-4 w-4'
+                    />
+                    <Label htmlFor='allow_extended_hours'>Allow extended hours trading</Label>
+                  </div>
                 </div>
               </Section>
 

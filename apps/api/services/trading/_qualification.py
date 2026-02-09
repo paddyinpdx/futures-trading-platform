@@ -187,6 +187,7 @@ class TradeGatingContext:
     allowed_tickers: list[str]  # From system config, empty = all allowed
     system_timezone: str  # For market hours check
     current_market_price: Optional[float]  # Fresh price for MAC check
+    allow_extended_hours: bool = False  # From profile management settings
 
 
 class TradeAlertQualifier:
@@ -901,7 +902,9 @@ class TradeAlertQualifier:
             )
 
         # === Stage 8: Market hours ===
-        if not is_market_hours_for_ticker(ticker, ctx.current_time, ctx.system_timezone):
+        if not is_market_hours_for_ticker(
+            ticker, ctx.current_time, ctx.system_timezone, ctx.allow_extended_hours
+        ):
             reason = "outside_market_hours"
             trace.add_blocker("Market Hours", f"Outside market hours for {ticker}")
             return _make_result("skip", reason, "disqualified")

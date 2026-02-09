@@ -127,6 +127,8 @@ async def process_price_update(
         log_error(f"Failed to publish price event: {e}")
 
     # 3. Trigger trade monitoring (if market hours for this ticker)
+    # Note: allow_extended_hours not checked here (legacy path).
+    # The primary live path uses TradeMonitoringSubscriber which reads the profile setting.
     if trading_engine and is_market_hours_for_ticker(ticker):
         result["trades_checked"] = True
         closed_trades: list[TradeRow] = []

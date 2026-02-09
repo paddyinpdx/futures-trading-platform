@@ -676,6 +676,7 @@ class AlertQualifierSubscriber:
             allowed_tickers=system_config.get("allowed_tickers", []),
             system_timezone=timezone,
             current_market_price=current_market_price,
+            allow_extended_hours=settings.management.allow_extended_hours,
         )
 
 
