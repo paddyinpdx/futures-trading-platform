@@ -205,7 +205,7 @@ class TradeMonitoringService:
         check_time_of_day = check_time.time()
 
         # Track if we're at EOD close time (1 min before market close)
-        # Skip EOD auto-close when extended hours is enabled
+        # No EOD close when extended hours is enabled — trades carry over
         is_eod_close_time = not allow_extended_hours and check_time_of_day >= self.eod_exit_time
         if is_eod_close_time:
             log_info(

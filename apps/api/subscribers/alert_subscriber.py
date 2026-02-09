@@ -375,10 +375,13 @@ class AlertQualifierSubscriber:
                     db_pool=db_pool,
                     ticker=context_ticker,
                 )
-                if gating_context.open_trade_count >= gating_context.max_open_trades:
+                same_dir_count = (
+                    gating_context.open_trade_count - gating_context.opposing_trade_count
+                )
+                if same_dir_count >= gating_context.max_open_trades:
                     reason = (
                         f"max_open_trades_reached: "
-                        f"{gating_context.open_trade_count}/{gating_context.max_open_trades}"
+                        f"{same_dir_count}/{gating_context.max_open_trades}"
                     )
                     alert_id = (
                         UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -637,12 +640,23 @@ class AlertQualifierSubscriber:
         else:
             current_time = datetime.now(tz)
 
-        # Fetch open trade count
+        # Fetch open trade count and compute opposing trades
         open_trade_count = 0
+        opposing_trade_count = 0
         if db_pool:
             trade_repo = TradeRepository(db_pool)
             open_trades = await trade_repo.get_open_trades_by_ticker(None, True)
             open_trade_count = len(open_trades)
+
+            # Count trades opposing the alert direction (they'll be closed by
+            # direction_change logic before the new trade opens)
+            if event.direction and open_trades:
+                from repositories.trades import _normalize_direction
+
+                alert_trade_dir = _normalize_direction(event.direction)
+                opposing_trade_count = sum(
+                    1 for t in open_trades if t.get("direction") != alert_trade_dir
+                )
 
         # Fetch require_approval (skip for backtest)
         require_approval = False
@@ -676,6 +690,7 @@ class AlertQualifierSubscriber:
             allowed_tickers=system_config.get("allowed_tickers", []),
             system_timezone=timezone,
             current_market_price=current_market_price,
+            opposing_trade_count=opposing_trade_count,
             allow_extended_hours=settings.management.allow_extended_hours,
         )
 

@@ -677,3 +677,166 @@ class TestShortEmaExitNeedsReclaim:
 
         assert len(result.exits) == 0
         mock_repos.trades.clear_ema_reclaim_start.assert_called_once()
+
+
+# =============================================================================
+# Test: EOD Close with extended hours
+# =============================================================================
+
+
+class TestEodCloseExtendedHours:
+    """
+    Test EOD close behavior with allow_extended_hours.
+
+    RTH (default): EOD close at 12:59 PT (1 min before market close)
+    Extended hours: NO EOD close — trades carry over between days.
+    """
+
+    @pytest.fixture
+    def open_trade(self):
+        """A simple open trade for EOD close tests."""
+        return {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6950.00"),
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {"stop_loss_points": 15.0},
+        }
+
+    @pytest.mark.asyncio
+    async def test_rth_eod_close_at_1259(self, monitoring_service, mock_repos, open_trade):
+        """RTH mode: trade should EOD-close at 12:59 PT."""
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 12, 59, 0))
+        mock_time_context.levels = None
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=6960.0,
+                time_context=mock_time_context,
+                allow_extended_hours=False,
+            )
+
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "eod_close"
+
+    @pytest.mark.asyncio
+    async def test_extended_no_eod_close_at_1259(self, monitoring_service, mock_repos, open_trade):
+        """Extended hours: trade should NOT EOD-close at 12:59 PT."""
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 12, 59, 0))
+        mock_time_context.levels = None
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=6960.0,
+                time_context=mock_time_context,
+                allow_extended_hours=True,
+            )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_extended_no_eod_close_at_1414(self, monitoring_service, mock_repos, open_trade):
+        """Extended hours: trade should NOT EOD-close at 14:14 PT — no EOD concept."""
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 14, 14, 0))
+        mock_time_context.levels = None
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=6960.0,
+                time_context=mock_time_context,
+                allow_extended_hours=True,
+            )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_extended_no_eod_close_at_1600(self, monitoring_service, mock_repos, open_trade):
+        """Extended hours: trade should NOT EOD-close at 16:00 PT — trades carry over."""
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 16, 0, 0))
+        mock_time_context.levels = None
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=6960.0,
+                time_context=mock_time_context,
+                allow_extended_hours=True,
+            )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_extended_stop_loss_still_triggers(
+        self, monitoring_service, mock_repos, open_trade
+    ):
+        """Extended hours: stop loss must still trigger — only EOD close is disabled."""
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        # 14:00 PT — after RTH, during extended hours
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 14, 0, 0))
+        mock_time_context.levels = None
+
+        # Price dropped 15 points below entry (stop_loss_points=15)
+        stop_price = float(open_trade["entry_price"]) - 15.0
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=stop_price,
+                time_context=mock_time_context,
+                allow_extended_hours=True,
+            )
+
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "stop_loss"
+
+    @pytest.mark.asyncio
+    async def test_extended_stop_loss_after_rth(self, monitoring_service, mock_repos, open_trade):
+        """Extended hours: stop loss triggers even at 16:00 PT (after RTH close)."""
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 16, 0, 0))
+        mock_time_context.levels = None
+
+        # Price dropped well past stop
+        stop_price = float(open_trade["entry_price"]) - 20.0
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=stop_price,
+                time_context=mock_time_context,
+                allow_extended_hours=True,
+            )
+
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "stop_loss"

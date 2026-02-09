@@ -187,6 +187,7 @@ class TradeGatingContext:
     allowed_tickers: list[str]  # From system config, empty = all allowed
     system_timezone: str  # For market hours check
     current_market_price: Optional[float]  # Fresh price for MAC check
+    opposing_trade_count: int = 0  # Open trades in opposite direction to alert
     allow_extended_hours: bool = False  # From profile management settings
 
 
@@ -923,17 +924,22 @@ class TradeAlertQualifier:
         )
 
         # === Stage 10: Max open trades ===
-        if ctx.open_trade_count >= ctx.max_open_trades:
+        # Use same-direction count: opposing trades will be closed by direction_change
+        # logic before the new trade opens, so they don't count against the limit.
+        same_direction_count = ctx.open_trade_count - ctx.opposing_trade_count
+        if same_direction_count >= ctx.max_open_trades:
             reason = f"max_trades_{ctx.max_open_trades}_reached"
             trace.add_blocker(
                 "Max Open Trades",
-                f"{ctx.open_trade_count}/{ctx.max_open_trades} trades open",
+                f"{same_direction_count}/{ctx.max_open_trades} same-direction trades"
+                f" ({ctx.opposing_trade_count} opposing will close)",
             )
             return _make_result("skip", reason, "disqualified")
 
         trace.add_step(
             "Max Open Trades",
-            f"Pass ({ctx.open_trade_count}/{ctx.max_open_trades})",
+            f"Pass ({same_direction_count}/{ctx.max_open_trades} same-direction"
+            f", {ctx.opposing_trade_count} opposing)",
         )
 
         # === Stage 11: MAC price movement ===

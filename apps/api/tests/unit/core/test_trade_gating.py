@@ -220,6 +220,52 @@ class TestStage10MaxOpenTrades:
 
         assert result.action == "trade"
 
+    def test_all_opposing_trades_allows(self, qualifier):
+        """Short alert with 3 longs open (max=3) should pass — all are opposing."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bearish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=3)
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_same_direction_at_max_blocks(self, qualifier):
+        """Long alert with 3 longs open (max=3) should block — no opposing trades."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=0)
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "skip"
+        assert result.skip_reason == "max_trades_3_reached"
+
+    def test_mixed_directions_below_max_allows(self, qualifier):
+        """Long alert with 2 longs + 1 short (max=3) should pass — only 2 same-direction."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=1)
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_mixed_directions_same_at_max_blocks(self, qualifier):
+        """Long alert with 3 longs + 1 short (max=3) should block — 3 same-direction."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(open_trade_count=4, max_open_trades=3, opposing_trade_count=1)
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "skip"
+        assert result.skip_reason == "max_trades_3_reached"
+
 
 class TestStage11MacPriceMovement:
     """Stage 11: MAC price movement check."""
@@ -476,7 +522,9 @@ class TestGatingTraceOutput:
         steps_by_check = {s["check"]: s for s in result.qualification_trace["steps"]}
         assert steps_by_check["Market Hours"]["effect"] == "Open for MES1"
         assert steps_by_check["Allowed Tickers"]["effect"] == "No restrictions"
-        assert steps_by_check["Max Open Trades"]["effect"] == "Pass (0/3)"
+        assert (
+            steps_by_check["Max Open Trades"]["effect"] == "Pass (0/3 same-direction, 0 opposing)"
+        )
         assert steps_by_check["Last Entry Time"]["effect"] == "N/A (not configured)"
         assert steps_by_check["Require Approval"]["effect"] == "Not required"
 
