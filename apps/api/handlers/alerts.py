@@ -27,7 +27,6 @@ from domain.types import (
     ParsedConditionsAlertDict,
     ParsedLevelsAlertDict,
     ParsedSingleLevelAlertDict,
-    ParsedZoneAlertDict,
     ParsedZoneFillAlertDict,
     ParsedZonesAlertDict,
     ProximityAlertResultDict,
@@ -102,13 +101,6 @@ async def handle_context_alert(
         levels_log = cast(ParsedLevelsAlertDict, parsed)
         count = len(levels_log.get("levels", {}))
         log_debug(f"Level Received: {ticker} | {count} from {source}", "📊")
-    elif alert_type == "zone":
-        zone_log = cast(ParsedZoneAlertDict, parsed)
-        zone_type_str = zone_log.get("zone_type", "unknown")
-        log_debug(
-            f"Level Received: {ticker} | {zone_type_str} {zone_log.get('bottom_price')} - {zone_log.get('top_price')}",
-            "📊",
-        )
     else:
         log_debug(f"Level Received: {alert_type.upper()} from {source} | {ticker}", "📊")
 
@@ -203,19 +195,6 @@ async def handle_context_alert(
             display_name=level_parsed.get("display_name"),
             message=message,
         )
-
-    # Handle zone updates (FVG)
-    if parsed["type"] == "zone":
-        zone_parsed = cast(ParsedZoneAlertDict, parsed)
-        zone_type = zone_parsed.get("zone_type", "unknown")
-        top = zone_parsed.get("top_price")
-        bottom = zone_parsed.get("bottom_price")
-
-        if top is not None and bottom is not None:
-            return await context_service.store_zone(
-                ticker, zone_type, float(top), float(bottom), source, message
-            )
-        return {"status": "ok", "type": "zone", "zone_type": zone_type}
 
     return {"status": "ok", "type": parsed["type"]}
 

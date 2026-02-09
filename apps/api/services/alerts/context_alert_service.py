@@ -3,7 +3,7 @@ Context Alert Service - Handles CONTEXT alerts (market data updates)
 
 Stores market context data used for trade alert qualification:
 - Levels (KDL, MPL, MA, RVW, DVW) → levels table
-- Zones (FVG, FVGACTIVE, FVGFILL) → zones table
+- Zones (FVGACTIVE, FVGFILL) → zones table
 - Conditions (COND) → conditions table
 - Gaps (KDL) → gaps table
 - Price updates (PRICE) → in-memory only (trade monitoring)
@@ -50,7 +50,6 @@ class ContextAlertService:
     - MA: Moving Averages (EMAs, SMAs at various timeframes)
     - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
     - DVW: Daily VWAP (1-3 day anchored VWAPs)
-    - FVG: Fair Value Gap (single zone)
     - FVGACTIVE: FVG batch update (all active zones)
     - FVGFILL: FVG fill notification (zone invalidation)
     - COND: Market conditions (opinion score, momentum, volatility)
@@ -154,35 +153,6 @@ class ContextAlertService:
 
         log_debug(f"Stored {len(levels)} levels for {ticker}")
         return {"status": "ok", "type": "levels", "count": len(levels)}
-
-    async def store_zone(
-        self,
-        ticker: str,
-        zone_type: str,
-        top_price: float,
-        bottom_price: float,
-        source: str,
-        message: str = "",
-    ) -> ContextAlertResult:
-        """
-        Store a single zone (FVG).
-
-        Args:
-            ticker: Ticker symbol
-            zone_type: Zone type (e.g., "bull_fvg", "bear_fvg")
-            top_price: Top of zone
-            bottom_price: Bottom of zone
-            source: Alert source (FVG)
-            message: Original alert message
-
-        Returns:
-            Response dict with status
-        """
-        await self.alert_repo.store_zone(
-            ticker, zone_type, top_price, bottom_price, source, message
-        )
-        log_info(f"Level Received: {ticker} | {zone_type} zone {bottom_price} - {top_price}", "📊")
-        return {"status": "ok", "type": "zone", "zone_type": zone_type}
 
     async def store_zones_batch(
         self,

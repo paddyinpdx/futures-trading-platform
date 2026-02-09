@@ -33,6 +33,7 @@ from domain.types import (
 from repositories import Repositories
 from schemas.alerts import TradeAlertInput
 from services.alerts import TradeAlertService
+from services.alerts._parser import parse_trade_alert
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
 
@@ -56,7 +57,8 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "RVW": "levels",
     "DVW": "levels",
     # Zones
-    "FVG": "zones",
+    "FVGACTIVE": "zones",
+    "FVGFILL": "zones",
     # Conditions
     "COND": "conditions",
     # Level alerts (proximity alerts)
@@ -181,7 +183,10 @@ def parse_csv_rows(
             if parsed:
                 if row_type not in data_rows:
                     data_rows[row_type] = []
-                data_rows[row_type].append(parsed)
+                if isinstance(parsed, list):
+                    data_rows[row_type].extend(parsed)
+                else:
+                    data_rows[row_type].append(parsed)
         except ValueError as e:
             errors.append(f"Row {i}: {e}")
 
@@ -191,7 +196,7 @@ def parse_csv_rows(
 def parse_row_by_type(
     row: dict[str, str],
     data_type: DataType,  # row from csv.DictReader
-) -> Optional[BackfillRow]:
+) -> Optional[BackfillRow | list[BackfillRow]]:
     """
     Parse a single row based on data type.
 
@@ -223,55 +228,28 @@ def parse_row_by_type(
         )
 
     if data_type == "trade_alerts":
-        # Check if this is the new unified format: timestamp,ALERT_MESSAGE
-        # where ALERT_MESSAGE is pipe-delimited (e.g., "REV|SPX|bullish|Engulfment|6935.97")
         if len(parts) == 1 and "|" in parts[0]:
-            # New unified format: alert message is already pipe-delimited
+            # New unified format: pipe-delimited alert message
+            # Delegate to shared parser (handles REV, MAC, ORB, FVGREV formats)
             tv_alert_message = parts[0]
-            alert_parts = tv_alert_message.split("|")
+            parsed = parse_trade_alert(tv_alert_message)
 
-            if len(alert_parts) < 4:
-                raise ValueError(f"Invalid alert message format: {tv_alert_message}")
+            if not parsed.get("ticker") or not parsed.get("source"):
+                raise ValueError(f"Failed to parse trade alert: {tv_alert_message}")
 
-            source = alert_parts[0].upper()
-            ticker = alert_parts[1].replace("!", "")
-            raw_direction = alert_parts[2]
+            raw_direction = parsed.get("direction")
+            if not raw_direction:
+                raise ValueError(f"Missing direction in trade alert: {tv_alert_message}")
 
-            # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE (5 parts)
-            # ORB format: ORB|TICKER|DIRECTION|PRICE (4 parts)
-            # REV format: REV|TICKER|DIRECTION|PATTERN|PRICE (5 parts)
-            if source == "MAC":
-                if len(alert_parts) < 5:
-                    raise ValueError(f"MAC alert needs at least 5 fields: {tv_alert_message}")
-                try:
-                    price = Decimal(alert_parts[4])
-                except InvalidOperation as e:
-                    raise ValueError(f"Invalid price: {e}")
-            elif source == "ORB":
-                if len(alert_parts) < 4:
-                    raise ValueError(f"ORB alert needs at least 4 fields: {tv_alert_message}")
-                try:
-                    price = Decimal(alert_parts[3])
-                except InvalidOperation as e:
-                    raise ValueError(f"Invalid price: {e}")
-            elif source == "FVGREV":
-                # FVGREV format: FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH (8 parts)
-                if len(alert_parts) < 8:
-                    raise ValueError(f"FVGREV alert needs 8 fields: {tv_alert_message}")
-                try:
-                    price = Decimal(alert_parts[3])  # Entry price
-                except InvalidOperation as e:
-                    raise ValueError(f"Invalid price: {e}")
-            else:
-                # REV/REVM: REV|T|D|PATTERN|PRICE (5 fields)
-                if len(alert_parts) < 5:
-                    raise ValueError(f"REV alert needs at least 5 fields: {tv_alert_message}")
-                try:
-                    price = Decimal(alert_parts[4])
-                except (InvalidOperation, ValueError) as e:
-                    raise ValueError(f"Invalid number: {e}")
+            price = parsed.get("price")
+            if price is None:
+                raise ValueError(f"Missing price in trade alert: {tv_alert_message}")
+
+            source = str(parsed["source"])
+            ticker = str(parsed["ticker"]).replace("!", "")
         else:
-            # Legacy comma-separated format: source,ticker,direction,price,[raw_score],signal_type
+            # Legacy comma-separated: source,ticker,direction,price,...
+            # Field order differs from pipe-delimited format, so extract directly
             if len(parts) < 4:
                 raise ValueError(
                     f"Missing source prefix. Expected format: SOURCE,ticker,direction,price,... "
@@ -282,16 +260,14 @@ def parse_row_by_type(
             ticker = parts[1].replace("!", "")
             raw_direction = parts[2]
             try:
-                price = Decimal(parts[3])
+                price = float(Decimal(parts[3]))
             except (InvalidOperation, ValueError) as e:
                 raise ValueError(f"Invalid number: {e}")
 
-            # Construct pipe-delimited tv_alert_message matching live webhook format
             tv_alert_message = f"{source}|{ticker}|{raw_direction}|{price}"
 
         # Trade alerts use bullish/bearish (market sentiment), not long/short (position direction)
-        if raw_direction not in ["bullish", "bearish"]:
-            # Convert legacy long/short to bullish/bearish if needed
+        if raw_direction not in ("bullish", "bearish"):
             if raw_direction == "long":
                 raw_direction = "bullish"
             elif raw_direction == "short":
@@ -299,14 +275,13 @@ def parse_row_by_type(
             else:
                 raise ValueError(f"Invalid direction: {raw_direction}")
 
-        # Cast to Literal after validation
         direction = cast(Literal["bullish", "bearish"], raw_direction)
 
         result: BackfillTradeAlertRow = {
             "created_at": timestamp,
             "ticker": ticker,
             "direction": direction,
-            "price": price,
+            "price": Decimal(str(price)),
             "source": source,
             "tv_alert_message": tv_alert_message,
         }
@@ -359,17 +334,73 @@ def parse_row_by_type(
 
     elif data_type == "zones":
         # Check for pipe-delimited format (new unified format from TradingView)
-        # Format: FVG|ticker|zone_name|top_price|bottom_price
         if len(parts) == 1 and "|" in parts[0]:
             tv_alert_message = parts[0]
             zone_parts = tv_alert_message.split("|")
+            source = zone_parts[0].upper()
 
+            # FVGACTIVE: batch snapshot of all active zones
+            # Format: FVGACTIVE|ticker|demand|top|bottom;supply|top|bottom;...
+            if source == "FVGACTIVE":
+                if len(zone_parts) < 3:
+                    raise ValueError(f"FVGACTIVE needs at least 3 fields: {tv_alert_message}")
+                ticker = zone_parts[1].replace("!", "")
+                zones_str = "|".join(zone_parts[2:])
+                zone_entries = zones_str.split(";")
+                zone_rows: list[BackfillRow] = []
+                for entry in zone_entries:
+                    entry_parts = entry.split("|")
+                    if len(entry_parts) < 3:
+                        continue
+                    zone_name = entry_parts[0].lower()  # demand or supply
+                    try:
+                        top_price = Decimal(entry_parts[1])
+                        bottom_price = Decimal(entry_parts[2])
+                    except InvalidOperation:
+                        continue
+                    zone_rows.append(
+                        BackfillZoneRow(
+                            created_at=timestamp,
+                            ticker=ticker,
+                            name=zone_name,
+                            top_price=top_price,
+                            bottom_price=bottom_price,
+                            source="FVG",
+                            tv_alert_message=tv_alert_message,
+                        )
+                    )
+                if not zone_rows:
+                    raise ValueError(f"No valid zones in FVGACTIVE: {tv_alert_message}")
+                return zone_rows
+
+            # FVGFILL: zone invalidation
+            # Format: FVGFILL|ticker|demand|top|bottom
+            if source == "FVGFILL":
+                if len(zone_parts) < 5:
+                    raise ValueError(f"FVGFILL needs 5 fields: {tv_alert_message}")
+                ticker = zone_parts[1].replace("!", "")
+                zone_name = zone_parts[2].lower()  # demand or supply
+                try:
+                    top_price = Decimal(zone_parts[3])
+                    bottom_price = Decimal(zone_parts[4])
+                except InvalidOperation as e:
+                    raise ValueError(f"Invalid price: {e}")
+                return BackfillZoneRow(
+                    created_at=timestamp,
+                    ticker=ticker,
+                    name=zone_name,
+                    top_price=top_price,
+                    bottom_price=bottom_price,
+                    source="FVGFILL",
+                    tv_alert_message=tv_alert_message,
+                )
+
+            # Other zone formats: source|ticker|zone_name|top_price|bottom_price
             if len(zone_parts) < 5:
                 raise ValueError(
                     f"Expected 5 pipe-delimited fields, got {len(zone_parts)}: {tv_alert_message}"
                 )
 
-            source = zone_parts[0]
             ticker = zone_parts[1].replace("!", "")
             zone_name = zone_parts[2]
             try:
@@ -392,15 +423,15 @@ def parse_row_by_type(
                 raise ValueError(f"Invalid price: {e}")
             tv_alert_message = message
 
-        return {
-            "created_at": timestamp,
-            "ticker": ticker,
-            "name": zone_name,
-            "top_price": top_price,
-            "bottom_price": bottom_price,
-            "source": source,
-            "tv_alert_message": tv_alert_message,
-        }
+        return BackfillZoneRow(
+            created_at=timestamp,
+            ticker=ticker,
+            name=zone_name,
+            top_price=top_price,
+            bottom_price=bottom_price,
+            source=source,
+            tv_alert_message=tv_alert_message,
+        )
 
     elif data_type == "conditions":
         # Format: source,ticker,opinion,overext,mom,vol,price_dev,vol_surge,structure,time_mult,session_pct
@@ -694,23 +725,33 @@ async def insert_rows_by_type(
 
     elif row_type == "zones":
         for zone_row in cast(list[BackfillZoneRow], rows):
-            result = await repos.db.execute(
-                """
-                INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6)
-                ON CONFLICT DO NOTHING
-                """,
-                zone_row["created_at"],
-                zone_row["ticker"],
-                zone_row["name"],
-                zone_row["top_price"],
-                zone_row["bottom_price"],
-                zone_row["tv_alert_message"],
-            )
-            if "INSERT 0 1" in result:
+            if zone_row["source"] == "FVGFILL":
+                # FVGFILL invalidates a zone rather than inserting one
+                await repos.zones.invalidate_zone_by_details(
+                    zone_row["ticker"],
+                    zone_row["name"],
+                    float(zone_row["top_price"]),
+                    float(zone_row["bottom_price"]),
+                )
                 inserted += 1
             else:
-                skipped_duplicates += 1
+                result = await repos.db.execute(
+                    """
+                    INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
+                    VALUES ($1, $2, $3, $4, $5, $6)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    zone_row["created_at"],
+                    zone_row["ticker"],
+                    zone_row["name"],
+                    zone_row["top_price"],
+                    zone_row["bottom_price"],
+                    zone_row["tv_alert_message"],
+                )
+                if "INSERT 0 1" in result:
+                    inserted += 1
+                else:
+                    skipped_duplicates += 1
 
     elif row_type == "conditions":
         # Each row is already a complete conditions record (no pivoting needed)

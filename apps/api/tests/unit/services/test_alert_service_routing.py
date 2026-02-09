@@ -184,7 +184,7 @@ class TestContextAlertRouting:
     """
     Test that CONTEXT alerts are stored correctly via repositories.
 
-    CONTEXT alert sources: KDL, MPL, MA, RVW, DVW, FVG, FVGACTIVE, FVGFILL, COND
+    CONTEXT alert sources: KDL, MPL, MA, RVW, DVW, FVGACTIVE, FVGFILL, COND
     Target tables: levels, zones, conditions, gaps
     """
 
@@ -230,40 +230,6 @@ class TestContextAlertRouting:
             ticker,
         )
         assert level_alerts_count == 0, "MA level should NOT be in level_alerts table"
-
-    @pytest.mark.asyncio
-    async def test_zone_stored_in_zones_table(self, db):
-        """
-        FVG zone alert should be stored in zones table.
-        """
-        ticker = "MES1"
-        source = "FVG"
-
-        repo = AlertRepository(db)
-        await repo.store_zone(
-            ticker=ticker,
-            zone_type="bull_fvg",
-            top=6055.00,
-            bottom=6050.00,
-            source=source,
-            tv_alert_message="FVG|MES1|bull|6055|6050",
-        )
-
-        # Verify in zones table (bull_fvg gets stored as "demand")
-        row = await db.fetchrow(
-            "SELECT * FROM zones WHERE ticker = $1 AND name = 'demand'",
-            ticker,
-        )
-        assert row is not None, "FVG zone should be in zones table"
-        assert float(row["top_price"]) == 6055.00
-        assert float(row["bottom_price"]) == 6050.00
-
-        # Verify NOT in trade_alerts table
-        trade_alerts_count = await db.fetchval(
-            "SELECT COUNT(*) FROM trade_alerts WHERE source = 'FVG' AND ticker = $1",
-            ticker,
-        )
-        assert trade_alerts_count == 0, "FVG zone should NOT be in trade_alerts table"
 
     @pytest.mark.asyncio
     async def test_conditions_stored_in_conditions_table(self, db):
@@ -492,7 +458,6 @@ class TestServiceConsistency:
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
         "MPL",
-        "FVG",
         "FVGACTIVE",
         "FVGFILL",
         "MA",

@@ -7,13 +7,12 @@ Parses incoming TradingView webhook alerts:
 
 Alert Categories:
 - TRADE: REV, REVM, MAC, ORB, FVGREV (actionable, may trigger trades)
-- CONTEXT: KDL, MPL, MA, RVW, DVW, FVG, COND, PRICE (market data)
+- CONTEXT: KDL, MPL, MA, RVW, DVW, COND, PRICE (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
 - KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
 - MPL: Market Profile Levels (VAH, VAL, POC, etc.)
-- FVG: Fair Value Gaps (bull/bear zones)
 - MA:  Moving Averages (EMAs, SMAs at various timeframes)
 - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
 - DVW: Daily VWAP (1-3 day anchored VWAPs)
@@ -31,7 +30,6 @@ from domain.types import (
     ParsedPriceAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedTradeAlertDict,
-    ParsedZoneAlertDict,
     ParsedZoneFillAlertDict,
     ParsedZoneItemDict,
     ParsedZonesAlertDict,
@@ -190,7 +188,6 @@ def parse_context_alert(
     Formats:
     - KDL|MES1!|sett:6050|ph:6075|...     (Key Daily Levels)
     - MPL|MES1!|poc:6045|vah:6060|...     (Market Profile Levels)
-    - FVG|MES1!|bull|6050|6045            (Fair Value Gap)
     - MA|MES1!|5m8EMA|6048.75             (Moving Average)
     - RVW|MES1!|D|6045.25                 (Rolling VWAP)
     - DVW|MES1!|2D|6042.75                (Daily VWAP)
@@ -229,10 +226,6 @@ def parse_context_alert(
         result = _parse_level_alert("static", ticker, parts[2:], level_names, source="MPL")
         if result:
             result["source"] = "MPL"
-
-    # Fair Value Gaps (zone format)
-    elif alert_type == "FVG":
-        result = _parse_fvg_alert(ticker, parts[2:], message)
 
     elif alert_type == "FVGACTIVE":
         result = _parse_fvg_active_alert(ticker, parts[2:])
@@ -347,41 +340,11 @@ def _parse_level_alert(
     return result
 
 
-def _parse_fvg_alert(
-    ticker: str, parts: list[str], message: str = ""
-) -> Optional[ParsedZoneAlertDict]:
-    """
-    Parse FVG (Fair Value Gap) alert.
-
-    Format: FVG|MES1!|bull|6050|6045
-    """
-    if len(parts) < 3:
-        log_warning(f"Skipping invalid FVG alert: missing parts. Message: {message}")
-        return None
-
-    try:
-        zone_type = parts[0].lower()  # bull or bear
-        top_price = float(parts[1])
-        bottom_price = float(parts[2])
-    except (ValueError, IndexError) as e:
-        log_warning(f"Skipping invalid FVG alert values: {e}. Message: {message}")
-        return None
-
-    return ParsedZoneAlertDict(
-        type="zone",
-        zone_type=f"{zone_type}_fvg",
-        ticker=ticker,
-        top_price=top_price,
-        bottom_price=bottom_price,
-        source="FVG",
-    )
-
-
 def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[ParsedZonesAlertDict]:
     """
     Parse FVGACTIVE (all currently active/unfilled FVG zones).
 
-    Format: FVGACTIVE|MES1!|bull|6045|6040;bear|6080|6075;bear|6090|6085
+    Format: FVGACTIVE|MES1!|demand|6045|6040;supply|6080|6075;supply|6090|6085
     """
     if len(parts) < 1 or not parts[0]:
         return None
@@ -397,11 +360,9 @@ def _parse_fvg_active_alert(ticker: str, parts: list[str]) -> Optional[ParsedZon
             continue
 
         try:
-            direction = entry_parts[0].lower()  # bull or bear
+            zone_type = entry_parts[0].lower()  # demand or supply
             top_price = float(entry_parts[1])
             bottom_price = float(entry_parts[2])
-
-            zone_type = "demand" if direction == "bull" else "supply"
 
             zones.append(
                 ParsedZoneItemDict(
@@ -423,24 +384,22 @@ def _parse_fvg_fill_alert(
     """
     Parse FVGFILL (notification that an FVG zone was filled/mitigated).
 
-    Format: FVGFILL|MES1!|bull|6050|6045
+    Format: FVGFILL|MES1!|demand|6050|6045
     """
     if len(parts) < 3:
         log_warning(f"Skipping invalid FVGFILL alert: missing parts. Message: {message}")
         return None
 
     try:
-        direction = parts[0].lower()  # bull or bear
+        zone_type = parts[0].lower()  # demand or supply
         top_price = float(parts[1])
         bottom_price = float(parts[2])
-
-        zone_type = "demand" if direction == "bull" else "supply"
 
         return ParsedZoneFillAlertDict(
             type="zone_fill",
             ticker=ticker,
             zone_type=zone_type,
-            direction=direction,
+            direction=zone_type,
             top_price=top_price,
             bottom_price=bottom_price,
             source="FVG",
