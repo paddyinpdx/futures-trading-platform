@@ -5,10 +5,15 @@ Handles all database operations for trade alerts, level alerts, confidence recor
 price levels, zones, and gaps.
 """
 
+from __future__ import annotations
+
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 from uuid import UUID
+
+if TYPE_CHECKING:
+    import asyncpg
 
 import pytz
 
@@ -25,6 +30,76 @@ from domain.types import (
 from utils.logger import log_debug, log_info
 
 from .base import BaseRepository
+
+# =============================================================================
+# Backtest Qualification Batch Mode — same pattern as trade_logger batch mode.
+# Accumulates qualification UPSERT data in memory, flushes once at end of day.
+# =============================================================================
+_qual_batch_enabled: bool = False
+_qual_batch: list[tuple[UUID, str, str | None, str | None, UUID | None]] = []
+# Each entry: (alert_id, details_json, trace_json, skip_reason, backtest_run_id)
+
+
+def enable_qual_batch_mode() -> None:
+    """Enable qualification batch mode for backtests."""
+    global _qual_batch_enabled, _qual_batch
+    _qual_batch_enabled = True
+    _qual_batch = []
+
+
+def disable_qual_batch_mode() -> None:
+    """Disable qualification batch mode and clear pending entries."""
+    global _qual_batch_enabled, _qual_batch
+    _qual_batch_enabled = False
+    _qual_batch = []
+
+
+def get_qual_batch_size() -> int:
+    """Get the number of pending qualification entries."""
+    return len(_qual_batch)
+
+
+async def flush_qual_batch(db_pool: asyncpg.Pool[asyncpg.Record]) -> int:
+    """Flush all batched qualification entries to the database.
+
+    Uses executemany with the same UPSERT query as the individual methods.
+
+    Args:
+        db_pool: Database connection pool
+
+    Returns:
+        Number of entries flushed
+    """
+    global _qual_batch
+
+    if not _qual_batch:
+        return 0
+
+    count = len(_qual_batch)
+    entries = _qual_batch
+    _qual_batch = []
+
+    try:
+        async with db_pool.acquire() as conn:
+            await conn.executemany(
+                """
+                INSERT INTO trade_alert_qualifications
+                    (trade_alert_id, qualification_details, qualification_trace, trade_skip_reason, backtest_run_id)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
+                    qualification_details = EXCLUDED.qualification_details,
+                    qualification_trace = EXCLUDED.qualification_trace,
+                    trade_skip_reason = EXCLUDED.trade_skip_reason,
+                    created_at = now()
+                """,
+                entries,
+            )
+        return count
+    except Exception as e:
+        from utils.logger import log_error
+
+        log_error(f"Failed to batch flush {count} qualification entries: {e}")
+        return 0
 
 
 class AlertRepository(BaseRepository):
@@ -462,13 +537,16 @@ class AlertRepository(BaseRepository):
         Uses UPSERT to update existing qualification if one exists for the alert+run combo.
         This prevents duplicate records during reprocessing.
 
+        In batch mode (backtests), accumulates entries and returns a placeholder UUID.
+        Flush with flush_qual_batch() at end of day.
+
         Args:
             alert_id: Alert UUID
             qualification_result: TradeAlertQualificationResult object
             backtest_run_id: Optional backtest run ID (None for live trading)
 
         Returns:
-            UUID of qualification record (created or updated)
+            UUID of qualification record (created or updated), or alert_id as placeholder in batch mode
         """
         import json
 
@@ -481,8 +559,24 @@ class AlertRepository(BaseRepository):
             "nearest_resistance": qualification_result.nearest_resistance,
         }
 
-        # Extract qualification trace if available
+        details_json = json.dumps(details)
         qualification_trace = qualification_result.qualification_trace
+        trace_json = json.dumps(qualification_trace) if qualification_trace else None
+
+        # Batch mode: accumulate skip records instead of writing immediately.
+        # Trade-qualified records (action="trade") must be written immediately
+        # because trades reference them via FK (trades.trade_alert_qualification_id).
+        if _qual_batch_enabled and qualification_result.action != "trade":
+            _qual_batch.append(
+                (
+                    alert_id,
+                    details_json,
+                    trace_json,
+                    qualification_result.skip_reason,
+                    backtest_run_id,
+                )
+            )
+            return alert_id  # Placeholder — real ID assigned during flush
 
         row = await self.fetchrow(
             """
@@ -496,8 +590,8 @@ class AlertRepository(BaseRepository):
             RETURNING id
         """,
             alert_id,
-            json.dumps(details),
-            json.dumps(qualification_trace) if qualification_trace else None,
+            details_json,
+            trace_json,
             qualification_result.skip_reason,
             backtest_run_id,
         )
@@ -527,13 +621,15 @@ class AlertRepository(BaseRepository):
         alert types. Creates a qualification record with the skip reason,
         so the UI can show why the alert was ignored.
 
+        In batch mode (backtests), accumulates entries and returns a placeholder UUID.
+
         Args:
             alert_id: Alert UUID
             skip_reason: Why this alert was rejected (e.g., "alert_source_ticker_not_configured")
             backtest_run_id: Optional backtest run ID (None for live trading)
 
         Returns:
-            UUID of qualification record (created or updated)
+            UUID of qualification record (created or updated), or alert_id as placeholder in batch mode
         """
         import json
 
@@ -544,6 +640,13 @@ class AlertRepository(BaseRepository):
             "nearest_support": None,
             "nearest_resistance": None,
         }
+
+        details_json = json.dumps(details)
+
+        # Batch mode: accumulate instead of writing
+        if _qual_batch_enabled:
+            _qual_batch.append((alert_id, details_json, None, skip_reason, backtest_run_id))
+            return alert_id  # Placeholder
 
         row = await self.fetchrow(
             """
@@ -556,7 +659,7 @@ class AlertRepository(BaseRepository):
             RETURNING id
             """,
             alert_id,
-            json.dumps(details),
+            details_json,
             skip_reason,
             backtest_run_id,
         )
@@ -1146,7 +1249,6 @@ class AlertRepository(BaseRepository):
             Dict mapping dates to the time (PT) of the first alert on that day.
             Days with no alerts are not included.
         """
-        from datetime import time
 
         if not ticker_source_pairs:
             return {}

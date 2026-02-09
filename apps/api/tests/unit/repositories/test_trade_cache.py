@@ -185,8 +185,8 @@ class TestBreakevenCacheMutation:
         assert exit_settings["stop_loss_points"] == 0
 
     @pytest.mark.asyncio
-    async def test_breakeven_cache_matches_db(self, db):
-        """After breakeven, cache and DB agree on exit_settings."""
+    async def test_breakeven_cache_only_in_backtest(self, db):
+        """In backtest mode, breakeven updates cache but skips DB write."""
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -202,16 +202,39 @@ class TestBreakevenCacheMutation:
 
         await repo.move_stop_to_breakeven(trade["id"])
 
-        # Read from cache
+        # Cache should be updated
         cached = await repo.get_trade_by_id(trade["id"])
+        assert cached["breakeven_triggered"] is True
+        exit_settings = cached["exit_settings"]
+        assert isinstance(exit_settings, dict)
+        assert exit_settings["stop_loss_points"] == 0
 
-        # Read from DB
+        # DB should NOT be updated (cache-only mode)
         disable_backtest_trade_cache()
         from_db = await repo.get_trade_by_id(trade["id"])
         assert from_db is not None
+        assert from_db["breakeven_triggered"] is False  # DB not written
 
-        # Both should show breakeven
-        assert cached["breakeven_triggered"] is True
+    @pytest.mark.asyncio
+    async def test_breakeven_writes_db_in_live_mode(self, db):
+        """In live mode (cache disabled), breakeven writes to DB normally."""
+        repo = TradeRepository(db)
+        disable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES1",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "exit_settings": {"stop_loss_points": 10.0},
+            }
+        )
+
+        await repo.move_stop_to_breakeven(trade["id"])
+
+        from_db = await repo.get_trade_by_id(trade["id"])
+        assert from_db is not None
         assert from_db["breakeven_triggered"] is True
 
         db_exit_settings = from_db["exit_settings"]

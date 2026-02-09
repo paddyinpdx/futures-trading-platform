@@ -39,6 +39,9 @@ class TradeLogEntry:
 _batch_mode_enabled: bool = False
 _batch_logs: list[tuple[UUID, str, datetime]] = []
 
+# Skip mode: completely disables trade logging (no formatting, no accumulation)
+_skip_mode_enabled: bool = False
+
 
 def enable_batch_mode() -> None:
     """Enable batch mode - logs are accumulated instead of written immediately."""
@@ -52,6 +55,18 @@ def disable_batch_mode() -> None:
     global _batch_mode_enabled, _batch_logs
     _batch_mode_enabled = False
     _batch_logs = []
+
+
+def enable_skip_mode() -> None:
+    """Enable skip mode - all log calls return immediately (no-op)."""
+    global _skip_mode_enabled
+    _skip_mode_enabled = True
+
+
+def disable_skip_mode() -> None:
+    """Disable skip mode."""
+    global _skip_mode_enabled
+    _skip_mode_enabled = False
 
 
 def is_batch_mode() -> bool:
@@ -116,6 +131,7 @@ class TradeLogger:
         """
         Log a trade event.
 
+        In skip mode (backtests), returns immediately without any work.
         In batch mode (backtests), logs are accumulated and flushed later.
         In normal mode, logs are written immediately.
 
@@ -125,8 +141,11 @@ class TradeLogger:
             context_time: The logical time of the event (defaults to now for live trading)
 
         Returns:
-            UUID of the log entry, or None in batch mode / on failure
+            UUID of the log entry, or None in skip/batch mode / on failure
         """
+        if _skip_mode_enabled:
+            return None
+
         effective_time = context_time or datetime.now(pytz.UTC)
 
         # In batch mode, accumulate instead of writing

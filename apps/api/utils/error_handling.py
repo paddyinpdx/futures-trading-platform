@@ -38,6 +38,15 @@ from utils.logger import log_error
 if TYPE_CHECKING:
     from services.error_service import ErrorService, ErrorSeverity
 
+# Backtest fast path: skip error reporting overhead in critical_section
+_backtest_fast_path: bool = False
+
+
+def set_backtest_fast_path(enabled: bool) -> None:
+    """Enable/disable backtest fast path for critical_section."""
+    global _backtest_fast_path
+    _backtest_fast_path = enabled
+
 
 @asynccontextmanager
 async def critical_section(
@@ -54,8 +63,8 @@ async def critical_section(
     1. Reports the error via ErrorService (logs, persists, notifies)
     2. Re-raises the exception so the caller knows it failed
 
-    Use this for operations where silent failure would leave trades unprotected
-    or cause data inconsistencies.
+    In backtest mode (fast path), skips error reporting and just yields.
+    Exceptions propagate naturally without interception.
 
     Args:
         error_service: ErrorService instance for reporting (if None, falls back to logging)
@@ -74,6 +83,10 @@ async def critical_section(
             # If this fails, error is reported and re-raised
             ema_level = await self._get_ema_level(ticker, timeframe, period)
     """
+    if _backtest_fast_path:
+        yield
+        return
+
     from services.error_service import ErrorSeverity
 
     try:

@@ -100,6 +100,7 @@ from domain.types import (
     JsonValue,
     SystemConfigDict,
     TradeAlertForBacktest,
+    TradeRow,
     TradingEngineProtocol,
 )
 
@@ -114,12 +115,6 @@ from services.historical_prices import (
     _bucket_timestamp,
     _calculate_expected_timestamps,
     _identify_gaps,
-)
-from services.trading.trade_logger import (
-    disable_batch_mode,
-    enable_batch_mode,
-    flush_batch,
-    get_batch_size,
 )
 from utils.instruments import get_contract_multiplier, get_futures_multiplier, get_instrument_type
 from utils.logger import log_debug, log_info, log_warning
@@ -328,7 +323,12 @@ async def _run_backtest_impl(
     # Prime config cache + enable event bus fast path for backtest
     # Lazy import to avoid circular: backtest_service → subscribers → tts_service → backtesting
     from repositories.trades import disable_backtest_trade_cache, enable_backtest_trade_cache
-    from subscribers.alert_subscriber import cache_backtest_config, clear_backtest_config_cache
+    from subscribers.alert_subscriber import (
+        cache_backtest_config,
+        clear_backtest_config_cache,
+        disable_qual_batch_mode,
+        enable_qual_batch_mode,
+    )
 
     backtest_run_id = str(run_config.backtest_run_id) if run_config.backtest_run_id else None
     if backtest_run_id and run_config.config_settings:
@@ -336,6 +336,11 @@ async def _run_backtest_impl(
     event_bus = get_event_bus()
     event_bus.set_backtest_mode(True)
     enable_backtest_trade_cache()
+    enable_qual_batch_mode()
+
+    from utils.error_handling import set_backtest_fast_path
+
+    set_backtest_fast_path(True)
 
     try:
         # Run each date
@@ -378,6 +383,8 @@ async def _run_backtest_impl(
         }
     finally:
         disable_backtest_trade_cache()
+        disable_qual_batch_mode()
+        set_backtest_fast_path(False)
         event_bus.set_backtest_mode(False)
         if backtest_run_id:
             clear_backtest_config_cache(backtest_run_id)
@@ -634,8 +641,16 @@ async def _run_single_day_impl(
     backtest_run_id = params.get("backtest_run_id")
     cancelled = False
 
-    # Enable batch mode for trade logs (reduces DB writes ~10x)
-    enable_batch_mode()
+    # Skip trade logging entirely during backtest (no formatting, no accumulation, no DB writes)
+    from services.trading.trade_logger import enable_skip_mode
+
+    enable_skip_mode()
+
+    # Equity curve tracking — cached between snapshots, recomputed only on cache changes
+    _eq_last_gen = -1  # Force first computation
+    _eq_realized = 0.0
+    _eq_open_trades: list[TradeRow] = []
+    _eq_day_trades: list[TradeRow] = []
 
     try:
         for event_ts, event_type, event_data in event_stream:
@@ -703,26 +718,33 @@ async def _run_single_day_impl(
                 timer.stop("price_event")
 
                 # Capture equity snapshot from trade cache
-                from repositories.trades import _bt_cache, _bt_exits
+                # Uses generation counter to skip recomputation when nothing changed
+                from repositories.trades import _bt_cache, _bt_cache_generation, _bt_exits
 
                 if _bt_cache is not None and backtest_run_id:
-                    day_trades = [
-                        t
-                        for t in _bt_cache.values()
-                        if str(t.get("backtest_run_id")) == backtest_run_id
-                        and t.get("opened_at") is not None
-                        and day_start_utc <= t["opened_at"] < day_end_utc
-                    ]
-                    realized = 0.0
-                    for t in day_trades:
-                        if t["status"] == "closed":
-                            realized += float(t.get("pnl_dollars") or 0)
-                        else:
-                            for ex in (_bt_exits or {}).get(str(t["id"]), []):
-                                realized += float(ex.get("pnl_dollars") or 0)
-                    open_trades = [t for t in day_trades if t["status"] == "open"]
+                    if _bt_cache_generation != _eq_last_gen:
+                        # Cache changed — recompute day trades and realized P&L
+                        _eq_last_gen = _bt_cache_generation
+                        _eq_day_trades = [
+                            t
+                            for t in _bt_cache.values()
+                            if str(t.get("backtest_run_id")) == backtest_run_id
+                            and t.get("opened_at") is not None
+                            and day_start_utc <= t["opened_at"] < day_end_utc
+                        ]
+                        _eq_realized = 0.0
+                        _eq_open_trades = []
+                        for t in _eq_day_trades:
+                            if t["status"] == "closed":
+                                _eq_realized += float(t.get("pnl_dollars") or 0)
+                            else:
+                                for ex in (_bt_exits or {}).get(str(t["id"]), []):
+                                    _eq_realized += float(ex.get("pnl_dollars") or 0)
+                                if t["status"] == "open":
+                                    _eq_open_trades.append(t)
+
                     equity = compute_equity_snapshot(
-                        open_trades, realized, price, contract_multiplier
+                        _eq_open_trades, _eq_realized, price, contract_multiplier
                     )
                     equity_curve.append([ts_tz.timestamp() * 1000, equity])
 
@@ -831,41 +853,51 @@ async def _run_single_day_impl(
                         )
                 timer.stop("eod_safety_net")
 
-            # Final equity snapshot after EOD close
+            # Final equity snapshot after EOD close — reuse cached values
             if backtest_run_id:
-                from repositories.trades import _bt_cache, _bt_exits
+                from repositories.trades import _bt_cache, _bt_cache_generation, _bt_exits
 
                 if _bt_cache is not None:
-                    day_trades = [
-                        t
-                        for t in _bt_cache.values()
-                        if str(t.get("backtest_run_id")) == backtest_run_id
-                        and t.get("opened_at") is not None
-                        and day_start_utc <= t["opened_at"] < day_end_utc
-                    ]
-                    realized = 0.0
-                    for t in day_trades:
-                        if t["status"] == "closed":
-                            realized += float(t.get("pnl_dollars") or 0)
-                        else:
-                            for ex in (_bt_exits or {}).get(str(t["id"]), []):
-                                realized += float(ex.get("pnl_dollars") or 0)
-                    open_trades = [t for t in day_trades if t["status"] == "open"]
+                    # Refresh if cache changed since last snapshot
+                    if _bt_cache_generation != _eq_last_gen:
+                        _eq_last_gen = _bt_cache_generation
+                        _eq_day_trades = [
+                            t
+                            for t in _bt_cache.values()
+                            if str(t.get("backtest_run_id")) == backtest_run_id
+                            and t.get("opened_at") is not None
+                            and day_start_utc <= t["opened_at"] < day_end_utc
+                        ]
+                        _eq_realized = 0.0
+                        _eq_open_trades = []
+                        for t in _eq_day_trades:
+                            if t["status"] == "closed":
+                                _eq_realized += float(t.get("pnl_dollars") or 0)
+                            else:
+                                for ex in (_bt_exits or {}).get(str(t["id"]), []):
+                                    _eq_realized += float(ex.get("pnl_dollars") or 0)
+                                if t["status"] == "open":
+                                    _eq_open_trades.append(t)
                     equity = compute_equity_snapshot(
-                        open_trades, realized, last_price, contract_multiplier
+                        _eq_open_trades, _eq_realized, last_price, contract_multiplier
                     )
                     equity_curve.append([eod_dt.timestamp() * 1000, equity])
 
     finally:
         # =======================================================================
-        # CLEANUP: Flush batched trade logs and disable batch mode
+        # CLEANUP: Disable skip mode, flush batched qualifications
         # =======================================================================
-        timer.start("flush_logs")
-        if get_batch_size() > 0:
-            flushed = await flush_batch(db_pool)
-            log_debug(f"Flushed {flushed} batched trade logs")
-        disable_batch_mode()
-        timer.stop("flush_logs")
+        from services.trading.trade_logger import disable_skip_mode
+
+        disable_skip_mode()
+
+        timer.start("flush_batches")
+        from subscribers.alert_subscriber import flush_qual_batch, get_qual_batch_size
+
+        if get_qual_batch_size() > 0:
+            flushed_quals = await flush_qual_batch(db_pool)
+            log_debug(f"Flushed {flushed_quals} batched qualification records")
+        timer.stop("flush_batches")
 
     # =======================================================================
     # HANDLE CANCELLATION

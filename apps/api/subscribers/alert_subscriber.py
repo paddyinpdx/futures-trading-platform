@@ -70,6 +70,40 @@ def clear_backtest_config_cache(run_id: str) -> None:
     _backtest_config_cache.pop(run_id, None)
 
 
+# =============================================================================
+# Qualification batch mode — wrappers around repositories.alerts batch functions.
+# The backtester uses these to avoid importing repositories directly.
+# =============================================================================
+
+
+def enable_qual_batch_mode() -> None:
+    """Enable qualification batch accumulation for backtest."""
+    from repositories.alerts import enable_qual_batch_mode as _enable
+
+    _enable()
+
+
+def disable_qual_batch_mode() -> None:
+    """Disable qualification batch accumulation."""
+    from repositories.alerts import disable_qual_batch_mode as _disable
+
+    _disable()
+
+
+def get_qual_batch_size() -> int:
+    """Return number of pending batched qualification records."""
+    from repositories.alerts import get_qual_batch_size as _get_size
+
+    return _get_size()
+
+
+async def flush_qual_batch(db_pool: Any) -> int:
+    """Flush batched qualification records to DB. Returns count flushed."""
+    from repositories.alerts import flush_qual_batch as _flush
+
+    return await _flush(db_pool)
+
+
 class AlertQualifierSubscriber:
     """
     Qualifies trade alerts and publishes qualification results.

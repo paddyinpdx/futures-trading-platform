@@ -32,20 +32,23 @@ from .base import BaseRepository
 # =============================================================================
 _bt_cache: dict[str, TradeRow] | None = None  # trade_id -> TradeRow; None = disabled
 _bt_exits: dict[str, list[TradeExitRow]] | None = None  # trade_id -> [partial exits]
+_bt_cache_generation: int = 0  # Incremented on every cache mutation (for change detection)
 
 
 def enable_backtest_trade_cache() -> None:
     """Enable the in-memory trade cache for backtest mode."""
-    global _bt_cache, _bt_exits
+    global _bt_cache, _bt_exits, _bt_cache_generation
     _bt_cache = {}
     _bt_exits = {}
+    _bt_cache_generation = 0
 
 
 def disable_backtest_trade_cache() -> None:
     """Disable and clear the in-memory trade cache."""
-    global _bt_cache, _bt_exits
+    global _bt_cache, _bt_exits, _bt_cache_generation
     _bt_cache = None
     _bt_exits = None
+    _bt_cache_generation = 0
 
 
 def _normalize_for_cache(row: TradeRow) -> TradeRow:
@@ -59,6 +62,12 @@ def _normalize_for_cache(row: TradeRow) -> TradeRow:
     if isinstance(es, str):
         row["exit_settings"] = json.loads(es)
     return row
+
+
+def _bump_generation() -> None:
+    """Increment cache generation counter (signals equity recomputation needed)."""
+    global _bt_cache_generation
+    _bt_cache_generation += 1
 
 
 def has_open_or_pending_trades() -> bool:
@@ -586,6 +595,7 @@ class TradeRepository(BaseRepository):
             cached = _bt_cache.get(str(trade_id))
             if cached:
                 cached["status"] = status
+                _bump_generation()
         return result
 
     async def update_trade_scale_out_targets(
@@ -813,9 +823,20 @@ class TradeRepository(BaseRepository):
         Move stop loss to entry (breakeven). Sets stop_loss_points to 0 in exit_settings
         and marks breakeven_triggered = TRUE in a single atomic update.
 
+        In backtest mode, only updates cache (final state written at trade close).
+
         Args:
             trade_id: The trade UUID
         """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["breakeven_triggered"] = True
+                exit_settings = cached.get("exit_settings")
+                if isinstance(exit_settings, dict):
+                    exit_settings["stop_loss_points"] = 0
+            return
+
         await self.execute(
             """
             UPDATE trades
@@ -825,41 +846,46 @@ class TradeRepository(BaseRepository):
             """,
             trade_id,
         )
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["breakeven_triggered"] = True
-                exit_settings = cached.get("exit_settings")
-                if isinstance(exit_settings, dict):
-                    exit_settings["stop_loss_points"] = 0
 
     async def start_ema_reclaim_window(self, trade_id: UUID, start_time: datetime) -> None:
         """
         Start the EMA reclaim window when price loses EMA.
 
+        In backtest mode, only updates cache (final state written at trade close).
+
         Args:
             trade_id: The trade UUID
             start_time: When the EMA loss was detected
         """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["ema_reclaim_start"] = start_time
+            return
+
         await self.execute(
             "UPDATE trades SET ema_reclaim_start = $1 WHERE id = $2",
             start_time,
             trade_id,
         )
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["ema_reclaim_start"] = start_time
 
     async def mark_ema_reclaimed(self, trade_id: UUID) -> None:
         """
         Mark that price has reclaimed the EMA after losing it.
 
         Clears ema_reclaim_start and sets ema_reclaimed = true.
+        In backtest mode, only updates cache (final state written at trade close).
 
         Args:
             trade_id: The trade UUID
         """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["ema_reclaimed"] = True
+                cached["ema_reclaim_start"] = None
+            return
+
         await self.execute(
             """
             UPDATE trades
@@ -868,27 +894,26 @@ class TradeRepository(BaseRepository):
             """,
             trade_id,
         )
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["ema_reclaimed"] = True
-                cached["ema_reclaim_start"] = None
 
     async def clear_ema_reclaim_start(self, trade_id: UUID) -> None:
         """
         Clear the EMA reclaim start time (e.g., after exit or if tracking reset).
 
+        In backtest mode, only updates cache (final state written at trade close).
+
         Args:
             trade_id: The trade UUID
         """
-        await self.execute(
-            "UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1",
-            trade_id,
-        )
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
             if cached:
                 cached["ema_reclaim_start"] = None
+            return
+
+        await self.execute(
+            "UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1",
+            trade_id,
+        )
 
     async def delete_pending_trade(self, trade_id: UUID) -> None:
         """
@@ -900,6 +925,7 @@ class TradeRepository(BaseRepository):
         await self.execute("DELETE FROM trades WHERE id = $1", trade_id)
         if _bt_cache is not None:
             _bt_cache.pop(str(trade_id), None)
+            _bump_generation()
 
     async def get_all_open_trades(self) -> List[TradeRow]:
         """
@@ -979,6 +1005,7 @@ class TradeRepository(BaseRepository):
         result = cast(TradeRow, dict(trade))
         if _bt_cache is not None:
             _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bump_generation()
         return result
 
     async def create_pending_trade(self, trade_data: TradeCreateInput) -> TradeRow:
@@ -1042,6 +1069,7 @@ class TradeRepository(BaseRepository):
         result = cast(TradeRow, dict(trade))
         if _bt_cache is not None:
             _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bump_generation()
         return result
 
     async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> Optional[TradeRow]:
@@ -1092,6 +1120,7 @@ class TradeRepository(BaseRepository):
         result = cast(TradeRow, dict(updated))
         if _bt_cache is not None:
             _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bump_generation()
         return result
 
     async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[TradeRow]:
@@ -1241,6 +1270,7 @@ class TradeRepository(BaseRepository):
         result = cast(TradeRow, dict(updated))
         if _bt_cache is not None:
             _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bump_generation()
         return result
 
     # =========================================================================
@@ -1282,6 +1312,7 @@ class TradeRepository(BaseRepository):
             if trade_id_str not in _bt_exits:
                 _bt_exits[trade_id_str] = []
             _bt_exits[trade_id_str].append(result)
+            _bump_generation()
         return result
 
     async def get_next_exit_sequence(self, trade_id: UUID) -> int:
@@ -1326,17 +1357,21 @@ class TradeRepository(BaseRepository):
         """
         Mark that runner breakeven has been triggered for a trade.
 
+        In backtest mode, only updates cache (final state written at trade close).
+
         Args:
             trade_id: The trade UUID
         """
-        await self.execute(
-            "UPDATE trades SET runner_breakeven_triggered = TRUE WHERE id = $1",
-            trade_id,
-        )
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
             if cached:
                 cached["runner_breakeven_triggered"] = True
+            return
+
+        await self.execute(
+            "UPDATE trades SET runner_breakeven_triggered = TRUE WHERE id = $1",
+            trade_id,
+        )
 
     async def get_exits_for_trade(self, trade_id: UUID) -> List[TradeExitRow]:
         """
