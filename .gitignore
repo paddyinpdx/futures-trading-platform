@@ -24,6 +24,8 @@ venv-client/
 .hypothesis/
 .tests-passed
 db/backups/
+scripts/*.json
+scripts/backtesting/*.json
 
 # Test reports (ephemeral)
 **/tests/report-*.html
