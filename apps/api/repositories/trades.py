@@ -1470,3 +1470,43 @@ class TradeRepository(BaseRepository):
             """
             rows = await self.fetch(query, ticker)
         return [cast(TradeRow, dict(row)) for row in rows]
+
+    async def update_exit_conditions(
+        self,
+        trade_id: UUID,
+        exit_settings_patch: dict[str, object],
+        ema_at_open: Optional[float] = None,
+    ) -> Optional[TradeRow]:
+        """
+        Merge exit condition changes into exit_settings JSONB and optionally set ema_at_open.
+
+        Args:
+            trade_id: The trade UUID
+            exit_settings_patch: Dict of top-level exit_settings keys to merge
+                (e.g., {"ema_exit": {"enabled": true, ...}})
+            ema_at_open: If provided, also set the ema_at_open column
+
+        Returns:
+            Updated trade row or None if not found
+        """
+        patch_json = json.dumps(exit_settings_patch)
+
+        if ema_at_open is not None:
+            query = """
+                UPDATE trades
+                SET exit_settings = COALESCE(exit_settings, '{}') || $1::jsonb,
+                    ema_at_open = $2
+                WHERE id = $3 AND status = 'open'
+                RETURNING *
+            """
+            row = await self.fetchrow(query, patch_json, Decimal(str(ema_at_open)), trade_id)
+        else:
+            query = """
+                UPDATE trades
+                SET exit_settings = COALESCE(exit_settings, '{}') || $1::jsonb
+                WHERE id = $2 AND status = 'open'
+                RETURNING *
+            """
+            row = await self.fetchrow(query, patch_json, trade_id)
+
+        return cast(TradeRow, dict(row)) if row else None

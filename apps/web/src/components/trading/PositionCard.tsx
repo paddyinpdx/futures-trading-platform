@@ -638,11 +638,14 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
                   isOpen={showPriceEditor}
                   onClose={() => setShowPriceEditor(false)}
                   tradeId={position.id}
+                  ticker={position.ticker}
                   currentPrice={position.current_price || position.entry_price}
                   direction={direction}
                   currentTarget={position.price_profit_target}
                   currentStop={position.price_stop_loss}
                   initialMode={priceEditorMode}
+                  emaLevel={position.ema_level}
+                  emaExitEnabled={position.ema_exit_enabled}
                   onUpdate={() => onClose?.()}
                 />
               </>

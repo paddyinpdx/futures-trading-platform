@@ -10,11 +10,14 @@ interface PriceTargetEditorProps {
   isOpen: boolean
   onClose: () => void
   tradeId: string
+  ticker: string
   currentPrice: number
   direction: 'long' | 'short'
   currentTarget?: number | null
   currentStop?: number | null
   initialMode?: 'target' | 'stop'
+  emaLevel?: number | null
+  emaExitEnabled?: boolean
   onUpdate: () => void
 }
 
@@ -22,12 +25,15 @@ export function PriceTargetEditor({
   isOpen,
   onClose,
   tradeId,
+  ticker,
   currentPrice,
   direction,
   currentTarget,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   currentStop,
   initialMode = 'target',
+  emaLevel,
+  emaExitEnabled = false,
   onUpdate,
 }: PriceTargetEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
@@ -38,6 +44,8 @@ export function PriceTargetEditor({
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [livePrice, setLivePrice] = useState<number>(currentPrice)
+  const [emaEnabled, setEmaEnabled] = useState(emaExitEnabled)
+  const [togglingEma, setTogglingEma] = useState(false)
 
   // Load levels and zones
   useEffect(() => {
@@ -46,8 +54,9 @@ export function PriceTargetEditor({
       loadData()
       setSelectedValue(null)
       setCustomPrice('')
+      setEmaEnabled(emaExitEnabled)
     }
-  }, [isOpen, initialMode])
+  }, [isOpen, initialMode, emaExitEnabled])
 
   // Reload data when mode changes
   useEffect(() => {
@@ -86,8 +95,8 @@ export function PriceTargetEditor({
     setLoading(true)
     try {
       const [levelsData, zonesData] = await Promise.all([
-        api.getLevels(),
-        api.getZones(),
+        api.getLevels(ticker),
+        api.getZones(ticker),
       ])
       setLevels(levelsData)
       setZones(zonesData)
@@ -177,6 +186,20 @@ export function PriceTargetEditor({
     return null
   }
 
+  const handleToggleEma = async () => {
+    setTogglingEma(true)
+    try {
+      const newEnabled = !emaEnabled
+      await api.updateExitConditions(tradeId, newEnabled ? ['ema_exit'] : [])
+      setEmaEnabled(newEnabled)
+      onUpdate()
+    } catch (error) {
+      console.error('Failed to toggle EMA exit:', error)
+    } finally {
+      setTogglingEma(false)
+    }
+  }
+
   const handleSave = async () => {
     setSaving(true)
     try {
@@ -233,7 +256,7 @@ export function PriceTargetEditor({
       <DialogContent className='max-w-3xl max-h-[85vh] overflow-hidden flex flex-col'>
         <DialogHeader>
           <DialogTitle className='text-xl'>
-            {mode === 'target' ? 'Set Profit Target' : 'Set Stop Loss'}
+            {mode === 'target' ? 'Set Profit Target' : 'Set Stop Loss or Exit Condition'}
           </DialogTitle>
           <div className='text-sm text-muted-foreground mt-2'>
             Current Price: <span className='font-semibold'>${livePrice.toFixed(2)}</span>
@@ -370,6 +393,37 @@ export function PriceTargetEditor({
               </div>
             )}
           </div>
+
+          {/* EMA Exit Condition (stop mode only) */}
+          {mode === 'stop' && emaLevel != null && (
+            <div className='border rounded-lg p-4 bg-card'>
+              <label className='text-sm font-semibold mb-2 block'>Exit Condition</label>
+              <label className='flex items-center gap-3 cursor-pointer'>
+                <input
+                  type='checkbox'
+                  checked={emaEnabled}
+                  onChange={handleToggleEma}
+                  disabled={togglingEma}
+                  className='h-4 w-4 rounded border-border'
+                />
+                <div className='flex-1'>
+                  <div className='text-sm font-medium'>
+                    Loss of 5m 8 EMA
+                    {togglingEma && (
+                      <span className='text-xs text-muted-foreground ml-2'>Saving...</span>
+                    )}
+                  </div>
+                  <div className='text-xs text-muted-foreground'>
+                    ${emaLevel.toFixed(2)} &mdash;{' '}
+                    <span className={emaLevel > livePrice ? 'text-green-600' : 'text-red-600'}>
+                      {Math.abs(emaLevel - livePrice).toFixed(1)} pts{' '}
+                      {emaLevel > livePrice ? 'above' : 'below'}
+                    </span>
+                  </div>
+                </div>
+              </label>
+            </div>
+          )}
 
           {loading && (
             <div className='text-center text-muted-foreground py-8'>

@@ -45,12 +45,11 @@ class KeryxAPI {
         let detail = ''
         try {
           const body = await response.json()
-          detail = JSON.stringify(body.detail ?? body)
+          detail = JSON.stringify(body.detail ?? body.message ?? body)
         } catch { /* no body */ }
         const errorMsg = `HTTP ${response.status}: ${response.statusText}`
-        if (showToast) {
-          toast.error(`Request failed: ${errorMsg}`)
-        }
+        // Always surface API errors — persist until manually dismissed
+        toast.error(detail ? `${errorMsg}\n${detail}` : errorMsg, { duration: Infinity })
         if (detail) {
           console.error(`Response detail: ${detail}`)
         }
@@ -279,6 +278,14 @@ class KeryxAPI {
     } else {
       toast.success(`Profit target set to $${priceProfitTarget.toFixed(2)}`)
     }
+  }
+
+  async updateExitConditions(tradeId: string, conditions: string[]): Promise<void> {
+    await this.request(`/trades/${tradeId}/exit-conditions`, {
+      method: 'PATCH',
+      body: JSON.stringify({ conditions }),
+    }, true)
+    toast.success('Exit conditions updated')
   }
 
   async updatePriceStopLoss(tradeId: string, priceStopLoss: number | null): Promise<void> {

@@ -236,7 +236,7 @@ class TradeUpdateResponse(BaseModel):
     status: str
     trade_id: str
     previous: Optional[float] = None
-    new_value: float
+    new_value: Optional[float] = None
 
     class Config:
         json_schema_extra = {
@@ -1013,6 +1013,12 @@ class OpenPosition(BaseModel):
     )
     contract_multiplier: Optional[int] = Field(
         default=1, description="Contract multiplier (derived from ticker)"
+    )
+
+    # EMA exit info
+    ema_level: Optional[float] = Field(default=None, description="Current 5m 8 EMA price level")
+    ema_exit_enabled: Optional[bool] = Field(
+        default=False, description="Whether EMA exit condition is active"
     )
 
     # Backtest tracking

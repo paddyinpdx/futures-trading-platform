@@ -117,6 +117,17 @@ class ConfirmTradeRequest(BaseModel):
     qualification_tags: list[str] = Field(default_factory=list)
 
 
+class ExitConditionsUpdate(BaseModel):
+    """Update exit conditions on an open trade.
+
+    Send the list of exit condition identifiers that should be enabled.
+    Conditions NOT in the list that were previously enabled will be disabled.
+    Valid identifiers: ema_exit, trailing, breakeven
+    """
+
+    conditions: list[str]
+
+
 class TradeModeUpdate(BaseModel):
     """Update trade management mode."""
 
