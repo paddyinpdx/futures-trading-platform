@@ -134,6 +134,14 @@ class TimeContext:
     zones: list[TimeContextZoneDict] = field(default_factory=list)
     market_conditions: list[TimeContextConditionDict] = field(default_factory=list)
 
+    # Pre-loaded warmup prices from previous days (for EMA seeding)
+    warmup_prices: list[tuple[datetime, float]] = field(default_factory=list)
+
+    # Lazily computed EMA cache: key = "5m8EMA", value = [(bar_close_time, ema_value)]
+    _computed_emas: dict[str, list[tuple[datetime, float]]] = field(
+        default_factory=dict, repr=False
+    )
+
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
         Get the most recent price at or before current simulation time.
@@ -404,6 +412,66 @@ class TimeContext:
                 conditions = mc
         return conditions
 
+    def get_computed_ema(self, ticker: str, timeframe: str, period: int) -> Optional[float]:
+        """
+        Compute EMA from pre-loaded price data and return value at current_time.
+
+        Lazily computes and caches the full EMA series from self.prices the first
+        time a (timeframe, period) combination is requested. Subsequent lookups
+        are a simple time-based search in the cached series.
+
+        Args:
+            ticker: Ticker symbol (must match context ticker)
+            timeframe: Candle timeframe (e.g., "5m", "1h")
+            period: EMA period (e.g., 5, 8, 21)
+
+        Returns:
+            EMA value at current_time, or None if insufficient data
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.current_time or not self.prices:
+            return None
+
+        from utils.indicators import build_candles_from_ticks, compute_ema, parse_timeframe_minutes
+
+        cache_key = f"{timeframe}{period}EMA"
+
+        if cache_key not in self._computed_emas:
+            # Build candles from warmup + day prices for proper EMA seeding
+            all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
+            interval_minutes = parse_timeframe_minutes(timeframe)
+            candles = build_candles_from_ticks(all_prices, interval_minutes)
+
+            if not candles:
+                return None
+
+            closes = [c for _, c in candles]
+            ema_values = compute_ema(closes, period)
+
+            # Store only non-None EMA values with their bar close times
+            series: list[tuple[datetime, float]] = []
+            for i, ema_val in enumerate(ema_values):
+                if ema_val is not None:
+                    series.append((candles[i][0], ema_val))
+
+            self._computed_emas[cache_key] = series
+
+        # Look up the most recent EMA value at or before current_time
+        series = self._computed_emas[cache_key]
+        if not series:
+            return None
+
+        ema_value: Optional[float] = None
+        for bar_time, val in series:
+            if bar_time <= self.current_time:
+                ema_value = val
+            else:
+                break
+
+        return ema_value
+
 
 async def load_time_context(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
@@ -441,6 +509,7 @@ async def load_time_context(
             levels=cached.levels,
             zones=cached.zones,
             market_conditions=cached.market_conditions,
+            warmup_prices=cached.warmup_prices,
         )
 
     from services.price_service import PRICE_POLLING_INTERVAL_SECONDS, get_price_service
@@ -459,6 +528,9 @@ async def load_time_context(
     else:
         # Fallback: Direct DB + ThetaData loading (for when PriceService not initialized)
         prices = await _load_historical_prices_direct(db_pool, ticker, backtest_date, tz)
+
+    # Load warmup prices (previous 7 days) for EMA seeding
+    warmup_prices = await _load_warmup_prices(db_pool, ticker, backtest_date, tz)
 
     # Load levels from database
     levels_raw = await db_pool.fetch(
@@ -573,6 +645,7 @@ async def load_time_context(
         levels=levels,
         zones=zones,
         market_conditions=market_conditions,
+        warmup_prices=warmup_prices,
     )
 
     # Cache for future use
@@ -617,3 +690,62 @@ async def _load_historical_prices_direct(
         backtest_date,
     )
     return [(row["timestamp"], float(row["price"])) for row in prices_raw]
+
+
+async def _load_warmup_prices(
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    ticker: str,
+    backtest_date: date,
+    tz: "pytz.BaseTzInfo",
+) -> list[tuple[datetime, float]]:
+    """
+    Load downsampled prices from the 7 calendar days before backtest_date for EMA warmup.
+
+    Returns one price per 5-minute interval (the last tick in each interval),
+    reducing ~373k raw ticks to ~5k rows while producing identical candle closes
+    and EMA values. The 5-minute granularity is sufficient because EMA is computed
+    from candle closes (smallest timeframe: 5m).
+
+    Args:
+        db_pool: asyncpg connection pool
+        ticker: Ticker symbol
+        backtest_date: The backtest date (prices loaded from days BEFORE this)
+        tz: Timezone
+
+    Returns:
+        List of (timestamp, price) tuples sorted chronologically
+    """
+    from datetime import timedelta
+
+    warmup_start = backtest_date - timedelta(days=7)
+    warmup_end = backtest_date - timedelta(days=1)
+
+    rows = await db_pool.fetch(
+        """
+        SELECT price, timestamp FROM (
+            SELECT price, created_at as timestamp,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY (EXTRACT(EPOCH FROM created_at)::bigint / 300)
+                       ORDER BY created_at DESC
+                   ) as rn
+            FROM prices
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE $2) BETWEEN $3 AND $4
+              AND source IN ('SCHWAB', 'THETADATA', 'DATABENTO')
+        ) sub
+        WHERE rn = 1
+        ORDER BY timestamp
+        """,
+        ticker,
+        str(tz),
+        warmup_start,
+        warmup_end,
+    )
+
+    warmup = [(row["timestamp"], float(row["price"])) for row in rows]
+    if warmup:
+        log_info(
+            f"[WARMUP] Loaded {len(warmup)} warmup candle closes for {ticker} "
+            f"({warmup_start} to {warmup_end})"
+        )
+    return warmup

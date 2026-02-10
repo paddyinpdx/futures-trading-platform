@@ -706,22 +706,25 @@ class TradeMonitoringService:
         time_context: Optional[TimeContext] = None,
     ) -> Optional[float]:
         """
-        Get current EMA level from database or time context.
+        Get current EMA level from database, time context, or computed from prices.
 
-        First checks the position ticker's EMA levels. If not found within a 5m window,
-        falls back to SPX EMA levels (since SPX and futures EMAs closely correlate).
+        Priority order:
+        1. Pre-loaded levels (backtest) or DB levels (live) for the ticker
+        2. Compute from price data (backtest: TimeContext.prices, live: DB prices)
+
+        The compute-from-prices fallback enables EMA periods that TradingView
+        doesn't send (e.g., period 5) — it Just Works with any period/timeframe.
 
         Args:
             ticker: Ticker symbol (position ticker)
             timeframe: EMA timeframe (e.g., "5m")
             period: EMA period (e.g., 8)
-            time_context: For backtesting (provides historical levels)
+            time_context: For backtesting (provides historical levels and prices)
 
         Returns:
             EMA level value or None if not found
         """
         level_name = f"{timeframe}{period}EMA"
-        fallback_ticker = "SPX"
 
         # Use time context for backtesting (only if it has levels pre-loaded)
         # A TimeContext with levels means backtesting; without levels means live trading
@@ -731,18 +734,13 @@ class TradeMonitoringService:
                 log_debug(f"EMA check using {ticker} {level_name}: {ema_level}")
                 return ema_level
 
-            # Fallback: query database for SPX level at context time (if ticker != SPX)
-            if ticker != fallback_ticker and time_context.current_time:
-                spx_level = await self._get_fallback_ema_from_db(
-                    fallback_ticker, level_name, time_context.current_time
-                )
-                if spx_level is not None:
-                    log_debug(
-                        f"EMA check using {fallback_ticker} {level_name} (fallback): {spx_level}"
-                    )
-                    return spx_level
+            # Compute from price data (backtest mode)
+            computed = time_context.get_computed_ema(ticker, timeframe, period)
+            if computed is not None:
+                log_debug(f"EMA check using computed {ticker} {level_name}: {computed:.2f}")
+                return computed
 
-            log_debug(f"No EMA level found for {ticker} or {fallback_ticker}")
+            log_debug(f"No EMA level found for {ticker} {level_name}")
             return None
 
         # Live mode - query database
@@ -752,34 +750,62 @@ class TradeMonitoringService:
             log_debug(f"EMA check using {ticker} {level_name}: {ema_level}")
             return ema_level
 
-        # Fallback to SPX in live mode (if ticker != SPX)
-        if ticker != fallback_ticker:
-            level = await self.repos.levels.get_level_by_name(fallback_ticker, level_name)
-            if level:
-                ema_level = float(level["price"])
-                log_debug(f"EMA check using {fallback_ticker} {level_name} (fallback): {ema_level}")
-                return ema_level
+        # Compute from today's price data (live mode)
+        computed = await self._compute_ema_from_db_prices(ticker, timeframe, period)
+        if computed is not None:
+            log_debug(f"EMA check using computed {ticker} {level_name}: {computed:.2f}")
+            return computed
 
-        log_debug(f"No EMA level found for {ticker} or {fallback_ticker}")
+        log_debug(f"No EMA level found for {ticker} {level_name}")
         return None
 
-    async def _get_fallback_ema_from_db(
+    async def _compute_ema_from_db_prices(
         self,
         ticker: str,
-        level_name: str,
-        as_of_time: datetime,
+        timeframe: str,
+        period: int,
     ) -> Optional[float]:
         """
-        Get EMA level from database at a specific time (for backtest fallback).
+        Compute EMA from recent price data in the database (live mode fallback).
 
-        Returns the most recent level within a 5-minute window before as_of_time.
+        Loads 7 calendar days of prices (today + 6 prior days) so the EMA
+        is properly seeded rather than starting cold. This is a rare fallback
+        path — only fires when TradingView doesn't send the EMA level.
         """
         from datetime import timedelta
 
-        # Look for level within 5 minute window
-        window_start = as_of_time - timedelta(minutes=5)
-        level = await self.repos.levels.get_at_time(ticker, level_name, as_of_time, window_start)
-        return float(level["price"]) if level else None
+        from utils.indicators import build_candles_from_ticks, compute_ema, parse_timeframe_minutes
+
+        today = datetime.now(self.tz).date()
+
+        # Load prices for each of the last 7 calendar days
+        all_ticks: list[tuple[datetime, float]] = []
+        for days_ago in range(7, -1, -1):  # 7 days ago → today, chronological
+            target_date = today - timedelta(days=days_ago)
+            price_rows = await self.repos.prices.get_prices_for_date(
+                ticker, target_date, timezone=str(self.tz)
+            )
+            for row in price_rows:
+                all_ticks.append((row["timestamp"], row["price"]))
+
+        if not all_ticks:
+            return None
+
+        interval_minutes = parse_timeframe_minutes(timeframe)
+        candles = build_candles_from_ticks(all_ticks, interval_minutes)
+
+        if not candles:
+            return None
+
+        closes = [c for _, c in candles]
+        ema_values = compute_ema(closes, period)
+
+        # Return the last computed EMA value
+        for val in reversed(ema_values):
+            if val is not None:
+                return val
+
+        return None
 
     def _parse_time(self, time_str: str) -> time:
         """Parse time string (HH:MM) to time object."""

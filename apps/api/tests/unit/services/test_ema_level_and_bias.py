@@ -63,38 +63,13 @@ class TestGetEmaLevel:
         mock_repos.levels.get_level_by_name.assert_called_with("MES1", "5m8EMA")
 
     @pytest.mark.asyncio
-    async def test_live_mode_fallback_to_spx(self, mock_repos, mock_monitoring_service):
-        """Live mode should fallback to SPX if ticker has no EMA."""
-        from services.trading.trade_monitoring_service import TradeMonitoringService
-
-        # First call for MES1 returns None, second for SPX returns value
-        async def mock_get_level(ticker, level_name):
-            if ticker == "SPX":
-                return {"price": 6945.0}
-            return None
-
-        mock_repos.levels.get_level_by_name = AsyncMock(side_effect=mock_get_level)
-
-        real_method = TradeMonitoringService._get_ema_level
-
-        result = await real_method(
-            mock_monitoring_service,
-            ticker="MES1",
-            timeframe="5m",
-            period=8,
-            time_context=None,
-        )
-
-        assert result == 6945.0
-        # Should have called for both MES1 and SPX
-        assert mock_repos.levels.get_level_by_name.call_count == 2
-
-    @pytest.mark.asyncio
     async def test_live_mode_returns_none_when_no_ema(self, mock_repos, mock_monitoring_service):
-        """Live mode should return None if no EMA found anywhere."""
+        """Live mode should return None if no EMA found anywhere (including computed)."""
         from services.trading.trade_monitoring_service import TradeMonitoringService
 
         mock_repos.levels.get_level_by_name.return_value = None
+        # Compute fallback also returns None (no price data)
+        mock_monitoring_service._compute_ema_from_db_prices = AsyncMock(return_value=None)
 
         real_method = TradeMonitoringService._get_ema_level
 
@@ -134,54 +109,6 @@ class TestGetEmaLevel:
         time_context.get_level.assert_called_with("MES1", "5m8EMA")
 
     @pytest.mark.asyncio
-    async def test_backtest_fallback_to_db_for_spx(self, mock_repos, mock_monitoring_service):
-        """Backtest should fallback to DB for SPX if not in time_context."""
-        from services.trading.trade_monitoring_service import TradeMonitoringService
-
-        pt_tz = pytz.timezone("America/Los_Angeles")
-        time_context = MagicMock()
-        time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-        time_context.levels = {"MES1": {}}  # Has levels but no EMA
-        time_context.get_level = MagicMock(return_value=None)  # No level found
-
-        # Mock the fallback DB query
-        mock_repos.levels.get_at_time = AsyncMock(return_value={"price": 6948.0})
-
-        real_method = TradeMonitoringService._get_ema_level
-        mock_monitoring_service._get_fallback_ema_from_db = AsyncMock(return_value=6948.0)
-
-        result = await real_method(
-            mock_monitoring_service,
-            ticker="MES1",
-            timeframe="5m",
-            period=8,
-            time_context=time_context,
-        )
-
-        assert result == 6948.0
-
-    @pytest.mark.asyncio
-    async def test_spx_ticker_no_fallback_needed(self, mock_repos, mock_monitoring_service):
-        """SPX ticker should not try fallback to SPX (it IS SPX)."""
-        from services.trading.trade_monitoring_service import TradeMonitoringService
-
-        mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
-
-        real_method = TradeMonitoringService._get_ema_level
-
-        result = await real_method(
-            mock_monitoring_service,
-            ticker="SPX",
-            timeframe="5m",
-            period=8,
-            time_context=None,
-        )
-
-        assert result == 6950.0
-        # Should only call once (no fallback since ticker IS SPX)
-        mock_repos.levels.get_level_by_name.assert_called_once_with("SPX", "5m8EMA")
-
-    @pytest.mark.asyncio
     async def test_different_timeframe_and_period(self, mock_repos, mock_monitoring_service):
         """Should correctly construct level name for different timeframes."""
         from services.trading.trade_monitoring_service import TradeMonitoringService
@@ -199,3 +126,77 @@ class TestGetEmaLevel:
         )
 
         mock_repos.levels.get_level_by_name.assert_called_with("MES1", "1h21EMA")
+
+    @pytest.mark.asyncio
+    async def test_backtest_compute_from_prices_fallback(self, mock_repos, mock_monitoring_service):
+        """Backtest should compute EMA from prices when not in levels."""
+        from services.trading.trade_monitoring_service import TradeMonitoringService
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        time_context = MagicMock()
+        time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        time_context.levels = [{"name": "other_level"}]  # Has levels but not the EMA we want
+        time_context.get_level = MagicMock(return_value=None)
+        time_context.get_computed_ema = MagicMock(return_value=6042.5)
+
+        real_method = TradeMonitoringService._get_ema_level
+
+        result = await real_method(
+            mock_monitoring_service,
+            ticker="MES1",
+            timeframe="5m",
+            period=5,
+            time_context=time_context,
+        )
+
+        assert result == 6042.5
+        time_context.get_computed_ema.assert_called_with("MES1", "5m", 5)
+
+    @pytest.mark.asyncio
+    async def test_live_mode_compute_from_prices_fallback(
+        self, mock_repos, mock_monitoring_service
+    ):
+        """Live mode should compute EMA from DB prices when not in levels table."""
+        from services.trading.trade_monitoring_service import TradeMonitoringService
+
+        mock_repos.levels.get_level_by_name.return_value = None
+        mock_monitoring_service._compute_ema_from_db_prices = AsyncMock(return_value=6038.75)
+
+        real_method = TradeMonitoringService._get_ema_level
+
+        result = await real_method(
+            mock_monitoring_service,
+            ticker="MES1",
+            timeframe="5m",
+            period=5,
+            time_context=None,
+        )
+
+        assert result == 6038.75
+        mock_monitoring_service._compute_ema_from_db_prices.assert_called_with("MES1", "5m", 5)
+
+    @pytest.mark.asyncio
+    async def test_backtest_compute_returns_none_when_insufficient_data(
+        self, mock_repos, mock_monitoring_service
+    ):
+        """Backtest compute fallback returns None when not enough price data."""
+        from services.trading.trade_monitoring_service import TradeMonitoringService
+
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        time_context = MagicMock()
+        time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
+        time_context.levels = [{"name": "other_level"}]
+        time_context.get_level = MagicMock(return_value=None)
+        time_context.get_computed_ema = MagicMock(return_value=None)
+
+        real_method = TradeMonitoringService._get_ema_level
+
+        result = await real_method(
+            mock_monitoring_service,
+            ticker="MES1",
+            timeframe="5m",
+            period=5,
+            time_context=time_context,
+        )
+
+        assert result is None
