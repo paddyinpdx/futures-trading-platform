@@ -289,7 +289,7 @@ class AlertQualifierSubscriber:
         )
         if alert_pair not in usable_pairs:
             reason = f"alert_ticker_mismatch: {event.source}/{event.ticker}"
-            log_info(
+            log_debug(
                 f"Skipping alert {event.alert_id}: {alert_pair} "
                 f"not in profile's configured pairs: {usable_pairs}"
             )
@@ -976,9 +976,9 @@ class TradeOpeningSubscriber:
             )
 
             if result.get("action") == "opened":
-                log_info(f"Trade opened from alert {event.alert_id}: {result.get('trade_id')}")
+                log_debug(f"Trade opened from alert {event.alert_id}: {result.get('trade_id')}")
             elif result.get("action") == "approval_required":
-                log_info(
+                log_debug(
                     f"Pending order created from alert {event.alert_id}: {result.get('trade_id')}"
                 )
             else:

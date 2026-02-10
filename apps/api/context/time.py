@@ -25,7 +25,7 @@ from domain.types import (
     TimeContextLevelDict,
     TimeContextZoneDict,
 )
-from utils.logger import log_debug, log_info
+from utils.logger import log_debug
 
 if TYPE_CHECKING:
     import asyncpg
@@ -52,7 +52,7 @@ def invalidate_cache_for_date(ticker: str, target_date: date) -> bool:
     cache_key = (ticker, target_date)
     if cache_key in _time_context_cache:
         del _time_context_cache[cache_key]
-        log_info(f"[CACHE] Invalidated TimeContext cache for {ticker} on {target_date}")
+        log_debug(f"[CACHE] Invalidated TimeContext cache for {ticker} on {target_date}")
         return True
     return False
 
@@ -68,7 +68,7 @@ def invalidate_cache_for_ticker(ticker: str) -> int:
     for key in keys_to_remove:
         del _time_context_cache[key]
     if keys_to_remove:
-        log_info(
+        log_debug(
             f"[CACHE] Invalidated {len(keys_to_remove)} TimeContext cache entries for {ticker}"
         )
     return len(keys_to_remove)
@@ -84,7 +84,7 @@ def clear_time_context_cache() -> int:
     count = len(_time_context_cache)
     _time_context_cache.clear()
     if count:
-        log_info(f"[CACHE] Cleared all {count} TimeContext cache entries")
+        log_debug(f"[CACHE] Cleared all {count} TimeContext cache entries")
     return count
 
 
@@ -744,7 +744,7 @@ async def _load_warmup_prices(
 
     warmup = [(row["timestamp"], float(row["price"])) for row in rows]
     if warmup:
-        log_info(
+        log_debug(
             f"[WARMUP] Loaded {len(warmup)} warmup candle closes for {ticker} "
             f"({warmup_start} to {warmup_end})"
         )

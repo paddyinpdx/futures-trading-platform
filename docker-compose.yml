@@ -1,3 +1,9 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "2m"
+    max-file: "2"
+
 services:
   redis:
     image: redis:7-alpine
@@ -13,6 +19,7 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+    logging: *default-logging
 
   postgres:
     build:
@@ -28,6 +35,7 @@ services:
       POSTGRES_USER: keryx
       POSTGRES_PASSWORD: keryx_dev
       POSTGRES_DB: keryx
+    logging: *default-logging
 
   api:
     build:
@@ -60,6 +68,7 @@ services:
       redis:
         condition: service_healthy
     command: uvicorn main:app --host 0.0.0.0 --port 8000
+    logging: *default-logging
 
   docs-site:
     build:
@@ -75,6 +84,7 @@ services:
       timeout: 3s
       start_period: 10s
       retries: 3
+    logging: *default-logging
 
   webhook:
     build:
@@ -101,6 +111,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
+    logging: *default-logging
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -120,6 +131,7 @@ services:
       - api
       - docs-site
       - webhook
+    logging: *default-logging
 
 networks:
   default:

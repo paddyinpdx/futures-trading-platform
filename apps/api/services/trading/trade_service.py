@@ -724,7 +724,7 @@ class TradeService:
         simulation_timestamp = time_context.current_time if time_context else closed_at
 
         # Debug: Log what timestamp we're using
-        log_info(
+        log_debug(
             f"close_trade: time_context={time_context is not None}, "
             f"current_time={time_context.current_time if time_context else None}, "
             f"simulation_timestamp={simulation_timestamp}"
@@ -1819,15 +1819,15 @@ class TradeService:
             exit_settings_resolved = self._resolve_exit_settings_from_config(
                 exit_settings_config, float(entry_price), direction
             )
-            log_info(
-                f"DEBUG: _create_trade: Using exit_settings_config, resolved={exit_settings_resolved is not None}"
+            log_debug(
+                f"_create_trade: Using exit_settings_config, resolved={exit_settings_resolved is not None}"
             )
         else:
             exit_settings_resolved = await self._resolve_exit_settings(
                 float(entry_price), direction, profile_name
             )
-            log_info(
-                f"DEBUG: _create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
+            log_debug(
+                f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
         # For FVGREV alerts, use the alert's extreme as the stop loss baseline.
         # Profile's stop_loss_points can only tighten (reduce), never widen beyond the extreme.

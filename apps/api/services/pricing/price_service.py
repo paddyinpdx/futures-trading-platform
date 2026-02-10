@@ -111,13 +111,13 @@ class PriceService:
         # 1. Try database first
         prices = await self._get_db_historical_prices(ticker, target_date, tz)
         if prices:
-            log_info(f"Loaded {len(prices)} historical prices for {ticker} from DB")
+            log_debug(f"Loaded {len(prices)} historical prices for {ticker} from DB")
             return prices
 
         # 2. Fallback to ThetaData
         prices = await self._get_thetadata_historical_prices(ticker, target_date, interval_ms)
         if prices:
-            log_info(f"Loaded {len(prices)} historical prices for {ticker} from ThetaData")
+            log_debug(f"Loaded {len(prices)} historical prices for {ticker} from ThetaData")
             # Store to DB for future use (lazy loading cache)
             await self._store_historical_prices(ticker, prices)
             return prices

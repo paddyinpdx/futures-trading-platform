@@ -160,7 +160,7 @@ class BacktestTimer:
         """Log timing summary with [TIMING] prefix for easy filtering."""
         total = self.timings.get("total", 0)
         log_info(f"[TIMING] ======== BACKTEST {date_str} ========")
-        log_info(f"[TIMING] TOTAL: {total:.2f}s")
+        log_debug(f"[TIMING] TOTAL: {total:.2f}s")
 
         # Sort by time descending
         sorted_timings = sorted(
@@ -173,7 +173,7 @@ class BacktestTimer:
             count = self.counts.get(name, 1)
             pct = (elapsed / total * 100) if total > 0 else 0
             avg_ms = (elapsed / count * 1000) if count > 0 else 0
-            log_info(
+            log_debug(
                 f"[TIMING] {name}: {elapsed:.2f}s ({pct:.1f}%) | {count} calls | {avg_ms:.2f}ms/call"
             )
 
@@ -494,7 +494,7 @@ async def _run_single_day_impl(
     )
     close_trades_at_end_of_rth = bool(params.get("close_trades_at_end_of_rth", True))
 
-    log_info(
+    log_debug(
         f"Backtest: trading {trade_ticker} ({instrument_type})"
         + (f" [multiplier: ${futures_multiplier}/pt]" if futures_multiplier else "")
         + (" [ext hours opening]" if allow_opening_trades_during_extended_hours else "")
@@ -635,7 +635,7 @@ async def _run_single_day_impl(
         }
 
         if total_missing > 0:
-            log_warning(
+            log_debug(
                 f"Price coverage for {date_str}: {coverage_pct}% "
                 f"({covered_points}/{expected_points}), "
                 f"{len(significant_gaps_raw)} significant gap(s), "
@@ -1043,7 +1043,7 @@ async def _run_single_day_impl(
     # =======================================================================
     timer.stop("total")
     timer.log_summary(date_str)
-    log_info(f"[TIMING] price_events_skipped: {price_events_skipped}")
+    log_debug(f"[TIMING] price_events_skipped: {price_events_skipped}")
 
     # Derive equity metrics from curve
     equity_metrics: dict[str, JsonValue] = {}

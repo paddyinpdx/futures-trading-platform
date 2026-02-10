@@ -575,7 +575,7 @@ class TradeMonitoringService:
                                                 has_ema = entry_price <= ema_at_open
                                             state = "has EMA" if has_ema else "needs reclaim"
                                             delta = entry_price - ema_at_open
-                                            log_info(
+                                            log_debug(
                                                 f"EMA tracking: trade {trade_uuid} entry ${entry_price:.2f} "
                                                 f"vs {ema_name} ${ema_at_open:.2f} ({delta:+.2f} pts) - {state}"
                                             )
@@ -583,12 +583,12 @@ class TradeMonitoringService:
                                             side = (
                                                 "above" if ema_result.price_vs_ema > 0 else "below"
                                             )
-                                            log_info(
+                                            log_debug(
                                                 f"EMA tracking: trade {trade_uuid} price {current_price:.2f} "
                                                 f"{side} {ticker} {ema_name} ({ema_level:.2f}) - no ema_at_open"
                                             )
                                     else:
-                                        log_info(
+                                        log_debug(
                                             f"EMA tracking: trade {trade_uuid} - no {ticker} {ema_name} level"
                                         )
 
@@ -596,7 +596,7 @@ class TradeMonitoringService:
                                 if ema_result.should_exit:
                                     # LOST EMA - exit the trade
                                     loss_buffer = getattr(ema_settings, "loss_buffer_points", 3.0)
-                                    log_info(
+                                    log_debug(
                                         f"EMA LOST: trade {trade['id']} price {current_price:.2f} "
                                         f"crossed {loss_buffer} pts past EMA {ema_level:.2f}"
                                     )
@@ -620,7 +620,7 @@ class TradeMonitoringService:
 
                                 elif ema_result.start_reclaim_window:
                                     # Price crossed to right side - start reclaim timer
-                                    log_info(
+                                    log_debug(
                                         f"EMA reclaim started: trade {trade['id']} price {current_price:.2f} "
                                         f"crossed to right side of EMA {ema_level:.2f}"
                                     )
@@ -642,7 +642,7 @@ class TradeMonitoringService:
                                         elapsed = (
                                             context_time - ema_reclaim_start
                                         ).total_seconds() / 60.0
-                                    log_info(
+                                    log_debug(
                                         f"EMA RECLAIMED: trade {trade['id']} held right side "
                                         f"for {elapsed:.1f}min (required: {ema_settings.reclaim_minutes}min)"
                                     )
@@ -656,7 +656,7 @@ class TradeMonitoringService:
 
                                 elif ema_result.reclaim_failed:
                                     # Crossed back to wrong side during reclaim window
-                                    log_info(
+                                    log_debug(
                                         f"EMA reclaim failed: trade {trade['id']} price {current_price:.2f} "
                                         f"crossed back to wrong side"
                                     )
