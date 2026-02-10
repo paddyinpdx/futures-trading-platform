@@ -37,7 +37,7 @@ from domain.types import (
     QualificationHandlerResultDict,
     SystemConfigDict,
     TradeOpeningHandlerResultDict,
-    TradeRow,
+    TradeRowWithContext,
 )
 
 if TYPE_CHECKING:
@@ -668,7 +668,7 @@ class AlertQualifierSubscriber:
                 if not latest_run:
                     latest_run = await bt_repo.get_latest_completed_before(target_date)
 
-                backtest_trades: list[TradeRow] = []
+                backtest_trades: list[TradeRowWithContext] = []
                 if latest_run:
                     backtest_trades = await trade_repo.get_open_trades_by_run_id(latest_run["id"])
                 live_trades = await trade_repo.get_open_trades_non_backtest()

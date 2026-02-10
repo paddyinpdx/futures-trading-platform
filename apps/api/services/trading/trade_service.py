@@ -51,6 +51,7 @@ from domain.types import (
     TradeAlertWithQualification,
     TradeCreateInput,
     TradeRow,
+    TradeRowWithContext,
     TrailingSettingsDict,
 )
 from repositories import Repositories
@@ -1201,7 +1202,7 @@ class TradeService:
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
         )
 
-    async def get_open_trades_by_run_id(self, run_id: UUID) -> list[TradeRow]:
+    async def get_open_trades_by_run_id(self, run_id: UUID) -> list[TradeRowWithContext]:
         """
         Get open trades for a specific backtest run.
 
@@ -1483,7 +1484,7 @@ class TradeService:
         include_live: bool = True,
         account_name: Optional[str] = None,
         today_start: Optional[datetime] = None,
-    ) -> list[TradeRow]:
+    ) -> list[TradeRowWithContext]:
         """
         Get all open trades, optionally filtered.
 
@@ -1535,7 +1536,7 @@ class TradeService:
         run_id: UUID,
         day_start: Optional[datetime] = None,
         day_end: Optional[datetime] = None,
-    ) -> list[TradeRow]:
+    ) -> list[TradeRowWithContext]:
         """
         Get closed trades for a backtest run.
 
@@ -2218,7 +2219,7 @@ class TradeService:
     # PUBLIC API - Positions Snapshot (merged from PositionsService)
     # =========================================================================
 
-    async def get_open_trades_filtered(self) -> list[TradeRow]:
+    async def get_open_trades_filtered(self) -> list[TradeRowWithContext]:
         """
         Get open trades with backtest run filtering applied.
 

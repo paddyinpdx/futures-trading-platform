@@ -14,7 +14,7 @@ Usage:
 
 from typing import Optional
 
-from domain.types import QualificationStatsDict, TradeRow
+from domain.types import QualificationStatsDict, TradeRowWithContext
 
 from .alerts import AlertRepository
 from .backtest_runs import BacktestRunRepository
@@ -130,7 +130,9 @@ class Repositories:
             self._events = EventRepository(self.db)
         return self._events
 
-    async def get_closed_trades_for_dashboard(self, today_date, today_start) -> list[TradeRow]:
+    async def get_closed_trades_for_dashboard(
+        self, today_date, today_start
+    ) -> list[TradeRowWithContext]:
         """
         Get closed trades for dashboard display.
 
@@ -153,7 +155,7 @@ class Repositories:
         """
         return await self.get_closed_trades_for_date(today_date, today_start)
 
-    async def get_closed_trades_for_date(self, target_date, day_start) -> list[TradeRow]:
+    async def get_closed_trades_for_date(self, target_date, day_start) -> list[TradeRowWithContext]:
         """
         Get closed trades for a specific date using EFFECTIVE STATE.
 

@@ -242,6 +242,7 @@ async def get_trade_stats(
         avg_loss_dollars=stats["avg_loss_dollars"],
         profit_factor=stats["profit_factor"],
         exit_breakdown=stats["exit_breakdown"],
+        source_breakdown=stats["source_breakdown"],
         tag_analysis={k: TagAnalysisItem(**v) for k, v in stats["tag_analysis"].items()},
         time_of_day_analysis={
             k: TimeOfDayAnalysisItem(**v) for k, v in stats["time_of_day_analysis"].items()

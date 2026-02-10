@@ -7,10 +7,11 @@ import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle } from 'lucide-react'
+import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle, ArrowUpDown } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { formatExitReason, getExitReasonBadgeColor } from '@/utils/exitReasons'
+import { StatsGrid } from '@/components/trading/StatsGrid'
+import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
 
 // Date helpers
@@ -37,7 +38,6 @@ interface BacktestResult {
   date_range?: { start: string; end: string; days: number }
   params: Record<string, unknown>
   alerts_processed: number
-  alerts_by_source?: Record<string, number>
   alerts_skipped: number
   open_count?: number
   total_trades: number
@@ -64,12 +64,14 @@ interface BacktestResult {
     win_rate?: number
     tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
     exit_breakdown?: Record<string, number>
+    source_breakdown?: Record<string, number>
     breakeven_count?: number
   }>
   trade_log?: string[]
   trades_detail?: Record<string, unknown>[]
-  // Aggregate exit stats
+  // Aggregate stats
   exit_breakdown?: Record<string, number>
+  source_breakdown?: Record<string, number>
   breakeven_count?: number
   // Price data coverage per day
   price_coverage?: Array<{
@@ -137,6 +139,11 @@ export function Backtest() {
   // Day selection for multi-day results
   const [selectedDay, setSelectedDay] = useState<string>('all')
 
+  // Sort state for daily results table
+  type DaySortField = 'date' | 'trades' | 'wins' | 'winRate' | 'points' | 'pnl' | 'peak' | 'drawdown'
+  const [daySortField, setDaySortField] = useState<DaySortField>('pnl')
+  const [daySortAsc, setDaySortAsc] = useState(true)
+
   // Computed stats based on day selection
   const displayedStats = useMemo(() => {
     if (!result) return null
@@ -157,6 +164,7 @@ export function Backtest() {
         pnl: aggregate?.final_pnl ?? result.total_pnl_dollars,
         tagAnalysis: result.tag_analysis || {},
         exitBreakdown: result.exit_breakdown || {},
+        sourceBreakdown: result.source_breakdown || {},
         breakevenCount: result.breakeven_count || 0,
         maxProfit: aggMaxProfit,
         maxDrawdown: aggMaxDrawdown,
@@ -182,6 +190,7 @@ export function Backtest() {
       pnl: dayEquity?.final_pnl ?? dayResult.pnl_dollars,
       tagAnalysis: dayResult.tag_analysis || {},
       exitBreakdown: dayResult.exit_breakdown || {},
+      sourceBreakdown: dayResult.source_breakdown || {},
       breakevenCount: dayResult.breakeven_count || 0,
       maxProfit: dayEquity?.max_profit ?? null,
       maxDrawdown: dayEquity?.max_drawdown ?? null,
@@ -277,6 +286,7 @@ export function Backtest() {
               points: stats.total_points,
               win_rate: stats.win_rate,
               exit_breakdown: stats.exit_breakdown,
+              source_breakdown: stats.source_breakdown,
               tag_analysis: stats.tag_analysis,
               breakeven_count: stats.breakeven_count,
               alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
@@ -299,6 +309,14 @@ export function Backtest() {
           dailyResults.forEach(d => {
             Object.entries(d.exit_breakdown || {}).forEach(([reason, count]) => {
               exitBreakdown[reason] = (exitBreakdown[reason] || 0) + count
+            })
+          })
+
+          // Aggregate source breakdown
+          const sourceBreakdown: Record<string, number> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.source_breakdown || {}).forEach(([source, count]) => {
+              sourceBreakdown[source] = (sourceBreakdown[source] || 0) + count
             })
           })
 
@@ -328,6 +346,7 @@ export function Backtest() {
             alerts_processed: totalAlerts,
             open_count: totalOpen,
             exit_breakdown: exitBreakdown,
+            source_breakdown: sourceBreakdown,
             tag_analysis: tagAnalysis,
             breakeven_count: totalBreakeven,
             daily_results: dailyResults,
@@ -522,6 +541,7 @@ export function Backtest() {
             points: stats.total_points,
             win_rate: stats.win_rate,
             exit_breakdown: stats.exit_breakdown,
+            source_breakdown: stats.source_breakdown,
             tag_analysis: stats.tag_analysis,
             breakeven_count: stats.breakeven_count,
             alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
@@ -544,6 +564,14 @@ export function Backtest() {
         dailyResults.forEach(d => {
           Object.entries(d.exit_breakdown || {}).forEach(([reason, count]) => {
             exitBreakdown[reason] = (exitBreakdown[reason] || 0) + count
+          })
+        })
+
+        // Aggregate source breakdown
+        const sourceBreakdown: Record<string, number> = {}
+        dailyResults.forEach(d => {
+          Object.entries(d.source_breakdown || {}).forEach(([source, count]) => {
+            sourceBreakdown[source] = (sourceBreakdown[source] || 0) + count
           })
         })
 
@@ -575,6 +603,7 @@ export function Backtest() {
           alerts_processed: totalAlerts,
           open_count: totalOpen,
           exit_breakdown: exitBreakdown,
+          source_breakdown: sourceBreakdown,
           tag_analysis: tagAnalysis,
           breakeven_count: totalBreakeven,
           daily_results: dailyResults,
@@ -634,157 +663,141 @@ export function Backtest() {
         <h2 className="text-3xl font-bold">Backtester</h2>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Panel - Input */}
-        <div className="lg:col-span-1">
-          <Card className="relative">
-            {/* Rehydration Overlay */}
-            {isRehydrating && (
-              <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-10 flex items-center justify-center rounded-lg">
-                <div className="text-center">
-                  <div className="animate-spin w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full mx-auto mb-3"></div>
-                  <div className="text-sm font-medium">Restoring previous backtest...</div>
-                  <div className="text-xs text-muted-foreground mt-1">Loading saved run data</div>
-                </div>
-              </div>
-            )}
-            <CardHeader>
-              <CardTitle>Configuration</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {/* ===== TRADE ALERT DATE(S) ===== */}
-              <div className="relative pb-6 border-b border-border">
-                <div className="mb-3">
-                  <h3 className="text-sm font-semibold">Trade Alert Date(s)</h3>
-                  <p className="text-xs text-muted-foreground">Set same date for single-day, or different dates for a range</p>
-                </div>
-
-                <div className="space-y-3">
-                  {/* Date Pickers - always show both */}
-                  <div className="space-y-2">
-                    <div>
-                      <label className="text-xs text-muted-foreground mb-1 block">Start Date</label>
-                      <input
-                        type="date"
-                        value={startDate}
-                        onChange={(e) => {
-                          const newStart = e.target.value
-                          setStartDate(newStart)
-                          // Auto-adjust end date if start > end
-                          if (endDate && newStart > endDate) {
-                            setEndDate(newStart)
-                          }
-                          setDatesChangedByUser(true)
-                        }}
-                        min={getTwoYearsAgo()}
-                        max={getToday()}
-                        disabled={loading || isRehydrating}
-                        className="w-full p-2 border rounded bg-background text-sm"
-                        style={{ colorScheme: 'dark' }}
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs text-muted-foreground mb-1 block">End Date</label>
-                      <input
-                        type="date"
-                        value={endDate}
-                        onChange={(e) => {
-                          const newEnd = e.target.value
-                          setEndDate(newEnd)
-                          // Auto-adjust start date if end < start
-                          if (startDate && newEnd < startDate) {
-                            setStartDate(newEnd)
-                          }
-                          setDatesChangedByUser(true)
-                        }}
-                        min={getTwoYearsAgo()}
-                        max={getToday()}
-                        disabled={loading || isRehydrating}
-                        className="w-full p-2 border rounded bg-background text-sm"
-                        style={{ colorScheme: 'dark' }}
-                      />
-                    </div>
-                    {/* Days selected + Set button row */}
-                    <div className="flex items-center justify-between mt-3">
-                      <div className="text-xs text-muted-foreground">
-                        {startDate && endDate && startDate !== endDate
-                          ? `${Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1} days selected`
-                          : '\u00A0'}
-                      </div>
-                      <Button
-                        onClick={() => runAvailabilityCheck()}
-                        disabled={!isSetButtonEnabled || loading || !startDate || !endDate}
-                        size="sm"
-                        className={`px-3 ${
-                          isSetButtonEnabled
-                            ? 'bg-yellow-600 hover:bg-yellow-700 text-white'
-                            : 'bg-blue-600 hover:bg-blue-700 text-white'
-                        }`}
-                      >
-                        Set
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* ===== TRADING PROFILE ===== */}
-              <div className="relative pb-6">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold shrink-0">Trading Profile</h3>
-                  <Select
-                    value={selectedProfile}
-                    onChange={(e) => setSelectedProfile(e.target.value)}
-                    disabled={loading || isRehydrating}
-                    className="h-8 py-1 text-sm flex-1 min-w-0"
-                  >
-                    {profiles.length === 0 && (
-                      <option value="">No profiles</option>
-                    )}
-                    {profiles.map((profile) => (
-                      <option key={profile.name} value={profile.name}>
-                        {profile.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setActiveTab('profiles')}
-                    className="flex items-center gap-1 h-8 text-xs shrink-0"
-                  >
-                    <Settings className="w-3 h-3" />
-                    Manage
-                  </Button>
-                </div>
-              </div>
-
-              {/* Run Button */}
+      {/* Configuration Bar */}
+      <Card className="relative">
+        {/* Rehydration Overlay */}
+        {isRehydrating && (
+          <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-10 flex items-center justify-center rounded-lg">
+            <div className="flex items-center gap-3">
+              <div className="animate-spin w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full"></div>
+              <div className="text-sm font-medium">Restoring previous backtest...</div>
+            </div>
+          </div>
+        )}
+        <CardContent className="py-4">
+          <div className="flex items-end gap-4 flex-wrap">
+            {/* Start Date */}
+            <div className="flex items-center gap-2">
+              <label className="text-sm text-muted-foreground">Start:</label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                  const newStart = e.target.value
+                  setStartDate(newStart)
+                  if (endDate && newStart > endDate) {
+                    setEndDate(newStart)
+                  }
+                  setDatesChangedByUser(true)
+                }}
+                min={getTwoYearsAgo()}
+                max={getToday()}
+                disabled={loading || isRehydrating}
+                className="p-2 border rounded bg-background text-sm"
+                style={{ colorScheme: 'dark' }}
+              />
+            </div>
+            {/* End Date */}
+            <div className="flex items-center gap-2">
+              <label className="text-sm text-muted-foreground">End:</label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                  const newEnd = e.target.value
+                  setEndDate(newEnd)
+                  if (startDate && newEnd < startDate) {
+                    setStartDate(newEnd)
+                  }
+                  setDatesChangedByUser(true)
+                }}
+                min={getTwoYearsAgo()}
+                max={getToday()}
+                disabled={loading || isRehydrating}
+                className="p-2 border rounded bg-background text-sm"
+                style={{ colorScheme: 'dark' }}
+              />
+            </div>
+            {/* Days selected + Set */}
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">
+                {startDate && endDate && startDate !== endDate
+                  ? `${Math.ceil((new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)) + 1} days`
+                  : '\u00A0'}
+              </span>
               <Button
-                onClick={runBacktest}
-                disabled={loading || isRehydrating || !selectedProfile || !startDate || !endDate}
-                className="w-full bg-green-600 hover:bg-green-700"
-                size="lg"
+                onClick={() => runAvailabilityCheck()}
+                disabled={!isSetButtonEnabled || loading || !startDate || !endDate}
+                size="sm"
+                className={`px-3 ${
+                  isSetButtonEnabled
+                    ? 'bg-yellow-600 hover:bg-yellow-700 text-white'
+                    : 'bg-blue-600 hover:bg-blue-700 text-white'
+                }`}
               >
-                {loading ? 'Running Backtest...' : (
-                  <span className="flex items-center gap-2">
-                    <PlayCircle className="w-5 h-5" />
-                    Run Backtest
-                  </span>
-                )}
+                Set
               </Button>
+            </div>
 
-              {error && (
-                <div className="p-3 bg-red-500/10 border border-red-500/30 rounded text-red-600 text-sm">
-                  ❌ {error}
-                </div>
+            {/* Separator */}
+            <div className="h-8 w-px bg-border" />
+
+            {/* Trading Profile */}
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-muted-foreground shrink-0">Profile</label>
+              <Select
+                value={selectedProfile}
+                onChange={(e) => setSelectedProfile(e.target.value)}
+                disabled={loading || isRehydrating}
+                className="h-9 py-1 text-sm"
+              >
+                {profiles.length === 0 && (
+                  <option value="">No profiles</option>
+                )}
+                {profiles.map((profile) => (
+                  <option key={profile.name} value={profile.name}>
+                    {profile.name}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveTab('profiles')}
+                className="flex items-center gap-1 h-9 text-xs shrink-0"
+              >
+                <Settings className="w-3 h-3" />
+                Manage
+              </Button>
+            </div>
+
+            {/* Separator */}
+            <div className="h-8 w-px bg-border" />
+
+            {/* Run Button */}
+            <Button
+              onClick={runBacktest}
+              disabled={loading || isRehydrating || !selectedProfile || !startDate || !endDate}
+              className="bg-green-600 hover:bg-green-700 px-6"
+            >
+              {loading ? 'Running...' : (
+                <span className="flex items-center gap-2">
+                  <PlayCircle className="w-4 h-4" />
+                  Run Backtest
+                </span>
               )}
-            </CardContent>
-          </Card>
-        </div>
+            </Button>
+          </div>
+          {error && (
+            <div className="mt-3 p-3 bg-red-500/10 border border-red-500/30 rounded text-red-600 text-sm">
+              {error}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
-        {/* Right Panel - Results */}
-        <div className="lg:col-span-2">
+      {/* Results */}
+      <div>
           {/* Results Tabs with Recheck button */}
           <div className="flex items-center mb-4">
             <Tabs>
@@ -938,67 +951,6 @@ export function Backtest() {
               {/* Results */}
               {!loading && result && displayedStats && (
                 <div className="space-y-4">
-                  {/* Compact Summary Bar */}
-                  <div className="p-4 rounded-lg border bg-card">
-                    <div className="flex flex-wrap items-center gap-4 text-sm">
-                      <div className="flex items-center gap-2">
-                        <span className="text-muted-foreground">Alerts:</span>
-                        <span className="font-medium">{displayedStats.alerts}</span>
-                      </div>
-                      <div className="text-border">|</div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-muted-foreground">Trades:</span>
-                        <span className="font-medium">{displayedStats.trades}{displayedStats.openCount > 0 ? <span className="text-yellow-500 ml-1">({displayedStats.openCount} open)</span> : ''}</span>
-                      </div>
-                      <div className="text-border">|</div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-muted-foreground">W/L/BE:</span>
-                        <span className="font-medium">
-                          {displayedStats.wins}/{displayedStats.losses}/{displayedStats.trades - displayedStats.wins - displayedStats.losses}
-                        </span>
-                      </div>
-                      <div className="text-border">|</div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-muted-foreground">Win Rate:</span>
-                        <span className={`font-medium ${displayedStats.winRate >= 70 ? 'text-green-500' : displayedStats.winRate >= 50 ? 'text-yellow-500' : 'text-red-500'}`}>
-                          {displayedStats.winRate}%
-                        </span>
-                      </div>
-                      <div className="text-border">|</div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-muted-foreground">Points:</span>
-                        <span className={`font-bold ${displayedStats.points >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                          {displayedStats.points >= 0 ? '+' : ''}{displayedStats.points?.toFixed(1) || '0'}
-                        </span>
-                      </div>
-                      <div className="text-border">|</div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-muted-foreground">P&L:</span>
-                        <span className={`font-bold ${displayedStats.pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                          {displayedStats.pnl >= 0 ? '+' : ''}${displayedStats.pnl.toFixed(0)}
-                        </span>
-                      </div>
-                      {displayedStats.maxProfit != null && displayedStats.maxProfit > 0 && (
-                        <>
-                          <div className="text-border">|</div>
-                          <div className="flex items-center gap-2" title={displayedStats.maxProfitTs ? `at ${new Date(displayedStats.maxProfitTs).toLocaleTimeString()}` : undefined}>
-                            <span className="text-muted-foreground">Peak:</span>
-                            <span className="font-medium text-green-500">+${displayedStats.maxProfit.toFixed(0)}</span>
-                          </div>
-                        </>
-                      )}
-                      {displayedStats.maxDrawdown != null && displayedStats.maxDrawdown < 0 && (
-                        <>
-                          <div className="text-border">|</div>
-                          <div className="flex items-center gap-2" title={displayedStats.maxDrawdownTs ? `at ${new Date(displayedStats.maxDrawdownTs).toLocaleTimeString()}` : undefined}>
-                            <span className="text-muted-foreground">Max DD:</span>
-                            <span className="font-medium text-red-500">${displayedStats.maxDrawdown.toFixed(0)}</span>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
                   {/* Price Coverage Report */}
                   {result.price_coverage && result.price_coverage.length > 0 && (() => {
                     const totalExpected = result.price_coverage!.reduce((s, d) => s + d.expected_points, 0)
@@ -1081,66 +1033,185 @@ export function Backtest() {
                     )
                   })()}
 
-                  {/* Exit Breakdown */}
-                  {displayedStats.exitBreakdown && Object.keys(displayedStats.exitBreakdown).length > 0 && (
-                    <div className="p-4 rounded-lg border bg-card">
-                      <div className="flex items-center justify-between mb-2">
-                        <h4 className="text-sm font-semibold">Exit Breakdown</h4>
-                        {displayedStats.breakevenCount > 0 && (
-                          <Badge variant="secondary" className="text-xs">
-                            {displayedStats.breakevenCount} hit BE
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(displayedStats.exitBreakdown)
-                          .sort(([, a], [, b]) => b - a)
-                          .map(([reason, count]) => (
-                            <Badge key={reason} variant="outline" className={`text-xs ${getExitReasonBadgeColor(reason)}`}>
-                              {formatExitReason(reason)}: {count}
-                            </Badge>
-                          ))}
-                      </div>
-                    </div>
-                  )}
+                  {/* Stats Grid */}
+                  <StatsGrid
+                    totalTrades={displayedStats.trades}
+                    wins={displayedStats.wins}
+                    losses={displayedStats.losses}
+                    totalPoints={displayedStats.points}
+                    totalPnl={displayedStats.pnl}
+                    winRate={displayedStats.winRate}
+                    maxProfit={displayedStats.maxProfit}
+                    maxDrawdown={displayedStats.maxDrawdown}
+                  />
 
-                  {/* Go to Dashboard Button */}
-                  {result.date_range && result.daily_results && result.daily_results.length > 0 ? (
-                    <div className="flex gap-2">
-                      <select
-                        value={selectedDay}
-                        onChange={(e) => setSelectedDay(e.target.value)}
-                        className="flex-1 bg-background border border-input rounded-md px-3 py-2 text-sm"
+                  {/* Alert Types + Exit Breakdown */}
+                  <TradeBreakdownCard
+                    alertTypeCounts={displayedStats.sourceBreakdown}
+                    exitBreakdown={displayedStats.exitBreakdown}
+                  />
+
+                  {/* Daily Results Table */}
+                  {result.date_range && result.daily_results && result.daily_results.length > 0 ? (() => {
+                    const toggleSort = (field: DaySortField) => {
+                      if (daySortField === field) {
+                        setDaySortAsc(!daySortAsc)
+                      } else {
+                        setDaySortField(field)
+                        setDaySortAsc(field === 'date')
+                      }
+                    }
+
+                    const SortHeader = ({ field, children }: { field: DaySortField; children: React.ReactNode }) => (
+                      <th
+                        className="p-2 text-left cursor-pointer hover:text-foreground select-none"
+                        onClick={() => toggleSort(field)}
                       >
-                        <option value="all">All Days ({result.daily_results.length} days)</option>
-                        {result.daily_results.map((day) => {
-                          const dayEquity = result.equity_metrics?.[day.date]
-                          const pnl = dayEquity?.final_pnl ?? day.pnl_dollars
-                          const peakStr = dayEquity && dayEquity.max_profit > 0 ? ` | Peak +$${dayEquity.max_profit.toFixed(0)}` : ''
-                          const ddStr = dayEquity && dayEquity.max_drawdown < 0 ? ` | DD $${dayEquity.max_drawdown.toFixed(0)}` : ''
-                          return (
-                            <option key={day.date} value={day.date}>
-                              {day.date} — {day.trades} trades, ${pnl >= 0 ? '+' : ''}{pnl}{peakStr}{ddStr}
-                            </option>
-                          )
-                        })}
-                      </select>
-                      <Button
-                        onClick={() => {
-                          // Use selectedDay if it's a specific day, otherwise use first day
-                          const dateToUse = selectedDay !== 'all' ? selectedDay : result.daily_results?.[0]?.date || startDate
-                          const dayResult = result.daily_results?.find(d => d.date === dateToUse)
-                          enterHistoricalMode(dateToUse, selectedProfile, dayResult?.pnl_dollars)
-                          setActiveTab('dashboard')
-                        }}
-                        className="bg-green-600 hover:bg-green-700"
-                        size="lg"
-                      >
-                        <ArrowRight className="w-5 h-5 mr-2" />
-                        Go to Dashboard
-                      </Button>
-                    </div>
-                  ) : (
+                        <span className="inline-flex items-center gap-1">
+                          {children}
+                          {daySortField === field && (
+                            <ArrowUpDown className="w-3 h-3 text-blue-400" />
+                          )}
+                        </span>
+                      </th>
+                    )
+
+                    const sortedDays = [...result.daily_results].sort((a, b) => {
+                      const eqA = result.equity_metrics?.[a.date]
+                      const eqB = result.equity_metrics?.[b.date]
+                      let cmp = 0
+                      switch (daySortField) {
+                        case 'date': cmp = a.date.localeCompare(b.date); break
+                        case 'trades': cmp = a.trades - b.trades; break
+                        case 'wins': cmp = a.wins - b.wins; break
+                        case 'winRate': cmp = (a.win_rate ?? 0) - (b.win_rate ?? 0); break
+                        case 'points': cmp = (a.points || 0) - (b.points || 0); break
+                        case 'pnl': cmp = (eqA?.final_pnl ?? a.pnl_dollars) - (eqB?.final_pnl ?? b.pnl_dollars); break
+                        case 'peak': cmp = (eqA?.max_profit ?? 0) - (eqB?.max_profit ?? 0); break
+                        case 'drawdown': cmp = (eqA?.max_drawdown ?? 0) - (eqB?.max_drawdown ?? 0); break
+                      }
+                      return daySortAsc ? cmp : -cmp
+                    })
+
+                    const hasEquity = result.daily_results.some(d => result.equity_metrics?.[d.date])
+
+                    // Build coverage lookup by date for warning indicators
+                    const coverageByDate: Record<string, number> = {}
+                    if (result.price_coverage) {
+                      for (const cov of result.price_coverage) {
+                        coverageByDate[cov.date] = cov.coverage_pct
+                      }
+                    }
+
+                    return (
+                      <Card>
+                        <CardHeader className="pb-2">
+                          <div className="flex items-center justify-between">
+                            <CardTitle className="text-sm font-medium">Daily Results ({result.daily_results.length} days)</CardTitle>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant={selectedDay === 'all' ? 'default' : 'outline'}
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => setSelectedDay('all')}
+                              >
+                                All Days
+                              </Button>
+                            </div>
+                          </div>
+                        </CardHeader>
+                        <CardContent className="pt-0">
+                          <div className="rounded border overflow-auto">
+                            <table className="w-full text-sm">
+                              <thead className="bg-muted/50 text-muted-foreground text-xs">
+                                <tr>
+                                  <SortHeader field="date">Date</SortHeader>
+                                  <SortHeader field="trades">Trades</SortHeader>
+                                  <SortHeader field="wins">W/L/BE</SortHeader>
+                                  <SortHeader field="winRate">Win %</SortHeader>
+                                  <SortHeader field="points">Points</SortHeader>
+                                  <SortHeader field="pnl">P&L</SortHeader>
+                                  {hasEquity && <SortHeader field="peak">Peak</SortHeader>}
+                                  {hasEquity && <SortHeader field="drawdown">DD</SortHeader>}
+                                  <th className="p-2 w-10"></th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {sortedDays.map((day) => {
+                                  const dayEquity = result.equity_metrics?.[day.date]
+                                  const pnl = dayEquity?.final_pnl ?? day.pnl_dollars
+                                  const be = day.trades - day.wins - day.losses
+                                  const isSelected = selectedDay === day.date
+
+                                  return (
+                                    <tr
+                                      key={day.date}
+                                      className={`border-t cursor-pointer hover:bg-muted/30 transition-colors ${isSelected ? 'bg-blue-500/10' : ''}`}
+                                      onClick={() => setSelectedDay(isSelected ? 'all' : day.date)}
+                                    >
+                                      <td className="p-2 font-medium">
+                                        <span className="inline-flex items-center gap-1">
+                                          {day.date}
+                                          {coverageByDate[day.date] !== undefined && coverageByDate[day.date] < 97 && (
+                                            <AlertTriangle
+                                              className="w-3.5 h-3.5 text-yellow-500"
+                                              title={`Price coverage: ${coverageByDate[day.date].toFixed(1)}% — data gaps may affect results`}
+                                            />
+                                          )}
+                                        </span>
+                                      </td>
+                                      <td className="p-2">{day.trades}</td>
+                                      <td className="p-2">
+                                        <span className="text-green-500">{day.wins}</span>
+                                        {' / '}
+                                        <span className="text-red-500">{day.losses}</span>
+                                        {' / '}
+                                        <span className="text-blue-500">{be}</span>
+                                      </td>
+                                      <td className={`p-2 ${(day.win_rate ?? 0) >= 70 ? 'text-green-500' : (day.win_rate ?? 0) >= 50 ? 'text-yellow-500' : 'text-red-500'}`}>
+                                        {(day.win_rate ?? 0).toFixed(0)}%
+                                      </td>
+                                      <td className={`p-2 font-medium ${(day.points || 0) >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                        {(day.points || 0) >= 0 ? '+' : ''}{(day.points || 0).toFixed(1)}
+                                      </td>
+                                      <td className={`p-2 font-bold ${pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
+                                        {pnl >= 0 ? '+' : ''}${pnl.toFixed(0)}
+                                      </td>
+                                      {hasEquity && (
+                                        <td className="p-2 text-green-500">
+                                          {dayEquity && dayEquity.max_profit > 0 ? `+$${dayEquity.max_profit.toFixed(0)}` : '—'}
+                                        </td>
+                                      )}
+                                      {hasEquity && (
+                                        <td className="p-2 text-red-500">
+                                          {dayEquity && dayEquity.max_drawdown < 0 ? `$${dayEquity.max_drawdown.toFixed(0)}` : '—'}
+                                        </td>
+                                      )}
+                                      <td className="p-2">
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          className="h-6 w-6 p-0"
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            enterHistoricalMode(day.date, selectedProfile, day.pnl_dollars)
+                                            setActiveTab('dashboard')
+                                          }}
+                                          title="Go to Dashboard"
+                                        >
+                                          <ArrowRight className="w-3.5 h-3.5" />
+                                        </Button>
+                                      </td>
+                                    </tr>
+                                  )
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    )
+                  })() : (
                     <Button
                       onClick={() => {
                         enterHistoricalMode(startDate, selectedProfile, result.total_pnl_dollars)
@@ -1287,7 +1358,6 @@ export function Backtest() {
               )}
             </div>
           )}
-        </div>
       </div>
 
     </div>

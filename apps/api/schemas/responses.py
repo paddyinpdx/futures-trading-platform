@@ -879,6 +879,10 @@ class TradeStatsResponse(BaseModel):
         default_factory=dict,
         description="Count by exit reason (e.g., {'target': 5, 'stop_loss': 2})",
     )
+    source_breakdown: dict[str, int] = Field(
+        default_factory=dict,
+        description="Trade count by alert source (e.g., {'REV': 3, 'MAC': 2})",
+    )
     tag_analysis: dict[str, TagAnalysisItem] = Field(
         default_factory=dict,
         description="Performance breakdown by trade tag",
@@ -904,6 +908,7 @@ class TradeStatsResponse(BaseModel):
                 "avg_loss_dollars": 75.50,
                 "profit_factor": 1.98,
                 "exit_breakdown": {"target": 5, "stop_loss": 2, "ema_exit": 1},
+                "source_breakdown": {"REV": 5, "MAC": 2, "ORB": 1},
                 "tag_analysis": {
                     "reversal": {"count": 4, "wins": 3, "total_pnl": 320.00},
                     "breakout": {"count": 2, "wins": 1, "total_pnl": 100.00},

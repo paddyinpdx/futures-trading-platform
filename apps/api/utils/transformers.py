@@ -11,7 +11,13 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
-from domain.types import PartialExitDict, ScaleOutFieldsDict, TradeExitRow, TradeRow
+from domain.types import (
+    PartialExitDict,
+    ScaleOutFieldsDict,
+    TradeExitRow,
+    TradeRow,
+    TradeRowWithContext,
+)
 from utils.instruments import get_contract_multiplier
 
 
@@ -204,7 +210,7 @@ def _merge_qualification_trace(
     return {"qualification_trace": trace}
 
 
-def transform_base_trade_fields(trade: TradeRow) -> dict[str, Any]:
+def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
     """
     Transform common trade fields shared by all endpoints.
 
@@ -412,7 +418,7 @@ def transform_pnl_from_trade(
 
 
 def transform_closed_position(
-    trade: TradeRow, exits: list[TradeExitRow] | None = None
+    trade: TradeRowWithContext, exits: list[TradeExitRow] | None = None
 ) -> dict[str, Any]:
     """
     Transform a closed trade record to API response format.
@@ -432,7 +438,7 @@ def transform_closed_position(
 
 
 def transform_history_position(
-    trade: TradeRow,
+    trade: TradeRowWithContext,
     peak_pnl_pct: float,
     peak_pnl_dollars: float,
     max_drawdown_pct: float,
@@ -497,7 +503,7 @@ def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
     }
 
 
-def transform_open_trade(trade: TradeRow) -> dict[str, Any]:
+def transform_open_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     """
     Transform an open trade record for API response.
 

@@ -14,6 +14,7 @@ from domain.types import (
     TimeOfDayAnalysisDict,
     TradeExitRow,
     TradeRow,
+    TradeRowWithContext,
     TradeStatsDict,
 )
 from utils.instruments import get_contract_multiplier
@@ -137,7 +138,7 @@ def compute_aggregate_equity_metrics(
 
 
 def compute_exit_breakdown(
-    trades: list[TradeRow],
+    trades: list[TradeRowWithContext],
     exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
 ) -> dict[str, int]:
     """
@@ -183,7 +184,24 @@ def compute_exit_breakdown(
     return breakdown
 
 
-def compute_tag_analysis(trades: list[TradeRow]) -> dict[str, TagAnalysisDict]:
+def compute_source_breakdown(trades: list[TradeRowWithContext]) -> dict[str, int]:
+    """
+    Compute trade count breakdown by alert source (e.g., REV, MAC, ORB).
+
+    Args:
+        trades: List of trade dicts with 'alert_source' field
+
+    Returns:
+        Dict mapping source to count, e.g. {"REV": 3, "MAC": 2}
+    """
+    breakdown: dict[str, int] = {}
+    for trade in trades:
+        source = trade.get("alert_source") or "Manual"
+        breakdown[source] = breakdown.get(source, 0) + 1
+    return breakdown
+
+
+def compute_tag_analysis(trades: list[TradeRowWithContext]) -> dict[str, TagAnalysisDict]:
     """
     Compute performance breakdown by trade tags.
 
@@ -212,7 +230,9 @@ def compute_tag_analysis(trades: list[TradeRow]) -> dict[str, TagAnalysisDict]:
     return tag_stats
 
 
-def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, TimeOfDayAnalysisDict]:
+def compute_time_of_day_analysis(
+    trades: list[TradeRowWithContext],
+) -> dict[str, TimeOfDayAnalysisDict]:
     """
     Compute performance breakdown by hour of day.
 
@@ -264,7 +284,7 @@ def compute_time_of_day_analysis(trades: list[TradeRow]) -> dict[str, TimeOfDayA
 
 
 def compute_full_trade_stats(
-    trades: list[TradeRow],
+    trades: list[TradeRowWithContext],
     exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
 ) -> TradeStatsDict:
     """
@@ -295,6 +315,7 @@ def compute_full_trade_stats(
             "avg_loss_dollars": 0.0,
             "profit_factor": 0.0,
             "exit_breakdown": {},
+            "source_breakdown": {},
             "tag_analysis": {},
             "time_of_day_analysis": {},
         }
@@ -311,7 +332,7 @@ def compute_full_trade_stats(
     # Calculate points as weighted average per contract.
     # For scale-out trades, entry/exit_price only reflects the last exit.
     # Deriving from pnl_dollars accounts for all partial exits correctly.
-    def calc_points(t: TradeRow) -> float:
+    def calc_points(t: TradeRowWithContext) -> float:
         pnl_dollars = float(t.get("pnl_dollars") or 0)
         ticker = t.get("ticker", "")
         initial_qty = t.get("initial_quantity")
@@ -339,6 +360,7 @@ def compute_full_trade_stats(
         "avg_loss_dollars": round(gross_losses / len(losses), 2) if losses else 0.0,
         "profit_factor": round(gross_wins / gross_losses, 2) if gross_losses > 0 else 0.0,
         "exit_breakdown": compute_exit_breakdown(trades, exits_by_trade),
+        "source_breakdown": compute_source_breakdown(trades),
         "tag_analysis": compute_tag_analysis(trades),
         "time_of_day_analysis": compute_time_of_day_analysis(trades),
     }

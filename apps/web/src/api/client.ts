@@ -185,6 +185,7 @@ class KeryxAPI {
     avg_loss_dollars: number
     profit_factor: number
     exit_breakdown: Record<string, number>
+    source_breakdown: Record<string, number>
     tag_analysis: Record<string, { count: number; wins: number; total_pnl: number }>
     time_of_day_analysis: Record<
       string,

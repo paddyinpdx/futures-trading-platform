@@ -115,6 +115,18 @@ class TradeRow(TypedDict, total=False):
     runner_breakeven_triggered: bool
 
 
+class TradeRowWithContext(TradeRow):
+    """Trade row with JOINed qualification and alert context.
+
+    Most repository queries LEFT JOIN trade_alert_qualifications and trade_alerts
+    to include these fields. Use this type for those query results.
+    """
+
+    qualification_details: Optional[JsonValue]
+    qualification_trace: Optional[JsonValue]
+    alert_source: Optional[str]
+
+
 class TradePnlRow(TypedDict):
     """Partial trade row with only pnl_dollars (for aggregation queries)."""
 
@@ -1247,6 +1259,7 @@ class TradeStatsDict(TypedDict, total=False):
     avg_loss_dollars: float
     profit_factor: float
     exit_breakdown: dict[str, int]
+    source_breakdown: dict[str, int]
     tag_analysis: dict[str, TagAnalysisDict]
     time_of_day_analysis: dict[str, TimeOfDayAnalysisDict]
 

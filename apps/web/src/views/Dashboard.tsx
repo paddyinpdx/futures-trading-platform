@@ -1,15 +1,14 @@
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
 import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
-import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { PositionCard } from '@/components/trading/PositionCard'
+import { StatsGrid } from '@/components/trading/StatsGrid'
+import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
-import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Area,
@@ -31,6 +30,7 @@ interface TradeStats {
   total_pnl_dollars: number
   total_points: number
   exit_breakdown: Record<string, number>
+  source_breakdown: Record<string, number>
 }
 
 interface DashboardProps {
@@ -223,163 +223,36 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     )
   }
 
-  // Calculate breakevens from wins/losses/total (breakevens = total - wins - losses)
-  const breakevens = stats ? stats.total_trades - stats.wins - stats.losses : 0
-
   // Positions to display
   const displayedClosedPositions = isToday ? closedPositions : historicalPositions
 
+  // Resolve points/P&L: use real-time WebSocket summary for today, stats for historical
+  const resolvedPoints = isToday && summary?.total_points !== undefined
+    ? summary.total_points
+    : (stats?.total_points ?? 0)
+  const resolvedPnl = isToday && summary
+    ? summary.total_pnl_dollars
+    : (stats?.total_pnl_dollars ?? 0)
+
   return (
     <div className='space-y-6'>
-      {/* Stats Row - Consistent format for today and historical */}
-      <div className={`grid gap-4 ${equityMetrics ? 'md:grid-cols-7' : 'md:grid-cols-5'}`}>
-        <Card>
-          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Total Trades</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className='text-2xl font-bold'>
-              {stats?.total_trades ?? 0}
-            </div>
-          </CardContent>
-        </Card>
+      {/* Stats Row */}
+      <StatsGrid
+        totalTrades={stats?.total_trades ?? 0}
+        wins={stats?.wins ?? 0}
+        losses={stats?.losses ?? 0}
+        totalPoints={resolvedPoints}
+        totalPnl={resolvedPnl}
+        winRate={stats?.win_rate ?? 0}
+        maxProfit={equityMetrics?.max_profit}
+        maxDrawdown={equityMetrics?.max_drawdown}
+      />
 
-        <Card>
-          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Win / Loss / BE</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className='text-2xl font-bold'>
-              <span className='text-green-500'>{stats?.wins ?? 0}</span>
-              {' / '}
-              <span className='text-red-500'>{stats?.losses ?? 0}</span>
-              {' / '}
-              <span className='text-blue-500'>{breakevens}</span>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Total Points</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className='text-2xl font-bold'>
-              {/* Use positions store summary for today (real-time via WebSocket), stats for historical */}
-              {isToday && summary?.total_points !== undefined && (
-                <span className={summary.total_points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                  {summary.total_points >= 0 ? '+' : ''}
-                  {summary.total_points.toFixed(2)}
-                </span>
-              )}
-              {!isToday && stats && (
-                <span className={stats.total_points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                  {stats.total_points >= 0 ? '+' : ''}
-                  {stats.total_points.toFixed(2)}
-                </span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Total P&L</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className='text-2xl font-bold'>
-              {/* Use positions store summary for today (real-time via WebSocket), stats for historical */}
-              {isToday && summary && (
-                <PnLDisplay value={summary.total_pnl_dollars} type='currency' />
-              )}
-              {!isToday && stats && <PnLDisplay value={stats.total_pnl_dollars} type='currency' />}
-            </div>
-          </CardContent>
-        </Card>
-
-        {equityMetrics && equityMetrics.max_profit > 0 && (
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium'>Peak P&L</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-green-500'>
-                +${equityMetrics.max_profit.toFixed(0)}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {equityMetrics && equityMetrics.max_drawdown < 0 && (
-          <Card>
-            <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-              <CardTitle className='text-sm font-medium'>Max Drawdown</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className='text-2xl font-bold text-red-500'>
-                ${equityMetrics.max_drawdown.toFixed(0)}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        <Card>
-          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Win Rate</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className='text-2xl font-bold'>
-              {stats ? `${stats.win_rate.toFixed(0)}%` : '0%'}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Trade Alert Types + Exit Breakdown - combined card */}
-      {(openPositions.length > 0 || displayedClosedPositions.length > 0
-        || (stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0)) && (
-        <Card>
-          <CardContent className='py-4 space-y-3'>
-            {/* Trade Alert Types */}
-            {(openPositions.length > 0 || displayedClosedPositions.length > 0) && (() => {
-              const typeCounts: Record<string, number> = {}
-              for (const pos of [...openPositions, ...displayedClosedPositions]) {
-                const source = pos.alert_source || 'Manual'
-                typeCounts[source] = (typeCounts[source] || 0) + 1
-              }
-              return Object.keys(typeCounts).length > 0 && (
-                <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-                  <span className='font-semibold'>Trade Alert Types</span>
-                  {Object.entries(typeCounts)
-                    .sort(([, a], [, b]) => b - a)
-                    .map(([source, count]) => {
-                      const info = ALERT_TYPE_MAP[source.toUpperCase()]
-                      const icon = info?.icon ?? '📢'
-                      return (
-                        <span key={source} className={getAlertTypeColor(source)}>
-                          {icon} {source}: {count}
-                        </span>
-                      )
-                    })}
-                </div>
-              )
-            })()}
-            {/* Exit Breakdown */}
-            {stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0 && (
-              <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-                <span className='font-semibold'>Exit Breakdown</span>
-                {Object.entries(stats.exit_breakdown)
-                  .sort(([, a], [, b]) => b - a)
-                  .map(([reason, count]) => (
-                    <span key={reason} className={getExitReasonColor(reason)}>
-                      {formatExitReason(reason)}: {count}
-                    </span>
-                  ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      {/* Trade Alert Types + Exit Breakdown */}
+      <TradeBreakdownCard
+        alertTypeCounts={stats?.source_breakdown}
+        exitBreakdown={stats?.exit_breakdown}
+      />
 
       {/* Equity Curve Chart - show when curve data available */}
       {equityMetrics?.curve && equityMetrics.curve.length > 0 && (

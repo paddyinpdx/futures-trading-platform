@@ -20,6 +20,7 @@ from domain.types import (
     TradeExitRow,
     TradePnlRow,
     TradeRow,
+    TradeRowWithContext,
 )
 from .base import BaseRepository
 
@@ -30,7 +31,7 @@ from .base import BaseRepository
 # in its finally block. Same pattern as _backtest_config_cache in
 # alert_subscriber.py.
 # =============================================================================
-_bt_cache: dict[str, TradeRow] | None = None  # trade_id -> TradeRow; None = disabled
+_bt_cache: dict[str, TradeRowWithContext] | None = None  # trade_id -> trade; None = disabled
 _bt_exits: dict[str, list[TradeExitRow]] | None = None  # trade_id -> [partial exits]
 _bt_cache_generation: int = 0  # Incremented on every cache mutation (for change detection)
 
@@ -43,7 +44,7 @@ def enable_backtest_trade_cache() -> None:
     _bt_cache_generation = 0
 
 
-def get_open_trades_from_cache() -> list[TradeRow]:
+def get_open_trades_from_cache() -> list[TradeRowWithContext]:
     """Get still-open trades from the backtest cache.
 
     Used to flush peak/drawdown values to DB before disabling the cache.
@@ -62,7 +63,7 @@ def disable_backtest_trade_cache() -> None:
     _bt_cache_generation = 0
 
 
-def _normalize_for_cache(row: TradeRow) -> TradeRow:
+def _normalize_for_cache(row: TradeRowWithContext) -> TradeRowWithContext:
     """Ensure exit_settings is a dict in cached rows.
 
     asyncpg may return JSONB as a string depending on how the value was
@@ -158,7 +159,9 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
 
-    async def get_open_trades(self, today_start: Optional[datetime] = None) -> List[TradeRow]:
+    async def get_open_trades(
+        self, today_start: Optional[datetime] = None
+    ) -> List[TradeRowWithContext]:
         """
         Get open trades with confidence data.
 
@@ -182,7 +185,7 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'open' AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query, today_start))
+            return cast(List[TradeRowWithContext], await self.fetch(query, today_start))
         else:
             query = """
                 SELECT
@@ -196,11 +199,11 @@ class TradeRepository(BaseRepository):
                 WHERE t.status = 'open'
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query))
+            return cast(List[TradeRowWithContext], await self.fetch(query))
 
     async def get_open_trades_by_run_id(
         self, run_id: UUID, today_start: Optional[datetime] = None
-    ) -> List[TradeRow]:
+    ) -> List[TradeRowWithContext]:
         """
         Get open trades for a specific backtest run with confidence data.
 
@@ -226,7 +229,7 @@ class TradeRepository(BaseRepository):
                 AND t.opened_at >= $2
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query, run_id, today_start))
+            return cast(List[TradeRowWithContext], await self.fetch(query, run_id, today_start))
         else:
             query = """
                 SELECT
@@ -241,11 +244,11 @@ class TradeRepository(BaseRepository):
                 AND t.backtest_run_id = $1
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query, run_id))
+            return cast(List[TradeRowWithContext], await self.fetch(query, run_id))
 
     async def get_open_trades_non_backtest(
         self, today_start: Optional[datetime] = None
-    ) -> List[TradeRow]:
+    ) -> List[TradeRowWithContext]:
         """
         Get open trades that are NOT from a backtest (live/sim trades).
 
@@ -270,7 +273,7 @@ class TradeRepository(BaseRepository):
                 AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query, today_start))
+            return cast(List[TradeRowWithContext], await self.fetch(query, today_start))
         else:
             query = """
                 SELECT
@@ -285,11 +288,11 @@ class TradeRepository(BaseRepository):
                 AND t.backtest_run_id IS NULL
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query))
+            return cast(List[TradeRowWithContext], await self.fetch(query))
 
     async def get_open_trades_non_backtest_after(
         self, opened_after: datetime, today_start: datetime
-    ) -> List[TradeRow]:
+    ) -> List[TradeRowWithContext]:
         """
         Get non-backtest open trades that were opened after a specific timestamp.
 
@@ -317,9 +320,11 @@ class TradeRepository(BaseRepository):
             AND t.opened_at > $2
             ORDER BY t.opened_at ASC
         """
-        return cast(List[TradeRow], await self.fetch(query, today_start, opened_after))
+        return cast(List[TradeRowWithContext], await self.fetch(query, today_start, opened_after))
 
-    async def get_pending_trades(self, today_start: Optional[datetime] = None) -> List[TradeRow]:
+    async def get_pending_trades(
+        self, today_start: Optional[datetime] = None
+    ) -> List[TradeRowWithContext]:
         """
         Get pending limit orders with confidence data, including cancelled ones.
 
@@ -350,7 +355,7 @@ class TradeRepository(BaseRepository):
                 WHERE {pending_filter} AND t.opened_at >= $1
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query, today_start))
+            return cast(List[TradeRowWithContext], await self.fetch(query, today_start))
         else:
             query = f"""
                 SELECT
@@ -364,9 +369,9 @@ class TradeRepository(BaseRepository):
                 WHERE {pending_filter}
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query))
+            return cast(List[TradeRowWithContext], await self.fetch(query))
 
-    async def get_closed_trades_today(self, today_start: datetime) -> List[TradeRow]:
+    async def get_closed_trades_today(self, today_start: datetime) -> List[TradeRowWithContext]:
         """
         Get REAL closed trades from today with confidence data (excludes backtest trades).
 
@@ -387,9 +392,9 @@ class TradeRepository(BaseRepository):
             AND t.backtest_run_id IS NULL
             ORDER BY t.opened_at ASC
         """
-        return cast(List[TradeRow], await self.fetch(query, today_start))
+        return cast(List[TradeRowWithContext], await self.fetch(query, today_start))
 
-    async def get_closed_trades_for_day(self, day_start: datetime) -> List[TradeRow]:
+    async def get_closed_trades_for_day(self, day_start: datetime) -> List[TradeRowWithContext]:
         """
         Get REAL closed trades for a specific day with confidence data (excludes backtest trades).
 
@@ -414,11 +419,11 @@ class TradeRepository(BaseRepository):
             AND t.backtest_run_id IS NULL
             ORDER BY t.opened_at ASC
         """
-        return cast(List[TradeRow], await self.fetch(query, day_start, day_end))
+        return cast(List[TradeRowWithContext], await self.fetch(query, day_start, day_end))
 
     async def get_closed_trades_by_run_id(
         self, run_id: UUID, day_start: Optional[datetime] = None, day_end: Optional[datetime] = None
-    ) -> List[TradeRow]:
+    ) -> List[TradeRowWithContext]:
         """
         Get closed trades for a specific backtest run with confidence data.
 
@@ -440,7 +445,9 @@ class TradeRepository(BaseRepository):
                 AND t.closed_at < $3
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query, run_id, day_start, day_end))
+            return cast(
+                List[TradeRowWithContext], await self.fetch(query, run_id, day_start, day_end)
+            )
         else:
             # Return all trades for the run (for backtest results display)
             query = f"""
@@ -449,11 +456,11 @@ class TradeRepository(BaseRepository):
                 AND t.status = 'closed'
                 ORDER BY t.opened_at ASC
             """
-            return cast(List[TradeRow], await self.fetch(query, run_id))
+            return cast(List[TradeRowWithContext], await self.fetch(query, run_id))
 
     async def get_closed_trades_by_date_range(
         self, start_date: datetime, end_date: datetime
-    ) -> List[TradeRow]:
+    ) -> List[TradeRowWithContext]:
         """
         Get closed trades within a date range with confidence data.
 
@@ -471,7 +478,7 @@ class TradeRepository(BaseRepository):
             AND t.opened_at <= $2
             ORDER BY t.opened_at ASC
         """
-        return cast(List[TradeRow], await self.fetch(query, start_date, end_date))
+        return cast(List[TradeRowWithContext], await self.fetch(query, start_date, end_date))
 
     async def get_today_closed_pnl(self, today_start: datetime) -> list[TradePnlRow]:
         """
@@ -556,7 +563,7 @@ class TradeRepository(BaseRepository):
 
     async def get_non_backtest_closed_trades_after(
         self, created_after: datetime, day_start: datetime, day_end: datetime
-    ) -> List[TradeRow]:
+    ) -> List[TradeRowWithContext]:
         """
         Get non-backtest closed trades created after a timestamp within a day.
 
@@ -580,7 +587,9 @@ class TradeRepository(BaseRepository):
             AND t.backtest_run_id IS NULL
             ORDER BY t.opened_at ASC
         """
-        return cast(List[TradeRow], await self.fetch(query, day_start, day_end, created_after))
+        return cast(
+            List[TradeRowWithContext], await self.fetch(query, day_start, day_end, created_after)
+        )
 
     async def cancel_trade(self, trade_id: UUID, status: str = "cancelled") -> str:
         """
@@ -678,7 +687,7 @@ class TradeRepository(BaseRepository):
         include_live: bool = True,
         account_name: Optional[str] = None,
         today_start: Optional[datetime] = None,
-    ) -> List[TradeRow]:
+    ) -> List[TradeRowWithContext]:
         """
         Get open trades with optional ticker and account filter.
 
@@ -742,7 +751,7 @@ class TradeRepository(BaseRepository):
             params.append(today_start)
 
         base_query += " ORDER BY t.opened_at ASC"
-        return cast(List[TradeRow], await self.fetch(base_query, *params))
+        return cast(List[TradeRowWithContext], await self.fetch(base_query, *params))
 
     async def get_pending_trades_by_ticker(self, ticker: str) -> List[TradeRow]:
         """
@@ -755,7 +764,7 @@ class TradeRepository(BaseRepository):
             List of pending trade rows
         """
         if _bt_cache is not None:
-            results = [
+            results: list[TradeRow] = [
                 t
                 for t in _bt_cache.values()
                 if t.get("status") == "pending" and t.get("ticker") == ticker
@@ -1033,7 +1042,7 @@ class TradeRepository(BaseRepository):
         assert trade is not None  # INSERT RETURNING always returns a row
         result = cast(TradeRow, dict(trade))
         if _bt_cache is not None:
-            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bt_cache[str(result["id"])] = _normalize_for_cache(cast(TradeRowWithContext, result))
             _bump_generation()
         return result
 
@@ -1097,7 +1106,7 @@ class TradeRepository(BaseRepository):
         assert trade is not None  # Just inserted, must exist
         result = cast(TradeRow, dict(trade))
         if _bt_cache is not None:
-            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bt_cache[str(result["id"])] = _normalize_for_cache(cast(TradeRowWithContext, result))
             _bump_generation()
         return result
 
@@ -1148,7 +1157,7 @@ class TradeRepository(BaseRepository):
             return None
         result = cast(TradeRow, dict(updated))
         if _bt_cache is not None:
-            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bt_cache[str(result["id"])] = _normalize_for_cache(cast(TradeRowWithContext, result))
             _bump_generation()
         return result
 
@@ -1298,7 +1307,7 @@ class TradeRepository(BaseRepository):
             return None
         result = cast(TradeRow, dict(updated))
         if _bt_cache is not None:
-            _bt_cache[str(result["id"])] = _normalize_for_cache(result)
+            _bt_cache[str(result["id"])] = _normalize_for_cache(cast(TradeRowWithContext, result))
             _bump_generation()
         return result
 

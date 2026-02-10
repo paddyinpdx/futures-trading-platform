@@ -321,8 +321,6 @@ fi
 # FRONTEND TESTS
 # ============================================================================
 if [ "$RUN_WEB" = true ]; then
-    start_test_stack
-
     echo ""
     printf "Running frontend tests...\n"
     cd "$PROJECT_ROOT/apps/web"
