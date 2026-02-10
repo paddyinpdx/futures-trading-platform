@@ -4,6 +4,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle } from 'lucide-react'
@@ -729,42 +730,32 @@ export function Backtest() {
 
               {/* ===== TRADING PROFILE ===== */}
               <div className="relative pb-6">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Trading Profile</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold shrink-0">Trading Profile</h3>
+                  <Select
+                    value={selectedProfile}
+                    onChange={(e) => setSelectedProfile(e.target.value)}
+                    disabled={loading || isRehydrating}
+                    className="h-8 py-1 text-sm flex-1 min-w-0"
+                  >
+                    {profiles.length === 0 && (
+                      <option value="">No profiles</option>
+                    )}
+                    {profiles.map((profile) => (
+                      <option key={profile.name} value={profile.name}>
+                        {profile.name}
+                      </option>
+                    ))}
+                  </Select>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setActiveTab('profiles')}
-                    className="flex items-center gap-1 h-7 text-xs"
+                    className="flex items-center gap-1 h-8 text-xs shrink-0"
                   >
                     <Settings className="w-3 h-3" />
                     Manage
                   </Button>
-                </div>
-
-                <div className="space-y-2">
-                  {profiles.map((profile) => (
-                    <div key={profile.name} className="flex items-center gap-2">
-                      <input
-                        type="radio"
-                        name="profile"
-                        id={`profile-${profile.name}`}
-                        checked={selectedProfile === profile.name}
-                        onChange={() => setSelectedProfile(profile.name)}
-                        disabled={loading || isRehydrating}
-                        className="cursor-pointer disabled:cursor-not-allowed"
-                      />
-                      <label htmlFor={`profile-${profile.name}`} className="text-sm cursor-pointer flex-1">
-                        {profile.name}
-                      </label>
-                    </div>
-                  ))}
-
-                  {profiles.length === 0 && (
-                    <div className="text-sm text-muted-foreground py-4 text-center">
-                      No profiles found. Create one on the Profiles tab.
-                    </div>
-                  )}
                 </div>
               </div>
 
@@ -795,9 +786,16 @@ export function Backtest() {
         {/* Right Panel - Results */}
         <div className="lg:col-span-2">
           {/* Results Tabs with Recheck button */}
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center mb-4">
             <Tabs>
               <TabsList>
+                <TabsTrigger
+                  active={resultsTab === 'datacheck'}
+                  onClick={() => setResultsTab('datacheck')}
+                >
+                  <Database className="w-3.5 h-3.5 mr-1" />
+                  Available Data
+                </TabsTrigger>
                 <TabsTrigger
                   active={resultsTab === 'latest'}
                   onClick={() => setResultsTab('latest')}
@@ -812,35 +810,40 @@ export function Backtest() {
                   <FileJson className="w-3.5 h-3.5 mr-1" />
                   Profile Snapshot
                 </TabsTrigger>
-                <TabsTrigger
-                  active={resultsTab === 'datacheck'}
-                  onClick={() => setResultsTab('datacheck')}
-                >
-                  <Database className="w-3.5 h-3.5 mr-1" />
-                  Available Data
-                </TabsTrigger>
               </TabsList>
             </Tabs>
-            {resultsTab === 'datacheck' && (
+          </div>
+
+          {/* Contextual subtitle */}
+          {resultsTab === 'datacheck' ? (
+            <div className="flex items-center gap-3 mb-3 -mt-2">
+              {availabilityCheckedAt && (
+                <span className="text-xs text-muted-foreground">
+                  For latest data availability check on {new Date(availabilityCheckedAt).toLocaleString()}
+                </span>
+              )}
+              <Select
+                value={selectedProfile}
+                onChange={(e) => setSelectedProfile(e.target.value)}
+                disabled={loading || isRehydrating}
+                className="h-7 py-0.5 text-xs w-auto min-w-[160px]"
+              >
+                {profiles.map((profile) => (
+                  <option key={profile.name} value={profile.name}>
+                    {profile.name}
+                  </option>
+                ))}
+              </Select>
               <Button
                 onClick={() => runAvailabilityCheck()}
                 disabled={availabilityLoading || !startDate || !endDate}
-                className="bg-orange-500 hover:bg-orange-600 text-white cursor-pointer px-2 py-1 h-7 gap-[3px]"
+                className="bg-orange-500 hover:bg-orange-600 text-white cursor-pointer px-2 py-1 h-7 gap-[3px] shrink-0"
                 size="sm"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <Database className="w-3.5 h-3.5" />
               </Button>
-            )}
-          </div>
-
-          {/* Contextual subtitle */}
-          {resultsTab === 'datacheck' ? (
-            availabilityCheckedAt && (
-              <div className="text-xs text-muted-foreground mb-3 -mt-2">
-                For latest data availability check on {new Date(availabilityCheckedAt).toLocaleString()}
-              </div>
-            )
+            </div>
           ) : (
             currentRunCompletedAt && (
               <div className="text-xs text-muted-foreground mb-3 -mt-2 flex items-center gap-2">
