@@ -15,6 +15,27 @@ repos:
         name: ruff format
         files: ^apps/(api|webhook|shared)/
 
+  # Frontend formatting and linting (run early so auto-fixes happen before checks)
+  - repo: local
+    hooks:
+      - id: frontend-format
+        name: frontend format (dprint)
+        entry: bash -c 'cd apps/web && npm run format'
+        language: system
+        types_or: [javascript, jsx, ts, tsx]
+        files: ^apps/web/
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: frontend-lint
+        name: frontend lint (ESLint)
+        entry: bash -c 'cd apps/web && npm run lint'
+        language: system
+        types_or: [javascript, jsx, ts, tsx]
+        files: ^apps/web/
+        pass_filenames: false
+        stages: [pre-commit]
+
   # Bandit - Python security linter
   - repo: https://github.com/PyCQA/bandit
     rev: 1.8.3
@@ -138,26 +159,6 @@ repos:
         entry: 'ignore_errors\s*=\s*true'
         language: pygrep
         files: pyproject.toml
-
-      # Frontend linting
-      - id: frontend-lint
-        name: frontend lint (ESLint)
-        entry: bash -c 'cd apps/web && npm run lint'
-        language: system
-        types_or: [javascript, jsx, ts, tsx]
-        files: ^apps/web/
-        pass_filenames: false
-        stages: [pre-commit]
-
-      # Frontend formatting
-      - id: frontend-format
-        name: frontend format (dprint)
-        entry: bash -c 'cd apps/web && npm run format'
-        language: system
-        types_or: [javascript, jsx, ts, tsx]
-        files: ^apps/web/
-        pass_filenames: false
-        stages: [pre-commit]
 
       # Frontend tests are run by run-tests.sh (along with backend tests)
       # This ensures the test backend is available when frontend integration tests run
