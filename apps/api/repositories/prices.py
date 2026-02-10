@@ -16,25 +16,31 @@ from .base import BaseRepository
 class PriceRepository(BaseRepository):
     """Repository for underlying price data access."""
 
-    async def get_current_spx_price(self) -> Optional[float]:
+    async def get_current_price(self, ticker: str) -> Optional[float]:
         """
-        Get most recent SPX price from underlying_prices table.
+        Get most recent price for a ticker from the prices table.
 
-        This is the SINGLE SOURCE OF TRUTH for current SPX price from database.
+        This is the SINGLE SOURCE OF TRUTH for current price from database.
 
         Note: This does NOT include Schwab API fallback - that's handled by
-        the calling code in utils/prices.py.
+        the calling code in services/prices.py.
+
+        Args:
+            ticker: Ticker symbol (e.g., "SPX", "MES1!", "MNQ1!")
 
         Returns:
-            Current SPX price or None if no price data available
+            Current price or None if no price data available
         """
-        result = await self.fetchrow("""
+        result = await self.fetchrow(
+            """
             SELECT price
             FROM prices
-            WHERE ticker = 'SPX'
+            WHERE ticker = $1
             ORDER BY created_at DESC
             LIMIT 1
-        """)
+        """,
+            ticker,
+        )
 
         if result and result["price"] is not None:
             return float(result["price"])

@@ -567,9 +567,9 @@ class TradeAlertProcessingService:
         """Store a zone (FVG, etc.)."""
         await self.alert_repo.store_zone(ticker, zone_type, top, bottom, source, tv_alert_message)
 
-    async def check_zone_fills(self, ticker: str, price: float) -> list[ZoneRow]:
-        """Check and mark zone fills."""
-        return await self.alert_repo.check_zone_fills(ticker, price)
+    async def mark_filled_zones(self, ticker: str, price: float) -> list[ZoneRow]:
+        """Mark zones as filled when price enters them."""
+        return await self.alert_repo.mark_filled_zones(ticker, price)
 
     async def store_gap(
         self,
@@ -582,6 +582,6 @@ class TradeAlertProcessingService:
         """Store a gap."""
         await self.alert_repo.store_gap(ticker, distance, direction, fill_price, tv_alert_message)
 
-    async def check_gap_fill(self, ticker: str, price: float) -> list[GapRow]:
-        """Check and mark gap fills."""
-        return await self.alert_repo.check_gap_fill(ticker, price)
+    async def mark_filled_gaps(self, ticker: str, price: float) -> list[GapRow]:
+        """Mark gaps as filled when price reaches fill level."""
+        return await self.alert_repo.mark_filled_gaps(ticker, price)

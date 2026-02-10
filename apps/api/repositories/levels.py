@@ -150,7 +150,7 @@ class LevelRepository(BaseRepository):
     ) -> List[LevelNearPriceRow]:
         """
         Get levels within a threshold distance from a given price.
-        Useful for signal qualification.
+        Useful for trade alert qualification.
 
         Args:
             ticker: The ticker symbol

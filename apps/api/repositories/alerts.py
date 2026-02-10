@@ -379,7 +379,7 @@ class AlertRepository(BaseRepository):
         self, alert: ParsedTradeAlertDict, timezone: str = "America/Los_Angeles"
     ) -> tuple[UUID, bool]:
         """
-        Store trade alert (actionable signal) with deduplication.
+        Store trade alert with deduplication.
 
         This method only stores the alert metadata (no qualification data).
 
@@ -850,9 +850,9 @@ class AlertRepository(BaseRepository):
             tv_alert_message,
         )
 
-    async def check_zone_fills(self, ticker: str, price: float) -> list[ZoneRow]:
+    async def mark_filled_zones(self, ticker: str, price: float) -> list[ZoneRow]:
         """
-        Check if price has tapped any open zones and mark them filled.
+        Mark zones as filled when price enters them.
 
         Args:
             ticker: Ticker symbol
@@ -921,9 +921,9 @@ class AlertRepository(BaseRepository):
             f"Gap detected: {ticker} gap {direction} {distance:.2f} pts, fill @ {fill_price:.2f}"
         )
 
-    async def check_gap_fill(self, ticker: str, price: float) -> list[GapRow]:
+    async def mark_filled_gaps(self, ticker: str, price: float) -> list[GapRow]:
         """
-        Check if price has filled any open gaps and mark them filled.
+        Mark gaps as filled when price reaches fill level.
 
         Args:
             ticker: Ticker symbol

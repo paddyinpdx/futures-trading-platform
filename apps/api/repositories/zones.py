@@ -129,7 +129,7 @@ class ZoneRepository(BaseRepository):
     async def get_zones_containing_price(self, ticker: str, price: float) -> List[ZoneSummaryRow]:
         """
         Get active zones that contain a given price (price is between top and bottom).
-        Useful for signal qualification.
+        Useful for trade alert qualification.
 
         Args:
             ticker: The ticker symbol

@@ -796,7 +796,7 @@ class TradeRepository(BaseRepository):
         """
         return cast(List[TradeRow], await self.fetch(query, ticker))
 
-    async def get_closed_trades_count(self, since: datetime) -> int:
+    async def count_closed_trades(self, since: datetime) -> int:
         """Get count of closed trades since a given time."""
         query = """
             SELECT COUNT(*) FROM trades
@@ -805,7 +805,7 @@ class TradeRepository(BaseRepository):
         result = await self.fetchval(query, since)
         return result or 0
 
-    async def get_pending_trades_count(self, since: datetime) -> int:
+    async def count_pending_trades(self, since: datetime) -> int:
         """Get count of pending trades since a given time."""
         query = """
             SELECT COUNT(*) FROM trades

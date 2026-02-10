@@ -58,7 +58,7 @@ async def get_current_spx_price(
         ValueError: If no price data is available
     """
     repos = Repositories.create(db_pool)
-    price = await repos.prices.get_current_spx_price()
+    price = await repos.prices.get_current_price("SPX")
 
     if price is not None:
         return price

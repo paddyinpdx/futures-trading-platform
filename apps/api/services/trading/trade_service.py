@@ -2401,7 +2401,7 @@ class TradeService:
             closed_points_total = sum(calc_closed_points(t) for t in closed_trades)
 
             # Pending orders count
-            pending_count = await self.trade_repo.get_pending_trades_count(today_start)
+            pending_count = await self.trade_repo.count_pending_trades(today_start)
 
             # Calculate totals for summary
             open_pnl_total = sum(pos["pnl_dollars"] for pos in open_pnl_updates)

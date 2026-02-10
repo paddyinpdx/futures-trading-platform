@@ -507,8 +507,8 @@ class TestStoreZone:
         assert len(rows) == 1
 
 
-class TestCheckZoneFills:
-    """Tests for check_zone_fills method."""
+class TestMarkFilledZones:
+    """Tests for mark_filled_zones method."""
 
     @pytest.mark.asyncio
     async def test_fills_zone_when_price_in_range(self, db):
@@ -517,7 +517,7 @@ class TestCheckZoneFills:
 
         await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.00, bottom=6000.00)
 
-        filled = await repo.check_zone_fills("SPX", 6005.00)
+        filled = await repo.mark_filled_zones("SPX", 6005.00)
 
         assert len(filled) == 1
         assert filled[0]["name"] == "demand"
@@ -529,7 +529,7 @@ class TestCheckZoneFills:
 
         await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.00, bottom=6000.00)
 
-        filled = await repo.check_zone_fills("SPX", 6020.00)
+        filled = await repo.mark_filled_zones("SPX", 6020.00)
 
         assert len(filled) == 0
 
@@ -562,8 +562,8 @@ class TestStoreGap:
         assert rows[1]["filled_at"] is None
 
 
-class TestCheckGapFill:
-    """Tests for check_gap_fill method."""
+class TestMarkFilledGaps:
+    """Tests for mark_filled_gaps method."""
 
     @pytest.mark.asyncio
     async def test_fills_up_gap(self, db):
@@ -572,7 +572,7 @@ class TestCheckGapFill:
 
         await repo.store_gap(ticker="SPX", distance=10.0, direction="up", fill_price=5990.00)
 
-        filled = await repo.check_gap_fill("SPX", 5985.00)
+        filled = await repo.mark_filled_gaps("SPX", 5985.00)
 
         assert len(filled) == 1
         assert filled[0]["direction"] == "up"
@@ -584,7 +584,7 @@ class TestCheckGapFill:
 
         await repo.store_gap(ticker="SPX", distance=10.0, direction="down", fill_price=6010.00)
 
-        filled = await repo.check_gap_fill("SPX", 6015.00)
+        filled = await repo.mark_filled_gaps("SPX", 6015.00)
 
         assert len(filled) == 1
         assert filled[0]["direction"] == "down"
@@ -596,7 +596,7 @@ class TestCheckGapFill:
 
         await repo.store_gap(ticker="SPX", distance=10.0, direction="up", fill_price=5990.00)
 
-        filled = await repo.check_gap_fill("SPX", 6000.00)
+        filled = await repo.mark_filled_gaps("SPX", 6000.00)
 
         assert len(filled) == 0
 
