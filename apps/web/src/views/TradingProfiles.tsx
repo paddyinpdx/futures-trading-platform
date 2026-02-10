@@ -295,14 +295,27 @@ export function TradingProfiles() {
     return config?.enabled ?? false
   }
 
-  // Helper to update alert type enabled state
+  // Helper to update alert type enabled state (preserves other fields like allowed_windows)
   const updateAlertType = (alertType: string, enabled: boolean) => {
+    const existing = editedSettings.qualification.alert_types
+      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+    const base = typeof existing === 'object' && existing !== null ? existing : {}
     updateQualification({
       alert_types: {
         ...editedSettings.qualification.alert_types,
-        [alertType]: { enabled },
+        [alertType]: { ...base, enabled },
       },
     })
+  }
+
+  // Helper to get allowed_windows for an alert type (null if none configured)
+  const getAllowedWindows = (alertType: string) => {
+    const config = editedSettings.qualification.alert_types
+      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+    if (!config || typeof config === 'boolean') return null
+    const windows = config.allowed_windows
+    if (!windows || windows.length === 0) return null
+    return windows
   }
 
   return (
@@ -1030,60 +1043,53 @@ export function TradingProfiles() {
                       Only enabled trade alerts matching the position ticker will be processed.
                     </p>
 
-                    {/* Reversals */}
-                    <label className='flex items-center gap-[14px] text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('rev')}
-                        onChange={(e) => updateAlertType('rev', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      Reversals (REV)
-                    </label>
-
-                    {/* 5m 8 EMA Cross (MAC) */}
-                    <label className='flex items-center gap-[14px] text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('mac')}
-                        onChange={(e) => updateAlertType('mac', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      5m 8 EMA Cross (MAC)
-                    </label>
-
-                    {/* ORB */}
-                    <label className='flex items-center gap-[14px] text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('orb')}
-                        onChange={(e) => updateAlertType('orb', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      Opening Range Breakout (ORB)
-                    </label>
-
-                    {/* Prior RTH High/Low Scalp */}
-                    <label className='flex items-center gap-[14px] text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('hls')}
-                        onChange={(e) => updateAlertType('hls', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      Prior RTH High/Low Scalp (HLS)
-                    </label>
-
-                    {/* FVG Reversal */}
-                    <label className='flex items-center gap-[14px] text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('fvgrev')}
-                        onChange={(e) => updateAlertType('fvgrev', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      FVG Reversal (FVGREV)
-                    </label>
+                    {/* Alert type checkbox with optional allowed windows tooltip */}
+                    {([
+                      ['rev', 'Reversals (REV)'],
+                      ['mac', '5m 8 EMA Cross (MAC)'],
+                      ['orb', 'Opening Range Breakout (ORB)'],
+                      ['hls', 'Prior RTH High/Low Scalp (HLS)'],
+                      ['fvgrev', 'FVG Reversal (FVGREV)'],
+                    ] as const).map(([key, label]) => (
+                      <label key={key} className='flex items-center gap-[14px] text-sm'>
+                        <input
+                          type='checkbox'
+                          checked={getAlertTypeEnabled(key)}
+                          onChange={(e) =>
+                            updateAlertType(key, e.target.checked)}
+                          className='h-4 w-4'
+                        />
+                        {label}
+                        {getAllowedWindows(key) && (
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className='cursor-help shrink-0 inline-flex'>
+                                  <Info size={14} className='text-blue-400' />
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                                <p className='font-medium mb-1'>Allowed Trading Windows</p>
+                                <ul className='space-y-0.5'>
+                                  {getAllowedWindows(key)!.map((w, i) => (
+                                    <li key={i}>
+                                      <span className='font-mono'>{w.start}–{w.end} PT</span>
+                                      {w.label && (
+                                        <span className='text-blue-200'>— {w.label}</span>
+                                      )}
+                                    </li>
+                                  ))}
+                                </ul>
+                                <p className='mt-2 text-blue-200 text-xs italic'>
+                                  Windows are set via backtesting analysis. Only change after
+                                  rigorous backtesting.
+                                </p>
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        )}
+                      </label>
+                    ))}
                   </div>
                 </div>
               </Section>

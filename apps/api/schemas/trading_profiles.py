@@ -47,12 +47,26 @@ class PositionSettings(BaseModel):
 # === Nested Settings Models ===
 
 
+class TimeWindow(BaseModel):
+    """A time window in PT (e.g., '06:30' to '06:46')."""
+
+    start: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="Start time HH:MM PT (inclusive)")
+    end: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="End time HH:MM PT (inclusive)")
+    label: Optional[str] = Field(
+        None, description="Rationale for this window (shown in UI tooltip)"
+    )
+
+
 class AlertTypeConfig(BaseModel):
     """Configuration for a single alert type."""
 
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = Field(True, description="Whether this alert type is enabled for trading")
+    allowed_windows: list[TimeWindow] = Field(
+        default_factory=list,
+        description="Time windows when this alert type can trade (PT). Empty = all hours.",
+    )
 
 
 class AlertTypesSettings(BaseModel):

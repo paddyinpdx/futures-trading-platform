@@ -60,9 +60,16 @@ from events import (
 from repositories.backtest_runs import BacktestRunRepository
 from repositories.prices import PriceRepository
 from schemas.trading_profiles import PositionSettings, ProfileSettings
-from services.data_availability import _build_usable_alert_pairs
+from services.data_availability import ALERT_TYPE_TO_SOURCES, _build_usable_alert_pairs
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
+
+# Reverse mapping: source code → alert type config key (e.g., "REV" → "rev", "REVM" → "rev")
+_SOURCE_TO_ALERT_TYPE: dict[str, str] = {
+    source: alert_type
+    for alert_type, sources in ALERT_TYPE_TO_SOURCES.items()
+    for source in sources
+}
 
 # =============================================================================
 # Backtest config cache — avoids redundant DB queries + Pydantic validation
@@ -367,11 +374,12 @@ class AlertQualifierSubscriber:
 
             # =======================================================================
             # SKIP QUALIFICATION FAST PATH (multi-day backtest optimization)
-            # Preserves: source/ticker validation (done above), max_open_trades gating
+            # Preserves: source/ticker validation (done above), max_open_trades gating,
+            #            allowed_windows gating
             # Skips: level proximity scoring, zone scoring, momentum/conditions scoring
             # =======================================================================
             if event.skip_qualification:
-                # Minimal gating: check max_open_trades
+                # Minimal gating: check max_open_trades + allowed_windows
                 gating_context = await self._build_gating_context(
                     event=event,
                     settings=settings,
@@ -379,6 +387,39 @@ class AlertQualifierSubscriber:
                     db_pool=db_pool,
                     ticker=context_ticker,
                 )
+
+                # Check allowed trading windows
+                if gating_context.allowed_windows:
+                    ct = gating_context.current_time
+                    current_minutes = ct.hour * 60 + ct.minute
+                    in_window = any(
+                        start <= current_minutes <= end
+                        for start, end in gating_context.allowed_windows
+                    )
+                    if not in_window:
+                        hh, mm = divmod(current_minutes, 60)
+                        reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
+                        alert_id = (
+                            UUID(event.alert_id)
+                            if isinstance(event.alert_id, str)
+                            else event.alert_id
+                        )
+                        backtest_run_uuid = (
+                            UUID(effective_backtest_run_id)
+                            if isinstance(effective_backtest_run_id, str)
+                            else effective_backtest_run_id
+                        )
+                        qual_id = await alert_repo.store_early_disqualification(
+                            alert_id, reason, backtest_run_uuid
+                        )
+                        await self._publish_disqualified(event, reason, None)
+                        return {
+                            "action": "disqualified",
+                            "reason": reason,
+                            "qualification_tags": [],
+                            "trade_alert_qualification_id": str(qual_id),
+                        }
+
                 same_dir_count = (
                     gating_context.open_trade_count - gating_context.opposing_trade_count
                 )
@@ -708,6 +749,22 @@ class AlertQualifierSubscriber:
         if not is_backtest:
             last_entry_time = settings.management.last_entry_time
 
+        # Per-source allowed trading windows
+        allowed_windows_minutes: list[tuple[int, int]] = []
+        alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
+        if alert_type_key:
+            alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
+            if alert_type_cfg and alert_type_cfg.allowed_windows:
+                for w in alert_type_cfg.allowed_windows:
+                    s_parts = w.start.split(":")
+                    e_parts = w.end.split(":")
+                    allowed_windows_minutes.append(
+                        (
+                            int(s_parts[0]) * 60 + int(s_parts[1]),
+                            int(e_parts[0]) * 60 + int(e_parts[1]),
+                        )
+                    )
+
         return TradeGatingContext(
             current_time=current_time,
             open_trade_count=open_trade_count,
@@ -719,6 +776,7 @@ class AlertQualifierSubscriber:
             current_market_price=current_market_price,
             opposing_trade_count=opposing_trade_count,
             allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,
+            allowed_windows=allowed_windows_minutes,
         )
 
 

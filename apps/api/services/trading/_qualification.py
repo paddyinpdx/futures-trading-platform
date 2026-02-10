@@ -189,6 +189,9 @@ class TradeGatingContext:
     current_market_price: Optional[float]  # Fresh price for MAC check
     opposing_trade_count: int = 0  # Open trades in opposite direction to alert
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
+    allowed_windows: list[tuple[int, int]] = field(
+        default_factory=list
+    )  # Pre-computed (start_minutes, end_minutes) pairs from profile
 
 
 class TradeAlertQualifier:
@@ -914,6 +917,22 @@ class TradeAlertQualifier:
             return _make_result("skip", reason, "disqualified")
 
         trace.add_step("Market Hours", f"Open for {ticker}")
+
+        # === Stage 8b: Allowed trading windows ===
+        if ctx.allowed_windows:
+            current_minutes = ctx.current_time.hour * 60 + ctx.current_time.minute
+            in_window = any(start <= current_minutes <= end for start, end in ctx.allowed_windows)
+            if not in_window:
+                hh, mm = divmod(current_minutes, 60)
+                reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
+                trace.add_blocker(
+                    "Allowed Windows",
+                    f"Time {hh:02d}:{mm:02d} PT not in allowed windows",
+                )
+                return _make_result("skip", reason, "disqualified")
+            trace.add_step("Allowed Windows", "In allowed window")
+        else:
+            trace.add_step("Allowed Windows", "N/A (no restrictions)")
 
         # === Stage 9: Allowed tickers ===
         if ctx.allowed_tickers and ticker not in ctx.allowed_tickers:

@@ -53,9 +53,16 @@ export interface RestrictionCriterion {
   value: number | string // Price number or time string "HH:MM" in PT
 }
 
+export interface TimeWindow {
+  start: string // "HH:MM" PT (inclusive)
+  end: string // "HH:MM" PT (inclusive)
+  label?: string // Rationale for this window (shown in UI tooltip)
+}
+
 // Configuration for a single alert type
 export interface AlertTypeConfig {
   enabled: boolean
+  allowed_windows?: TimeWindow[]
 }
 
 export interface TradingProfileSettings {
