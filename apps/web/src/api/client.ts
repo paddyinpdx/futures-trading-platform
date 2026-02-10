@@ -195,6 +195,12 @@ class KeryxAPI {
     alerts_total: number
     alerts_traded: number
     alerts_skipped: number
+    // Equity curve and peak/drawdown
+    equity_curve: [number, number][]
+    max_profit: number
+    max_profit_ts: number | null
+    max_drawdown: number
+    max_drawdown_ts: number | null
   }> {
     const path = date ? `/trades/stats?date=${date}` : '/trades/stats'
     return this.request(path)

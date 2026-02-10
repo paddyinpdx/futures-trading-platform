@@ -157,7 +157,11 @@ async def get_trade_stats(
         Full statistics including wins, losses, P&L, exit breakdown,
         tag analysis, and time-of-day analysis.
     """
-    from utils.stats import compute_full_trade_stats
+    from utils.stats import (
+        compute_equity_curve_from_trades,
+        compute_full_trade_stats,
+        derive_equity_metrics,
+    )
 
     # Parse date or default to today
     if date:
@@ -224,6 +228,27 @@ async def get_trade_stats(
     # Get alert stats for this date (follows Effective State)
     alert_stats = await repos.get_alert_stats_for_date(target_date, day_start)
 
+    # Equity curve: prefer backtest tick-by-tick, fall back to trade-level steps
+    equity_curve: list[list[float]] = []
+    date_key = target_date.isoformat()
+    if latest_run:
+        em = latest_run.get("equity_metrics")
+        if isinstance(em, dict):
+            day_data = em.get(date_key)
+            if isinstance(day_data, dict):
+                bt_curve = day_data.get("curve")
+                if isinstance(bt_curve, list):
+                    for p in bt_curve:
+                        if isinstance(p, list) and len(p) == 2:
+                            ts, eq = p[0], p[1]
+                            if isinstance(ts, (int, float)) and isinstance(eq, (int, float)):
+                                equity_curve.append([float(ts), float(eq)])
+
+    if not equity_curve and closed_trades:
+        equity_curve = compute_equity_curve_from_trades(closed_trades, exits_by_trade)
+
+    equity_metrics = derive_equity_metrics(equity_curve)
+
     return TradeStatsResponse(
         date=target_date.isoformat(),
         backtest_run_id=str(latest_run["id"]) if latest_run else None,
@@ -247,6 +272,15 @@ async def get_trade_stats(
         time_of_day_analysis={
             k: TimeOfDayAnalysisItem(**v) for k, v in stats["time_of_day_analysis"].items()
         },
+        equity_curve=equity_curve,
+        max_profit=float(equity_metrics["max_profit"] or 0),
+        max_profit_ts=float(equity_metrics["max_profit_ts"])
+        if equity_metrics["max_profit_ts"] is not None
+        else None,
+        max_drawdown=float(equity_metrics["max_drawdown"] or 0),
+        max_drawdown_ts=float(equity_metrics["max_drawdown_ts"])
+        if equity_metrics["max_drawdown_ts"] is not None
+        else None,
     )
 
 

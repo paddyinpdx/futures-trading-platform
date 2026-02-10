@@ -1262,6 +1262,11 @@ class TradeStatsDict(TypedDict, total=False):
     source_breakdown: dict[str, int]
     tag_analysis: dict[str, TagAnalysisDict]
     time_of_day_analysis: dict[str, TimeOfDayAnalysisDict]
+    equity_curve: list[list[float]]
+    max_profit: float
+    max_profit_ts: float | None
+    max_drawdown: float
+    max_drawdown_ts: float | None
 
 
 # =============================================================================

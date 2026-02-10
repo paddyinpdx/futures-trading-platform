@@ -137,6 +137,63 @@ def compute_aggregate_equity_metrics(
     return derive_equity_metrics(cumulative_curve)
 
 
+def compute_equity_curve_from_trades(
+    trades: list[TradeRowWithContext],
+    exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
+) -> list[list[float]]:
+    """Build a step equity curve from closed trades and their partial exits.
+
+    Collects equity-changing events (trade closes and partial exits), sorts by
+    timestamp, and computes a running cumulative P&L.
+
+    Args:
+        trades: Closed trades (must have closed_at and pnl_dollars)
+        exits_by_trade: Optional partial exit records per trade
+
+    Returns:
+        List of [timestamp_ms, cumulative_equity] pairs — same shape
+        that derive_equity_metrics() consumes.
+    """
+    events: list[tuple[float, float]] = []  # (timestamp_ms, pnl_dollars)
+
+    for trade in trades:
+        trade_id = trade.get("id")
+        closed_at = trade.get("closed_at")
+        if closed_at is None:
+            continue
+
+        exits = exits_by_trade.get(trade_id, []) if exits_by_trade and trade_id else []
+
+        if exits:
+            # Use individual partial exits for finer granularity
+            for exit_rec in exits:
+                exit_ts = exit_rec.get("closed_at")
+                exit_pnl = float(exit_rec.get("pnl_dollars") or 0)
+                if exit_ts is not None:
+                    ts_ms = exit_ts.timestamp() * 1000
+                    events.append((ts_ms, exit_pnl))
+        else:
+            # No partial exits — use the trade-level close
+            ts_ms = closed_at.timestamp() * 1000
+            pnl = float(trade.get("pnl_dollars") or 0)
+            events.append((ts_ms, pnl))
+
+    if not events:
+        return []
+
+    # Sort by timestamp (stable — preserves insertion order for same ts)
+    events.sort(key=lambda e: e[0])
+
+    # Build cumulative curve
+    cumulative = 0.0
+    curve: list[list[float]] = []
+    for ts_ms, pnl in events:
+        cumulative = round(cumulative + pnl, 2)
+        curve.append([ts_ms, cumulative])
+
+    return curve
+
+
 def compute_exit_breakdown(
     trades: list[TradeRowWithContext],
     exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,

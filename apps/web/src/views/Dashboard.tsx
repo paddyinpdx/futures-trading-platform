@@ -31,6 +31,9 @@ interface TradeStats {
   total_points: number
   exit_breakdown: Record<string, number>
   source_breakdown: Record<string, number>
+  equity_curve: [number, number][]
+  max_profit: number
+  max_drawdown: number
 }
 
 interface DashboardProps {
@@ -47,15 +50,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(false)
-
-  // Equity metrics from backtest run (peak P&L, max drawdown, curve)
-  const [equityMetrics, setEquityMetrics] = useState<
-    {
-      max_profit: number
-      max_drawdown: number
-      curve: [number, number][]
-    } | null
-  >(null)
 
   // Historical positions (for the positions grid when viewing past dates)
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
@@ -85,29 +79,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         if (abortController.signal.aborted) return
         setStats(statsData)
         setHistoricalPositions([])
-
-        // Fetch equity metrics from backtest run if one covers today
-        if (statsData.backtest_run_id) {
-          try {
-            const todayStr = globalDate
-            const run = await api.getBacktestRun(statsData.backtest_run_id)
-            if (abortController.signal.aborted) return
-            const dayMetrics = run.equity_metrics?.[todayStr]
-            if (dayMetrics) {
-              setEquityMetrics({
-                max_profit: dayMetrics.max_profit,
-                max_drawdown: dayMetrics.max_drawdown,
-                curve: dayMetrics.curve || [],
-              })
-            } else {
-              setEquityMetrics(null)
-            }
-          } catch {
-            setEquityMetrics(null)
-          }
-        } else {
-          setEquityMetrics(null)
-        }
       } else {
         // For historical: fetch both positions and stats from API
         const [positions, statsData] = await Promise.all([
@@ -119,29 +90,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
         setHistoricalPositions(positions)
         setStats(statsData)
-
-        // Fetch equity metrics from backtest run if positions have a backtest_run_id
-        const btPosition = positions.find(p => p.backtest_run_id)
-        if (btPosition?.backtest_run_id) {
-          try {
-            const run = await api.getBacktestRun(btPosition.backtest_run_id)
-            if (abortController.signal.aborted) return
-            const dayMetrics = run.equity_metrics?.[globalDate]
-            if (dayMetrics) {
-              setEquityMetrics({
-                max_profit: dayMetrics.max_profit,
-                max_drawdown: dayMetrics.max_drawdown,
-                curve: dayMetrics.curve || [],
-              })
-            } else {
-              setEquityMetrics(null)
-            }
-          } catch {
-            setEquityMetrics(null)
-          }
-        } else {
-          setEquityMetrics(null)
-        }
       }
     } catch (error) {
       if (abortController.signal.aborted) return
@@ -202,13 +150,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   // Transform equity curve for Recharts (must be before early return)
   const equityCurveData = useMemo(() => {
-    if (!equityMetrics?.curve || equityMetrics.curve.length === 0) return []
-    return equityMetrics.curve.map(([ts, equity]) => ({
+    if (!stats?.equity_curve || stats.equity_curve.length === 0) return []
+    return stats.equity_curve.map(([ts, equity]) => ({
       ts,
       time: new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
       equity: Math.round(equity * 100) / 100,
     }))
-  }, [equityMetrics])
+  }, [stats])
 
   // Loading state
   const isLoading = isToday
@@ -244,8 +192,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         totalPoints={resolvedPoints}
         totalPnl={resolvedPnl}
         winRate={stats?.win_rate ?? 0}
-        maxProfit={equityMetrics?.max_profit}
-        maxDrawdown={equityMetrics?.max_drawdown}
+        maxProfit={stats?.max_profit}
+        maxDrawdown={stats?.max_drawdown}
       />
 
       {/* Trade Alert Types + Exit Breakdown */}
@@ -255,7 +203,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       />
 
       {/* Equity Curve Chart - show when curve data available */}
-      {equityMetrics?.curve && equityMetrics.curve.length > 0 && (
+      {equityCurveData.length > 0 && (
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
             <CardTitle className='text-sm font-medium'>Equity Curve</CardTitle>

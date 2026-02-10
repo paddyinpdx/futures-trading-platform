@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from utils.stats import (
     compute_aggregate_equity_metrics,
+    compute_equity_curve_from_trades,
     compute_equity_snapshot,
     derive_equity_metrics,
 )
@@ -576,3 +577,176 @@ class TestComputeAggregateEquityMetrics:
         # Day 3 offset = 500 + 200 = 700; Day 3 peak = 300 + 700 = 1000
         assert result["final_pnl"] == 1000.0
         assert result["max_profit"] == 1000.0
+
+
+class TestComputeEquityCurveFromTrades:
+    """Tests for compute_equity_curve_from_trades().
+
+    This function builds a step equity curve from closed trades and their
+    partial exits, producing the same [[ts_ms, equity], ...] shape that
+    derive_equity_metrics() consumes.
+    """
+
+    def _make_closed_trade(
+        self,
+        trade_id: str,
+        direction: str,
+        pnl_dollars: float,
+        closed_at: datetime,
+    ) -> dict:
+        return {
+            "id": trade_id,
+            "direction": direction,
+            "entry_price": Decimal("6000.00"),
+            "status": "closed",
+            "pnl_dollars": Decimal(str(pnl_dollars)),
+            "closed_at": closed_at,
+            "ticker": "MES1",
+            "remaining_quantity": 5,
+            "initial_quantity": 5,
+        }
+
+    def test_empty_trades_returns_empty(self):
+        result = compute_equity_curve_from_trades([])
+        assert result == []
+
+    def test_single_closed_trade(self):
+        """One closed trade produces a single-point curve."""
+        ts = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
+        trade = self._make_closed_trade("t1", "long", 100.0, ts)
+
+        result = compute_equity_curve_from_trades([trade])
+
+        assert len(result) == 1
+        assert result[0][0] == ts.timestamp() * 1000
+        assert result[0][1] == 100.0
+
+    def test_multiple_trades_cumulative(self):
+        """Multiple trades produce a cumulative running total sorted by time."""
+        t1 = datetime(2026, 1, 29, 15, 0, tzinfo=timezone.utc)
+        t2 = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
+        t3 = datetime(2026, 1, 29, 17, 0, tzinfo=timezone.utc)
+
+        trades = [
+            self._make_closed_trade("t1", "long", 50.0, t1),
+            self._make_closed_trade("t2", "short", -30.0, t2),
+            self._make_closed_trade("t3", "long", 80.0, t3),
+        ]
+
+        result = compute_equity_curve_from_trades(trades)
+
+        assert len(result) == 3
+        assert result[0][1] == 50.0  # cumulative: 50
+        assert result[1][1] == 20.0  # cumulative: 50 - 30
+        assert result[2][1] == 100.0  # cumulative: 50 - 30 + 80
+
+    def test_unsorted_trades_sorted_by_closed_at(self):
+        """Trades provided out of order are sorted by closed_at timestamp."""
+        early = datetime(2026, 1, 29, 14, 0, tzinfo=timezone.utc)
+        late = datetime(2026, 1, 29, 18, 0, tzinfo=timezone.utc)
+
+        trades = [
+            self._make_closed_trade("t2", "short", -25.0, late),
+            self._make_closed_trade("t1", "long", 75.0, early),
+        ]
+
+        result = compute_equity_curve_from_trades(trades)
+
+        assert len(result) == 2
+        # First point should be the earlier trade
+        assert result[0][0] == early.timestamp() * 1000
+        assert result[0][1] == 75.0
+        # Second is the later trade
+        assert result[1][0] == late.timestamp() * 1000
+        assert result[1][1] == 50.0  # 75 - 25
+
+    def test_trade_without_closed_at_skipped(self):
+        """Trades with closed_at=None are skipped."""
+        ts = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
+        trades = [
+            self._make_closed_trade("t1", "long", 100.0, ts),
+            {
+                "id": "t2",
+                "direction": "long",
+                "status": "open",
+                "pnl_dollars": None,
+                "closed_at": None,
+            },
+        ]
+
+        result = compute_equity_curve_from_trades(trades)
+
+        assert len(result) == 1
+        assert result[0][1] == 100.0
+
+    def test_with_partial_exits(self):
+        """When exits_by_trade is provided, uses individual exit timestamps."""
+        from uuid import UUID
+
+        trade_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        trade_uuid = UUID(trade_id)
+        t_close = datetime(2026, 1, 29, 17, 0, tzinfo=timezone.utc)
+
+        trade = self._make_closed_trade(trade_id, "long", 150.0, t_close)
+        # Override id to be a real UUID for dict lookup
+        trade["id"] = trade_uuid
+
+        t1 = datetime(2026, 1, 29, 15, 30, tzinfo=timezone.utc)
+        t2 = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
+        t3 = datetime(2026, 1, 29, 17, 0, tzinfo=timezone.utc)
+
+        exits_by_trade = {
+            trade_uuid: [
+                {"closed_at": t1, "pnl_dollars": Decimal("50.0"), "exit_reason": "target_1"},
+                {"closed_at": t2, "pnl_dollars": Decimal("60.0"), "exit_reason": "target_2"},
+                {"closed_at": t3, "pnl_dollars": Decimal("40.0"), "exit_reason": "ema_exit"},
+            ],
+        }
+
+        result = compute_equity_curve_from_trades([trade], exits_by_trade)
+
+        # Should have 3 points from exits, not 1 from trade close
+        assert len(result) == 3
+        assert result[0][1] == 50.0  # exit 1: cumulative 50
+        assert result[1][1] == 110.0  # exit 2: cumulative 50 + 60
+        assert result[2][1] == 150.0  # exit 3: cumulative 50 + 60 + 40
+
+    def test_mix_exits_and_no_exits(self):
+        """Trade with exits uses exits; trade without uses trade-level close."""
+        from uuid import UUID
+
+        trade_id_a = UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        t1 = datetime(2026, 1, 29, 15, 0, tzinfo=timezone.utc)
+        t2 = datetime(2026, 1, 29, 15, 30, tzinfo=timezone.utc)
+        t3 = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
+
+        trade_a = self._make_closed_trade("a", "long", 100.0, t2)
+        trade_a["id"] = trade_id_a
+
+        trade_b = self._make_closed_trade("b", "short", -40.0, t3)
+        # trade_b has no exits — uses trade-level close
+
+        exits_by_trade = {
+            trade_id_a: [
+                {"closed_at": t1, "pnl_dollars": Decimal("60.0"), "exit_reason": "target_1"},
+                {"closed_at": t2, "pnl_dollars": Decimal("40.0"), "exit_reason": "target_2"},
+            ],
+        }
+
+        result = compute_equity_curve_from_trades([trade_a, trade_b], exits_by_trade)
+
+        # 2 exit points from trade_a + 1 trade-level close from trade_b = 3 points
+        assert len(result) == 3
+        assert result[0][1] == 60.0  # exit A1: cumulative 60
+        assert result[1][1] == 100.0  # exit A2: cumulative 60 + 40
+        assert result[2][1] == 60.0  # trade B close: cumulative 100 - 40
+
+    def test_zero_pnl_trade_included(self):
+        """Breakeven trade (pnl=0) still produces a curve point."""
+        ts = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
+        trade = self._make_closed_trade("t1", "long", 0.0, ts)
+
+        result = compute_equity_curve_from_trades([trade])
+
+        assert len(result) == 1
+        assert result[0][1] == 0.0

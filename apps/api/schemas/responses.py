@@ -892,6 +892,18 @@ class TradeStatsResponse(BaseModel):
         description="Performance breakdown by hour (e.g., {'09:00': {...}})",
     )
 
+    # Equity curve and peak/drawdown metrics
+    equity_curve: list[list[float]] = Field(
+        default_factory=list,
+        description="Equity curve as [[timestamp_ms, cumulative_pnl], ...]",
+    )
+    max_profit: float = Field(default=0.0, description="Peak P&L in dollars")
+    max_profit_ts: Optional[float] = Field(default=None, description="Timestamp (ms) of peak P&L")
+    max_drawdown: float = Field(default=0.0, description="Max drawdown in dollars (negative)")
+    max_drawdown_ts: Optional[float] = Field(
+        default=None, description="Timestamp (ms) of max drawdown"
+    )
+
     class Config:
         json_schema_extra = {
             "example": {

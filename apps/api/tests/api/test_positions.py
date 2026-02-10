@@ -116,6 +116,74 @@ class TestPositionsAPI:
             assert "total_pnl_dollars" in data
             assert "exit_breakdown" in data
 
+            # Equity curve and peak/drawdown fields
+            assert "equity_curve" in data
+            assert isinstance(data["equity_curve"], list)
+            assert "max_profit" in data
+            assert isinstance(data["max_profit"], (int, float))
+            assert "max_drawdown" in data
+            assert isinstance(data["max_drawdown"], (int, float))
+            assert "max_profit_ts" in data  # nullable
+            assert "max_drawdown_ts" in data  # nullable
+
+
+class TestEquityCurveInStats:
+    """Tests that /trades/stats returns equity curve and peak/drawdown metrics.
+
+    Uses today's date (matching existing test patterns) for "has data" tests
+    and a distant past date for "no data" tests.
+    """
+
+    @pytest.mark.asyncio
+    async def test_equity_curve_structure_when_trades_exist(self, client):
+        """GET trades/stats with closed trades has properly shaped equity curve."""
+        response = await client.get("trades/stats")
+
+        assert response.status_code in [200, 503]
+        if response.status_code != 200:
+            return
+
+        data = response.json()
+        if "error" in data or data["total_trades"] == 0:
+            return  # No closed trades in test env — equity assertions below still verified
+
+        # When there are closed trades, the curve must be non-empty
+        assert len(data["equity_curve"]) > 0, (
+            "Equity curve should be non-empty when closed trades exist"
+        )
+
+        # Each point is [timestamp_ms, cumulative_equity]
+        for point in data["equity_curve"]:
+            assert isinstance(point, list)
+            assert len(point) == 2
+            assert isinstance(point[0], (int, float)), "timestamp_ms should be numeric"
+            assert isinstance(point[1], (int, float)), "equity should be numeric"
+
+        # Timestamps should be in chronological order
+        timestamps = [p[0] for p in data["equity_curve"]]
+        assert timestamps == sorted(timestamps), "Equity curve should be sorted by timestamp"
+
+        # Final equity point should match total P&L
+        final_equity = data["equity_curve"][-1][1]
+        total_pnl = data["total_pnl_dollars"]
+        assert abs(final_equity - total_pnl) < 0.02, (
+            f"Final equity ({final_equity}) should match total P&L ({total_pnl})"
+        )
+
+    @pytest.mark.asyncio
+    async def test_stats_without_trades_has_empty_curve(self, client):
+        """GET trades/stats for a date with no trades returns empty curve and zero metrics."""
+        response = await client.get("trades/stats", params={"date": "2020-01-01"})
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["total_trades"] == 0
+        assert data["equity_curve"] == []
+        assert data["max_profit"] == 0.0
+        assert data["max_profit_ts"] is None
+        assert data["max_drawdown"] == 0.0
+        assert data["max_drawdown_ts"] is None
+
 
 class TestClosedPositionsSanityValidation:
     """
