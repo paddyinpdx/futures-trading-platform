@@ -1829,8 +1829,28 @@ class TradeService:
             log_info(
                 f"DEBUG: _create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
-        # For HLS alerts, inject scale-out exit strategy from hls_strategy
+        # For FVGREV alerts, use the alert's extreme as the stop loss baseline.
+        # Profile's stop_loss_points can only tighten (reduce), never widen beyond the extreme.
         alert_source = alert.get("source", "")
+        if alert_source == "FVGREV":
+            fvgrev_metadata = alert.get("metadata")
+            cancel_price = fvgrev_metadata.get("cancel_pending_price") if fvgrev_metadata else None
+            if cancel_price is not None:
+                extreme_delta = abs(float(entry_price) - float(cancel_price))
+                if exit_settings_resolved is None:
+                    exit_settings_resolved = {}
+                profile_stop = exit_settings_resolved.get("stop_loss_points")
+                if profile_stop is not None:
+                    exit_settings_resolved["stop_loss_points"] = min(profile_stop, extreme_delta)
+                else:
+                    exit_settings_resolved["stop_loss_points"] = extreme_delta
+                log_info(
+                    f"FVGREV trade: stop from extreme={extreme_delta:.2f}pts"
+                    f"{f', profile={profile_stop:.2f}pts' if profile_stop is not None else ''}"
+                    f" → {exit_settings_resolved['stop_loss_points']:.2f}pts"
+                )
+
+        # For HLS alerts, inject scale-out exit strategy from hls_strategy
         if alert_source == "HLS":
             hls_exit_settings = await self._build_hls_scale_out_settings(trade_quantity)
             if hls_exit_settings:
