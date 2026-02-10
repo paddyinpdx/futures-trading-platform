@@ -102,39 +102,51 @@ def derive_equity_metrics(
 def compute_aggregate_equity_metrics(
     daily_metrics: dict[str, dict[str, Any]],
 ) -> dict[str, float | str | None]:
-    """Compute cumulative equity metrics across multiple days.
+    """Compute aggregate equity metrics across multiple days.
 
-    Each day's equity curve starts from $0. To get the true cumulative peak and
-    drawdown, we chain daily curves by offsetting each day's equity values by
-    the cumulative final_pnl of all prior days.
-
-    Without this, taking max(per-day peak) produces nonsense like
-    Peak $6,956 with total P&L $11,544 — the peak must be >= final P&L.
+    Takes the best single-day peak and worst single-day drawdown across all days.
+    This answers: "What's the most I was ever up/down in a single session?"
 
     Args:
         daily_metrics: Dict mapping date string -> day metrics dict.
-            Each must have "curve" (list of [ts_ms, equity] pairs) and "final_pnl".
+            Each must have "max_profit", "max_drawdown", "final_pnl".
             Keys starting with "_" are skipped (e.g., "_aggregate").
 
     Returns:
         Dict with max_profit, max_profit_ts, max_drawdown, max_drawdown_ts, final_pnl
         (same shape as derive_equity_metrics output).
     """
-    cumulative_curve: list[list[float]] = []
-    cumulative_offset = 0.0
-    for date_key in sorted(k for k in daily_metrics if not k.startswith("_")):
-        day_data = daily_metrics[date_key]
-        curve = day_data.get("curve")
-        if isinstance(curve, list):
-            for point in curve:
-                if isinstance(point, list) and len(point) == 2:
-                    cumulative_curve.append([point[0], point[1] + cumulative_offset])
-        cumulative_offset += float(day_data.get("final_pnl") or 0)
-
-    if not cumulative_curve:
+    day_keys = sorted(k for k in daily_metrics if not k.startswith("_"))
+    if not day_keys:
         return derive_equity_metrics([])
 
-    return derive_equity_metrics(cumulative_curve)
+    best_profit = 0.0
+    best_profit_ts: float | str | None = None
+    worst_drawdown = 0.0
+    worst_drawdown_ts: float | str | None = None
+    total_final_pnl = 0.0
+
+    for date_key in day_keys:
+        day_data = daily_metrics[date_key]
+        day_peak = float(day_data.get("max_profit") or 0)
+        day_dd = float(day_data.get("max_drawdown") or 0)
+        total_final_pnl += float(day_data.get("final_pnl") or 0)
+
+        if day_peak > best_profit:
+            best_profit = day_peak
+            best_profit_ts = day_data.get("max_profit_ts")
+
+        if day_dd < worst_drawdown:
+            worst_drawdown = day_dd
+            worst_drawdown_ts = day_data.get("max_drawdown_ts")
+
+    return {
+        "max_profit": round(best_profit, 2),
+        "max_profit_ts": best_profit_ts,
+        "max_drawdown": round(worst_drawdown, 2),
+        "max_drawdown_ts": worst_drawdown_ts,
+        "final_pnl": round(total_final_pnl, 2),
+    }
 
 
 def compute_equity_curve_from_trades(

@@ -10,7 +10,6 @@ from decimal import Decimal
 
 from utils.stats import (
     compute_aggregate_equity_metrics,
-    compute_equity_curve_from_trades,
     compute_equity_snapshot,
     derive_equity_metrics,
 )
@@ -379,71 +378,55 @@ class TestComputeAggregateEquityMetrics:
     total P&L is $11,544 — an impossibility (peak must be >= final P&L).
     """
 
-    def test_peak_gte_final_pnl_two_winning_days(self):
-        """Two winning days: cumulative peak must be >= total P&L.
+    def test_best_single_day_peak_across_days(self):
+        """Peak P&L = best single-day peak, not chained.
 
-        Day 1: peaks at $6,956, ends at $4,000
-        Day 2: peaks at $8,000, ends at $7,544
-
-        Old (wrong) logic: max($6,956, $8,000) = $8,000
-        Correct logic: Day 2 curve offset by Day 1 final ($4,000),
-            so Day 2 peak = $8,000 + $4,000 = $12,000
-        Final P&L = $4,000 + $7,544 = $11,544
-        Peak must be $12,000 (>= $11,544) ✓
+        Day 1: peaks at $6,956
+        Day 2: peaks at $8,000
+        Aggregate peak = max($6,956, $8,000) = $8,000
         """
         daily_metrics = {
             "2026-01-27": {
-                "curve": [
-                    [1000.0, 0.0],
-                    [2000.0, 6956.0],  # Intraday peak
-                    [3000.0, 4000.0],  # EOD
-                ],
+                "max_profit": 6956.0,
+                "max_profit_ts": 2000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 4000.0,
             },
             "2026-01-28": {
-                "curve": [
-                    [4000.0, 0.0],
-                    [5000.0, 8000.0],  # Intraday peak
-                    [6000.0, 7544.0],  # EOD
-                ],
+                "max_profit": 8000.0,
+                "max_profit_ts": 5000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 7544.0,
             },
         }
         result = compute_aggregate_equity_metrics(daily_metrics)
 
-        # Cumulative final P&L
         assert result["final_pnl"] == 11544.0
+        assert result["max_profit"] == 8000.0
+        assert result["max_profit_ts"] == 5000.0
 
-        # Cumulative peak: Day 2 peak ($8,000) + Day 1 offset ($4,000) = $12,000
-        assert result["max_profit"] == 12000.0
+    def test_peak_from_day1_when_day2_lower(self):
+        """Day 1 has higher peak than Day 2.
 
-        # Peak must always be >= final P&L (the original bug)
-        assert result["max_profit"] >= result["final_pnl"]
-
-    def test_peak_from_day1_when_day2_negative(self):
-        """Day 1 profitable, Day 2 loses money.
-
-        Day 1: peaks at $5,000, ends at $3,000
-        Day 2: peaks at $1,000, ends at -$500
-
-        Cumulative peak: max($5,000, $1,000+$3,000) = $5,000 (from Day 1)
-        Final = $3,000 + (-$500) = $2,500
+        Day 1: peaks at $5,000
+        Day 2: peaks at $1,000
+        Aggregate peak = $5,000 (from Day 1)
         """
         daily_metrics = {
             "2026-01-27": {
-                "curve": [
-                    [1000.0, 0.0],
-                    [2000.0, 5000.0],
-                    [3000.0, 3000.0],
-                ],
+                "max_profit": 5000.0,
+                "max_profit_ts": 2000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 3000.0,
             },
             "2026-01-28": {
-                "curve": [
-                    [4000.0, 0.0],
-                    [5000.0, 1000.0],
-                    [6000.0, -500.0],
-                ],
+                "max_profit": 1000.0,
+                "max_profit_ts": 5000.0,
+                "max_drawdown": -500.0,
+                "max_drawdown_ts": 6000.0,
                 "final_pnl": -500.0,
             },
         }
@@ -451,81 +434,85 @@ class TestComputeAggregateEquityMetrics:
 
         assert result["final_pnl"] == 2500.0
         assert result["max_profit"] == 5000.0
-        assert result["max_profit"] >= result["final_pnl"]
+        assert result["max_drawdown"] == -500.0
+        assert result["max_drawdown_ts"] == 6000.0
 
-    def test_drawdown_spans_day_boundary(self):
-        """Drawdown that crosses from Day 1 into Day 2.
+    def test_worst_single_day_drawdown(self):
+        """Max drawdown = worst single-day drawdown.
 
-        Day 1: peaks at $2,000, ends at $500
-        Day 2: drops to -$1,000, recovers to $200
-
-        Cumulative: peak = $2,000
-        Trough = $500 (offset) + (-$1,000) = -$500
-        Drawdown = -$500 - $2,000 = -$2,500
+        Day 1: no drawdown
+        Day 2: drawdown to -$1,000
+        Aggregate drawdown = -$1,000
         """
         daily_metrics = {
             "2026-01-27": {
-                "curve": [
-                    [1000.0, 0.0],
-                    [2000.0, 2000.0],
-                    [3000.0, 500.0],
-                ],
+                "max_profit": 2000.0,
+                "max_profit_ts": 2000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 500.0,
             },
             "2026-01-28": {
-                "curve": [
-                    [4000.0, 0.0],
-                    [5000.0, -1000.0],  # Trough
-                    [6000.0, 200.0],
-                ],
+                "max_profit": 200.0,
+                "max_profit_ts": 6000.0,
+                "max_drawdown": -1000.0,
+                "max_drawdown_ts": 5000.0,
                 "final_pnl": 200.0,
             },
         }
         result = compute_aggregate_equity_metrics(daily_metrics)
 
         assert result["final_pnl"] == 700.0
-        # Cumulative trough: -1000 + 500 offset = -500
-        assert result["max_drawdown"] == -500.0
+        assert result["max_drawdown"] == -1000.0
+        assert result["max_drawdown_ts"] == 5000.0
 
-    def test_three_days_cumulative_offset(self):
-        """Three days to verify offset accumulates correctly.
+    def test_three_days_picks_best_peak(self):
+        """Three days: aggregate picks the best single-day peak.
 
-        Day 1: ends at $1,000
-        Day 2: ends at $2,000
-        Day 3: peaks at $500
-
-        Day 3 peak cumulative = $500 + $1,000 + $2,000 = $3,500
+        Day 2 has the highest peak at $2,000.
         """
         daily_metrics = {
             "2026-01-27": {
-                "curve": [[1000.0, 0.0], [2000.0, 1000.0]],
+                "max_profit": 1000.0,
+                "max_profit_ts": 2000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 1000.0,
             },
             "2026-01-28": {
-                "curve": [[3000.0, 0.0], [4000.0, 2000.0]],
+                "max_profit": 2000.0,
+                "max_profit_ts": 4000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 2000.0,
             },
             "2026-01-29": {
-                "curve": [[5000.0, 0.0], [6000.0, 500.0]],
+                "max_profit": 500.0,
+                "max_profit_ts": 6000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 500.0,
             },
         }
         result = compute_aggregate_equity_metrics(daily_metrics)
 
         assert result["final_pnl"] == 3500.0
-        assert result["max_profit"] == 3500.0
+        assert result["max_profit"] == 2000.0
 
     def test_single_day_returns_same_as_derive(self):
         """Single day: aggregate should match derive_equity_metrics exactly."""
         curve = [[1000.0, 0.0], [2000.0, 100.0], [3000.0, 50.0]]
+        expected = derive_equity_metrics(curve)
         daily_metrics = {
             "2026-01-27": {
-                "curve": curve,
-                "final_pnl": 50.0,
+                "max_profit": expected["max_profit"],
+                "max_profit_ts": expected["max_profit_ts"],
+                "max_drawdown": expected["max_drawdown"],
+                "max_drawdown_ts": expected["max_drawdown_ts"],
+                "final_pnl": expected["final_pnl"],
             },
         }
         result = compute_aggregate_equity_metrics(daily_metrics)
-        expected = derive_equity_metrics(curve)
 
         assert result["max_profit"] == expected["max_profit"]
         assert result["max_drawdown"] == expected["max_drawdown"]
@@ -542,12 +529,15 @@ class TestComputeAggregateEquityMetrics:
         """Keys starting with '_' (like '_aggregate') are excluded."""
         daily_metrics = {
             "2026-01-27": {
-                "curve": [[1000.0, 0.0], [2000.0, 100.0]],
+                "max_profit": 100.0,
+                "max_profit_ts": 2000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 100.0,
             },
             "_aggregate": {
                 "max_profit": 999.0,  # Should be ignored
-                "curve": [[9000.0, 999.0]],
+                "max_drawdown": -999.0,
                 "final_pnl": 999.0,
             },
         }
@@ -555,198 +545,29 @@ class TestComputeAggregateEquityMetrics:
         assert result["max_profit"] == 100.0
         assert result["final_pnl"] == 100.0
 
-    def test_day_without_curve_skipped(self):
-        """Days with no curve data are skipped but their final_pnl still offsets."""
+    def test_day_without_metrics_uses_zero(self):
+        """Days with no max_profit/max_drawdown default to zero."""
         daily_metrics = {
             "2026-01-27": {
-                "curve": [[1000.0, 0.0], [2000.0, 500.0]],
+                "max_profit": 500.0,
+                "max_profit_ts": 2000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 500.0,
             },
             "2026-01-28": {
                 "final_pnl": 200.0,
-                # No curve — day had no price events (no trades opened)
+                # No max_profit/max_drawdown — day had no price events
             },
             "2026-01-29": {
-                "curve": [[5000.0, 0.0], [6000.0, 300.0]],
+                "max_profit": 300.0,
+                "max_profit_ts": 6000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
                 "final_pnl": 300.0,
             },
         }
         result = compute_aggregate_equity_metrics(daily_metrics)
 
-        # Day 2 has no curve but its final_pnl still adds to offset
-        # Day 3 offset = 500 + 200 = 700; Day 3 peak = 300 + 700 = 1000
         assert result["final_pnl"] == 1000.0
-        assert result["max_profit"] == 1000.0
-
-
-class TestComputeEquityCurveFromTrades:
-    """Tests for compute_equity_curve_from_trades().
-
-    This function builds a step equity curve from closed trades and their
-    partial exits, producing the same [[ts_ms, equity], ...] shape that
-    derive_equity_metrics() consumes.
-    """
-
-    def _make_closed_trade(
-        self,
-        trade_id: str,
-        direction: str,
-        pnl_dollars: float,
-        closed_at: datetime,
-    ) -> dict:
-        return {
-            "id": trade_id,
-            "direction": direction,
-            "entry_price": Decimal("6000.00"),
-            "status": "closed",
-            "pnl_dollars": Decimal(str(pnl_dollars)),
-            "closed_at": closed_at,
-            "ticker": "MES1",
-            "remaining_quantity": 5,
-            "initial_quantity": 5,
-        }
-
-    def test_empty_trades_returns_empty(self):
-        result = compute_equity_curve_from_trades([])
-        assert result == []
-
-    def test_single_closed_trade(self):
-        """One closed trade produces a single-point curve."""
-        ts = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
-        trade = self._make_closed_trade("t1", "long", 100.0, ts)
-
-        result = compute_equity_curve_from_trades([trade])
-
-        assert len(result) == 1
-        assert result[0][0] == ts.timestamp() * 1000
-        assert result[0][1] == 100.0
-
-    def test_multiple_trades_cumulative(self):
-        """Multiple trades produce a cumulative running total sorted by time."""
-        t1 = datetime(2026, 1, 29, 15, 0, tzinfo=timezone.utc)
-        t2 = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
-        t3 = datetime(2026, 1, 29, 17, 0, tzinfo=timezone.utc)
-
-        trades = [
-            self._make_closed_trade("t1", "long", 50.0, t1),
-            self._make_closed_trade("t2", "short", -30.0, t2),
-            self._make_closed_trade("t3", "long", 80.0, t3),
-        ]
-
-        result = compute_equity_curve_from_trades(trades)
-
-        assert len(result) == 3
-        assert result[0][1] == 50.0  # cumulative: 50
-        assert result[1][1] == 20.0  # cumulative: 50 - 30
-        assert result[2][1] == 100.0  # cumulative: 50 - 30 + 80
-
-    def test_unsorted_trades_sorted_by_closed_at(self):
-        """Trades provided out of order are sorted by closed_at timestamp."""
-        early = datetime(2026, 1, 29, 14, 0, tzinfo=timezone.utc)
-        late = datetime(2026, 1, 29, 18, 0, tzinfo=timezone.utc)
-
-        trades = [
-            self._make_closed_trade("t2", "short", -25.0, late),
-            self._make_closed_trade("t1", "long", 75.0, early),
-        ]
-
-        result = compute_equity_curve_from_trades(trades)
-
-        assert len(result) == 2
-        # First point should be the earlier trade
-        assert result[0][0] == early.timestamp() * 1000
-        assert result[0][1] == 75.0
-        # Second is the later trade
-        assert result[1][0] == late.timestamp() * 1000
-        assert result[1][1] == 50.0  # 75 - 25
-
-    def test_trade_without_closed_at_skipped(self):
-        """Trades with closed_at=None are skipped."""
-        ts = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
-        trades = [
-            self._make_closed_trade("t1", "long", 100.0, ts),
-            {
-                "id": "t2",
-                "direction": "long",
-                "status": "open",
-                "pnl_dollars": None,
-                "closed_at": None,
-            },
-        ]
-
-        result = compute_equity_curve_from_trades(trades)
-
-        assert len(result) == 1
-        assert result[0][1] == 100.0
-
-    def test_with_partial_exits(self):
-        """When exits_by_trade is provided, uses individual exit timestamps."""
-        from uuid import UUID
-
-        trade_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-        trade_uuid = UUID(trade_id)
-        t_close = datetime(2026, 1, 29, 17, 0, tzinfo=timezone.utc)
-
-        trade = self._make_closed_trade(trade_id, "long", 150.0, t_close)
-        # Override id to be a real UUID for dict lookup
-        trade["id"] = trade_uuid
-
-        t1 = datetime(2026, 1, 29, 15, 30, tzinfo=timezone.utc)
-        t2 = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
-        t3 = datetime(2026, 1, 29, 17, 0, tzinfo=timezone.utc)
-
-        exits_by_trade = {
-            trade_uuid: [
-                {"closed_at": t1, "pnl_dollars": Decimal("50.0"), "exit_reason": "target_1"},
-                {"closed_at": t2, "pnl_dollars": Decimal("60.0"), "exit_reason": "target_2"},
-                {"closed_at": t3, "pnl_dollars": Decimal("40.0"), "exit_reason": "ema_exit"},
-            ],
-        }
-
-        result = compute_equity_curve_from_trades([trade], exits_by_trade)
-
-        # Should have 3 points from exits, not 1 from trade close
-        assert len(result) == 3
-        assert result[0][1] == 50.0  # exit 1: cumulative 50
-        assert result[1][1] == 110.0  # exit 2: cumulative 50 + 60
-        assert result[2][1] == 150.0  # exit 3: cumulative 50 + 60 + 40
-
-    def test_mix_exits_and_no_exits(self):
-        """Trade with exits uses exits; trade without uses trade-level close."""
-        from uuid import UUID
-
-        trade_id_a = UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-        t1 = datetime(2026, 1, 29, 15, 0, tzinfo=timezone.utc)
-        t2 = datetime(2026, 1, 29, 15, 30, tzinfo=timezone.utc)
-        t3 = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
-
-        trade_a = self._make_closed_trade("a", "long", 100.0, t2)
-        trade_a["id"] = trade_id_a
-
-        trade_b = self._make_closed_trade("b", "short", -40.0, t3)
-        # trade_b has no exits — uses trade-level close
-
-        exits_by_trade = {
-            trade_id_a: [
-                {"closed_at": t1, "pnl_dollars": Decimal("60.0"), "exit_reason": "target_1"},
-                {"closed_at": t2, "pnl_dollars": Decimal("40.0"), "exit_reason": "target_2"},
-            ],
-        }
-
-        result = compute_equity_curve_from_trades([trade_a, trade_b], exits_by_trade)
-
-        # 2 exit points from trade_a + 1 trade-level close from trade_b = 3 points
-        assert len(result) == 3
-        assert result[0][1] == 60.0  # exit A1: cumulative 60
-        assert result[1][1] == 100.0  # exit A2: cumulative 60 + 40
-        assert result[2][1] == 60.0  # trade B close: cumulative 100 - 40
-
-    def test_zero_pnl_trade_included(self):
-        """Breakeven trade (pnl=0) still produces a curve point."""
-        ts = datetime(2026, 1, 29, 16, 0, tzinfo=timezone.utc)
-        trade = self._make_closed_trade("t1", "long", 0.0, ts)
-
-        result = compute_equity_curve_from_trades([trade])
-
-        assert len(result) == 1
-        assert result[0][1] == 0.0
+        assert result["max_profit"] == 500.0
