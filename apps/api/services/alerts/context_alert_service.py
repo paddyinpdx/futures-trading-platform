@@ -184,7 +184,7 @@ class ContextAlertService:
             source,
             message,
         )
-        log_info(f"Zone New: {ticker} | {zone_type} {bottom_price} - {top_price}", "📊")
+        log_info(f"Zone new: {ticker} | {zone_type} {bottom_price} - {top_price}")
         return {"status": "ok", "type": "zone_new", "zone_type": zone_type}
 
     async def invalidate_zone(
@@ -209,7 +209,7 @@ class ContextAlertService:
         await self.zone_repo.invalidate_zone_by_details(
             ticker, str(zone_type), float(top_price), float(bottom_price)
         )
-        log_info(f"Zone Filled: {ticker} | {zone_type} {bottom_price} - {top_price}", "✓")
+        log_info(f"Zone filled: {ticker} | {zone_type} {bottom_price} - {top_price}")
         return {"status": "ok", "type": "zone_fill", "zone_type": zone_type}
 
     async def store_market_conditions(

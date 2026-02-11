@@ -213,19 +213,13 @@ class TradeMonitoringSubscriber:
                 closed_trades.extend(live_closed)
 
             # Announce closed trades via TTS (skip during backtest)
-            if closed_trades and not is_backtest:
-                log_info(
-                    f"Trade monitor: Price ${event.price:.2f} triggered {len(closed_trades)} exit(s)"
-                )
+            # Log is handled by trade_service.py close_trade (canonical log point)
+            if closed_trades and not is_backtest and kokoro_tts:
                 for trade in closed_trades:
                     msg = format_trade_close_for_tts(trade)
-                    log_info(f"TTS: {msg}", "🔊")
-                    if kokoro_tts:
-                        icons = select_icons(msg)
-                        voice = select_voice(msg)
-                        asyncio.create_task(
-                            process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
-                        )
+                    icons = select_icons(msg)
+                    voice = select_voice(msg)
+                    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, icons))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in trade monitoring: {e}")
@@ -285,6 +279,7 @@ class TradePendingSubscriber:
                 await send_to_frontend("TradePendingEvent", serialize_for_json(event.trade))
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
+            # Log is handled by trade_service.py (canonical log point)
             if kokoro_tts:
                 trade = event.trade
                 ticker = trade.get("ticker", "unknown")
@@ -293,7 +288,6 @@ class TradePendingSubscriber:
                 msg = f"Pending {ticker} {direction} order at {float(limit_price):.2f}"
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⏳"))
-                log_info(f"TTS: {msg}", "⏳")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradePendingSubscriber: {e}")
@@ -321,11 +315,11 @@ class TradeTriggeredSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
+            # Log is handled by trade_service.py (canonical log point)
             if kokoro_tts:
                 msg = format_trade_open_for_tts(event.trade)
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡"))
-                log_info(f"TTS: Pending order triggered - {msg}", "⚡")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeTriggeredSubscriber: {e}")
@@ -356,11 +350,11 @@ class TradeOpenedSubscriber:
                 await send_to_frontend("TradeOpenedEvent", serialize_for_json(event.trade))
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
+            # Log is handled by trade_service.py (canonical log point)
             if kokoro_tts:
                 msg = format_trade_open_for_tts(event.trade)
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "🎯"))
-                log_info(f"TTS: Trade opened - {msg}", "🎯")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeOpenedSubscriber: {e}")
@@ -391,12 +385,12 @@ class TradeClosedSubscriber:
                 await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
+            # Log is handled by trade_service.py close_trade (canonical log point)
             if kokoro_tts:
                 msg = format_trade_close_for_tts(event.trade)
                 voice = select_voice(msg)
                 icons = select_icons(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, icons))
-                log_info(f"TTS: Trade closed - {msg}", icons)
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeClosedSubscriber: {e}")
@@ -438,6 +432,7 @@ class TradeScaleOutSubscriber:
                     },
                 )
 
+            # Log is handled by trade_service.py partial_close_trade (canonical log point)
             if kokoro_tts:
                 msg = format_scale_out_for_tts(
                     ticker=event.ticker,
@@ -450,7 +445,6 @@ class TradeScaleOutSubscriber:
                 )
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "📤"))
-                log_info(f"TTS: Scale-out - {msg}", "📤")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeScaleOutSubscriber: {e}")
@@ -555,7 +549,7 @@ class TradeAlertTTSSubscriber:
             icons = event.icons or select_icons(message)
             voice = select_voice(message)
 
-            log_info(f"Alert Received: {message}", icons)
+            log_info(f"Alert received: {message}")
             asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
@@ -597,7 +591,7 @@ class ProfileConfigChangedSubscriber:
                 msg = f"Trading profile changed to {event.profile_name}"
                 voice = select_voice(msg)
                 asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚙️"))
-                log_info(f"TTS: {msg}", "⚙️")
+                log_info(f"Profile activated: {msg}")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in ProfileConfigChangedSubscriber: {e}")

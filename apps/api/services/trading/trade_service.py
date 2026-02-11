@@ -66,7 +66,7 @@ from schemas.trading_profiles import (
 )
 from services.profile_config import get_profile_config_service
 from utils.config import TradingConfig
-from utils.instruments import get_contract_multiplier, get_instrument_type
+from utils.instruments import get_contract_multiplier
 from events import (
     TradeClosedEvent,
     TradeOpenedEvent,
@@ -75,6 +75,7 @@ from events import (
     TradeTriggeredEvent,
     get_event_bus,
 )
+from utils.log_labels import exec_context_label, exit_label, exit_reason_icon, pnl_icon, source_icon
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.price_provider import PriceProvider
 from services.trading.trade_logger import TradeLogger
@@ -583,7 +584,13 @@ class TradeService:
             }
         )
 
-        log_info(f"Created pending {direction} order for {ticker} at ${limit_price}")
+        ctx = exec_context_label(
+            is_backtest=account_name == "Backtest", live_trading=self.live_trading
+        )
+        log_info(
+            f"TradePendingEvent: {ctx} {ticker} {direction} at ${limit_price}",
+            "🔜",
+        )
 
         # Publish TradePendingEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
         # Skip during backtesting to avoid noise
@@ -595,6 +602,7 @@ class TradeService:
                     trade=trade,
                     timestamp=simulation_timestamp or datetime.now(pytz.UTC),
                     time_context=time_context,
+                    alert_source=alert.get("source"),
                 ),
             )
 
@@ -721,11 +729,10 @@ class TradeService:
             log_error(f"Cannot close trade: trade {trade_id} not found")
             raise ValueError(f"Trade {trade_id} not found")
 
-        # Derive instrument type and contract multiplier from ticker
+        # Derive contract multiplier from ticker
         ticker = trade.get("ticker")
         if not ticker:
             raise ValueError(f"Trade {trade_id} missing required ticker field")
-        instrument_type = get_instrument_type(ticker)
         contract_multiplier = get_contract_multiplier(ticker)
 
         exit_price_decimal = Decimal(str(exit_price))
@@ -809,10 +816,18 @@ class TradeService:
             },
         )
 
+        ctx = exec_context_label(
+            is_backtest=bool(trade.get("backtest_run_id")), live_trading=self.live_trading
+        )
+        ticker_val = trade["ticker"]
+        direction_val = trade.get("direction", "unknown")
+        label = exit_label(reason)
+        points = abs(float(exit_price) - float(trade["entry_price"]))
+        pnl_sign = "+" if pnl_dollars >= 0 else "-"
         log_info(
-            f"[PAPER] Closed {instrument_type} trade ({reason}): {trade['ticker']} "
-            f"@ ${exit_price:.2f} (P&L: {pnl_pct:+.1f}%, ${pnl_dollars:+.2f})",
-            "profit" if pnl_pct > 0 else "loss",
+            f"TradeClosedEvent: {ctx} {ticker_val} {direction_val} | {label} | "
+            f"{pnl_sign}{points:.1f} pts | {pnl_sign}${abs(float(pnl_dollars)):.0f} {pnl_icon(pnl_pct > 0)}",
+            exit_reason_icon(reason),
         )
 
         # Log to trade_logs table for debugging
@@ -905,9 +920,16 @@ class TradeService:
         new_remaining = remaining - quantity
         await self.trade_repo.update_remaining_quantity(trade_id, new_remaining)
 
+        ctx = exec_context_label(
+            is_backtest=bool(trade.get("backtest_run_id")), live_trading=self.live_trading
+        )
+        label = exit_label(exit_reason)
+        pnl_sign = "+" if pnl_dollars >= 0 else "-"
         log_info(
-            f"Partial exit: {ticker} {exit_reason} - {quantity} contracts @ ${exit_price:.2f} "
-            f"(P&L: {pnl_points:+.2f} pts, ${pnl_dollars:+.2f}), remaining: {new_remaining}"
+            f"TradeScaleOutEvent: {ctx} {ticker} {direction} | {label} | "
+            f"{quantity} contracts | {pnl_sign}{abs(pnl_points):.1f} pts | "
+            f"{pnl_sign}${abs(pnl_dollars):.0f} {pnl_icon(pnl_dollars >= 0)} | {new_remaining} remaining",
+            exit_reason_icon(exit_reason),
         )
 
         # Log to trade_logs
@@ -1280,7 +1302,9 @@ class TradeService:
                     )
                 )
                 log_info(
-                    f"Pending {direction} order triggered: limit ${limit_price} hit at ${current_price}"
+                    f"TradeTriggeredEvent: {ticker} {direction} | "
+                    f"limit ${limit_price} hit at ${current_price}",
+                    "⚡",
                 )
 
         # Handle invalidations first
@@ -1443,7 +1467,7 @@ class TradeService:
             closed_trades.append(result)
 
         if closed_trades:
-            log_info(f"EOD close: Closed {len(closed_trades)} positions")
+            log_info(f"EOD close: Closed {len(closed_trades)} positions", "🕐")
 
         # 2. Cancel all pending orders
         pending_orders = await self.trade_repo.get_pending_trades()
@@ -1456,7 +1480,7 @@ class TradeService:
             cancelled_count += 1
 
         if cancelled_count > 0:
-            log_info(f"EOD close: Cancelled {cancelled_count} pending orders")
+            log_info(f"EOD close: Cancelled {cancelled_count} pending orders", "🕐")
 
         return closed_trades
 
@@ -1944,7 +1968,14 @@ class TradeService:
         if target_price:
             exit_info += f", target: ${target_price:.2f}"
 
-        log_info(f"[PAPER] Opened trade: {ticker} {direction} @ ${entry_price:.2f}{exit_info}")
+        is_backtest = bool(backtest_run_id)
+        ctx = exec_context_label(is_backtest=is_backtest, live_trading=self.live_trading)
+        src_icon = source_icon(alert.get("source"))
+        src_prefix = f"{src_icon} " if src_icon else ""
+        log_info(
+            f"TradeOpenedEvent: {ctx} {src_prefix}{ticker} {direction} @ ${entry_price:.2f}{exit_info}",
+            "📈",
+        )
 
         # Log to trade_logs table for debugging
         context_time = simulation_timestamp or datetime.now(pytz.UTC)
@@ -1996,6 +2027,7 @@ class TradeService:
                     trade=trade,
                     timestamp=simulation_timestamp or datetime.now(pytz.UTC),
                     time_context=time_context,
+                    alert_source=alert.get("source"),
                 ),
             )
 

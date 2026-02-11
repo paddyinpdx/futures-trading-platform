@@ -27,7 +27,6 @@ from domain.types import (
     QualificationTraceDict,
     TradeGatesConfigDict,
 )
-from utils.logger import log_info
 from utils.trace_builder import QualificationTrace
 
 # Type alias for levels dict (can be simple prices or rich level entries)
@@ -216,8 +215,6 @@ class TradeAlertQualifier:
         """
         self.config = config
         self.tz = tz
-
-        log_info("TradeAlertQualifier initialized: all alerts will be qualified")
 
     def process(
         self,

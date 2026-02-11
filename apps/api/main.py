@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import traceback
 from typing import Any, Optional, cast
@@ -382,7 +383,9 @@ async def startup_event():
     app.state.kokoro_tts = kokoro_tts
     app.state.schwab_clients = schwab_clients
 
-    # Start WebSocket server
+    # Start WebSocket server — suppress noisy handshake errors from the
+    # websockets library (clients disconnecting mid-handshake is normal)
+    logging.getLogger("websockets.server").setLevel(logging.CRITICAL)
     log_debug(f"Starting WebSocket server on port {WS_PORT}")
 
     async def run_ws_server():

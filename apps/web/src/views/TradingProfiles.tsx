@@ -1519,7 +1519,7 @@ export function TradingProfiles() {
                     )}
                   </div>
 
-                  {/* Loss of 5m 8 EMA */}
+                  {/* Loss of EMA */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
                       type='checkbox'
@@ -1547,7 +1547,7 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-cyan-600'>Loss of 5m 8 EMA</span>
+                    <span className='text-sm font-medium text-cyan-600'>Loss of EMA</span>
                   </div>
                 </div>
               </Section>

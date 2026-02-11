@@ -408,7 +408,7 @@ export function PriceTargetEditor({
                 />
                 <div className='flex-1'>
                   <div className='text-sm font-medium'>
-                    Loss of 5m 8 EMA
+                    Loss of EMA
                     {togglingEma && (
                       <span className='text-xs text-muted-foreground ml-2'>Saving...</span>
                     )}

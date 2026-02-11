@@ -157,10 +157,9 @@ class BacktestTimer:
             del self._starts[name]
 
     def log_summary(self, date_str: str) -> None:
-        """Log timing summary with [TIMING] prefix for easy filtering."""
+        """Log end-of-day summary with elapsed time."""
         total = self.timings.get("total", 0)
-        log_info(f"[TIMING] ======== BACKTEST {date_str} ========")
-        log_debug(f"[TIMING] TOTAL: {total:.2f}s")
+        log_info(f"======== BACKTEST {date_str} Ended ({total:.1f}s) ========")
 
         # Sort by time descending
         sorted_timings = sorted(
@@ -174,7 +173,7 @@ class BacktestTimer:
             pct = (elapsed / total * 100) if total > 0 else 0
             avg_ms = (elapsed / count * 1000) if count > 0 else 0
             log_debug(
-                f"[TIMING] {name}: {elapsed:.2f}s ({pct:.1f}%) | {count} calls | {avg_ms:.2f}ms/call"
+                f"  {name}: {elapsed:.2f}s ({pct:.1f}%) | {count} calls | {avg_ms:.2f}ms/call"
             )
 
 
@@ -499,6 +498,7 @@ async def _run_single_day_impl(
     # Initialize timing instrumentation
     timer = BacktestTimer()
     timer.start("total")
+    log_info(f"======== BACKTEST {date_str} Starting ========")
 
     # Load trade alerts from database via data_availability service
     # This handles building usable pairs and fetching alerts
@@ -1038,7 +1038,7 @@ async def _run_single_day_impl(
     # =======================================================================
     timer.stop("total")
     timer.log_summary(date_str)
-    log_debug(f"[TIMING] price_events_skipped: {price_events_skipped}")
+    log_debug(f"  price_events_skipped: {price_events_skipped}")
 
     # Derive equity metrics from curve
     equity_metrics: dict[str, JsonValue] = {}

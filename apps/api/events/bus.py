@@ -55,6 +55,7 @@ if TYPE_CHECKING:
 # Event types that should NOT be persisted (too frequent)
 _SKIP_PERSISTENCE = {"PriceUpdatedEvent"}
 
+
 # Event types that should be published to Redis Pub/Sub for cross-process communication
 _REDIS_PUBSUB_EVENTS = {
     "PriceUpdatedEvent",  # Ephemeral price updates
@@ -180,10 +181,9 @@ class EventBus:
         event_timestamp = self._extract_event_timestamp(data)
 
         # Log and persist all events except PriceUpdatedEvent (too frequent)
+        # Bus logs at DEBUG — human-readable logs come from subscribers
         if event_type not in _SKIP_PERSISTENCE:
-            from utils.logger import log_info
-
-            log_info(f"Event: {event_type} | {payload}", "📡")
+            log_debug(f"Event: {event_type} | {payload}")
 
             # Persist to database (fire and forget - don't block event delivery)
             if self._event_repo:

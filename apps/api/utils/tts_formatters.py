@@ -94,9 +94,9 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         if "ema" in exit_reason.lower():
             is_long = trade.get("direction") in ("long", "bullish")
             if is_long:
-                reason_text = "price closed below the 5 minute 8 E M A"
+                reason_text = "price closed below the E M A"
             else:
-                reason_text = "price closed above the 5 minute 8 E M A"
+                reason_text = "price closed above the E M A"
 
     ticker = trade.get("ticker", "futures")
     direction = trade.get("direction", "")

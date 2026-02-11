@@ -75,6 +75,7 @@ class TradePendingEvent:
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
+    alert_source: Optional[str] = None  # Trade alert source (REV, MAC, etc.)
 
 
 @dataclass
@@ -94,6 +95,7 @@ class TradeTriggeredEvent:
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
+    alert_source: Optional[str] = None  # Trade alert source (REV, MAC, etc.)
 
 
 @dataclass
@@ -115,6 +117,7 @@ class TradeOpenedEvent:
     timestamp: datetime
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
+    alert_source: Optional[str] = None  # Trade alert source (REV, MAC, etc.)
 
 
 @dataclass

@@ -198,7 +198,8 @@ class TradeMonitoringService:
         is_eod_close_time = close_trades_at_end_of_rth and check_time_of_day >= self.eod_exit_time
         if is_eod_close_time:
             log_info(
-                f"EOD close time reached ({check_time_of_day}), will check exits then close remaining"
+                f"EOD close time reached ({check_time_of_day}), will check exits then close remaining",
+                "🕐",
             )
 
         for trade in open_trades:
@@ -239,7 +240,6 @@ class TradeMonitoringService:
             # loop. At EOD, we want to close everything unconditionally.
             # =================================================================
             if is_eod_close_time:
-                log_info(f"Trade {trade['id']} closing before EOD")
                 result.exits.append(
                     TradeExitDecision(
                         trade_id=trade["id"],

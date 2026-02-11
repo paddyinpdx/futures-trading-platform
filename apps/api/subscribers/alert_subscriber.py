@@ -344,7 +344,7 @@ class AlertQualifierSubscriber:
                     f"daily_loss_limit_reached: "
                     f"${abs(realized_pnl):.0f} lost (limit: ${daily_loss_limit:.0f})"
                 )
-                log_info(f"Circuit breaker triggered for alert {event.alert_id}: {reason}")
+                log_info(f"TradeAlertDisqualifiedEvent: {event.message} | {reason}", "⏭️")
                 alert_id = (
                     UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
                 )
@@ -541,11 +541,12 @@ class AlertQualifierSubscriber:
 
             qualification_tags = result.tags
 
-            log_info(f"Alert qualified: action={result.action}, tags: {qualification_tags}")
-
             # Check qualification result action
             if result.action == "skip":
                 skip_reason = result.skip_reason or "unknown"
+                log_info(
+                    f"TradeAlertDisqualifiedEvent: {event.message} | reason={skip_reason}", "🚫"
+                )
                 await self._publish_disqualified(event, skip_reason, result)
                 return {
                     "action": "disqualified",
@@ -556,6 +557,9 @@ class AlertQualifierSubscriber:
                     else None,
                 }
             else:
+                log_info(
+                    f"TradeAlertQualifiedEvent: {event.message} | action={result.action}", "✅"
+                )
                 # Both "trade" and "confirmation_required" are published as qualified
                 # The TradeOpeningSubscriber reads the action from qualification_details
                 await self._publish_qualified(
@@ -845,7 +849,7 @@ class TradeOpeningSubscriber:
                 if event.qualification_details
                 else "requires_confirmation"
             )
-            log_info(f"Alert {event.alert_id} requires confirmation: {skip_reason}")
+            log_info(f"TradeConfirmationRequiredEvent: {event.message} | {skip_reason}", "⏳")
             await get_event_bus().publish(
                 "TradeConfirmationRequiredEvent",
                 TradeConfirmationRequiredEvent(
