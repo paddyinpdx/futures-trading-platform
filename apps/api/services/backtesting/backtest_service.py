@@ -127,7 +127,7 @@ from utils.logger import log_debug, log_info, log_warning
 from utils.stats import (
     compute_aggregate_equity_metrics,
     compute_equity_snapshot,
-    derive_equity_metrics,
+    compute_equity_metrics,
 )
 
 
@@ -467,8 +467,8 @@ async def _run_single_day_impl(
     tz = trading_engine.tz
 
     # =======================================================================
-    # INSTRUMENT MAPPING: Determine signal source and trade ticker
-    # Allows trading MES1 futures using SPX signals (same family)
+    # INSTRUMENT MAPPING: Determine alert source and trade ticker
+    # Allows trading MES1 futures using SPX trade alerts (same family)
     # =======================================================================
     trade_ticker = params.get("ticker")
     if not trade_ticker:
@@ -1043,7 +1043,7 @@ async def _run_single_day_impl(
     # Derive equity metrics from curve
     equity_metrics: dict[str, JsonValue] = {}
     if equity_curve:
-        raw_metrics = derive_equity_metrics(equity_curve)
+        raw_metrics = compute_equity_metrics(equity_curve)
         equity_metrics = cast(dict[str, JsonValue], raw_metrics)
         equity_metrics["curve"] = cast(JsonValue, equity_curve)
 

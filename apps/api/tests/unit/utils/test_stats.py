@@ -11,7 +11,7 @@ from decimal import Decimal
 from utils.stats import (
     compute_aggregate_equity_metrics,
     compute_equity_snapshot,
-    derive_equity_metrics,
+    compute_equity_metrics,
 )
 
 
@@ -130,10 +130,10 @@ class TestComputeEquitySnapshot:
 
 
 class TestDeriveEquityMetrics:
-    """Tests for derive_equity_metrics()."""
+    """Tests for compute_equity_metrics()."""
 
     def test_empty_curve(self):
-        result = derive_equity_metrics([])
+        result = compute_equity_metrics([])
         assert result["max_profit"] == 0.0
         assert result["max_drawdown"] == 0.0
         assert result["final_pnl"] == 0.0
@@ -141,7 +141,7 @@ class TestDeriveEquityMetrics:
         assert result["max_drawdown_ts"] is None
 
     def test_single_point(self):
-        result = derive_equity_metrics([[1000.0, 50.0]])
+        result = compute_equity_metrics([[1000.0, 50.0]])
         assert result["max_profit"] == 50.0
         assert result["max_profit_ts"] == 1000.0
         assert result["max_drawdown"] == 0.0  # No drawdown from a single point
@@ -149,7 +149,7 @@ class TestDeriveEquityMetrics:
 
     def test_monotonic_increase(self):
         curve = [[1000.0, 10.0], [2000.0, 30.0], [3000.0, 50.0]]
-        result = derive_equity_metrics(curve)
+        result = compute_equity_metrics(curve)
         assert result["max_profit"] == 50.0
         assert result["max_profit_ts"] == 3000.0
         assert result["max_drawdown"] == 0.0  # No drawdown
@@ -161,7 +161,7 @@ class TestDeriveEquityMetrics:
             [2000.0, 60.0],  # Dip but still positive
             [3000.0, 80.0],  # Recovery
         ]
-        result = derive_equity_metrics(curve)
+        result = compute_equity_metrics(curve)
         assert result["max_profit"] == 100.0
         assert result["max_profit_ts"] == 1000.0
         assert result["max_drawdown"] == 0.0  # Never went underwater
@@ -176,7 +176,7 @@ class TestDeriveEquityMetrics:
             [4000.0, 120.0],  # New peak
             [5000.0, 60.0],  # Dip but still positive
         ]
-        result = derive_equity_metrics(curve)
+        result = compute_equity_metrics(curve)
         assert result["max_profit"] == 120.0
         assert result["max_profit_ts"] == 4000.0
         assert result["max_drawdown"] == 0.0  # Never went underwater
@@ -189,7 +189,7 @@ class TestDeriveEquityMetrics:
             [2000.0, -30.0],
             [3000.0, -20.0],
         ]
-        result = derive_equity_metrics(curve)
+        result = compute_equity_metrics(curve)
         assert result["max_profit"] == 0.0  # Never went positive
         assert result["max_drawdown"] == -30.0
         assert result["final_pnl"] == -20.0
@@ -201,7 +201,7 @@ class TestDeriveEquityMetrics:
             [3000.0, -10.0],  # Underwater
             [4000.0, 50.0],
         ]
-        result = derive_equity_metrics(curve)
+        result = compute_equity_metrics(curve)
         assert result["max_profit"] == 50.0
         assert result["max_drawdown"] == -10.0  # Deepest underwater point
         assert result["max_drawdown_ts"] == 3000.0
@@ -272,7 +272,7 @@ class TestRealisticTradingScenarios:
         assert equity == 175.0
         curve.append([4000.0, equity])
 
-        metrics = derive_equity_metrics(curve)
+        metrics = compute_equity_metrics(curve)
         assert metrics["max_profit"] == 175.0
         assert metrics["max_drawdown"] == 0.0  # Never went negative
         assert metrics["final_pnl"] == 175.0
@@ -325,7 +325,7 @@ class TestRealisticTradingScenarios:
         assert equity == -468.75
         curve.append([5000.0, equity])
 
-        metrics = derive_equity_metrics(curve)
+        metrics = compute_equity_metrics(curve)
         # Peak was at T3 when only t1 and t2 open and price favored t1
         assert metrics["max_profit"] == 412.50
         assert metrics["final_pnl"] == -468.75
@@ -500,9 +500,9 @@ class TestComputeAggregateEquityMetrics:
         assert result["max_profit"] == 2000.0
 
     def test_single_day_returns_same_as_derive(self):
-        """Single day: aggregate should match derive_equity_metrics exactly."""
+        """Single day: aggregate should match compute_equity_metrics exactly."""
         curve = [[1000.0, 0.0], [2000.0, 100.0], [3000.0, 50.0]]
-        expected = derive_equity_metrics(curve)
+        expected = compute_equity_metrics(curve)
         daily_metrics = {
             "2026-01-27": {
                 "max_profit": expected["max_profit"],

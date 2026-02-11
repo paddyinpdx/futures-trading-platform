@@ -242,7 +242,7 @@ class TradeAlertProcessingService:
         qualification_result = await self._qualify_alert(alert, position_ticker, time_context)
 
         # Store qualification record (ALWAYS, regardless of execution decisions)
-        trade_alert_qualification_id = await self.alert_repo.store_confidence(
+        trade_alert_qualification_id = await self.alert_repo.store_qualification(
             alert_id, qualification_result
         )
 
@@ -533,13 +533,13 @@ class TradeAlertProcessingService:
             icons,
         )
 
-    async def store_confidence(
+    async def store_qualification(
         self,
         alert_id: UUID,
         qualification_result: TradeAlertQualificationResult,
     ) -> UUID:
-        """Store confidence qualification result."""
-        return await self.alert_repo.store_confidence(alert_id, qualification_result)
+        """Store qualification result."""
+        return await self.alert_repo.store_qualification(alert_id, qualification_result)
 
     async def store_level(
         self,

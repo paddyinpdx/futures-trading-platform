@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 from domain.types import JsonValue, TradeAlertWithQualification
 from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
-from schemas.alerts import TradeAlertInput
+from schemas.alerts import TradeAlertRequest
 from utils.logger import log_debug, log_info
 
 
@@ -82,7 +82,7 @@ class TradeAlertService:
 
     async def store_trade_alert(
         self,
-        alert: TradeAlertInput,
+        alert: TradeAlertRequest,
         publish_event: bool = True,
         time_context: Optional["TimeContext"] = None,
     ) -> tuple[UUID, bool]:
@@ -96,7 +96,7 @@ class TradeAlertService:
         4. TradeOpeningSubscriber handles trade decision
 
         Args:
-            alert: TradeAlertInput with ticker, source, direction, price, message, icons
+            alert: TradeAlertRequest with ticker, source, direction, price, message, icons
             publish_event: Whether to publish TradeAlertStoredEvent (default True)
             time_context: Optional TimeContext for backtesting
 

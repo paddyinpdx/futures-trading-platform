@@ -61,7 +61,7 @@ def mock_alert_repo():
     """Mock AlertRepository."""
     repo = AsyncMock()
     repo.store_trade_alert = AsyncMock(return_value=(uuid4(), True))
-    repo.store_confidence = AsyncMock(return_value=uuid4())
+    repo.store_qualification = AsyncMock(return_value=uuid4())
     return repo
 
 
@@ -334,7 +334,7 @@ class TestQualificationPipeline:
                     patch.stopall()
 
         mock_qualifier.process.assert_called_once()
-        mock_alert_repo.store_confidence.assert_called_once()
+        mock_alert_repo.store_qualification.assert_called_once()
         assert result.trade_alert_qualification_id is not None
 
     @pytest.mark.asyncio
@@ -366,7 +366,7 @@ class TestQualificationPipeline:
                     patch.stopall()
 
         mock_qualifier.process.assert_called_once()
-        mock_alert_repo.store_confidence.assert_called_once()
+        mock_alert_repo.store_qualification.assert_called_once()
 
 
 # =============================================================================

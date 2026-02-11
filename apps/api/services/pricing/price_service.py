@@ -35,7 +35,7 @@ from utils.logger import log_debug, log_error, log_info, log_warning
 PRICE_INTERVAL_SECONDS = 5
 
 
-class PriceService:
+class PriceFetcher:
     """
     Pure price fetching service.
 
@@ -331,32 +331,32 @@ class PriceService:
 
 
 # Singleton instance
-_price_service: Optional[PriceService] = None
+_price_service: Optional[PriceFetcher] = None
 
 
-def get_price_service() -> Optional[PriceService]:
-    """Get global PriceService instance."""
+def get_price_service() -> Optional[PriceFetcher]:
+    """Get global PriceFetcher instance."""
     return _price_service
 
 
 def init_price_service(
     get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
     get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,  # External Schwab lib
-) -> PriceService:
+) -> PriceFetcher:
     """
-    Initialize global PriceService instance.
+    Initialize global PriceFetcher instance.
 
     Args:
         get_db_pool: Function that returns database connection pool
         get_schwab_client: Function that returns Schwab client
 
     Returns:
-        Initialized PriceService instance
+        Initialized PriceFetcher instance
     """
     global _price_service
-    _price_service = PriceService(
+    _price_service = PriceFetcher(
         get_db_pool=get_db_pool,
         get_schwab_client=get_schwab_client,
     )
-    log_info(f"PriceService initialized (interval={PRICE_INTERVAL_SECONDS}s)")
+    log_info(f"PriceFetcher initialized (interval={PRICE_INTERVAL_SECONDS}s)")
     return _price_service

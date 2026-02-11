@@ -16,7 +16,7 @@ class TradeAlert:
     """
     Domain model for a trade alert.
 
-    Trade alerts are actionable signals from TradingView indicators
+    Trade alerts are actionable alerts from TradingView indicators
     (e.g., reversal alerts, pin bar alerts).
     """
 

@@ -141,7 +141,7 @@ def is_context_alert(message: str) -> bool:
     """
     Check if message is a context alert (market data, not a trade alert).
 
-    Trade alerts come from specific indicators designed to generate trade signals.
+    Trade alerts come from specific indicators designed to generate trade alerts.
     Context alerts provide market data used for trade qualification.
 
     Returns:
@@ -157,11 +157,11 @@ def is_context_alert(message: str) -> bool:
     # Whitelist of indicators that generate trade alerts
     # All other indicators generate context alerts
     trade_alert_sources = {
-        "REV",  # Reversal signals from indicator
-        "REVM",  # Manual reversal signals from UI
-        "MAC",  # MA Cross signals (golden/death crosses)
-        "ORB",  # Opening Range Breakout signals
-        "FVGREV",  # FVG Reversal signals (demand/supply zone reversals)
+        "REV",  # Reversal alerts from indicator
+        "REVM",  # Manual reversal alerts from UI
+        "MAC",  # MA Cross alerts (golden/death crosses)
+        "ORB",  # Opening Range Breakout alerts
+        "FVGREV",  # FVG Reversal alerts (demand/supply zone reversals)
         "HLS",  # Prior RTH High/Low Scalp (internal level touch alerts)
     }
 
@@ -409,7 +409,7 @@ def _parse_ma_alert(
     Formats supported:
     1. Level update: MA|MES1!|5m8EMA|6048.75
     2. Approach alert: MA|SPX||approaching 8d EMA|6885 (skipped)
-    3. Cross signal: MA|MES1!|bearish|Death Cross|6939.25 (skipped - signal, not level)
+    3. Cross alert: MA|MES1!|bearish|Death Cross|6939.25 (skipped - not a level update)
     """
     if len(parts) < 2:
         log_warning(f"Skipping invalid MA alert: missing parts. Message: {message}")
@@ -419,16 +419,16 @@ def _parse_ma_alert(
     # parts[0] will be empty string (direction field) for approach alerts
     if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
         # This is an approach alert, not a level update
-        # These are more like signal alerts - skip for now
+        # These are approach alerts, not level updates - skip for now
         log_debug(f"Skipping MA approach alert (not a level update): {message}")
         return None
 
-    # Check if this is a cross signal alert (format: MA|ticker|direction|Cross Name|price)
+    # Check if this is a cross alert (format: MA|ticker|direction|Cross Name|price)
     # Direction will be "bullish" or "bearish", and parts[1] will be non-numeric (e.g., "Death Cross")
     if parts[0].lower() in ("bullish", "bearish"):
-        # This is a MA crossover signal (Death Cross, Golden Cross, etc.)
+        # This is a MA cross alert (Death Cross, Golden Cross, etc.)
         # Not a level update - skip gracefully
-        log_debug(f"Skipping MA cross signal (not a level update): {message}")
+        log_debug(f"Skipping MA cross alert (not a level update): {message}")
         return None
 
     # Standard level update format
@@ -470,7 +470,7 @@ def _parse_rvw_alert(
     # parts[0] will be empty string (direction field) for approach alerts
     if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
         # This is an approach alert, not a level update
-        # These are more like signal alerts - skip for now
+        # These are approach alerts, not level updates - skip for now
         log_debug(f"Skipping RVW approach alert (not a level update): {message}")
         return None
 
@@ -516,7 +516,7 @@ def _parse_dvw_alert(
     # parts[0] will be empty string (direction field) for approach alerts
     if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
         # This is an approach alert, not a level update
-        # These are more like signal alerts - skip for now
+        # These are approach alerts, not level updates - skip for now
         log_debug(f"Skipping DVW approach alert (not a level update): {message}")
         return None
 

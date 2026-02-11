@@ -74,7 +74,7 @@ def _make_profile_config_service(settings: MagicMock) -> MagicMock:
 def _mock_alert_repo(qual_id=None):
     """Create a mock AlertRepository."""
     repo = MagicMock()
-    repo.store_confidence = AsyncMock(return_value=qual_id or uuid4())
+    repo.store_qualification = AsyncMock(return_value=qual_id or uuid4())
     repo.store_early_disqualification = AsyncMock(return_value=qual_id or uuid4())
     return repo
 

@@ -1,7 +1,7 @@
 """
 Alert Handlers
 
-Handles TradingView alerts for levels, zones, prices, and trade signals.
+Handles TradingView alerts for levels, zones, prices, and trade alerts.
 
 Event-driven flow for trade alerts:
     1. Handler parses alert → TradeAlertService.store_trade_alert()
@@ -35,7 +35,7 @@ from services.alerts._parser import (
     parse_context_alert,
     parse_trade_alert,
 )
-from schemas.alerts import TradeAlertInput
+from schemas.alerts import TradeAlertRequest
 from services.alerts import (
     TradeAlertService,
     ContextAlertService,
@@ -302,7 +302,7 @@ async def handle_trade_alert(
                     ts_value = ts_raw
                 elif isinstance(ts_raw, str):
                     ts_value = datetime.fromisoformat(ts_raw)
-                alert = TradeAlertInput(
+                alert = TradeAlertRequest(
                     ticker=ticker,
                     source=source,
                     message=message,
@@ -337,7 +337,7 @@ async def handle_trade_alert(
                 mac_ts_value = mac_ts_raw
             elif isinstance(mac_ts_raw, str):
                 mac_ts_value = datetime.fromisoformat(mac_ts_raw)
-            alert = TradeAlertInput(
+            alert = TradeAlertRequest(
                 ticker=ticker,
                 source=source,
                 message=message,

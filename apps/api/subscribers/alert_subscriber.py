@@ -454,7 +454,7 @@ class AlertQualifierSubscriber:
                     action="trade",
                     tags=[],
                 )
-                qual_id = await alert_repo.store_confidence(
+                qual_id = await alert_repo.store_qualification(
                     alert_id, skip_result, backtest_run_id=effective_backtest_run_id
                 )
                 await self._publish_qualified(event, [], skip_result, qual_id)
@@ -533,9 +533,9 @@ class AlertQualifierSubscriber:
                 alert_time=alert_time_val,
             )
 
-            # Store confidence record and capture the ID
+            # Store qualification record and capture the ID
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
-            trade_alert_qualification_id = await alert_repo.store_confidence(
+            trade_alert_qualification_id = await alert_repo.store_qualification(
                 alert_id, result, backtest_run_id=effective_backtest_run_id
             )
 

@@ -258,7 +258,7 @@ class TestAlertSubscriberUsesPositionTicker:
         # Patch repository store methods to avoid DB writes
         with (
             patch(
-                "repositories.alerts.AlertRepository.store_confidence",
+                "repositories.alerts.AlertRepository.store_qualification",
                 new_callable=AsyncMock,
                 return_value=uuid4(),
             ),

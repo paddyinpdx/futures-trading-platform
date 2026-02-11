@@ -59,7 +59,7 @@ export function Conditions() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Fetch MES1 conditions (used for SPX signal qualification)
+        // Fetch MES1 conditions (used for SPX trade alert qualification)
         const conditionsData = await api.getConditions('MES1', 1000)
         setConditions(conditionsData.map(c => ({ ...c, ticker: 'MES1' })))
       } catch (error) {
@@ -118,7 +118,7 @@ export function Conditions() {
     return 'bg-red-500/20 text-red-300 border-red-500/30'
   }
 
-  // Check if conditions are "good for trading" based on criteria from signal_qualifier
+  // Check if conditions are "good for trading" based on criteria from trade alert qualifier
   const isVolatilityGoodForTrading = (volatility: number | null): boolean => {
     if (!criteria || volatility === null) return false
     return volatility >= criteria.volatility.excellent_threshold

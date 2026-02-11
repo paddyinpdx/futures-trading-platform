@@ -133,7 +133,7 @@ class TradePnlRow(TypedDict):
     pnl_dollars: Optional[Decimal]
 
 
-class PendingOrderSummary(TypedDict):
+class PendingOrderSummaryDict(TypedDict):
     """Partial trade row for pending limit orders summary."""
 
     id: UUID
@@ -292,7 +292,7 @@ class PriceUpdateResultDict(TypedDict):
 # =============================================================================
 
 
-class FVGRevAlertMetadata(TypedDict):
+class ParsedFVGRevAlertDict(TypedDict):
     """Metadata for FVGREV trade alerts."""
 
     cancel_pending_price: float  # Extreme low/high that invalidates setup
@@ -324,7 +324,7 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     timeframe: Optional[str]
     source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
     icons: Optional[str]  # Display icons for the alert
-    metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
+    metadata: Optional[ParsedFVGRevAlertDict]  # FVGREV-specific data
 
     # Added when alert is stored/retrieved from DB
     timestamp: Optional[str]  # ISO format timestamp string
@@ -335,7 +335,7 @@ class ParsedContextAlertDict(TypedDict, total=False):
     Parsed context alert from TradingView message.
 
     Output of parse_context_alert(). Context alerts provide market data
-    (levels, zones, conditions) rather than trade signals.
+    (levels, zones, conditions) rather than trade alerts.
     """
 
     type: str  # "level", "zone", "condition", "gap"
@@ -518,7 +518,7 @@ class TradeAlertRow(TypedDict, total=False):
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
-    metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
+    metadata: Optional[ParsedFVGRevAlertDict]  # FVGREV-specific data
 
 
 class TradeAlertQualificationRow(TypedDict, total=False):
@@ -545,7 +545,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
-    metadata: Optional[FVGRevAlertMetadata]  # FVGREV-specific data
+    metadata: Optional[ParsedFVGRevAlertDict]  # FVGREV-specific data
 
     # From trade_alert_qualifications (joined)
     trade_alert_qualification_id: Optional[UUID]  # Aliased from eq.id

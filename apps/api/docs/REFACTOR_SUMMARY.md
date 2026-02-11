@@ -25,8 +25,8 @@ Major refactoring to improve code organization, eliminate duplication, and creat
 ### 3. Shared P&L Calculator
 **File**: `pnl_calculator.py`
 **Functions**:
-- `calculate_pnl()` - Full P&L calculation (pnl, pnl_pct, pnl_dollars)
-- `calculate_pnl_pct()` - Quick percentage-only calculation
+- `compute_pnl()` - Full P&L calculation (pnl, pnl_pct, pnl_dollars)
+- `compute_pnl_pct()` - Quick percentage-only calculation
 
 **Impact**:
 - Eliminated 6 duplicate P&L calculation blocks
@@ -78,7 +78,7 @@ backtest_day() (backtesting)
 ### After Refactoring
 ```
 Shared Modules:
-├─ pnl_calculator.py (calculate_pnl, calculate_pnl_pct)
+├─ pnl_calculator.py (compute_pnl, compute_pnl_pct)
 ├─ exit_checker.py (check_exit_conditions, ExitCheckResult)
 └─ signal_qualifier.py (SignalQualifier)
 
@@ -147,7 +147,7 @@ backtest_day() (backtesting)
 
 1. `Rename EnrichmentEngine → SignalQualifier`
 2. `Rename TradingEngine → TradeManager`
-3. `Extract calculate_pnl() to shared module`
+3. `Extract compute_pnl() to shared module`
 4. `Extract check_exit_conditions() to shared module`
 
 ---

@@ -31,7 +31,7 @@ from domain.types import (
     BackfillZoneRow,
 )
 from repositories import Repositories
-from schemas.alerts import TradeAlertInput
+from schemas.alerts import TradeAlertRequest
 from services.alerts import TradeAlertService
 from services.alerts._parser import parse_trade_alert
 from utils.dependencies import get_repositories
@@ -207,7 +207,7 @@ def parse_row_by_type(
     - conditions: timestamp,source,ticker,condition_name,value
     - level_alerts: timestamp,source,ticker,level_name,level_price,current_price,distance,proximity_type
 
-    The timestamp is the bar CLOSE time (when the signal was confirmed), embedded by Pine Script.
+    The timestamp is the bar CLOSE time (when the alert was confirmed), embedded by Pine Script.
     """
     message = row.get("Message", "").strip()
     if not message:
@@ -679,7 +679,7 @@ async def insert_rows_by_type(
                 skipped_zero_price += 1
                 continue
 
-            alert_input = TradeAlertInput(
+            alert_input = TradeAlertRequest(
                 ticker=trade_row["ticker"],
                 source=trade_row["source"],
                 direction=trade_row["direction"],

@@ -257,7 +257,7 @@ class TestAlertsHealthAPI:
         assert response.status_code == 200
         data = response.json()
 
-        # Each level source should have DataHealthCheck structure
+        # Each level source should have DataHealthResponse structure
         for _source, health in data["levels"].items():
             assert "status" in health
             # count and expected are optional but should be present for levels

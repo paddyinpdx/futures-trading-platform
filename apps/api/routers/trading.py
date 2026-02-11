@@ -160,7 +160,7 @@ async def get_trade_stats(
     from utils.stats import (
         compute_equity_curve_from_trades,
         compute_full_trade_stats,
-        derive_equity_metrics,
+        compute_equity_metrics,
     )
 
     # Parse date or default to today
@@ -247,7 +247,7 @@ async def get_trade_stats(
     if not equity_curve and closed_trades:
         equity_curve = compute_equity_curve_from_trades(closed_trades, exits_by_trade)
 
-    equity_metrics = derive_equity_metrics(equity_curve)
+    equity_metrics = compute_equity_metrics(equity_curve)
 
     return TradeStatsResponse(
         date=target_date.isoformat(),

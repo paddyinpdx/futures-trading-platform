@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Tuple, Union
 
 
-def calculate_pnl(
+def compute_pnl(
     entry_price: Union[float, Decimal],
     exit_price: Union[float, Decimal],
     use_decimal: bool = True,
@@ -48,7 +48,7 @@ def calculate_pnl(
         return pnl_f, pnl_pct_f, pnl_dollars_f
 
 
-def calculate_pnl_pct(
+def compute_pnl_pct(
     entry_price: Union[float, Decimal],
     exit_price: Union[float, Decimal],
 ) -> float:

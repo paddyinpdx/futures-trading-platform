@@ -314,7 +314,7 @@ class TestStoreLevelAlert:
 
 
 class TestStoreConfidence:
-    """Tests for store_confidence method."""
+    """Tests for store_qualification method."""
 
     @pytest.mark.asyncio
     async def test_stores_confidence_record(self, db):
@@ -343,7 +343,7 @@ class TestStoreConfidence:
 
         result = MockQualificationResult()
 
-        conf_id = await repo.store_confidence(alert_id, result)
+        conf_id = await repo.store_qualification(alert_id, result)
 
         assert conf_id is not None
 
@@ -378,7 +378,7 @@ class TestStoreConfidence:
 
         result = MockSkipResult()
 
-        conf_id = await repo.store_confidence(alert_id, result)
+        conf_id = await repo.store_qualification(alert_id, result)
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
         assert row["trade_skip_reason"] == "score 40 < min 49"
@@ -424,7 +424,7 @@ class TestStoreConfidence:
 
         result = MockSkipResult()
 
-        conf_id = await repo.store_confidence(alert_id, result, backtest_run_id=backtest_run_id)
+        conf_id = await repo.store_qualification(alert_id, result, backtest_run_id=backtest_run_id)
 
         row = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", conf_id)
         assert row["trade_skip_reason"] == "score 40 < min 49"

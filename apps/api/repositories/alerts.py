@@ -609,14 +609,6 @@ class AlertRepository(BaseRepository):
         return UUID(str(row["id"]))
 
     # Keep old method name as alias for backward compatibility during transition
-    async def store_confidence(
-        self,
-        alert_id: UUID,
-        qualification_result,
-        backtest_run_id: Optional[UUID] = None,
-    ) -> UUID:
-        """Alias for store_qualification for backward compatibility."""
-        return await self.store_qualification(alert_id, qualification_result, backtest_run_id)
 
     async def store_early_disqualification(
         self,

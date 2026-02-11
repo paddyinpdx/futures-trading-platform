@@ -366,7 +366,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     }
 
 
-def calculate_points(entry_price: float, compare_price: float, direction: str) -> float:
+def compute_points(entry_price: float, compare_price: float, direction: str) -> float:
     """Calculate points change for a position.
 
     Args:
@@ -406,7 +406,7 @@ def transform_pnl_from_trade(
         entry_price = float(trade.get("entry_price") or 0)
         exit_price = float(trade.get("exit_price") or entry_price)
         direction = trade.get("direction", "long")
-        points = calculate_points(entry_price, exit_price, direction)
+        points = compute_points(entry_price, exit_price, direction)
 
     return {
         "points": points,

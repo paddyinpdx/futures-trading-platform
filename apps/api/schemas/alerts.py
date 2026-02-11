@@ -17,7 +17,7 @@ class ManualAlertRequest(BaseModel):
     )
 
 
-class TradeAlertInput(BaseModel):
+class TradeAlertRequest(BaseModel):
     """
     Input model for storing a trade alert.
 

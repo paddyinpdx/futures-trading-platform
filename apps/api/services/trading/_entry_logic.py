@@ -19,7 +19,7 @@ class FVGRevEntryResult(NamedTuple):
     limit_price: float | None  # Only set when entry_type == "limit"
 
 
-def calculate_fvgrev_entry(
+def compute_fvgrev_entry(
     alert_entry: float,
     cancel_pending_price: float,
     profile_stop_points: float,
@@ -43,11 +43,11 @@ def calculate_fvgrev_entry(
 
     Examples:
         # Case A: Normal trade (delta within comfort zone)
-        >>> calculate_fvgrev_entry(6912, 6905, 10.0, "bullish")
+        >>> compute_fvgrev_entry(6912, 6905, 10.0, "bullish")
         FVGRevEntryResult(entry_type='immediate', entry_price=6912, stop_price=6902.0, limit_price=None)
 
         # Case B: Limit order (delta exceeds comfort zone)
-        >>> calculate_fvgrev_entry(6920, 6905, 10.0, "bullish")
+        >>> compute_fvgrev_entry(6920, 6905, 10.0, "bullish")
         FVGRevEntryResult(entry_type='limit', entry_price=6915.0, stop_price=6905, limit_price=6915.0)
     """
     is_bullish = direction.lower() in ("bullish", "long")

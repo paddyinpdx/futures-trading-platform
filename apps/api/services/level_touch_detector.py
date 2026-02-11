@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from context.time import TimeContext
 
 from repositories import Repositories
-from schemas.alerts import TradeAlertInput
+from schemas.alerts import TradeAlertRequest
 from services.alerts import TradeAlertService
 from utils.logger import log_debug, log_info
 
@@ -249,7 +249,7 @@ class LevelTouchDetector:
         # Create alert message in same format as TradingView alerts
         message = f"HLS|{self.ticker}|{direction}|{level_name} touch at {touch_price:.2f}"
 
-        alert_input = TradeAlertInput(
+        alert_input = TradeAlertRequest(
             ticker=self.ticker,
             source="HLS",  # Prior RTH High/Low Scalp source
             direction=direction,

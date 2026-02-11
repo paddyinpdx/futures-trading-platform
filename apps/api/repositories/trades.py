@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Union, cast
 from uuid import UUID
 
 from domain.types import (
-    PendingOrderSummary,
+    PendingOrderSummaryDict,
     PendingTradeUpdateInput,
     ScaleOutTargetDict,
     TradeCloseInput,
@@ -1198,18 +1198,7 @@ class TradeRepository(BaseRepository):
             "UPDATE trades SET ema_reclaim_start = $1 WHERE id = $2", timestamp, trade_id
         )
 
-    async def reset_ema_reclaim_start(self, trade_id: UUID) -> None:
-        """
-        Reset the EMA reclaim start timestamp.
-
-        Called when price crosses back to unfavorable side before reclaim completes.
-
-        Args:
-            trade_id: The trade UUID
-        """
-        await self.execute("UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1", trade_id)
-
-    async def get_pending_limit_orders(self) -> List[PendingOrderSummary]:
+    async def get_pending_limit_orders(self) -> List[PendingOrderSummaryDict]:
         """
         Get pending limit orders that should be cancelled at market close.
 
@@ -1217,10 +1206,10 @@ class TradeRepository(BaseRepository):
         NOT pending orders that require approval (those persist until approved/rejected).
 
         Returns:
-            List of PendingOrderSummary with id, direction, limit_price
+            List of PendingOrderSummaryDict with id, direction, limit_price
         """
         return cast(
-            List[PendingOrderSummary],
+            List[PendingOrderSummaryDict],
             await self.fetch(
                 """
             SELECT id, direction, limit_price FROM trades

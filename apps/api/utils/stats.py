@@ -48,7 +48,7 @@ def compute_equity_snapshot(
     return round(realized_pnl + unrealized, 2)
 
 
-def derive_equity_metrics(
+def compute_equity_metrics(
     curve: list[list[float]],
 ) -> dict[str, float | str | None]:
     """Derive max profit, max drawdown, and final P&L from equity curve.
@@ -114,11 +114,11 @@ def compute_aggregate_equity_metrics(
 
     Returns:
         Dict with max_profit, max_profit_ts, max_drawdown, max_drawdown_ts, final_pnl
-        (same shape as derive_equity_metrics output).
+        (same shape as compute_equity_metrics output).
     """
     day_keys = sorted(k for k in daily_metrics if not k.startswith("_"))
     if not day_keys:
-        return derive_equity_metrics([])
+        return compute_equity_metrics([])
 
     best_profit = 0.0
     best_profit_ts: float | str | None = None
@@ -164,7 +164,7 @@ def compute_equity_curve_from_trades(
 
     Returns:
         List of [timestamp_ms, cumulative_equity] pairs — same shape
-        that derive_equity_metrics() consumes.
+        that compute_equity_metrics() consumes.
     """
     events: list[tuple[float, float]] = []  # (timestamp_ms, pnl_dollars)
 

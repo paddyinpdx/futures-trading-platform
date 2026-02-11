@@ -94,7 +94,7 @@ class MarketDateCheckResponse(BaseModel):
 # --- Alerts Health ---
 
 
-class DataHealthCheck(BaseModel):
+class DataHealthResponse(BaseModel):
     """Health status for a single data category."""
 
     status: str = Field(description="Status: 'ok', 'warning', or 'error'")
@@ -126,11 +126,11 @@ class AlertsHealthResponse(BaseModel):
     position_ticker: str = Field(description="Position ticker being checked (MES1/MNQ1)")
     profile: str = Field(description="Active trading profile name")
     overall_status: str = Field(description="Overall status: 'ok', 'warning', or 'error'")
-    levels: dict[str, DataHealthCheck] = Field(
+    levels: dict[str, DataHealthResponse] = Field(
         description="Level availability by source (KDL, MPL, MA)"
     )
-    conditions: DataHealthCheck = Field(description="Market conditions status")
-    zones: DataHealthCheck = Field(description="FVG zones status")
+    conditions: DataHealthResponse = Field(description="Market conditions status")
+    zones: DataHealthResponse = Field(description="FVG zones status")
     warnings: list[str] = Field(description="List of warning messages")
 
     class Config:
@@ -626,7 +626,7 @@ class TradeLogsResponse(BaseModel):
 # --- Position Responses ---
 
 
-class TickerPrice(BaseModel):
+class TickerPriceItem(BaseModel):
     """Price info for a ticker."""
 
     current: Optional[float] = None
@@ -645,7 +645,7 @@ class OpenPositionsResponse(BaseModel):
     positions: list["OpenPosition"] = Field(description="List of open positions")
     total_pnl_pct: float = Field(description="Total P&L percentage")
     total_pnl_dollars: float = Field(description="Total P&L in dollars")
-    ticker_prices: dict[str, TickerPrice] = Field(
+    ticker_prices: dict[str, TickerPriceItem] = Field(
         description="Current and reference prices per ticker"
     )
 

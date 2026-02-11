@@ -488,7 +488,7 @@ async def check_live_data_health(
     Returns:
         AlertsHealthResponse with status of each data category
     """
-    from schemas.responses import AlertsHealthResponse, DataHealthCheck
+    from schemas.responses import AlertsHealthResponse, DataHealthResponse
     from services.profile_config import get_profile_config_service
     from utils.instruments import ALLOWED_POSITION_TICKERS
 
@@ -525,7 +525,7 @@ async def check_live_data_health(
     )
 
     # Convert DayCheckResult to AlertsHealthResponse format
-    levels_health: dict[str, DataHealthCheck] = {}
+    levels_health: dict[str, DataHealthResponse] = {}
     for source, level_result in result.levels.items():
         reason = None
         if level_result.stale:
@@ -536,7 +536,7 @@ async def check_live_data_health(
             else:
                 reason = f"Most levels missing ({len(level_result.present)}/{len(level_result.expected)})"
 
-        levels_health[source] = DataHealthCheck(
+        levels_health[source] = DataHealthResponse(
             status=level_result.status,
             count=len(level_result.present),
             expected=level_result.expected,
@@ -552,7 +552,7 @@ async def check_live_data_health(
     elif result.conditions.status == "warning" and result.conditions.stale_minutes:
         conditions_reason = f"Conditions {result.conditions.stale_minutes} min old (threshold: 10)"
 
-    conditions = DataHealthCheck(
+    conditions = DataHealthResponse(
         status=result.conditions.status,
         count=1 if result.conditions.has_data else 0,
         last_updated=result.conditions.last_updated,
@@ -565,7 +565,7 @@ async def check_live_data_health(
     if not result.zones.price_available and result.zones.total_count > 0:
         zones_reason = "Price unavailable for distance filter"
 
-    zones = DataHealthCheck(
+    zones = DataHealthResponse(
         status=result.zones.status,
         count=result.zones.nearby_count,
         total=result.zones.total_count,
