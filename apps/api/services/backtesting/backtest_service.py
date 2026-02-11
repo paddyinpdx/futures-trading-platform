@@ -384,7 +384,20 @@ async def _run_backtest_impl(
             }
             if day_entries:
                 agg_metrics = compute_aggregate_equity_metrics(day_entries)
+
+                # Aggregate circuit breaker info across days
+                cb_days: list[str] = []
+                for date_key, day_metrics in day_entries.items():
+                    if isinstance(day_metrics, dict) and "circuit_breaker" in day_metrics:
+                        cb = day_metrics["circuit_breaker"]
+                        if isinstance(cb, dict) and cb.get("triggered"):
+                            cb_days.append(date_key)
                 all_equity_metrics["_aggregate"] = cast(JsonValue, agg_metrics)
+
+                if cb_days:
+                    agg = cast(dict[str, JsonValue], all_equity_metrics["_aggregate"])
+                    agg["circuit_breaker_days"] = cast(JsonValue, cb_days)
+                    agg["circuit_breaker_count"] = len(cb_days)
 
         # Return minimal info - all stats come from /trades/stats endpoint
         return {
@@ -1047,6 +1060,30 @@ async def _run_single_day_impl(
         raw_metrics = compute_equity_metrics(equity_curve)
         equity_metrics = cast(dict[str, JsonValue], raw_metrics)
         equity_metrics["curve"] = cast(JsonValue, equity_curve)
+
+    # Annotate circuit breaker events
+    if closed_trades:
+        trade_ids = [t["id"] for t in closed_trades]
+        all_exits = await trade_repo.get_exits_for_trades(trade_ids)
+        cb_trades = []
+        for t in closed_trades:
+            exits = all_exits.get(t["id"], [])
+            if any(e.get("exit_reason") == "daily_loss_circuit_breaker" for e in exits):
+                cb_trades.append(t)
+
+        if cb_trades:
+            cb_closed_times = [t["closed_at"] for t in cb_trades if t["closed_at"] is not None]
+            earliest_cb = min(cb_closed_times) if cb_closed_times else None
+            cb_pnl = sum(float(t.get("pnl_dollars", 0) or 0) for t in cb_trades)
+            equity_metrics["circuit_breaker"] = cast(
+                JsonValue,
+                {
+                    "triggered": True,
+                    "triggered_at": earliest_cb.isoformat() if earliest_cb else None,
+                    "trades_closed": len(cb_trades),
+                    "daily_pnl_at_trigger": round(cb_pnl, 2),
+                },
+            )
 
     return {
         "status": "completed",

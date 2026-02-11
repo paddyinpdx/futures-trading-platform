@@ -87,6 +87,7 @@ class TradeMonitoringResult:
     trailing_activations: List[UUID] = field(default_factory=list)
     peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
+    circuit_breaker_triggered: bool = False
 
 
 class TradeMonitoringService:
@@ -147,11 +148,14 @@ class TradeMonitoringService:
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
+        daily_loss_limit: Optional[float] = None,
+        backtest_run_id: Optional[UUID] = None,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
 
         Evaluates exits in priority order:
+        0. Daily loss circuit breaker (closes ALL trades when combined P&L exceeds limit)
         1. Condition-based exits (stop/target, breakeven, trailing)
         2. EMA loss exits
         3. EOD close (1 minute before market close) - only if close_trades_at_end_of_rth is True
@@ -162,6 +166,8 @@ class TradeMonitoringService:
             time_context: TimeContext providing current_time. If None, creates one with current time.
             account_name: Filter by account (e.g., "Backtest")
             close_trades_at_end_of_rth: If True, auto-close trades 1 min before market close
+            daily_loss_limit: If set, close all trades when combined P&L exceeds this limit
+            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
 
         Returns:
             TradeMonitoringResult with exit decisions (not applied yet)
@@ -189,6 +195,50 @@ class TradeMonitoringService:
         if not open_trades:
             return result
 
+        # =================================================================
+        # DAILY LOSS CIRCUIT BREAKER: Highest priority — close ALL trades
+        # when combined daily P&L (realized + unrealized) exceeds limit.
+        # =================================================================
+        if daily_loss_limit is not None:
+            today_start = current_timestamp.replace(hour=0, minute=0, second=0, microsecond=0)
+
+            # Get realized P&L (effective state for live, direct for backtest)
+            if backtest_run_id is not None:
+                realized_pnl = await self.repos.trades.get_daily_realized_pnl(
+                    today_start, backtest_run_id
+                )
+            else:
+                realized_pnl = await self.repos.get_effective_daily_realized_pnl(
+                    target_date=current_timestamp.date(),
+                    day_start=today_start,
+                )
+
+            # Combined P&L: realized + unrealized + partial exits
+            combined_pnl = await self.repos.trades.get_daily_combined_pnl(
+                today_start=today_start,
+                open_trades=open_trades,
+                current_price=current_price,
+                ticker=ticker,
+                realized_pnl=realized_pnl,
+            )
+
+            if combined_pnl <= -daily_loss_limit:
+                log_info(
+                    f"🚨 Daily loss circuit breaker triggered: ${abs(combined_pnl):.0f} "
+                    f"combined loss (limit: ${daily_loss_limit:.0f}), closing {len(open_trades)} trades"
+                )
+                result.circuit_breaker_triggered = True
+                for trade in open_trades:
+                    result.exits.append(
+                        TradeExitDecision(
+                            trade_id=trade["id"],
+                            trade=trade,
+                            reason="daily_loss_circuit_breaker",
+                            exit_underlying=Decimal(str(current_price)),
+                        )
+                    )
+                return result
+
         # Use time_context for all time-based decisions
         check_time = current_timestamp
         check_time_of_day = check_time.time()
@@ -197,9 +247,8 @@ class TradeMonitoringService:
         # No EOD close when close_trades_at_end_of_rth is disabled — trades carry over
         is_eod_close_time = close_trades_at_end_of_rth and check_time_of_day >= self.eod_exit_time
         if is_eod_close_time:
-            log_info(
-                f"EOD close time reached ({check_time_of_day}), will check exits then close remaining",
-                "🕐",
+            log_debug(
+                f"EOD close time reached ({check_time_of_day}), will check exits then close remaining"
             )
 
         for trade in open_trades:
@@ -333,7 +382,6 @@ class TradeMonitoringService:
                             # When breakeven was triggered, stop_loss_points was set to 0
                             # (stop moved to entry). Use "breakeven" reason for frontend styling.
                             exit_reason = "breakeven" if breakeven_triggered else "stop_loss"
-                            log_info(f"{exit_reason} triggered at {stop_exit_price}")
                             await trade_logger.log_exit_triggered(
                                 trade_id=trade["id"],
                                 reason=exit_reason,

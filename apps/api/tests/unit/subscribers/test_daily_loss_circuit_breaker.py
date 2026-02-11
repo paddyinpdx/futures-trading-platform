@@ -1,9 +1,10 @@
 """
 Tests for the daily loss circuit breaker in AlertQualifierSubscriber.
 
-The circuit breaker blocks new trades when cumulative realized losses
-for the day exceed a configurable threshold (daily_loss_limit).
-It does NOT close existing trades — it prevents opening new ones.
+The circuit breaker blocks new trades when combined daily P&L
+(realized + unrealized) exceeds a configurable threshold (daily_loss_limit).
+The monitoring service handles closing open trades; this subscriber
+prevents opening NEW trades on top of existing losses.
 """
 
 from datetime import datetime
@@ -22,6 +23,7 @@ UTC = pytz.UTC
 # Patch paths — these are local imports inside handle(), so patch at the source module
 _ALERT_REPO = "repositories.alerts.AlertRepository"
 _TRADE_REPO = "repositories.trades.TradeRepository"
+_REPOS = "repositories.Repositories"
 _BUILD_PAIRS = "subscribers.alert_subscriber._build_usable_alert_pairs"
 _EVENT_BUS = "subscribers.alert_subscriber.get_event_bus"
 _CACHED_CONFIG = "subscribers.alert_subscriber.get_cached_backtest_config"
@@ -79,11 +81,21 @@ def _mock_alert_repo(qual_id=None):
     return repo
 
 
-def _mock_trade_repo(pnl: float = 0.0):
+def _mock_trade_repo(combined_pnl: float = 0.0, realized_pnl: float = 0.0):
     """Create a mock TradeRepository with given daily P&L."""
     repo = MagicMock()
-    repo.get_daily_realized_pnl = AsyncMock(return_value=pnl)
+    repo.get_daily_realized_pnl = AsyncMock(return_value=realized_pnl)
+    repo.get_daily_combined_pnl = AsyncMock(return_value=combined_pnl)
+    repo.get_open_trades_by_ticker = AsyncMock(return_value=[])
     return repo
+
+
+def _mock_repos(realized_pnl: float = 0.0):
+    """Create a mock Repositories class for live mode effective state."""
+    mock_repos_instance = MagicMock()
+    mock_repos_instance.get_effective_daily_realized_pnl = AsyncMock(return_value=realized_pnl)
+    mock_repos_cls = MagicMock(return_value=mock_repos_instance)
+    return mock_repos_cls
 
 
 class TestDailyLossCircuitBreakerBlocks:
@@ -92,8 +104,8 @@ class TestDailyLossCircuitBreakerBlocks:
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
-    async def test_triggered_when_losses_exceed_limit(self, mock_bus, mock_pairs):
-        """When realized losses exceed the limit, trade is blocked."""
+    async def test_triggered_when_combined_losses_exceed_limit(self, mock_bus, mock_pairs):
+        """When combined P&L exceeds the limit, trade is blocked."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         settings = _make_settings(daily_loss_limit=400.0)
@@ -108,22 +120,23 @@ class TestDailyLossCircuitBreakerBlocks:
         event = _make_event()
 
         with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(pnl=-500.0)),
+            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=-500.0)),
             patch(_ALERT_REPO, return_value=_mock_alert_repo()),
+            patch(_REPOS, _mock_repos()),
         ):
             mock_bus.return_value.publish = AsyncMock()
             result = await subscriber.handle(event)
 
         assert result["action"] == "disqualified"
         assert "daily_loss_limit_reached" in result["reason"]
-        assert "$500 lost" in result["reason"]
+        assert "$500 combined loss" in result["reason"]
         assert "limit: $400" in result["reason"]
 
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
     async def test_triggered_at_exact_limit(self, mock_bus, mock_pairs):
-        """When realized losses exactly equal the limit, trade is blocked."""
+        """When combined P&L exactly equals the limit, trade is blocked."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         settings = _make_settings(daily_loss_limit=400.0)
@@ -138,8 +151,9 @@ class TestDailyLossCircuitBreakerBlocks:
         event = _make_event()
 
         with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(pnl=-400.0)),
+            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=-400.0)),
             patch(_ALERT_REPO, return_value=_mock_alert_repo()),
+            patch(_REPOS, _mock_repos()),
         ):
             mock_bus.return_value.publish = AsyncMock()
             result = await subscriber.handle(event)
@@ -169,7 +183,7 @@ class TestDailyLossCircuitBreakerBlocks:
         tc.current_time = datetime(2026, 2, 5, 14, 30, tzinfo=PT)
         event = _make_event(backtest_run_id=backtest_run_id, time_context=tc)
 
-        mock_tr = _mock_trade_repo(pnl=-500.0)
+        mock_tr = _mock_trade_repo(combined_pnl=-500.0, realized_pnl=-500.0)
         with (
             patch(_TRADE_REPO, return_value=mock_tr),
             patch(_ALERT_REPO, return_value=_mock_alert_repo()),
@@ -231,7 +245,7 @@ class TestDailyLossCircuitBreakerPassThrough:
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
     async def test_not_triggered_when_losses_below_limit(self, mock_bus, mock_pairs):
-        """When realized losses are below the limit, circuit breaker does not fire."""
+        """When combined P&L is below the limit, circuit breaker does not fire."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         settings = _make_settings(daily_loss_limit=400.0)
@@ -246,8 +260,9 @@ class TestDailyLossCircuitBreakerPassThrough:
         event = _make_event()
 
         with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(pnl=-200.0)),
+            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=-200.0)),
             patch(_ALERT_REPO, return_value=_mock_alert_repo()),
+            patch(_REPOS, _mock_repos()),
         ):
             mock_bus.return_value.publish = AsyncMock()
             result = await subscriber.handle(event)
@@ -258,7 +273,7 @@ class TestDailyLossCircuitBreakerPassThrough:
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
     async def test_zero_pnl_does_not_trigger(self, mock_bus, mock_pairs):
-        """When realized P&L is zero, circuit breaker does not fire."""
+        """When combined P&L is zero, circuit breaker does not fire."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         settings = _make_settings(daily_loss_limit=400.0)
@@ -273,8 +288,9 @@ class TestDailyLossCircuitBreakerPassThrough:
         event = _make_event()
 
         with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(pnl=0.0)),
+            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=0.0)),
             patch(_ALERT_REPO, return_value=_mock_alert_repo()),
+            patch(_REPOS, _mock_repos()),
         ):
             mock_bus.return_value.publish = AsyncMock()
             result = await subscriber.handle(event)
@@ -285,7 +301,7 @@ class TestDailyLossCircuitBreakerPassThrough:
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
     async def test_positive_pnl_does_not_trigger(self, mock_bus, mock_pairs):
-        """When realized P&L is positive, circuit breaker does not fire."""
+        """When combined P&L is positive, circuit breaker does not fire."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         settings = _make_settings(daily_loss_limit=400.0)
@@ -300,8 +316,9 @@ class TestDailyLossCircuitBreakerPassThrough:
         event = _make_event()
 
         with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(pnl=300.0)),
+            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=300.0)),
             patch(_ALERT_REPO, return_value=_mock_alert_repo()),
+            patch(_REPOS, _mock_repos()),
         ):
             mock_bus.return_value.publish = AsyncMock()
             result = await subscriber.handle(event)

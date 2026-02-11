@@ -561,6 +561,90 @@ class TradeRepository(BaseRepository):
             )
         return float(result or 0)
 
+    async def get_non_backtest_realized_pnl_after(
+        self,
+        day_start: datetime,
+        day_end: datetime,
+        created_after: datetime,
+    ) -> float:
+        """
+        Get realized P&L from non-backtest closed trades opened after a timestamp.
+
+        Used for effective state: gets live/sim trades P&L AFTER a backtest completed.
+
+        Args:
+            day_start: Start of day
+            day_end: End of day
+            created_after: Only include trades opened after this timestamp
+
+        Returns:
+            Sum of pnl_dollars, 0.0 if none
+        """
+        result = await self.fetchval(
+            """
+            SELECT COALESCE(SUM(pnl_dollars), 0)
+            FROM trades
+            WHERE status = 'closed'
+            AND closed_at >= $1
+            AND closed_at < $2
+            AND opened_at > $3
+            AND backtest_run_id IS NULL
+            """,
+            day_start,
+            day_end,
+            created_after,
+        )
+        return float(result or 0)
+
+    async def get_daily_combined_pnl(
+        self,
+        today_start: datetime,
+        open_trades: list[TradeRowWithContext],
+        current_price: float,
+        ticker: str,
+        realized_pnl: float,
+    ) -> float:
+        """
+        Calculate total daily P&L = realized + unrealized (open trades) + partial exit P&L.
+
+        Takes open trades as a parameter (caller already has them) to avoid redundant queries.
+        The realized component is provided by the caller (who handles effective state logic).
+
+        Args:
+            today_start: Start of trading day
+            open_trades: List of open trade dicts (already fetched by caller)
+            current_price: Current market price
+            ticker: Ticker for contract multiplier lookup
+            realized_pnl: Pre-computed realized P&L (caller handles effective state)
+
+        Returns:
+            Combined P&L in dollars (negative = losses)
+        """
+        from utils.instruments import get_contract_multiplier
+
+        multiplier = get_contract_multiplier(ticker)
+        total = realized_pnl
+
+        for trade in open_trades:
+            entry_price = float(trade["entry_price"])
+            direction = trade.get("direction", "long")
+            remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+
+            # Unrealized P&L for remaining quantity
+            if direction == "long":
+                unrealized_points = current_price - entry_price
+            else:
+                unrealized_points = entry_price - current_price
+
+            unrealized_dollars = unrealized_points * multiplier * remaining_qty
+            total += unrealized_dollars
+
+            # Add partial exit P&L (already realized from scale-outs on this trade)
+            partial_pnl = await self.get_partial_exits_pnl(trade["id"])
+            total += partial_pnl
+
+        return total
+
     async def get_non_backtest_closed_trades_after(
         self, created_after: datetime, day_start: datetime, day_end: datetime
     ) -> List[TradeRowWithContext]:

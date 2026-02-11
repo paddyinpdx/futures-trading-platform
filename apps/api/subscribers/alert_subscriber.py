@@ -314,11 +314,14 @@ class AlertQualifierSubscriber:
 
         # =======================================================================
         # DAILY LOSS CIRCUIT BREAKER
-        # Blocks new trades when cumulative realized losses exceed daily limit.
-        # Does NOT close existing trades — prevents compounding on bad days.
+        # Blocks new trades when combined P&L (realized + unrealized) exceeds
+        # the daily limit. The monitoring service handles closing open trades;
+        # this check prevents opening NEW trades on top of existing losses.
+        # Uses effective state: post-backtest uses backtest results + live.
         # =======================================================================
         daily_loss_limit = settings.management.daily_loss_limit
         if daily_loss_limit is not None:
+            from repositories import Repositories
             from repositories.trades import TradeRepository
 
             # Determine today_start
@@ -337,12 +340,34 @@ class AlertQualifierSubscriber:
                 if isinstance(effective_backtest_run_id, str)
                 else effective_backtest_run_id
             )
-            realized_pnl = await trade_repo.get_daily_realized_pnl(today_start, backtest_run_uuid)
 
-            if realized_pnl <= -daily_loss_limit:
+            # Get realized P&L with effective state
+            if backtest_run_uuid is not None:
+                realized_pnl = await trade_repo.get_daily_realized_pnl(
+                    today_start, backtest_run_uuid
+                )
+            else:
+                repos = Repositories(db_pool)
+                realized_pnl = await repos.get_effective_daily_realized_pnl(
+                    target_date=current_time.date(),
+                    day_start=today_start,
+                )
+
+            # Get open trades for unrealized P&L calculation
+            alert_price = event.price or 0.0
+            open_trades = await trade_repo.get_open_trades_by_ticker(ticker=position_ticker)
+            combined_pnl = await trade_repo.get_daily_combined_pnl(
+                today_start=today_start,
+                open_trades=open_trades,
+                current_price=alert_price,
+                ticker=position_ticker,
+                realized_pnl=realized_pnl,
+            )
+
+            if combined_pnl <= -daily_loss_limit:
                 reason = (
                     f"daily_loss_limit_reached: "
-                    f"${abs(realized_pnl):.0f} lost (limit: ${daily_loss_limit:.0f})"
+                    f"${abs(combined_pnl):.0f} combined loss (limit: ${daily_loss_limit:.0f})"
                 )
                 log_info(f"TradeAlertDisqualifiedEvent: {event.message} | {reason}", "⏭️")
                 alert_id = (

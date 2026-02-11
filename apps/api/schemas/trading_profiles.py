@@ -522,7 +522,8 @@ class ManagementSettings(BaseModel):
     daily_loss_limit: Optional[float] = Field(
         default=None,
         ge=0,
-        description="Daily realized loss limit in dollars. Blocks new trades when exceeded. None = disabled.",
+        description="Daily loss limit in dollars. Closes all open trades AND blocks new trades "
+        "when combined realized + unrealized P&L exceeds limit. None = disabled.",
     )
     allow_opening_trades_during_extended_hours: bool = Field(
         default=False,

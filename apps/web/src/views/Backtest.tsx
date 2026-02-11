@@ -106,6 +106,9 @@ export function Backtest() {
         maxDrawdown: aggMaxDrawdown,
         maxProfitTs: null as number | null,
         maxDrawdownTs: null as number | null,
+        circuitBreaker: aggregate?.circuit_breaker_count
+          ? { triggered: true, dayCount: aggregate.circuit_breaker_count }
+          : null,
       }
     }
 
@@ -132,6 +135,14 @@ export function Backtest() {
       maxDrawdown: dayEquity?.max_drawdown ?? null,
       maxProfitTs: dayEquity?.max_profit_ts ?? null,
       maxDrawdownTs: dayEquity?.max_drawdown_ts ?? null,
+      circuitBreaker: dayEquity?.circuit_breaker?.triggered
+        ? {
+            triggered: true,
+            triggeredAt: dayEquity.circuit_breaker.triggered_at,
+            tradesClosed: dayEquity.circuit_breaker.trades_closed,
+            pnlAtTrigger: dayEquity.circuit_breaker.daily_pnl_at_trigger,
+          }
+        : null,
     }
   }, [result, selectedDay])
 
@@ -989,6 +1000,7 @@ export function Backtest() {
                     maxProfit={displayedStats.maxProfit}
                     maxDrawdown={displayedStats.maxDrawdown}
                     openCount={displayedStats.openCount}
+                    circuitBreaker={displayedStats.circuitBreaker}
                   />
 
                   {/* Alert Types + Exit Breakdown */}
@@ -1088,6 +1100,7 @@ export function Backtest() {
                                   const pnl = dayEquity?.final_pnl ?? day.pnl_dollars
                                   const be = day.trades - day.wins - day.losses
                                   const isSelected = selectedDay === day.date
+                                  const hasCB = dayEquity?.circuit_breaker?.triggered
 
                                   return (
                                     <tr
@@ -1103,6 +1116,14 @@ export function Backtest() {
                                               className="w-3.5 h-3.5 text-yellow-500"
                                               title={`Price coverage: ${coverageByDate[day.date].toFixed(1)}% — data gaps may affect results`}
                                             />
+                                          )}
+                                          {hasCB && (
+                                            <span
+                                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-500/20 text-red-400"
+                                              title={`Circuit breaker fired at ${new Date(dayEquity!.circuit_breaker!.triggered_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} — closed ${dayEquity!.circuit_breaker!.trades_closed} trades, P&L: $${dayEquity!.circuit_breaker!.daily_pnl_at_trigger}`}
+                                            >
+                                              CB
+                                            </span>
                                           )}
                                         </span>
                                       </td>

@@ -158,9 +158,10 @@ class TradeMonitoringSubscriber:
 
         is_backtest = event.time_context is not None
 
-        # Resolve extended hours flags from profile (live) or cached config (backtest)
+        # Resolve management flags from profile (live) or cached config (backtest)
         allow_opening_ext = False
         close_at_eod = True
+        daily_loss_limit: float | None = None
         if is_backtest and event.backtest_run_id:
             from subscribers.alert_subscriber import get_cached_backtest_config
 
@@ -168,6 +169,7 @@ class TradeMonitoringSubscriber:
             if cached:
                 allow_opening_ext = cached.management.allow_opening_trades_during_extended_hours
                 close_at_eod = cached.management.close_trades_at_end_of_rth
+                daily_loss_limit = cached.management.daily_loss_limit
         elif not is_backtest and self.get_profile_config_service:
             pcs = self.get_profile_config_service()
             if pcs:
@@ -176,6 +178,7 @@ class TradeMonitoringSubscriber:
                     if mgmt:
                         allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
                         close_at_eod = mgmt.close_trades_at_end_of_rth
+                        daily_loss_limit = mgmt.daily_loss_limit
                 except Exception:  # noqa: BLE001 - graceful fallback
                     pass
 
@@ -199,12 +202,23 @@ class TradeMonitoringSubscriber:
             await trading_engine.check_pending_trades(event.ticker, event.price)
 
             # Check simulation trades (price-based exit conditions)
+            backtest_run_uuid = None
+            if event.backtest_run_id:
+                from uuid import UUID
+
+                backtest_run_uuid = (
+                    UUID(event.backtest_run_id)
+                    if isinstance(event.backtest_run_id, str)
+                    else event.backtest_run_id
+                )
             closed = await trading_engine.check_open_trades(
                 event.ticker,
                 event.price,
                 time_context=event.time_context,
                 account_name=event.account_name,
                 close_trades_at_end_of_rth=close_at_eod,
+                daily_loss_limit=daily_loss_limit,
+                backtest_run_id=backtest_run_uuid,
             )
             closed_trades.extend(closed or [])
 

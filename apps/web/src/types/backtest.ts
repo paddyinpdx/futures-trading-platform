@@ -22,6 +22,13 @@ export interface BacktestResults {
   daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
 }
 
+export interface CircuitBreakerInfo {
+  triggered: boolean
+  triggered_at: string
+  trades_closed: number
+  daily_pnl_at_trigger: number
+}
+
 export interface EquityDayMetrics {
   max_profit: number
   max_profit_ts: number | null
@@ -29,6 +36,10 @@ export interface EquityDayMetrics {
   max_drawdown_ts: number | null
   final_pnl: number
   curve: [number, number][] // [ts_ms, equity]
+  circuit_breaker?: CircuitBreakerInfo
+  // Aggregate-only fields
+  circuit_breaker_days?: string[]
+  circuit_breaker_count?: number
 }
 
 export interface BacktestRun {
@@ -156,12 +167,5 @@ export interface BacktestResult {
   source_breakdown?: Record<string, number>
   breakeven_count?: number
   price_coverage?: Array<PriceCoverageDay>
-  equity_metrics?: Record<string, {
-    max_profit: number
-    max_profit_ts: number | null
-    max_drawdown: number
-    max_drawdown_ts: number | null
-    final_pnl: number
-    curve: [number, number][]
-  }>
+  equity_metrics?: Record<string, EquityDayMetrics>
 }

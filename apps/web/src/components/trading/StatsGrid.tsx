@@ -1,6 +1,15 @@
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
+interface CircuitBreakerDisplay {
+  triggered: boolean
+  triggeredAt?: string
+  tradesClosed?: number
+  pnlAtTrigger?: number
+  /** Multi-day: number of days CB fired */
+  dayCount?: number
+}
+
 interface StatsGridProps {
   totalTrades: number
   wins: number
@@ -11,6 +20,7 @@ interface StatsGridProps {
   maxProfit?: number | null
   maxDrawdown?: number | null
   openCount?: number
+  circuitBreaker?: CircuitBreakerDisplay | null
 }
 
 export function StatsGrid({
@@ -23,13 +33,22 @@ export function StatsGrid({
   maxProfit,
   maxDrawdown,
   openCount,
+  circuitBreaker,
 }: StatsGridProps) {
   const breakevens = totalTrades - wins - losses - (openCount ?? 0)
   const showEquity = (maxProfit != null && maxProfit > 0)
     || (maxDrawdown != null && maxDrawdown < 0)
 
   return (
-    <div className={`grid gap-4 ${showEquity ? 'md:grid-cols-7' : 'md:grid-cols-5'}`}>
+    <div
+      className={`grid gap-4 ${
+        circuitBreaker?.triggered
+          ? (showEquity ? 'md:grid-cols-8' : 'md:grid-cols-6')
+          : showEquity
+          ? 'md:grid-cols-7'
+          : 'md:grid-cols-5'
+      }`}
+    >
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
           <CardTitle className='text-sm font-medium'>Total Trades</CardTitle>
@@ -101,6 +120,35 @@ export function StatsGrid({
             <div className='text-2xl font-bold text-red-500'>
               ${maxDrawdown.toFixed(0)}
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {circuitBreaker?.triggered && (
+        <Card className='border-red-500/30 bg-red-500/5'>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium text-red-400'>Circuit Breaker</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className='text-lg font-bold text-red-400'>
+              {circuitBreaker.dayCount
+                ? `${circuitBreaker.dayCount} day${circuitBreaker.dayCount > 1 ? 's' : ''}`
+                : circuitBreaker.triggeredAt
+                ? new Date(circuitBreaker.triggeredAt).toLocaleTimeString('en-US', {
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })
+                : 'Triggered'}
+            </div>
+            {circuitBreaker.tradesClosed != null && (
+              <p className='text-xs text-muted-foreground'>
+                {circuitBreaker.tradesClosed} trade{circuitBreaker.tradesClosed !== 1 ? 's' : ''}
+                {' '}
+                closed
+                {circuitBreaker.pnlAtTrigger != null
+                  && ` ($${circuitBreaker.pnlAtTrigger.toFixed(0)})`}
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

@@ -825,8 +825,8 @@ class TradeService:
         points = abs(float(exit_price) - float(trade["entry_price"]))
         pnl_sign = "+" if pnl_dollars >= 0 else "-"
         log_info(
-            f"TradeClosedEvent: {ctx} {ticker_val} {direction_val} | {label} | "
-            f"{pnl_sign}{points:.1f} pts | {pnl_sign}${abs(float(pnl_dollars)):.0f} {pnl_icon(pnl_pct > 0)}",
+            f"TradeClosedEvent: {ctx} {ticker_val} {direction_val}|{label}|"
+            f"{pnl_sign}{points:.1f} pts|{pnl_sign}${abs(float(pnl_dollars)):.0f} {pnl_icon(pnl_pct > 0)}",
             exit_reason_icon(reason),
         )
 
@@ -1055,6 +1055,8 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
+        daily_loss_limit: Optional[float] = None,
+        backtest_run_id: Optional[UUID] = None,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
@@ -1067,6 +1069,8 @@ class TradeService:
             time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Filter by account (e.g., "Backtest")
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
+            daily_loss_limit: If set, close all trades when combined P&L exceeds limit
+            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
 
         Returns:
             TradeMonitoringResult with exit decisions
@@ -1077,6 +1081,8 @@ class TradeService:
             time_context=time_context,
             account_name=account_name,
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
+            daily_loss_limit=daily_loss_limit,
+            backtest_run_id=backtest_run_id,
         )
 
     async def check_and_apply_exits(
@@ -1086,6 +1092,8 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
+        daily_loss_limit: Optional[float] = None,
+        backtest_run_id: Optional[UUID] = None,
     ) -> list[TradeRow]:
         """
         Check open trades for exits and apply all resulting changes.
@@ -1102,6 +1110,8 @@ class TradeService:
             time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Optional account filter
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
+            daily_loss_limit: If set, close all trades when combined P&L exceeds limit
+            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
 
         Returns:
             List of closed trades
@@ -1113,6 +1123,8 @@ class TradeService:
             time_context=time_context,
             account_name=account_name,
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
+            daily_loss_limit=daily_loss_limit,
+            backtest_run_id=backtest_run_id,
         )
 
         # Apply peak P&L updates (repo handles cache vs DB based on backtest mode)
@@ -1185,6 +1197,8 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
+        daily_loss_limit: Optional[float] = None,
+        backtest_run_id: Optional[UUID] = None,
     ) -> list[TradeRow]:
         """
         Check open trades against current price for stop/target.
@@ -1198,6 +1212,8 @@ class TradeService:
             time_context: TimeContext for time-aware operations (None for live trading)
             account_name: Optional account filter
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
+            daily_loss_limit: If set, close all trades when combined P&L exceeds limit
+            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
 
         Returns:
             List of closed trades
@@ -1208,6 +1224,8 @@ class TradeService:
             time_context=time_context,
             account_name=account_name,
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
+            daily_loss_limit=daily_loss_limit,
+            backtest_run_id=backtest_run_id,
         )
 
     async def get_open_trades_by_run_id(self, run_id: UUID) -> list[TradeRowWithContext]:
@@ -1812,9 +1830,6 @@ class TradeService:
                     float(entry_price),
                     "direction_change",
                     time_context=time_context,
-                )
-                log_info(
-                    f"Closed {existing_trade.get('direction')} trade due to direction change to {direction}"
                 )
 
         # Determine price source

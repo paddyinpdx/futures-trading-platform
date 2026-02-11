@@ -32,6 +32,7 @@ EXIT_REASON_LABELS: dict[str, str] = {
     "target_3": "Target 3",
     "runner_be_exit": "Runner BE Stop",
     "scale_out": "Scale Out",
+    "daily_loss_circuit_breaker": "Daily Loss Circuit Breaker",
 }
 
 # Exit reason → emoji (matches frontend color semantics from exitReasons.ts)
@@ -51,6 +52,7 @@ EXIT_REASON_ICONS: dict[str, str] = {
     "target_3": "🎯",
     "runner_be_exit": "⚖️",
     "scale_out": "📤",
+    "daily_loss_circuit_breaker": "🚨",
 }
 
 

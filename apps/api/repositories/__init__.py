@@ -238,6 +238,65 @@ class Repositories:
 
         return stats
 
+    async def get_effective_daily_realized_pnl(
+        self,
+        target_date,
+        day_start,
+        backtest_run_id=None,
+    ) -> float:
+        """
+        Get daily realized P&L using EFFECTIVE STATE.
+
+        Follows the same pattern as get_closed_trades_for_date:
+        - If backtest_run_id is provided (backtest mode), delegates directly
+          to trades.get_daily_realized_pnl() — backtest is already isolated.
+        - For live mode: if a completed backtest exists for this date,
+          counts backtest trades P&L + live trades opened after backtest completed.
+        - If no backtest exists, counts all non-backtest closed trades.
+
+        Args:
+            target_date: The date to check for backtest runs (date object)
+            day_start: Start of the day as datetime (for filtering)
+            backtest_run_id: If provided, use this backtest run directly
+
+        Returns:
+            Total realized P&L in dollars (negative = losses)
+        """
+        from datetime import timedelta
+        from uuid import UUID
+
+        # Backtest mode: directly query for that run
+        if backtest_run_id is not None:
+            run_id = (
+                UUID(str(backtest_run_id))
+                if not isinstance(backtest_run_id, UUID)
+                else backtest_run_id
+            )
+            return await self.trades.get_daily_realized_pnl(day_start, run_id)
+
+        # Live mode: check for effective state
+        day_end = day_start + timedelta(days=1)
+        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
+
+        if latest_run:
+            # Backtest trades P&L for this date
+            bt_pnl = await self.trades.get_daily_realized_pnl(day_start, latest_run["id"])
+
+            # Live trades opened AFTER backtest completed
+            backtest_completed_at = latest_run.get("completed_at")
+            if backtest_completed_at:
+                live_pnl = await self.trades.get_non_backtest_realized_pnl_after(
+                    day_start=day_start,
+                    day_end=day_end,
+                    created_after=backtest_completed_at,
+                )
+                return bt_pnl + live_pnl
+
+            return bt_pnl
+        else:
+            # No backtest — all non-backtest trades
+            return await self.trades.get_daily_realized_pnl(day_start)
+
     @classmethod
     def create(cls, db) -> "Repositories":
         """Factory method to create a Repositories container."""
