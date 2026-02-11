@@ -353,8 +353,10 @@ export function Backtest() {
   useEffect(() => {
     if (resultsTab !== 'profile') return
 
+    const { setConfigSnapshot } = useBacktestStore.getState()
+
     if (!currentRunId) {
-      store.setConfigSnapshot(null)
+      setConfigSnapshot(null)
       return
     }
 
@@ -362,17 +364,17 @@ export function Backtest() {
       setConfigSnapshotLoading(true)
       try {
         const run = await api.getBacktestRun(currentRunId)
-        store.setConfigSnapshot(run.config_snapshot)
+        setConfigSnapshot(run.config_snapshot)
       } catch (err) {
         console.error('Failed to fetch config snapshot:', err)
-        store.setConfigSnapshot(null)
+        setConfigSnapshot(null)
       } finally {
         setConfigSnapshotLoading(false)
       }
     }
 
     fetchConfigSnapshot()
-  }, [resultsTab, currentRunId, store])
+  }, [resultsTab, currentRunId])
 
   // Track the last checked date range
   const [lastCheckedStartDate, setLastCheckedStartDate] = useState<string | null>(null)

@@ -9,7 +9,12 @@ interface AlertsStore {
   dateRange: { start: string; end: string } | null
   sourceFilter: SourceFilterInfo | null
 
-  fetchAlerts: (startDate?: string, endDate?: string) => Promise<void>
+  fetchAlerts: (
+    startDate?: string,
+    endDate?: string,
+    profileName?: string,
+    hoursFilter?: string,
+  ) => Promise<void>
   addAlert: (alert: Alert) => void
   clearAlerts: () => void
   getTodayAlertsCount: () => number
@@ -42,7 +47,12 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
   dateRange: null,
   sourceFilter: null,
 
-  fetchAlerts: async (startDate?: string, endDate?: string) => {
+  fetchAlerts: async (
+    startDate?: string,
+    endDate?: string,
+    profileName?: string,
+    hoursFilter?: string,
+  ) => {
     set({ loading: true, error: null })
     try {
       // If no dates provided, default to today in user's local timezone
@@ -68,7 +78,7 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
       // Fetch both trade and level alerts with date parameters
       const limit = dateRange ? 500 : 100
       const [tradeResult, levelResult] = await Promise.all([
-        api.getAlerts(limit, 0, 'trade', actualStartDate, actualEndDate),
+        api.getAlerts(limit, 0, 'trade', actualStartDate, actualEndDate, profileName, hoursFilter),
         api.getAlerts(limit, 0, 'level', actualStartDate, actualEndDate),
       ])
 

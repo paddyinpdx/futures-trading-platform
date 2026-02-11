@@ -29,7 +29,12 @@ class KeryxAPI {
     this.baseURL = import.meta.env.DEV ? '/api' : ''
   }
 
-  private async request<T>(path: string, options?: RequestInit, showToast = false): Promise<T> {
+  private async request<T>(
+    path: string,
+    options?: RequestInit,
+    showToast = false,
+    silent = false,
+  ): Promise<T> {
     const url = `${this.baseURL}${path}`
 
     try {
@@ -48,8 +53,10 @@ class KeryxAPI {
           detail = JSON.stringify(body.detail ?? body.message ?? body)
         } catch { /* no body */ }
         const errorMsg = `HTTP ${response.status}: ${response.statusText}`
-        // Always surface API errors — persist until manually dismissed
-        toast.error(detail ? `${errorMsg}\n${detail}` : errorMsg, { duration: Infinity })
+        if (!silent) {
+          // Always surface API errors — persist until manually dismissed
+          toast.error(detail ? `${errorMsg}\n${detail}` : errorMsg, { duration: Infinity })
+        }
         if (detail) {
           console.error(`Response detail: ${detail}`)
         }
@@ -60,7 +67,7 @@ class KeryxAPI {
       return data
     } catch (error) {
       console.error(`API request failed: ${path}`, error)
-      if (showToast && error instanceof Error) {
+      if (!silent && showToast && error instanceof Error) {
         toast.error(`Error: ${error.message}`)
       }
       throw error
@@ -68,8 +75,8 @@ class KeryxAPI {
   }
 
   // Health Status
-  async getStatus(): Promise<SystemStatus> {
-    return this.request('/health')
+  async getStatus(silent = false): Promise<SystemStatus> {
+    return this.request('/health', undefined, false, silent)
   }
 
   // Market Status - SINGLE SOURCE OF TRUTH for market open/closed
@@ -368,7 +375,7 @@ class KeryxAPI {
     return this.request('/schwab/status')
   }
 
-  async getSchwabHealth(): Promise<
+  async getSchwabHealth(silent = false): Promise<
     {
       status: string
       authenticated: boolean
@@ -377,7 +384,7 @@ class KeryxAPI {
       message: string
     }
   > {
-    return this.request('/schwab/health')
+    return this.request('/schwab/health', undefined, false, silent)
   }
 
   // Gaps
@@ -420,6 +427,8 @@ class KeryxAPI {
     alertType?: string,
     startDate?: string,
     endDate?: string,
+    profileName?: string,
+    hoursFilter?: string,
   ): Promise<{ items: Alert[]; source_filter: SourceFilterInfo | null }> {
     let path = `/alerts?limit=${limit}&offset=${offset}`
     if (alertType) {
@@ -431,6 +440,12 @@ class KeryxAPI {
     if (endDate) {
       path += `&end_date=${endDate}`
     }
+    if (profileName) {
+      path += `&profile_name=${encodeURIComponent(profileName)}`
+    }
+    if (hoursFilter) {
+      path += `&hours_filter=${hoursFilter}`
+    }
     const response = await this.request<{
       items: Alert[]
       count: number
@@ -439,8 +454,8 @@ class KeryxAPI {
     return { items: response.items, source_filter: response.source_filter ?? null }
   }
 
-  async getAlertsQualDataAvailability(): Promise<AlertsHealth> {
-    return this.request('/alerts/check-qual-data')
+  async getAlertsQualDataAvailability(silent = false): Promise<AlertsHealth> {
+    return this.request('/alerts/check-qual-data', undefined, false, silent)
   }
 
   // Levels

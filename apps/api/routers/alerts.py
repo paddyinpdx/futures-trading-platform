@@ -149,13 +149,15 @@ async def _resolve_source_filter(
     repos: Repositories,
     parsed_start: Optional[date],
     parsed_end: Optional[date],
+    profile_name: Optional[str] = None,
 ) -> tuple[Optional[set[tuple[str, str]]], Optional[SourceFilterInfo]]:
     """Resolve which (source, ticker) pairs to show based on profile settings.
 
     Resolution order:
-    1. If a completed backtest exists for the date → use its config_snapshot
-    2. If today / no backtest → use current active profile
-    3. On any error or no profile → no filtering (show all alerts)
+    1. If profile_name is provided → load that profile directly
+    2. If a completed backtest exists for the date → use its config_snapshot
+    3. If today / no backtest → use current active profile
+    4. On any error or no profile → no filtering (show all alerts)
 
     Returns:
         Tuple of (source_ticker_pairs or None, SourceFilterInfo or None)
@@ -165,6 +167,22 @@ async def _resolve_source_filter(
     target_date = parsed_start or parsed_end
 
     try:
+        # If explicit profile_name requested, load it directly
+        if profile_name:
+            profile_row = await repos.trading_profiles.get_by_name(profile_name)
+            if profile_row:
+                settings = profile_row.get("settings")
+                if isinstance(settings, dict):
+                    profile_service = get_profile_config_service()
+                    if profile_service:
+                        validated = profile_service.validate_snapshot(settings)
+                        pairs = get_enabled_source_ticker_pairs(validated)
+                        if pairs:
+                            return pairs, SourceFilterInfo(
+                                profile_name=profile_name,
+                                from_backtest=False,
+                            )
+
         # Check for a completed backtest for this date
         if target_date:
             latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
@@ -172,8 +190,8 @@ async def _resolve_source_filter(
             if latest_run and isinstance(config_snapshot, dict):
                 profile_service = get_profile_config_service()
                 if profile_service:
-                    settings = profile_service.validate_snapshot(config_snapshot)
-                    pairs = get_enabled_source_ticker_pairs(settings)
+                    bt_settings = profile_service.validate_snapshot(config_snapshot)
+                    pairs = get_enabled_source_ticker_pairs(bt_settings)
                     if pairs:
                         return pairs, SourceFilterInfo(
                             profile_name=latest_run.get("profile_name") or "unknown",
@@ -183,13 +201,13 @@ async def _resolve_source_filter(
         # No backtest — use current active profile
         profile_service = get_profile_config_service()
         if profile_service:
-            settings = await profile_service.get_profile_settings()
-            pairs = get_enabled_source_ticker_pairs(settings)
+            active_settings = await profile_service.get_profile_settings()
+            pairs = get_enabled_source_ticker_pairs(active_settings)
             if pairs:
                 profile = await profile_service.get_active_profile()
-                profile_name = profile["name"] if profile else "active"
+                pname = profile["name"] if profile else "active"
                 return pairs, SourceFilterInfo(
-                    profile_name=profile_name,
+                    profile_name=pname,
                     from_backtest=False,
                 )
     except Exception:  # noqa: BLE001 - graceful fallback, show all alerts
@@ -209,6 +227,12 @@ async def get_alerts(
     ),
     start_date: str = Query(default=None, description="Filter from this date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="Filter to this date (YYYY-MM-DD) in PT"),
+    profile_name: Optional[str] = Query(
+        default=None, description="Profile name to use for source/ticker filtering"
+    ),
+    hours_filter: Literal["rth", "extended", "all"] = Query(
+        default="all", description="Filter by trading hours: rth, extended, or all"
+    ),
     repos: Repositories = Depends(get_repositories),
 ):
     """Recent alerts with optional filtering by type and date range."""
@@ -224,18 +248,9 @@ async def get_alerts(
         items = [_format_level_alert(dict(a)) for a in level_alerts]
     else:
         # Resolve source+ticker filter from profile settings
-        pairs, source_filter = await _resolve_source_filter(repos, parsed_start, parsed_end)
-
-        # Determine if we should filter to RTH-only alerts
-        rth_only = False
-        pcs = get_profile_config_service()
-        if pcs:
-            try:
-                mgmt = await pcs.get_management_settings()
-                if mgmt:
-                    rth_only = not mgmt.allow_opening_trades_during_extended_hours
-            except Exception:  # noqa: BLE001 - graceful fallback, show all
-                pass
+        pairs, source_filter = await _resolve_source_filter(
+            repos, parsed_start, parsed_end, profile_name=profile_name
+        )
 
         trade_alerts = await repos.alerts.get_trade_alerts(
             start_date=parsed_start,
@@ -243,7 +258,7 @@ async def get_alerts(
             limit=limit,
             offset=offset,
             source_ticker_pairs=pairs,
-            rth_only=rth_only,
+            hours_filter=hours_filter,
         )
         items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 

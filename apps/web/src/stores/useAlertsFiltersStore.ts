@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+type HoursFilter = 'rth' | 'extended' | 'all'
+
 interface AlertsFiltersStore {
   // Trade trigger alerts filters
   tradeableSearchText: string
@@ -18,6 +20,14 @@ interface AlertsFiltersStore {
   selectedDirections: string[]
   setSelectedDirections: (directions: string[]) => void
   toggleDirection: (direction: string) => void
+
+  // Profile filter (empty string = auto-detect from backtest/active profile)
+  selectedProfile: string
+  setSelectedProfile: (profile: string) => void
+
+  // Hours filter
+  hoursFilter: HoursFilter
+  setHoursFilter: (filter: HoursFilter) => void
 }
 
 export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
@@ -46,6 +56,12 @@ export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
             }
           }
         }),
+
+      selectedProfile: '',
+      setSelectedProfile: (profile) => set({ selectedProfile: profile }),
+
+      hoursFilter: 'all',
+      setHoursFilter: (filter) => set({ hoursFilter: filter }),
     }),
     {
       name: 'keryx-alerts-filters',

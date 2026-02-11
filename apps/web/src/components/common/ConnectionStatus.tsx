@@ -1,7 +1,8 @@
 import { api } from '@/api/client'
 import { cn } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 type DataStatus = 'ok' | 'warning' | 'error' | 'unknown'
 
@@ -10,12 +11,21 @@ export function ConnectionStatus() {
   const [schwabConnected, setSchwabConnected] = useState(false)
   const [webhookConnected, setWebhookConnected] = useState(false)
   const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
+  const prevConnected = useRef(connected)
+
+  // Dismiss all error toasts when API reconnects
+  useEffect(() => {
+    if (connected && !prevConnected.current) {
+      toast.dismiss()
+    }
+    prevConnected.current = connected
+  }, [connected])
 
   useEffect(() => {
     const checkHealth = async () => {
       // Check Schwab health
       try {
-        const health = await api.getSchwabHealth()
+        const health = await api.getSchwabHealth(true)
         setSchwabConnected(health.status === 'healthy' && health.api_connected)
       } catch {
         setSchwabConnected(false)
@@ -23,7 +33,7 @@ export function ConnectionStatus() {
 
       // Check Webhook health (via tunnel - webhook comes through Cloudflare tunnel)
       try {
-        const status = await api.getStatus()
+        const status = await api.getStatus(true)
         setWebhookConnected(status.tunnel?.healthy === true)
       } catch {
         setWebhookConnected(false)
@@ -31,7 +41,7 @@ export function ConnectionStatus() {
 
       // Check qualification data availability
       try {
-        const qualData = await api.getAlertsQualDataAvailability()
+        const qualData = await api.getAlertsQualDataAvailability(true)
         setDataStatus(qualData.overall_status)
       } catch {
         setDataStatus('error')

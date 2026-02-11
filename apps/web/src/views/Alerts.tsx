@@ -1,4 +1,5 @@
 import { api } from '@/api/client'
+import type { TradingProfile } from '@/api/types'
 import { AlertCard } from '@/components/alerts/AlertCard'
 import { UploadModal } from '@/components/common/UploadModal'
 import { Button } from '@/components/ui/button'
@@ -9,7 +10,7 @@ import { useAlertsStore } from '@/stores/useAlertsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { Send, Upload, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 export function Alerts() {
@@ -22,7 +23,15 @@ export function Alerts() {
     setTradeableSearchText,
     informationalSearchText,
     setInformationalSearchText,
+    selectedProfile,
+    setSelectedProfile,
+    hoursFilter,
+    setHoursFilter,
   } = useAlertsFiltersStore()
+
+  // Available profiles
+  const [profiles, setProfiles] = useState<TradingProfile[]>([])
+  const defaultProfileSet = useRef(false)
 
   // Helper to get current local time in datetime-local format
   const getCurrentLocalDatetime = () => {
@@ -55,11 +64,33 @@ export function Alerts() {
     return date.toISOString()
   }
 
-  // Fetch alerts when global date changes
+  // Load profiles on mount
   useEffect(() => {
-    // Use globalDate for both start and end to get a single day's alerts
-    fetchAlerts(globalDate, globalDate)
-  }, [fetchAlerts, globalDate])
+    api.getTradingProfiles().then((data) => setProfiles(data.profiles)).catch(() => {})
+  }, [])
+
+  // Set default profile from source_filter response (once per date change)
+  useEffect(() => {
+    if (sourceFilter?.profile_name && !selectedProfile && !defaultProfileSet.current) {
+      setSelectedProfile(sourceFilter.profile_name)
+      defaultProfileSet.current = true
+    }
+  }, [sourceFilter, selectedProfile, setSelectedProfile])
+
+  // Reset default profile detection when date changes
+  useEffect(() => {
+    defaultProfileSet.current = false
+  }, [globalDate])
+
+  // Fetch alerts when global date or filter params change
+  useEffect(() => {
+    fetchAlerts(
+      globalDate,
+      globalDate,
+      selectedProfile || undefined,
+      hoursFilter,
+    )
+  }, [fetchAlerts, globalDate, selectedProfile, hoursFilter])
 
   const handleSubmitManualAlert = async () => {
     if (!manualPattern.trim()) {
@@ -276,14 +307,37 @@ export function Alerts() {
             )}
           </div>
 
-          {/* Source filter info message */}
-          {sourceFilter && (
-            <span className='text-xs text-muted-foreground'>
-              {sourceFilter.from_backtest
-                ? `Only trade alerts enabled in the ${sourceFilter.profile_name} backtest profile are shown.`
-                : `Only trade alerts enabled in the active profile are shown.`}
-            </span>
-          )}
+          {/* Profile Dropdown */}
+          <div className='flex items-center gap-2'>
+            <label className='text-sm text-muted-foreground whitespace-nowrap'>Profile:</label>
+            <select
+              value={selectedProfile}
+              onChange={(e) => setSelectedProfile(e.target.value)}
+              className='px-2 py-1.5 text-sm bg-background border border-border rounded cursor-pointer'
+            >
+              <option value=''>Auto-detect</option>
+              {profiles.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+            </select>
+          </div>
+
+          {/* Hours Filter */}
+          <div className='flex items-center gap-1 rounded-md overflow-hidden border border-border'>
+            {([['all', 'All'], ['rth', 'RTH'], ['extended', 'Extended']] as const).map(
+              ([value, label]) => (
+                <button
+                  key={value}
+                  onClick={() => setHoursFilter(value)}
+                  className={`px-3 py-1.5 text-sm font-medium transition-colors ${
+                    hoursFilter === value
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-background text-muted-foreground hover:bg-muted'
+                  }`}
+                >
+                  {label}
+                </button>
+              ),
+            )}
+          </div>
 
           {/* Alert type counts */}
           {tradeableAlerts.length > 0 && (() => {
