@@ -26,6 +26,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import TYPE_CHECKING, Callable, Optional, cast
 
 import asyncpg
@@ -226,7 +227,11 @@ class TradeMonitoringSubscriber:
 
 
 class PositionsSnapshotSubscriber:
-    """Broadcasts lightweight P&L updates on price changes for live display."""
+    """Broadcasts lightweight P&L updates on price changes for live display.
+
+    Throttled to max 1 broadcast per second to prevent WebSocket message flood
+    (each broadcast involves ~9 DB queries and a full P&L recomputation).
+    """
 
     def __init__(
         self,
@@ -235,11 +240,18 @@ class PositionsSnapshotSubscriber:
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
+        self._last_broadcast: float = 0.0
+        self._min_interval: float = 1.0  # seconds
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
-        """Broadcast P&L update on price change (skip during backtest)."""
+        """Broadcast P&L update on price change (skip during backtest, throttled)."""
         if event.time_context is not None:
             return
+
+        now = time.monotonic()
+        if now - self._last_broadcast < self._min_interval:
+            return
+        self._last_broadcast = now
 
         try:
             # Use lightweight P&L update for periodic broadcasts

@@ -95,7 +95,7 @@ async def send_to_frontend(event_type: str, data: dict[str, JsonValue]) -> None:
         return
 
     message = {"type": event_type, "data": data}
-    payload = json.dumps(message).encode("utf-8")
+    payload = json.dumps(message)  # Send as text frame, not binary
     results = await asyncio.gather(
         *[ws.send(payload) for ws in _active_websockets], return_exceptions=True
     )
