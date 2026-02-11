@@ -7,12 +7,14 @@ import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle, ArrowUpDown } from 'lucide-react'
+import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle, ArrowUpDown, Loader2 } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { useBacktestStore } from '@/stores/useBacktestStore'
 import { StatsGrid } from '@/components/trading/StatsGrid'
 import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
+import type { BacktestResult } from '@/types/backtest'
 
 // Date helpers
 const getTwoYearsAgo = () => {
@@ -32,69 +34,6 @@ const getToday = () => {
   return `${year}-${month}-${day}`
 }
 
-interface BacktestResult {
-  run_id?: string
-  date?: string
-  date_range?: { start: string; end: string; days: number }
-  params: Record<string, unknown>
-  alerts_processed: number
-  alerts_skipped: number
-  open_count?: number
-  total_trades: number
-  wins: number
-  losses: number
-  win_rate: number
-  total_pnl_dollars: number
-  total_points: number
-  avg_win_dollars: number
-  avg_loss_dollars: number
-  profit_factor: number
-  max_drawdown_pct: number
-  tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
-  time_of_day_analysis?: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }>
-  daily_results?: Array<{
-    date: string
-    trades: number
-    wins: number
-    losses: number
-    pnl_dollars: number
-    points?: number
-    alerts_processed?: number
-    open_count?: number
-    win_rate?: number
-    tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
-    exit_breakdown?: Record<string, number>
-    source_breakdown?: Record<string, number>
-    breakeven_count?: number
-  }>
-  trade_log?: string[]
-  trades_detail?: Record<string, unknown>[]
-  // Aggregate stats
-  exit_breakdown?: Record<string, number>
-  source_breakdown?: Record<string, number>
-  breakeven_count?: number
-  // Price data coverage per day
-  price_coverage?: Array<{
-    date: string
-    expected_points: number
-    covered_points: number
-    coverage_pct: number
-    check_range: string
-    significant_gaps: Array<{ start: string; end: string; duration: string; missing_points: number; trades_open?: string[] }>
-    minor_gap_count: number
-    minor_missing_points: number
-  }>
-  // Per-day equity metrics (max profit, max drawdown, curve)
-  equity_metrics?: Record<string, {
-    max_profit: number
-    max_profit_ts: number | null
-    max_drawdown: number
-    max_drawdown_ts: number | null
-    final_pnl: number
-    curve: [number, number][]
-  }>
-}
-
 // localStorage keys
 const BACKTEST_SELECTED_PROFILE_KEY = 'backtest-selected-profile'
 
@@ -109,17 +48,22 @@ const LEGACY_KEYS = [
 export function Backtest() {
   const { setActiveTab, enterHistoricalMode } = useSystemStore()
 
+  // Zustand store for cross-tab-navigation caching
+  const store = useBacktestStore()
+  const {
+    result, currentRunId, currentRunCompletedAt,
+    startDate, endDate, selectedProfile, resultsTab,
+    selectedDay, configSnapshot,
+  } = store
+
   // Clean up legacy localStorage keys on mount
   useEffect(() => {
     LEGACY_KEYS.forEach(key => localStorage.removeItem(key))
   }, [])
 
   // Loading state for initial fetch of latest run
-  const [isRehydrating, setIsRehydrating] = useState(true)
-
-  // Date selection state - will be rehydrated from saved run or set to most recent trading day
-  const [startDate, setStartDate] = useState<string>(getToday())
-  const [endDate, setEndDate] = useState<string>(getToday())
+  const [isRehydrating, setIsRehydrating] = useState(!store.result)
+  const [rehydratingInfo, setRehydratingInfo] = useState<string | null>(null)
 
   // UI state
   const [loading, setLoading] = useState(false)
@@ -127,17 +71,9 @@ export function Backtest() {
   const abortControllerRef = React.useRef<AbortController | null>(null)
   // Track if user has manually changed dates (for future use)
   const [, setDatesChangedByUser] = useState(false)
-  const [resultsTab, setResultsTab] = useState<'profile' | 'latest' | 'datacheck'>('datacheck')
 
   // Profile snapshot state (fetched on-demand)
-  const [configSnapshot, setConfigSnapshot] = useState<Record<string, unknown> | null>(null)
   const [configSnapshotLoading, setConfigSnapshotLoading] = useState(false)
-
-  // Results state - will be rehydrated from saved run
-  const [result, setResult] = useState<BacktestResult | null>(null)
-
-  // Day selection for multi-day results
-  const [selectedDay, setSelectedDay] = useState<string>('all')
 
   // Sort state for daily results table
   type DaySortField = 'date' | 'trades' | 'wins' | 'winRate' | 'points' | 'pnl' | 'peak' | 'drawdown'
@@ -199,11 +135,8 @@ export function Backtest() {
     }
   }, [result, selectedDay])
 
-  // Profile selection (single profile)
+  // Profile selection (single profile) — always re-fetched, may have changed
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
-  const [selectedProfile, setSelectedProfile] = useState<string>(() => {
-    return localStorage.getItem(BACKTEST_SELECTED_PROFILE_KEY) || ''
-  })
 
   // Data availability check state
   const [availabilityResult, setAvailabilityResult] = useState<DataAvailabilityResponse | null>(null)
@@ -234,16 +167,18 @@ export function Backtest() {
     return getToday()
   }, [])
 
-  // State to hold the current run ID and completed_at (for profile snapshot tab)
-  const [currentRunId, setCurrentRunId] = useState<string | null>(null)
-  const [currentRunCompletedAt, setCurrentRunCompletedAt] = useState<string | null>(null)
-
-  // Initialize page on mount - always fetch latest completed run
+  // Initialize page on mount - use cached store data or fetch from API
   useEffect(() => {
     const initialize = async () => {
-      // Always fetch profiles first
+      // Always fetch profiles (may have changed)
       const profilesData = await api.getTradingProfiles()
       setProfiles(profilesData.profiles)
+
+      // If store has cached results, skip API rehydration
+      if (store.result && store.currentRunId) {
+        setIsRehydrating(false)
+        return
+      }
 
       // Try to fetch the latest completed backtest run
       try {
@@ -251,13 +186,14 @@ export function Backtest() {
         const latestRun = runsResponse.runs[0] as BacktestRun | undefined
 
         if (latestRun) {
-          // Store the run ID and completed_at for profile snapshot tab
-          setCurrentRunId(latestRun.id)
-          setCurrentRunCompletedAt(latestRun.completed_at || null)
+          // Show date range in rehydration overlay
+          const rangeLabel = latestRun.date_range_start === latestRun.date_range_end
+            ? latestRun.date_range_start
+            : `${latestRun.date_range_start} to ${latestRun.date_range_end}`
+          setRehydratingInfo(rangeLabel)
 
-          // Populate UI state from the run
-          setStartDate(latestRun.date_range_start)
-          setEndDate(latestRun.date_range_end)
+          // Populate store state from the run
+          store.setDateRange(latestRun.date_range_start, latestRun.date_range_end)
 
           // Fetch daily stats via /trades/stats - SINGLE SOURCE OF TRUTH
           // Generate dates in the range
@@ -367,13 +303,13 @@ export function Backtest() {
             results.equity_metrics = latestRun.equity_metrics as BacktestResult['equity_metrics']
           }
 
-          setResult(results)
+          store.setResult(results, latestRun.id, latestRun.completed_at || null)
 
           if (latestRun.profile_name) {
-            setSelectedProfile(latestRun.profile_name)
+            store.setSelectedProfile(latestRun.profile_name)
           }
 
-          setResultsTab('latest')
+          store.setResultsTab('latest')
           setIsRehydrating(false)
           return
         }
@@ -387,19 +323,18 @@ export function Backtest() {
         const backtestProfile = profilesData.profiles.find(p => p.name === 'BACKTEST')
         const defaultProfile = profilesData.profiles.find(p => p.name === 'DEFAULT')
         if (backtestProfile) {
-          setSelectedProfile(backtestProfile.name)
+          store.setSelectedProfile(backtestProfile.name)
         } else if (defaultProfile) {
-          setSelectedProfile(defaultProfile.name)
+          store.setSelectedProfile(defaultProfile.name)
         } else {
-          setSelectedProfile(profilesData.profiles[0].name)
+          store.setSelectedProfile(profilesData.profiles[0].name)
         }
       }
 
       // Find most recent trading day
       const ticker = profilesData.profiles[0]?.settings?.position?.ticker || 'SPY'
       const recentTradingDay = await getMostRecentTradingDay(ticker)
-      setStartDate(recentTradingDay)
-      setEndDate(recentTradingDay)
+      store.setDateRange(recentTradingDay, recentTradingDay)
       setIsRehydrating(false)
     }
 
@@ -419,7 +354,7 @@ export function Backtest() {
     if (resultsTab !== 'profile') return
 
     if (!currentRunId) {
-      setConfigSnapshot(null)
+      store.setConfigSnapshot(null)
       return
     }
 
@@ -427,17 +362,17 @@ export function Backtest() {
       setConfigSnapshotLoading(true)
       try {
         const run = await api.getBacktestRun(currentRunId)
-        setConfigSnapshot(run.config_snapshot)
+        store.setConfigSnapshot(run.config_snapshot)
       } catch (err) {
         console.error('Failed to fetch config snapshot:', err)
-        setConfigSnapshot(null)
+        store.setConfigSnapshot(null)
       } finally {
         setConfigSnapshotLoading(false)
       }
     }
 
     fetchConfigSnapshot()
-  }, [resultsTab, currentRunId])
+  }, [resultsTab, currentRunId, store])
 
   // Track the last checked date range
   const [lastCheckedStartDate, setLastCheckedStartDate] = useState<string | null>(null)
@@ -445,7 +380,7 @@ export function Backtest() {
 
   const runAvailabilityCheck = async () => {
     // Switch to data check tab
-    setResultsTab('datacheck')
+    store.setResultsTab('datacheck')
 
     if (!startDate || !endDate) return
     if (!selectedProfile) return
@@ -483,10 +418,9 @@ export function Backtest() {
 
     setLoading(true)
     setError('')
-    setResult(null)
-    setResultsTab('latest')
-    // Clear previous run ID - will be replaced when new run completes
-    setCurrentRunId(null)
+    store.setResult(null)
+    store.setResultsTab('latest')
+    store.setSelectedDay('all')
 
     // Create AbortController for this run
     const controller = new AbortController()
@@ -505,11 +439,7 @@ export function Backtest() {
       if (data.error) {
         setError(data.error)
       } else {
-        // Store run_id and completion timestamp for header display
-        if (data.run_id) {
-          setCurrentRunId(data.run_id)
-          setCurrentRunCompletedAt(new Date().toISOString())
-        }
+        // run_id and completedAt will be set via store.setResult below
 
         // Backtest response is minimal - fetch stats from /trades/stats (SINGLE SOURCE OF TRUTH)
         const dateStart = data.date_range_start || startDate
@@ -627,7 +557,7 @@ export function Backtest() {
           }
         }
 
-        setResult(results)
+        store.setResult(results, data.run_id || null, new Date().toISOString())
 
         // Enter historical mode with first day's P&L
         const firstDayPnL = dailyResults[0]?.pnl_dollars ?? 0
@@ -668,9 +598,14 @@ export function Backtest() {
         {/* Rehydration Overlay */}
         {isRehydrating && (
           <div className="absolute inset-0 bg-background/80 backdrop-blur-sm z-10 flex items-center justify-center rounded-lg">
-            <div className="flex items-center gap-3">
-              <div className="animate-spin w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full"></div>
-              <div className="text-sm font-medium">Restoring previous backtest...</div>
+            <div className="flex flex-col items-center gap-2">
+              <div className="flex items-center gap-3">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                <div className="text-sm font-medium">Loading latest backtest results...</div>
+              </div>
+              {rehydratingInfo && (
+                <div className="text-xs text-muted-foreground">{rehydratingInfo}</div>
+              )}
             </div>
           </div>
         )}
@@ -684,9 +619,10 @@ export function Backtest() {
                 value={startDate}
                 onChange={(e) => {
                   const newStart = e.target.value
-                  setStartDate(newStart)
                   if (endDate && newStart > endDate) {
-                    setEndDate(newStart)
+                    store.setDateRange(newStart, newStart)
+                  } else {
+                    store.setDateRange(newStart, endDate)
                   }
                   setDatesChangedByUser(true)
                 }}
@@ -705,9 +641,10 @@ export function Backtest() {
                 value={endDate}
                 onChange={(e) => {
                   const newEnd = e.target.value
-                  setEndDate(newEnd)
                   if (startDate && newEnd < startDate) {
-                    setStartDate(newEnd)
+                    store.setDateRange(newEnd, newEnd)
+                  } else {
+                    store.setDateRange(startDate, newEnd)
                   }
                   setDatesChangedByUser(true)
                 }}
@@ -747,7 +684,7 @@ export function Backtest() {
               <label className="text-xs text-muted-foreground shrink-0">Profile</label>
               <Select
                 value={selectedProfile}
-                onChange={(e) => setSelectedProfile(e.target.value)}
+                onChange={(e) => store.setSelectedProfile(e.target.value)}
                 disabled={loading || isRehydrating}
                 className="h-9 py-1 text-sm"
               >
@@ -804,21 +741,21 @@ export function Backtest() {
               <TabsList>
                 <TabsTrigger
                   active={resultsTab === 'datacheck'}
-                  onClick={() => setResultsTab('datacheck')}
+                  onClick={() => store.setResultsTab('datacheck')}
                 >
                   <Database className="w-3.5 h-3.5 mr-1" />
                   Available Data
                 </TabsTrigger>
                 <TabsTrigger
                   active={resultsTab === 'latest'}
-                  onClick={() => setResultsTab('latest')}
+                  onClick={() => store.setResultsTab('latest')}
                 >
                   <BarChart3 className="w-3.5 h-3.5 mr-1" />
                   Backtest Results
                 </TabsTrigger>
                 <TabsTrigger
                   active={resultsTab === 'profile'}
-                  onClick={() => setResultsTab('profile')}
+                  onClick={() => store.setResultsTab('profile')}
                 >
                   <FileJson className="w-3.5 h-3.5 mr-1" />
                   Profile Snapshot
@@ -837,7 +774,7 @@ export function Backtest() {
               )}
               <Select
                 value={selectedProfile}
-                onChange={(e) => setSelectedProfile(e.target.value)}
+                onChange={(e) => store.setSelectedProfile(e.target.value)}
                 disabled={loading || isRehydrating}
                 className="h-7 py-0.5 text-xs w-auto min-w-[160px]"
               >
@@ -921,9 +858,15 @@ export function Backtest() {
                 <Card>
                   <CardContent className="flex items-center justify-center h-64">
                     <div className="text-center">
-                      <div className="text-lg font-semibold mb-2">Running backtest...</div>
+                      <div className="flex items-center justify-center gap-3 mb-2">
+                        <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+                        <div className="text-lg font-semibold">Running backtest...</div>
+                      </div>
+                      <div className="text-sm text-muted-foreground mb-1">
+                        {startDate === endDate ? startDate : `${startDate} to ${endDate}`}
+                      </div>
                       <div className="text-sm text-muted-foreground mb-4">
-                        Processing trade alerts and calculating results ⏳
+                        Processing trade alerts and calculating results
                       </div>
                       <Button
                         variant="destructive"
@@ -1113,7 +1056,7 @@ export function Backtest() {
                                 variant={selectedDay === 'all' ? 'default' : 'outline'}
                                 size="sm"
                                 className="h-7 text-xs"
-                                onClick={() => setSelectedDay('all')}
+                                onClick={() => store.setSelectedDay('all')}
                               >
                                 All Days
                               </Button>
@@ -1147,7 +1090,7 @@ export function Backtest() {
                                     <tr
                                       key={day.date}
                                       className={`border-t cursor-pointer hover:bg-muted/30 transition-colors ${isSelected ? 'bg-blue-500/10' : ''}`}
-                                      onClick={() => setSelectedDay(isSelected ? 'all' : day.date)}
+                                      onClick={() => store.setSelectedDay(isSelected ? 'all' : day.date)}
                                     >
                                       <td className="p-2 font-medium">
                                         <span className="inline-flex items-center gap-1">

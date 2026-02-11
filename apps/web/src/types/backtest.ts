@@ -110,3 +110,58 @@ export interface PriceCoverageDay {
   minor_gap_count: number
   minor_missing_points: number
 }
+
+// UI-level backtest result used by the Backtest view and store
+export interface BacktestResult {
+  run_id?: string
+  date?: string
+  date_range?: { start: string; end: string; days: number }
+  params?: Record<string, unknown>
+  alerts_processed: number
+  alerts_skipped?: number
+  open_count?: number
+  total_trades: number
+  wins: number
+  losses: number
+  win_rate: number
+  total_pnl_dollars: number
+  total_points: number
+  avg_win_dollars?: number
+  avg_loss_dollars?: number
+  profit_factor?: number
+  max_drawdown_pct?: number
+  tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+  time_of_day_analysis?: Record<
+    string,
+    { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }
+  >
+  daily_results?: Array<{
+    date: string
+    trades: number
+    wins: number
+    losses: number
+    pnl_dollars: number
+    points?: number
+    alerts_processed?: number
+    open_count?: number
+    win_rate?: number
+    tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+    exit_breakdown?: Record<string, number>
+    source_breakdown?: Record<string, number>
+    breakeven_count?: number
+  }>
+  trade_log?: string[]
+  trades_detail?: Record<string, unknown>[]
+  exit_breakdown?: Record<string, number>
+  source_breakdown?: Record<string, number>
+  breakeven_count?: number
+  price_coverage?: Array<PriceCoverageDay>
+  equity_metrics?: Record<string, {
+    max_profit: number
+    max_profit_ts: number | null
+    max_drawdown: number
+    max_drawdown_ts: number | null
+    final_pnl: number
+    curve: [number, number][]
+  }>
+}
