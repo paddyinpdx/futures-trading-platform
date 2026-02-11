@@ -51,7 +51,6 @@ from utils.logger import log_debug, log_error
 
 if TYPE_CHECKING:
     from repositories.events import EventRepository
-    from services.error_service import ErrorService
 
 # Event types that should NOT be persisted (too frequent)
 _SKIP_PERSISTENCE = {"PriceUpdatedEvent"}
@@ -78,7 +77,6 @@ class EventBus:
         self._subscribers: dict[str, list[Callable[..., Awaitable[object]]]] = {}  # type: ignore[explicit-any]  # Generic event handler
         self._db_pool: asyncpg.Pool | None = None
         self._event_repo: EventRepository | None = None
-        self._error_service: ErrorService | None = None
         self._redis_enabled = os.environ.get("REDIS_URL") is not None
         self._backtest_mode = False
 
@@ -88,10 +86,6 @@ class EventBus:
 
         self._db_pool = db_pool
         self._event_repo = EventRepository(db_pool)
-
-    def set_error_service(self, error_service: ErrorService) -> None:
-        """Set the error service for reporting handler failures."""
-        self._error_service = error_service
 
     def _extract_event_timestamp(self, event: object) -> datetime | None:
         """
@@ -220,20 +214,6 @@ class EventBus:
                 if isinstance(result, Exception):
                     handler_name = handlers[i].__name__ if i < len(handlers) else "unknown"
                     log_error(f"Handler {handler_name} failed: {result}")
-                    # Report to ErrorService so it appears on the Errors page
-                    if self._error_service:
-                        try:
-                            await self._error_service.report_error(
-                                exception=result,
-                                context="event_bus",
-                                error_code="EVENT_HANDLER_FAILED",
-                                details={
-                                    "handler": handler_name,
-                                    "event_type": event_type,
-                                },
-                            )
-                        except Exception:  # noqa: BLE001 - don't fail on error reporting
-                            pass
 
     async def _publish_to_redis(
         self, event_type: str, data: object, payload: dict[str, JsonValue]

@@ -16,10 +16,8 @@ Alert routing:
     - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
 """
 
-import asyncio
 from datetime import datetime
 from typing import Literal, cast
-import pytz
 
 from domain.types import (
     ConditionsInputDict,
@@ -36,10 +34,6 @@ from services.alerts._parser import (
     extract_price_from_message,
     parse_context_alert,
     parse_trade_alert,
-)
-from events import (
-    ErrorRaisedEvent,
-    get_event_bus,
 )
 from schemas.alerts import TradeAlertInput
 from services.alerts import (
@@ -378,17 +372,6 @@ async def handle_trade_alert(
         if alert:
             log_error(f"Alert data: {alert}")
 
-        # Publish error event
-        asyncio.create_task(
-            get_event_bus().publish(
-                "ErrorRaisedEvent",
-                ErrorRaisedEvent(
-                    message=error_msg,
-                    timestamp=datetime.now(pytz.UTC),
-                    context="alert_processing",
-                ),
-            )
-        )
         result = {"action": "error", "reason": str(e)}
 
     return {"status": "ok", "parsed": parsed, "trade": result}

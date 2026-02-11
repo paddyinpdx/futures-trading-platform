@@ -348,10 +348,6 @@ async def _run_backtest_impl(
     enable_backtest_trade_cache()
     enable_qual_batch_mode()
 
-    from utils.error_handling import set_backtest_fast_path
-
-    set_backtest_fast_path(True)
-
     try:
         # Run each date
         dates_processed = []
@@ -411,7 +407,6 @@ async def _run_backtest_impl(
                     )
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
-        set_backtest_fast_path(False)
         event_bus.set_backtest_mode(False)
         if backtest_run_id:
             clear_backtest_config_cache(backtest_run_id)

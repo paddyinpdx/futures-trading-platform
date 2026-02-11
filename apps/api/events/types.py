@@ -394,34 +394,6 @@ class GapFilledEvent:
 
 
 # =============================================================================
-# Error Events
-# =============================================================================
-
-
-@dataclass
-class ErrorRaisedEvent:
-    """
-    Error raised - emitted when an error occurs that the frontend should know about.
-
-    Publishers:
-        - ErrorService (centralized error reporting)
-        - Various error handlers (legacy)
-
-    Subscribers:
-        - WebSocket broadcast (ErrorRaisedSubscriber)
-    """
-
-    message: str
-    timestamp: datetime
-    context: Optional[str] = None  # e.g., "alert_processing", "trade_execution"
-    severity: str = "error"  # "critical", "error", "warning"
-    error_code: Optional[str] = None  # e.g., "EMA_CHECK_FAILED"
-    details: Optional[dict[str, JsonValue]] = None  # Additional context (trade_id, ticker, etc.)
-    traceback: Optional[str] = None  # Full stack trace (for critical errors)
-    id: Optional[str] = None  # Database ID for unique error (for dismiss functionality)
-
-
-# =============================================================================
 # Confirmation Events
 # =============================================================================
 

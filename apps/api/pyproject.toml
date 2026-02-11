@@ -150,7 +150,6 @@ module = [
     "utils.config_loader",
     "utils.config",
     "utils.dependencies",
-    "utils.error_handling",
 ]
 ignore_errors = false
 disallow_untyped_defs = true

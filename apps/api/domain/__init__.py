@@ -38,7 +38,6 @@ from .types import (
     PriceRow,
     PriceDict,
     BacktestRunRow,
-    ErrorPayload,
     EventRow,
     SystemConfigDict,
     ExitSettingsDict,
@@ -69,8 +68,7 @@ __all__ = [
     "PriceDict",
     # TypedDicts - Backtest
     "BacktestRunRow",
-    # TypedDicts - Events/Errors
-    "ErrorPayload",
+    # TypedDicts - Events
     "EventRow",
     # TypedDicts - Config
     "SystemConfigDict",

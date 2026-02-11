@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict fyRjj7gxza5iYTncDlMKUBQCsnCg4gigAuaZzsVJ8Imdd2QCA1nUEicxQuZjNCg
+\restrict wzohBpsLohjgVyJUjkuhR5y1WtDubrK2tinQEX3DAe8STNa2eT0nqTYFeSJTuou
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -182,11 +182,7 @@ CREATE TABLE public.events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     event_type character varying(50) NOT NULL,
     payload jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    error_hash text,
-    occurrence_count integer DEFAULT 1,
-    first_seen_at timestamp with time zone,
-    dismissed_at timestamp with time zone
+    created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -1165,20 +1161,6 @@ CREATE INDEX idx_events_created_at ON public.events USING btree (created_at DESC
 
 
 --
--- Name: idx_events_dismissed_at; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_events_dismissed_at ON public.events USING btree (dismissed_at) WHERE (dismissed_at IS NULL);
-
-
---
--- Name: idx_events_error_hash; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE UNIQUE INDEX idx_events_error_hash ON public.events USING btree (error_hash) WHERE (error_hash IS NOT NULL);
-
-
---
 -- Name: idx_events_event_type; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1532,5 +1514,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict fyRjj7gxza5iYTncDlMKUBQCsnCg4gigAuaZzsVJ8Imdd2QCA1nUEicxQuZjNCg
+\unrestrict wzohBpsLohjgVyJUjkuhR5y1WtDubrK2tinQEX3DAe8STNa2eT0nqTYFeSJTuou
 

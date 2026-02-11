@@ -36,8 +36,6 @@ export type WebSocketEventType =
   | 'ZoneFilledEvent'
   // Config Events
   | 'ProfileConfigChangedEvent'
-  // Error Events
-  | 'ErrorRaisedEvent'
   // Confirmation Events
   | 'TradeConfirmationRequiredEvent'
   // Auth Events
@@ -288,22 +286,6 @@ export interface ProfileConfigChangedEventData {
 }
 
 // =============================================================================
-// Error Events
-// =============================================================================
-
-export type ErrorSeverity = 'critical' | 'error' | 'warning'
-
-export interface ErrorRaisedEventData {
-  message: string
-  timestamp: string
-  context?: string
-  severity?: ErrorSeverity
-  error_code?: string
-  details?: Record<string, unknown>
-  traceback?: string
-}
-
-// =============================================================================
 // Confirmation Events
 // =============================================================================
 
@@ -364,8 +346,6 @@ export interface WebSocketMessageHandlers {
   ZoneFilledEvent?: (data: ZoneFilledEventData) => void
   // Config Events
   ProfileConfigChangedEvent?: (data: ProfileConfigChangedEventData) => void
-  // Error Events
-  ErrorRaisedEvent?: (data: ErrorRaisedEventData) => void
   // Confirmation Events
   TradeConfirmationRequiredEvent?: (data: TradeConfirmationRequiredEventData) => void
   // Auth Events

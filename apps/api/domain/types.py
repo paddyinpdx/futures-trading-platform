@@ -908,17 +908,6 @@ class BacktestRunRow(TypedDict, total=False):
 # =============================================================================
 
 
-class ErrorPayload(TypedDict, total=False):
-    """Payload for error events stored in events table."""
-
-    error_code: Optional[str]
-    message: str
-    context: str
-    severity: str  # "critical", "error", "warning"
-    details: Optional[JsonValue]
-    traceback: Optional[str]
-
-
 class EventRow(TypedDict, total=False):
     """Raw database row from events table."""
 
@@ -926,29 +915,6 @@ class EventRow(TypedDict, total=False):
     event_type: str
     payload: JsonValue
     created_at: datetime
-    error_hash: Optional[str]
-    occurrence_count: int
-    first_seen_at: Optional[datetime]
-    dismissed_at: Optional[datetime]
-
-
-class ErrorEventSummary(TypedDict, total=False):
-    """Flattened error event for API responses (payload fields expanded)."""
-
-    # From events table
-    id: UUID
-    event_type: str
-    created_at: datetime
-    count: int  # Aliased from occurrence_count
-    first_seen_at: datetime
-
-    # From ErrorPayload (expanded from payload)
-    error_code: Optional[str]
-    message: str
-    context: str
-    severity: str
-    details: Optional[JsonValue]
-    traceback: Optional[str]
 
 
 # =============================================================================

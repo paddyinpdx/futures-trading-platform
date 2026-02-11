@@ -4,18 +4,15 @@ import { configService, log } from '@/services/config'
 import { schedulerService } from '@/services/scheduler'
 import { wsService } from '@/services/websocket'
 import { useAlertsStore } from '@/stores/useAlertsStore'
-import { useErrorStore } from '@/stores/useErrorStore'
 import { usePendingTradeStore } from '@/stores/usePendingTradeStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect } from 'react'
-import { toast } from 'sonner'
 
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
   const { addAlert } = useAlertsStore()
   const { setConnected, updatePrice } = useSystemStore()
-  const { addError } = useErrorStore()
   const { setPendingTrade } = usePendingTradeStore()
 
   useEffect(() => {
@@ -218,28 +215,6 @@ export function useWebSocket() {
         }
       },
 
-      // Error Events
-      ErrorRaisedEvent: (data) => {
-        addError({
-          id: data.id,
-          message: data.message,
-          timestamp: data.timestamp || new Date().toISOString(),
-          context: data.context,
-          severity: data.severity,
-          error_code: data.error_code,
-          details: data.details,
-          traceback: data.traceback,
-        })
-
-        // Show toast notification for critical errors
-        if (data.severity === 'critical') {
-          toast.error(data.message, {
-            description: data.context ? `Context: ${data.context}` : undefined,
-            duration: 10000,
-          })
-        }
-      },
-
       // Confirmation Events
       TradeConfirmationRequiredEvent: (data) => {
         setPendingTrade({
@@ -262,7 +237,6 @@ export function useWebSocket() {
     setConnected,
     updatePrice,
     addAlert,
-    addError,
     setPendingTrade,
   ])
 

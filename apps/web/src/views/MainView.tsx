@@ -6,16 +6,13 @@ import { GlobalDatePicker } from '@/components/ui/GlobalDatePicker'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDateForTitle } from '@/lib/utils'
 import { useAlertsStore } from '@/stores/useAlertsStore'
-import { useErrorStore } from '@/stores/useErrorStore'
 import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { ErrorSeverity } from '@/types/events'
 import { useEffect, useState } from 'react'
 import { Alerts } from './Alerts'
 import { Backtest } from './Backtest'
 import { Conditions } from './Conditions'
 import { Dashboard } from './Dashboard'
-import { Errors } from './Errors'
 import { Gaps } from './Gaps'
 import { Levels } from './Levels'
 import { TradingProfiles } from './TradingProfiles'
@@ -35,7 +32,6 @@ export function MainView() {
   } = useSystemStore()
   const { summary } = usePositionsStore()
   const { getTodayAlertsCount } = useAlertsStore()
-  const errorCount = useErrorStore((state) => state.errors.length)
   const [showManualTrade, setShowManualTrade] = useState(false)
   const [editingOrder, setEditingOrder] = useState<
     {
@@ -68,33 +64,6 @@ export function MainView() {
       setActiveProfile(null, false)
     })
   }, [setActiveProfile])
-
-  // Fetch errors from API on mount to populate badge
-  useEffect(() => {
-    const fetchErrors = async () => {
-      try {
-        const response = await api.getErrors({ limit: 100, grouped: true })
-        const store = useErrorStore.getState()
-        store.clearErrors()
-        for (const apiError of response.errors.reverse()) {
-          store.addError({
-            id: apiError.id,
-            message: apiError.message,
-            timestamp: apiError.created_at,
-            context: apiError.context ?? undefined,
-            severity: apiError.severity as ErrorSeverity,
-            error_code: apiError.error_code ?? undefined,
-            details: apiError.details ?? undefined,
-            traceback: apiError.traceback ?? undefined,
-            count: apiError.count,
-          })
-        }
-      } catch (error) {
-        console.error('Failed to fetch errors:', error)
-      }
-    }
-    fetchErrors()
-  }, [])
 
   // Fetch market status on mount and poll every minute
   useEffect(() => {
@@ -209,7 +178,7 @@ export function MainView() {
             </div>
           </div>
 
-          {/* Backtester and Errors tabs - standalone */}
+          {/* Backtester tab - standalone */}
           <Tabs className='w-auto mt-[9px]'>
             <TabsList>
               <TabsTrigger
@@ -218,18 +187,6 @@ export function MainView() {
                 className='bg-black text-green-600 hover:bg-gray-900 hover:text-green-500'
               >
                 Backtester
-              </TabsTrigger>
-              <TabsTrigger
-                active={activeTab === 'errors'}
-                onClick={() => setActiveTab('errors')}
-                className='ml-[5px] bg-black text-red-600 hover:bg-gray-900 hover:text-red-500'
-              >
-                Errors
-                {errorCount > 0 && (
-                  <Badge className='ml-2 bg-red-600 text-white hover:bg-red-700'>
-                    {errorCount}
-                  </Badge>
-                )}
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -258,7 +215,6 @@ export function MainView() {
       {activeTab === 'conditions' && <Conditions />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'profiles' && <TradingProfiles />}
-      {activeTab === 'errors' && <Errors />}
 
       <ManualTradeDialog
         open={showManualTrade}

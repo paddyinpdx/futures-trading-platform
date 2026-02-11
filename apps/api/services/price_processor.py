@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Optional
 import pytz
 
 from domain.types import PriceUpdateResultDict, TradeRow, TradingEngineProtocol
-from events import ErrorRaisedEvent, PriceUpdatedEvent, get_event_bus
+from events import PriceUpdatedEvent, get_event_bus
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
@@ -22,7 +22,6 @@ from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_f
 if TYPE_CHECKING:
     import asyncpg
 
-    from services.error_service import ErrorService
     from tts.kokoro import Kokoro
 
 
@@ -33,7 +32,6 @@ async def process_price_update(
     db_pool: Optional["asyncpg.Pool[asyncpg.Record]"],
     trading_engine: Optional[TradingEngineProtocol] = None,
     kokoro_tts: Optional["Kokoro"] = None,
-    error_service: Optional["ErrorService"] = None,
 ) -> PriceUpdateResultDict:
     """
     Process a price update from any source.
@@ -42,18 +40,6 @@ async def process_price_update(
     1. Store to database (prices table)
     2. Broadcast to WebSocket clients
     3. Trigger trade monitoring (if market hours for this ticker)
-
-    Args:
-        ticker: Normalized ticker symbol (e.g., MES1, MNQ1, SPX)
-        price: Current price
-        source: Price source identifier (e.g., "SCHWAB", "THETADATA")
-        db_pool: Database connection pool
-        trading_engine: Trading engine instance for trade monitoring (optional)
-        kokoro_tts: TTS instance for announcements (optional)
-        error_service: ErrorService instance for error reporting (optional)
-
-    Returns:
-        Dict with processing results
     """
     result: PriceUpdateResultDict = {
         "ticker": ticker,
@@ -86,32 +72,7 @@ async def process_price_update(
             except Exception as e:  # noqa: BLE001 - DB storage failure
                 log_error(f"Failed to store price to DB: {e}")
         else:
-            # This is a critical error - db_pool should never be None
-            if error_service:
-                from services.error_service import ErrorSeverity
-
-                await error_service.report_error(
-                    exception=RuntimeError("db_pool is None - cannot store prices to database"),
-                    context="price_storage",
-                    severity=ErrorSeverity.CRITICAL,
-                    notify_user=True,
-                    error_code="DB_POOL_NULL",
-                    details={"ticker": ticker, "price": price, "source": source},
-                )
-            else:
-                log_error("CRITICAL: db_pool is None - cannot store prices to database!")
-                # Fallback: Broadcast error event directly
-                try:
-                    error_event = ErrorRaisedEvent(
-                        message="Database connection pool is not available. Prices are not being stored.",
-                        timestamp=datetime.now(pytz.UTC),
-                        context="price_processor",
-                        severity="critical",
-                        error_code="DB_POOL_NULL",
-                    )
-                    await get_event_bus().publish("ErrorRaisedEvent", error_event)
-                except Exception:  # noqa: BLE001 - event publish fallback
-                    pass
+            log_error("CRITICAL: db_pool is None - cannot store prices to database!")
 
     # 2. Publish price event (subscriber handles WebSocket broadcast)
     try:
@@ -179,20 +140,7 @@ async def process_price_update(
                         )
 
         except Exception as e:  # noqa: BLE001 - critical trade monitoring
-            # Trade monitoring errors are CRITICAL - trades may be unprotected
-            if error_service:
-                from services.error_service import ErrorSeverity
-
-                await error_service.report_error(
-                    exception=e,
-                    context="trade_monitoring",
-                    severity=ErrorSeverity.CRITICAL,
-                    notify_user=True,
-                    error_code="TRADE_MONITORING_FAILED",
-                    details={"ticker": ticker, "price": price},
-                )
-            else:
-                log_error(f"Error in trade monitoring: {e}")
+            log_error(f"Error in trade monitoring: {e}")
 
     # Log the update
     log_debug(f"Price update: {ticker} ${price:.2f} {source}")

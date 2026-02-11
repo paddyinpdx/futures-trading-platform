@@ -37,7 +37,6 @@ from domain.types import (
 if TYPE_CHECKING:
     import asyncpg
 
-    from services.error_service import ErrorService
     from tts.kokoro import Kokoro
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
@@ -66,23 +65,11 @@ class PriceService:
         get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
         get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
         get_kokoro_tts: Optional[Callable[[], "Kokoro"]] = None,
-        get_error_service: Optional[Callable[[], "ErrorService"]] = None,
     ):
-        """
-        Initialize price service.
-
-        Args:
-            get_db_pool: Function that returns database connection pool
-            get_schwab_client: Function that returns Schwab client (optional)
-            get_trading_engine: Function that returns trading engine (optional)
-            get_kokoro_tts: Function that returns TTS instance (optional)
-            get_error_service: Function that returns ErrorService instance (optional)
-        """
         self.get_db_pool = get_db_pool
         self.get_schwab_client = get_schwab_client
         self.get_trading_engine = get_trading_engine
         self.get_kokoro_tts = get_kokoro_tts
-        self.get_error_service = get_error_service
         self._polling_task: Optional[asyncio.Task[None]] = None
 
     async def start_polling(self) -> None:
@@ -123,10 +110,7 @@ class PriceService:
                         log_debug(f"No Schwab price available for {ticker}")
 
                 except Exception as e:  # noqa: BLE001 - Schwab API failure
-                    error_msg = f"Schwab price fetch failed for {ticker}: {e}"
-                    log_error(error_msg)
-                    # Report to ErrorService for UI visibility
-                    await self._report_schwab_error(ticker, error_msg, e)
+                    log_error(f"Schwab price fetch failed for {ticker}: {e}")
 
     async def _fetch_price_with_source(self, ticker: str) -> tuple[Optional[float], str]:
         """
@@ -210,7 +194,6 @@ class PriceService:
             else None
         )
         kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
-        error_service = self.get_error_service() if self.get_error_service else None
 
         return await process_price_update(
             ticker=ticker,
@@ -219,7 +202,6 @@ class PriceService:
             db_pool=db_pool,
             trading_engine=trading_engine,
             kokoro_tts=kokoro_tts,
-            error_service=error_service,
         )
 
     async def get_historical_prices(
@@ -331,31 +313,6 @@ class PriceService:
         }
         return mappings.get(ticker)
 
-    async def _report_schwab_error(self, ticker: str, message: str, exception: Exception) -> None:
-        """Report Schwab API error to ErrorService."""
-        if not self.get_error_service:
-            return
-
-        try:
-            error_service = self.get_error_service()
-            if not error_service:
-                return
-
-            from services.error_service import ErrorSeverity
-
-            await error_service.report_error(
-                exception=exception,
-                context="schwab_price",
-                severity=ErrorSeverity.ERROR,
-                error_code="SCHWAB_PRICE_FETCH_FAILED",
-                details={
-                    "ticker": ticker,
-                    "schwab_symbol": self._get_schwab_symbol(ticker),
-                },
-            )
-        except Exception as report_err:  # noqa: BLE001 - error reporting failure
-            log_warning(f"Failed to report Schwab error to ErrorService: {report_err}")
-
     async def _get_db_historical_prices(
         self,
         ticker: str,
@@ -436,28 +393,14 @@ def init_price_service(
     get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
     get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
     get_kokoro_tts: Optional[Callable[[], "Kokoro"]] = None,
-    get_error_service: Optional[Callable[[], "ErrorService"]] = None,
 ) -> PriceService:
-    """
-    Initialize global PriceService instance.
-
-    Args:
-        get_db_pool: Function that returns database connection pool
-        get_schwab_client: Function that returns Schwab client
-        get_trading_engine: Function that returns trading engine
-        get_kokoro_tts: Function that returns TTS instance
-        get_error_service: Function that returns ErrorService instance
-
-    Returns:
-        Initialized PriceService instance
-    """
+    """Initialize global PriceService instance."""
     global _price_service
     _price_service = PriceService(
         get_db_pool=get_db_pool,
         get_schwab_client=get_schwab_client,
         get_trading_engine=get_trading_engine,
         get_kokoro_tts=get_kokoro_tts,
-        get_error_service=get_error_service,
     )
     log_info(f"PriceService initialized (interval={PRICE_POLLING_INTERVAL_SECONDS}s)")
     return _price_service

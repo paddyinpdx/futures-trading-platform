@@ -42,7 +42,6 @@ from domain.types import (
 
 if TYPE_CHECKING:
     from context.time import TimeContext
-    from services.error_service import ErrorService
     from services.profile_config import ProfileConfigService
     from services.trading import TradeService
     from services.trading._qualification import (
@@ -140,11 +139,9 @@ class AlertQualifierSubscriber:
         self,
         get_db_pool: Callable[[], asyncpg.Pool | None],
         get_profile_config_service: Callable[[], ProfileConfigService | None],
-        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_profile_config_service = get_profile_config_service
-        self.get_error_service = get_error_service
 
     def _create_qualifier(
         self, settings: ProfileSettings, system_config: SystemConfigDict
@@ -576,21 +573,7 @@ class AlertQualifierSubscriber:
                 }
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            # Report error via centralized ErrorService (logs, persists, notifies)
-            error_service = self.get_error_service() if self.get_error_service is not None else None
-            if error_service:
-                from services.error_service import ErrorSeverity
-
-                await error_service.report_error(
-                    exception=e,
-                    context="alert_qualification",
-                    severity=ErrorSeverity.ERROR,
-                    notify_user=True,
-                    error_code="ALERT_QUALIFICATION_FAILED",
-                    details={"alert_id": str(event.alert_id), "ticker": event.ticker},
-                )
-            else:
-                log_error(f"Error qualifying alert {event.alert_id}: {e}")
+            log_error(f"Error qualifying alert {event.alert_id}: {e}")
 
             # Publish disqualified on error
             await self._publish_disqualified(event, f"qualification_error: {e}", None)
@@ -797,12 +780,10 @@ class TradeOpeningSubscriber:
         get_trading_engine: Callable[[], TradeService | None],
         get_profile_config_service: Callable[[], ProfileConfigService | None],
         get_db_pool: Callable[[], asyncpg.Pool | None],
-        get_error_service: Optional[Callable[[], ErrorService | None]] = None,
     ):
         self.get_trading_engine = get_trading_engine
         self.get_profile_config_service = get_profile_config_service
         self.get_db_pool = get_db_pool
-        self.get_error_service = get_error_service
 
     async def handle(
         self,
@@ -991,20 +972,7 @@ class TradeOpeningSubscriber:
             }
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            error_service = self.get_error_service() if self.get_error_service is not None else None
-            if error_service:
-                from services.error_service import ErrorSeverity
-
-                await error_service.report_error(
-                    exception=e,
-                    context="trade_opening",
-                    severity=ErrorSeverity.ERROR,
-                    notify_user=True,
-                    error_code="TRADE_OPEN_FAILED",
-                    details={"alert_id": str(event.alert_id), "ticker": event.ticker},
-                )
-            else:
-                log_error(f"Error opening trade from alert {event.alert_id}: {e}")
+            log_error(f"Error opening trade from alert {event.alert_id}: {e}")
 
             return {
                 "action": "error",
@@ -1018,13 +986,11 @@ def register_alert_subscribers(
     get_db_pool: Callable[[], asyncpg.Pool | None],
     get_profile_config_service: Callable[[], ProfileConfigService | None],
     get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
-    get_error_service: Optional[Callable[[], ErrorService | None]] = None,
 ) -> None:
     # Alert qualifier - qualifies stored alerts
     qualifier = AlertQualifierSubscriber(
         get_db_pool=get_db_pool,
         get_profile_config_service=get_profile_config_service,
-        get_error_service=get_error_service,
     )
     event_bus.subscribe("TradeAlertStoredEvent", qualifier.handle)
 
@@ -1034,7 +1000,6 @@ def register_alert_subscribers(
             get_trading_engine=get_trading_engine,
             get_profile_config_service=get_profile_config_service,
             get_db_pool=get_db_pool,
-            get_error_service=get_error_service,
         )
         event_bus.subscribe("TradeAlertQualifiedEvent", opener.handle)
 

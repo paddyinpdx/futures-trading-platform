@@ -11,7 +11,6 @@ type TabType =
   | 'conditions'
   | 'backtest'
   | 'profiles'
-  | 'errors'
 
 // Get today's date in YYYY-MM-DD format (local timezone)
 const getTodayDate = (): string => {

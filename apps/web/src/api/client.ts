@@ -707,50 +707,6 @@ class KeryxAPI {
 
     return response.json()
   }
-
-  // Errors
-  async getErrors(params?: {
-    limit?: number
-    severity?: string
-    context?: string
-    grouped?: boolean
-  }): Promise<{
-    errors: Array<{
-      id: string
-      message: string
-      context: string | null
-      severity: string
-      error_code: string | null
-      details: Record<string, unknown> | null
-      traceback: string | null
-      created_at: string
-      count?: number // Present when grouped=true
-    }>
-    count: number // Number of unique errors returned
-    total_count: number // Total occurrences (sum of counts)
-    grouped: boolean
-    filters: {
-      severity: string | null
-      context: string | null
-      limit: number
-    }
-  }> {
-    const searchParams = new URLSearchParams()
-    if (params?.limit) searchParams.append('limit', String(params.limit))
-    if (params?.severity) searchParams.append('severity', params.severity)
-    if (params?.context) searchParams.append('context', params.context)
-    if (params?.grouped !== undefined) searchParams.append('grouped', String(params.grouped))
-    const query = searchParams.toString()
-    return this.request(`/errors${query ? `?${query}` : ''}`)
-  }
-
-  async dismissError(errorId: string): Promise<{ dismissed: boolean; error_id: string }> {
-    return this.request(`/errors/${errorId}`, { method: 'DELETE' })
-  }
-
-  async dismissAllErrors(): Promise<{ dismissed_count: number }> {
-    return this.request('/errors', { method: 'DELETE' })
-  }
 }
 
 export const api = new KeryxAPI()

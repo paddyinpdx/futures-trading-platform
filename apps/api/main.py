@@ -21,7 +21,6 @@ from routers.alerts import router as alerts_router
 from routers.alerts_backfill import router as alerts_backfill_router
 from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
-from routers.errors import router as errors_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
 from routers.settings import is_approval_required
@@ -192,19 +191,12 @@ async def get_db_pool():
                 log_error("Fix the active profile or activate a valid profile before starting")
                 raise SystemExit(1) from e
 
-            # Initialize ErrorService for centralized error reporting
-            from events import get_event_bus
-            from services.error_service import ErrorService
-
-            error_service = ErrorService(db_pool, get_event_bus())
-
             trading_engine = TradeService(
                 db_pool,
                 system_config,
                 schwab_clients,
                 price_provider,
                 qualification_config,
-                error_service,
             )
 
             # Initialize PriceService (singleton for unified price operations)
@@ -215,7 +207,6 @@ async def get_db_pool():
                 get_schwab_client=_get_schwab_client,
                 get_trading_engine=_get_trading_engine,
                 get_kokoro_tts=_get_kokoro_tts,
-                get_error_service=_get_error_service,
             )
 
             # Store in app.state for dependency injection in routers
@@ -225,7 +216,6 @@ async def get_db_pool():
             app.state.schwab_client = schwab_client
             app.state.schwab_clients = schwab_clients
             app.state.profile_config_service = profile_config_service
-            app.state.error_service = error_service
 
             profile_name = (
                 await profile_config_service.get_active_profile_name() or "system defaults"
@@ -245,7 +235,6 @@ openapi_tags = [
     {"name": "Alerts"},
     {"name": "Backtest"},
     {"name": "Conditions"},
-    {"name": "Errors"},
     {"name": "Gaps"},
     {"name": "Health"},
     {"name": "Levels"},
@@ -282,20 +271,6 @@ async def global_exception_handler(request: Request, exc: Exception):
     """Catch unhandled exceptions and notify."""
     error_msg = f"{type(exc).__name__}: {str(exc)[:100]}"
     log_error(f"Unhandled exception on {request.url.path}: {error_msg}")
-
-    # Report to ErrorService so it appears on the Errors page
-    error_service = _get_error_service()
-    if error_service:
-        try:
-            await error_service.report_error(
-                exception=exc,
-                context="api_endpoint",
-                error_code="UNHANDLED_EXCEPTION",
-                details={"path": request.url.path, "method": request.method},
-                notify_user=False,  # TTS handled separately below
-            )
-        except Exception:  # noqa: BLE001 - prevent error cascade
-            pass  # Don't let error reporting cause more errors
 
     # Notify via TTS (but not for every little thing)
     critical_paths = ["/webhook/alert", "/eod", "/trades"]
@@ -360,8 +335,6 @@ app.include_router(health_router)
 app.include_router(backtest_router)
 app.include_router(alerts_backfill_router)
 app.include_router(trading_profiles_router)
-app.include_router(errors_router)
-
 schwab_client: Optional[SchwabClient] = None
 schwab_clients: dict = {}  # Dictionary of account_name -> SchwabClient
 
@@ -381,10 +354,6 @@ def _get_db_pool():
 
 def _get_kokoro_tts():
     return kokoro_tts
-
-
-def _get_error_service():
-    return app.state.error_service if hasattr(app.state, "error_service") else None
 
 
 @app.on_event("startup")
@@ -439,8 +408,6 @@ async def startup_event():
 
     event_bus = init_event_bus()
     event_bus.set_db_pool(db_pool)  # Enable event persistence
-    event_bus.set_error_service(_get_error_service())  # Enable error reporting for handler failures
-
     register_price_subscribers(
         event_bus=event_bus,
         get_trading_engine=_get_trading_engine,
@@ -449,7 +416,6 @@ async def startup_event():
         get_profile_config_service=lambda: app.state.profile_config_service
         if hasattr(app.state, "profile_config_service")
         else None,
-        get_error_service=_get_error_service,
     )
 
     # Register alert subscribers for event-driven alert flow
@@ -462,7 +428,6 @@ async def startup_event():
         if hasattr(app.state, "profile_config_service")
         else None,
         get_trading_engine=_get_trading_engine,
-        get_error_service=_get_error_service,
     )
 
     # Start price polling (always enabled during market hours)

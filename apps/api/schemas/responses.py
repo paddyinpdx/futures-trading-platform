@@ -169,51 +169,6 @@ class ErrorResponse(BaseModel):
     details: Optional[dict[str, Any]] = None
 
 
-class ErrorItem(BaseModel):
-    """A persisted error record."""
-
-    id: Any = Field(description="Error UUID")
-    error_code: str = Field(description="Error code (e.g., EMA_CHECK_FAILED)")
-    message: str = Field(description="Error message")
-    severity: str = Field(description="Severity: critical, error, or warning")
-    context: str = Field(description="Context where error occurred (e.g., trade_monitoring)")
-    details: Optional[dict[str, Any]] = Field(default=None, description="Additional error details")
-    timestamp: Any = Field(description="When error occurred")
-    count: Optional[int] = Field(default=1, description="Number of occurrences (when grouped)")
-
-
-class ErrorsListResponse(BaseModel):
-    """Response from GET /errors."""
-
-    errors: list[ErrorItem] = Field(description="List of errors")
-    count: int = Field(description="Number of error groups returned")
-    total_count: int = Field(description="Total error occurrences (sum of counts)")
-    grouped: bool = Field(description="Whether identical errors are grouped")
-    filters: dict[str, Any] = Field(description="Applied filters")
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "errors": [
-                    {
-                        "id": "550e8400-e29b-41d4-a716-446655440000",
-                        "error_code": "EMA_CHECK_FAILED",
-                        "message": "Failed to fetch 5m 8 EMA level for MES1",
-                        "severity": "critical",
-                        "context": "trade_monitoring",
-                        "details": {"trade_id": "123", "ticker": "MES1"},
-                        "timestamp": "2026-01-26T10:30:00Z",
-                        "count": 3,
-                    }
-                ],
-                "count": 1,
-                "total_count": 3,
-                "grouped": True,
-                "filters": {"severity": "critical", "context": None, "limit": 50},
-            }
-        }
-
-
 # --- List/Collection Responses ---
 
 

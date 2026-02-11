@@ -90,7 +90,6 @@ from .trade_monitoring_service import (
 if TYPE_CHECKING:
     from brokers.schwab.client import SchwabClient
     from schemas.system_config import AccountConfig
-    from services.error_service import ErrorService
 
 
 # =============================================================================
@@ -140,20 +139,7 @@ class TradeService:
         schwab_clients: Optional[dict[str, "SchwabClient"]] = None,
         price_provider: Optional[PriceProvider] = None,
         qualification_config: Optional[QualificationConfigDict] = None,
-        error_service: Optional["ErrorService"] = None,
     ):
-        """
-        Initialize trade service.
-
-        Args:
-            db_pool: Database connection pool
-            system_config: Typed system configuration (timezone, market hours, accounts)
-            schwab_clients: Dict of account_name -> SchwabClient (for live trading)
-            price_provider: Provider for cached underlying prices
-            qualification_config: Trade alert qualification rules (from profile)
-            error_service: Optional ErrorService for centralized error reporting
-        """
-        self.error_service = error_service
         self.db = db_pool
         self.system_config = system_config
         self.tz = pytz.timezone(system_config.timezone)
@@ -190,7 +176,7 @@ class TradeService:
         )
 
         # Initialize trade monitoring service (exit checking)
-        self._monitoring = TradeMonitoringService(db_pool, system_config, error_service)
+        self._monitoring = TradeMonitoringService(db_pool, system_config)
 
         execution_mode = "LIVE" if self.live_trading else "PAPER"
         schwab_status = "connected" if self.schwab_clients else "not connected"

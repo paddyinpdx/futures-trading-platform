@@ -181,7 +181,7 @@ class SchwabClient:
             if cached:
                 log_warning(f"Using cached price for {symbol}: {cached}")
                 return cached
-            # No cache, re-raise so caller can report to ErrorService
+            # No cache, re-raise so caller can log the error
             raise
 
     def get_underlying_open_price(self, symbol: str) -> Optional[float]:
