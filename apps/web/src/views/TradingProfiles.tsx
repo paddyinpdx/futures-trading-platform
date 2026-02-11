@@ -1220,17 +1220,16 @@ export function TradingProfiles() {
                         updateManagement({
                           exit_settings: {
                             ...editedSettings.management.exit_settings,
-                            breakeven: e.target.checked
-                              ? {
-                                enabled: true,
-                                trigger_type:
-                                  editedSettings.management.exit_settings?.breakeven?.trigger_type
-                                    ?? 'points',
-                                trigger_value:
-                                  editedSettings.management.exit_settings?.breakeven?.trigger_value
-                                    ?? 10,
-                              }
-                              : undefined,
+                            breakeven: {
+                              ...editedSettings.management.exit_settings?.breakeven,
+                              enabled: e.target.checked,
+                              trigger_type:
+                                editedSettings.management.exit_settings?.breakeven?.trigger_type
+                                  ?? 'points',
+                              trigger_value:
+                                editedSettings.management.exit_settings?.breakeven?.trigger_value
+                                  ?? 10,
+                            },
                           },
                         })}
                       className='h-4 w-4'
@@ -1529,14 +1528,21 @@ export function TradingProfiles() {
                         updateManagement({
                           exit_settings: {
                             ...editedSettings.management.exit_settings,
-                            ema_exit: e.target.checked
-                              ? {
-                                enabled: true,
-                                timeframe: '5m',
-                                period: 8,
-                                reclaim_minutes: 10,
-                              }
-                              : undefined,
+                            ema_exit: {
+                              ...editedSettings.management.exit_settings?.ema_exit,
+                              enabled: e.target.checked,
+                              timeframe:
+                                editedSettings.management.exit_settings?.ema_exit?.timeframe
+                                  ?? '5m',
+                              period: editedSettings.management.exit_settings?.ema_exit?.period
+                                ?? 8,
+                              reclaim_minutes:
+                                editedSettings.management.exit_settings?.ema_exit?.reclaim_minutes
+                                  ?? 10,
+                              loss_buffer_points: editedSettings.management.exit_settings?.ema_exit
+                                ?.loss_buffer_points
+                                ?? 3.0,
+                            },
                           },
                         })}
                       className='h-4 w-4'
