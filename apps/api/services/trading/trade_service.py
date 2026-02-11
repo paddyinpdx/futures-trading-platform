@@ -1758,7 +1758,9 @@ class TradeService:
             assert time_context.current_time is not None, "time_context.current_time is required"
             entry_price_float = time_context.get_price_at(time_context.current_time)
             if entry_price_float is None:
-                raise ValueError(f"No price available for {ticker} at {time_context.current_time}")
+                raise ValueError(
+                    f"No price available for {ticker} at {time_context.current_time:%H:%M:%S}"
+                )
             entry_price = Decimal(str(entry_price_float))
             log_debug(f"Entry price from time_context: {entry_price}")
         else:
@@ -1815,12 +1817,20 @@ class TradeService:
             log_debug(
                 f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
-        # For FVGREV alerts, use the alert's extreme as the stop loss baseline.
-        # Profile's stop_loss_points can only tighten (reduce), never widen beyond the extreme.
+        # For alerts with cancel_pending_price metadata, use the alert's extreme as
+        # the stop loss baseline. Profile's stop_loss_points can only tighten (reduce),
+        # never widen beyond the extreme.
+        # - FVGREV: always uses alert stop (original behavior)
+        # - REV: only when profile has use_alert_stop: true
         alert_source = alert.get("source", "")
-        if alert_source == "FVGREV":
-            fvgrev_metadata = alert.get("metadata")
-            cancel_price = fvgrev_metadata.get("cancel_pending_price") if fvgrev_metadata else None
+        use_alert_stop = alert_source == "FVGREV" or (
+            alert_source in ("REV", "REVM")
+            and exit_settings_resolved is not None
+            and exit_settings_resolved.get("use_alert_stop") is True
+        )
+        if use_alert_stop:
+            alert_metadata = alert.get("metadata")
+            cancel_price = alert_metadata.get("cancel_pending_price") if alert_metadata else None
             if cancel_price is not None:
                 extreme_delta = abs(float(entry_price) - float(cancel_price))
                 if exit_settings_resolved is None:
@@ -1831,7 +1841,7 @@ class TradeService:
                 else:
                     exit_settings_resolved["stop_loss_points"] = extreme_delta
                 log_info(
-                    f"FVGREV trade: stop from extreme={extreme_delta:.2f}pts"
+                    f"{alert_source} trade: stop from extreme={extreme_delta:.2f}pts"
                     f"{f', profile={profile_stop:.2f}pts' if profile_stop is not None else ''}"
                     f" → {exit_settings_resolved['stop_loss_points']:.2f}pts"
                 )

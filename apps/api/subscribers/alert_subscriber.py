@@ -815,15 +815,6 @@ class TradeOpeningSubscriber:
         """
         from events import TradeConfirmationRequiredEvent
 
-        trading_engine = self.get_trading_engine()
-        if not trading_engine:
-            log_debug("TradeOpeningSubscriber: No trading engine available")
-            return {
-                "action": "skip",
-                "reason": "no_trading_engine",
-                "trade": None,
-            }
-
         # Read action from qualification pipeline result
         qualification_action = "trade"  # default for backward compatibility
         if event.qualification_details:
@@ -836,6 +827,16 @@ class TradeOpeningSubscriber:
         effective_backtest_run_id = event.backtest_run_id or backtest_run_id
         effective_time_context = event.time_context or time_context
         is_backtest = bool(effective_backtest_run_id)
+
+        trading_engine = self.get_trading_engine()
+        if not trading_engine:
+            log_debug("TradeOpeningSubscriber: No trading engine available")
+            await self._set_skip_reason(alert_id, "no_trading_engine", effective_backtest_run_id)
+            return {
+                "action": "skip",
+                "reason": "no_trading_engine",
+                "trade": None,
+            }
 
         # Handle confirmation_required: publish event and return
         if qualification_action == "confirmation_required":
@@ -956,29 +957,59 @@ class TradeOpeningSubscriber:
                 exit_settings_config=effective_exit_settings,
             )
 
-            if result.get("action") == "opened":
+            result_action = result.get("action", "opened")
+            if result_action == "opened":
                 log_debug(f"Trade opened from alert {event.alert_id}: {result.get('trade_id')}")
-            elif result.get("action") == "approval_required":
+            elif result_action in ("approval_required", "pending"):
                 log_debug(
                     f"Pending order created from alert {event.alert_id}: {result.get('trade_id')}"
                 )
             else:
                 log_debug(f"Trade not opened for alert {event.alert_id}: {result.get('reason')}")
+                reason = result.get("reason") or result_action
+                await self._set_skip_reason(
+                    alert_id, f"trade_open_failed: {reason}", effective_backtest_run_id
+                )
 
             return {
-                "action": result.get("action", "opened"),
+                "action": result_action,
                 "reason": result.get("reason"),
                 "trade": result.get("trade"),
             }
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error opening trade from alert {event.alert_id}: {e}")
+            await self._set_skip_reason(
+                alert_id, f"trade_open_error: {e}", effective_backtest_run_id
+            )
 
             return {
                 "action": "error",
                 "reason": f"trade_open_error: {e}",
                 "trade": None,
             }
+
+    async def _set_skip_reason(
+        self,
+        alert_id: UUID,
+        reason: str,
+        effective_backtest_run_id: Optional[str],
+    ) -> None:
+        """Persist trade_skip_reason on a qualification record when trade opening fails."""
+        try:
+            from repositories.alerts import AlertRepository
+
+            db_pool = self.get_db_pool()
+            if not db_pool:
+                log_warning(f"Cannot set trade_skip_reason (no db_pool): {reason}")
+                return
+            alert_repo = AlertRepository(db_pool)
+            backtest_run_uuid = (
+                UUID(effective_backtest_run_id) if effective_backtest_run_id else None
+            )
+            await alert_repo.set_trade_skip_reason(alert_id, reason, backtest_run_uuid)
+        except Exception as e:  # noqa: BLE001 - best-effort, don't crash handler
+            log_warning(f"Failed to set trade_skip_reason for alert {alert_id}: {e}")
 
 
 def register_alert_subscribers(

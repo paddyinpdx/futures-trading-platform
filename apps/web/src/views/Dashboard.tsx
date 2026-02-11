@@ -34,6 +34,7 @@ interface TradeStats {
   equity_curve: [number, number][]
   max_profit: number
   max_drawdown: number
+  open_count?: number
 }
 
 interface DashboardProps {
@@ -186,7 +187,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     <div className='space-y-6'>
       {/* Stats Row */}
       <StatsGrid
-        totalTrades={stats?.total_trades ?? 0}
+        totalTrades={(stats?.total_trades ?? 0) + (stats?.open_count ?? 0)}
         wins={stats?.wins ?? 0}
         losses={stats?.losses ?? 0}
         totalPoints={resolvedPoints}
@@ -194,6 +195,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         winRate={stats?.win_rate ?? 0}
         maxProfit={stats?.max_profit}
         maxDrawdown={stats?.max_drawdown}
+        openCount={stats?.open_count ?? 0}
       />
 
       {/* Trade Alert Types + Exit Breakdown */}

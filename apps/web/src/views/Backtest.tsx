@@ -212,7 +212,7 @@ export function Backtest() {
 
           // Build daily results from stats responses
           const dailyResults = statsResults
-            .filter((s): s is NonNullable<typeof s> => s !== null && s.total_trades > 0)
+            .filter((s): s is NonNullable<typeof s> => s !== null && (s.total_trades > 0 || (s.open_count ?? 0) > 0))
             .map(stats => ({
               date: stats.date,
               trades: stats.total_trades,
@@ -461,7 +461,7 @@ export function Backtest() {
 
         // Build daily results from stats responses
         const dailyResults = statsResults
-          .filter((s): s is NonNullable<typeof s> => s !== null && s.total_trades > 0)
+          .filter((s): s is NonNullable<typeof s> => s !== null && (s.total_trades > 0 || (s.open_count ?? 0) > 0))
           .map(stats => ({
             date: stats.date,
             trades: stats.total_trades,
@@ -978,7 +978,7 @@ export function Backtest() {
 
                   {/* Stats Grid */}
                   <StatsGrid
-                    totalTrades={displayedStats.trades}
+                    totalTrades={displayedStats.trades + displayedStats.openCount}
                     wins={displayedStats.wins}
                     losses={displayedStats.losses}
                     totalPoints={displayedStats.points}
@@ -986,6 +986,7 @@ export function Backtest() {
                     winRate={displayedStats.winRate}
                     maxProfit={displayedStats.maxProfit}
                     maxDrawdown={displayedStats.maxDrawdown}
+                    openCount={displayedStats.openCount}
                   />
 
                   {/* Alert Types + Exit Breakdown */}

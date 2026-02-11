@@ -10,6 +10,7 @@ interface StatsGridProps {
   winRate: number
   maxProfit?: number | null
   maxDrawdown?: number | null
+  openCount?: number
 }
 
 export function StatsGrid({
@@ -21,8 +22,9 @@ export function StatsGrid({
   winRate,
   maxProfit,
   maxDrawdown,
+  openCount,
 }: StatsGridProps) {
-  const breakevens = totalTrades - wins - losses
+  const breakevens = totalTrades - wins - losses - (openCount ?? 0)
   const showEquity = (maxProfit != null && maxProfit > 0)
     || (maxDrawdown != null && maxDrawdown < 0)
 

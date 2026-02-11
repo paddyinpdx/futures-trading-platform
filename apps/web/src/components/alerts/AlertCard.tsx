@@ -273,8 +273,7 @@ export function AlertCard({ alert }: AlertCardProps) {
       )}
 
       {/* Trade Badge - shows trade status for qualified alerts */}
-      {/* Priority: 1. Blocked/Ignored (skip reason), 2. Pending approval, 3. Traded */}
-      {/* trade_skip_reason takes priority - if blocked, show that even if a trade exists from previous run */}
+      {/* Priority: 1. Blocked/Ignored (skip reason), 2. Pending approval, 3. Traded, 4. Error (qualified but no outcome) */}
       {/* Blocked (red) = went through qualification but was rejected (has qualification_details with action=skip) */}
       {/* Ignored (gray) = rejected before qualification (no qualification_details or early rejection) */}
       {alert.trade_skip_reason
@@ -308,35 +307,48 @@ export function AlertCard({ alert }: AlertCardProps) {
             </Tooltip>
           </TooltipProvider>
         )
+        : alert.trade_approval_required
+        ? (
+          <button
+            onClick={() => hasQualTrace && setShowQualification(true)}
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-orange-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            ! Pending
+          </button>
+        )
         : (alert.has_trade || alert.traded)
         ? (
-          alert.trade_approval_required
-            ? (
-              <button
-                onClick={() => hasQualTrace && setShowQualification(true)}
-                className={cn(
-                  'px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap',
-                  hasQualTrace
-                    ? 'cursor-pointer hover:bg-orange-500/30 transition-colors'
-                    : 'cursor-default',
-                )}
-              >
-                ! Pending
-              </button>
-            )
-            : (
-              <button
-                onClick={() => hasQualTrace && setShowQualification(true)}
-                className={cn(
-                  'px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap',
-                  hasQualTrace
-                    ? 'cursor-pointer hover:bg-emerald-500/30 transition-colors'
-                    : 'cursor-default',
-                )}
-              >
-                ✓ Trade
-              </button>
-            )
+          <button
+            onClick={() => hasQualTrace && setShowQualification(true)}
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-emerald-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            ✓ Trade
+          </button>
+        )
+        : (qualificationDetails?.action === 'trade')
+        ? (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className='px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-bold whitespace-nowrap'>
+                  ⚠ Error
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side='bottom' className='bg-zinc-700 text-white border-zinc-600'>
+                Qualified for trade but no trade outcome recorded
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         )
         : null}
 
