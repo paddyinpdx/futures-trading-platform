@@ -26,7 +26,6 @@ import asyncio
 import os
 from datetime import datetime
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import asyncpg
@@ -70,31 +69,6 @@ async def client():
     """
     async with AsyncClient(base_url=API_BASE_URL, timeout=30.0) as client:
         yield client
-
-
-# ============= Mock Fixtures (for unit tests) =============
-
-
-@pytest.fixture
-def mock_db():
-    """Mock database pool for unit tests."""
-    db = AsyncMock(spec=asyncpg.Pool)
-    db.fetch = AsyncMock(return_value=[])
-    db.fetchrow = AsyncMock(return_value=None)
-    db.fetchval = AsyncMock(return_value=None)
-    db.execute = AsyncMock()
-    return db
-
-
-@pytest.fixture
-def mock_trading_engine():
-    """Mock trading engine for unit tests."""
-    engine = MagicMock()
-    engine.is_trading_enabled = MagicMock(return_value=True)  # Always True
-    engine.is_market_hours = MagicMock(return_value=True)
-    engine.get_open_trades = AsyncMock(return_value=[])
-    engine.config = {"trading": {}}
-    return engine
 
 
 # ============= Sample Data Fixtures =============

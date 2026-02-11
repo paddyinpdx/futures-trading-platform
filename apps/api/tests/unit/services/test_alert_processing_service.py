@@ -74,23 +74,6 @@ def mock_trade_repo():
 
 
 @pytest.fixture
-def default_qualification_result():
-    """Default qualification result for mocking."""
-    return TradeAlertQualificationResult(
-        action="trade",
-        tags=["test_tag"],
-    )
-
-
-@pytest.fixture
-def mock_qualifier(default_qualification_result):
-    """Mock TradeAlertQualifier."""
-    qualifier = MagicMock()
-    qualifier.process = MagicMock(return_value=default_qualification_result)
-    return qualifier
-
-
-@pytest.fixture
 def sample_alert():
     """Sample alert for testing."""
     return {
@@ -147,12 +130,15 @@ def service_with_mocks(
     mock_db_pool,
     mock_alert_repo,
     mock_trade_repo,
-    mock_qualifier,
     mock_level_repo,
     mock_zone_repo,
     mock_conditions_repo,
 ):
-    """Create service with mocked dependencies."""
+    """Create service with mocked dependencies but real qualifier.
+
+    Repositories are mocked (no DB needed), but the TradeAlertQualifier
+    is real so the qualification pipeline (binary gates) is exercised.
+    """
 
     def _create(system_config, qualification_config=None):
         with (
@@ -176,22 +162,17 @@ def service_with_mocks(
                 "services.alert_processing.ConditionsRepository",
                 return_value=mock_conditions_repo,
             ),
-            patch(
-                "services.alert_processing.TradeAlertQualifier",
-                return_value=mock_qualifier,
-            ),
         ):
             service = TradeAlertProcessingService(
                 mock_db_pool, system_config, None, qualification_config
             )
 
-        # Inject mocked repos and qualifier after construction
+        # Inject mocked repos after construction (qualifier stays real)
         service.alert_repo = mock_alert_repo
         service.trade_repo = mock_trade_repo
         service.level_repo = mock_level_repo
         service.zone_repo = mock_zone_repo
         service.conditions_repo = mock_conditions_repo
-        service.qualifier = mock_qualifier
         return service
 
     return _create
@@ -316,7 +297,6 @@ class TestQualificationPipeline:
         base_config,
         qualification_config,
         service_with_mocks,
-        mock_qualifier,
         mock_alert_repo,
         sample_alert,
         trading_time,
@@ -333,7 +313,6 @@ class TestQualificationPipeline:
                 finally:
                     patch.stopall()
 
-        mock_qualifier.process.assert_called_once()
         mock_alert_repo.store_qualification.assert_called_once()
         assert result.trade_alert_qualification_id is not None
 
@@ -343,7 +322,6 @@ class TestQualificationPipeline:
         base_config,
         qualification_config,
         service_with_mocks,
-        mock_qualifier,
         mock_alert_repo,
         trading_time,
         time_context,
@@ -365,7 +343,6 @@ class TestQualificationPipeline:
                 finally:
                     patch.stopall()
 
-        mock_qualifier.process.assert_called_once()
         mock_alert_repo.store_qualification.assert_called_once()
 
 
@@ -519,7 +496,6 @@ class TestAllowedTickers:
         mock_db_pool,
         mock_alert_repo,
         mock_trade_repo,
-        mock_qualifier,
         trading_time,
         time_context,
     ):
@@ -532,6 +508,10 @@ class TestAllowedTickers:
             allowed_tickers=[],  # Empty = allow all
         )
         qualification_config = {}
+        mock_qualifier = MagicMock()
+        mock_qualifier.process = MagicMock(
+            return_value=TradeAlertQualificationResult(action="trade")
+        )
 
         with (
             patch(
@@ -712,7 +692,6 @@ class TestMaxOpenTrades:
         base_config,
         mock_db_pool,
         mock_alert_repo,
-        mock_qualifier,
         sample_alert,
         trading_time,
         time_context,
@@ -724,6 +703,10 @@ class TestMaxOpenTrades:
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
             ]
+        )
+        mock_qualifier = MagicMock()
+        mock_qualifier.process = MagicMock(
+            return_value=TradeAlertQualificationResult(action="trade")
         )
 
         with (
@@ -936,7 +919,7 @@ class TestResultData:
                 finally:
                     patch.stopall()
 
-        assert result.qualification_tags == ["test_tag"]
+        assert isinstance(result.qualification_tags, list)
 
     @pytest.mark.asyncio
     async def test_result_includes_alert_for_confirmation(
@@ -1015,7 +998,6 @@ class TestSkipReasonPersistence:
         base_config,
         mock_db_pool,
         mock_alert_repo,
-        mock_qualifier,
         sample_alert,
         trading_time,
         time_context,
@@ -1027,6 +1009,10 @@ class TestSkipReasonPersistence:
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
             ]
+        )
+        mock_qualifier = MagicMock()
+        mock_qualifier.process = MagicMock(
+            return_value=TradeAlertQualificationResult(action="trade")
         )
 
         with (

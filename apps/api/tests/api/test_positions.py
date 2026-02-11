@@ -208,8 +208,9 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["trades"]) == 0:
-            pytest.skip("No closed positions to validate")
+        assert len(data["trades"]) > 0, (
+            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
+        )
 
         for pos in data["trades"]:
             entry = pos["entry_price"]
@@ -257,8 +258,9 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["trades"]) == 0:
-            pytest.skip("No closed positions to validate")
+        assert len(data["trades"]) > 0, (
+            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
+        )
 
         for pos in data["trades"]:
             opened_at = date_parser.parse(pos["opened_at"])
@@ -278,8 +280,9 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["trades"]) == 0:
-            pytest.skip("No closed positions to validate")
+        assert len(data["trades"]) > 0, (
+            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
+        )
 
         for pos in data["trades"]:
             assert "quantity" in pos, "Position missing 'quantity' field"
@@ -297,8 +300,9 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["trades"]) == 0:
-            pytest.skip("No closed positions to validate")
+        assert len(data["trades"]) > 0, (
+            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
+        )
 
         for pos in data["trades"]:
             pnl_pct = pos.get("pnl_pct", 0)
@@ -324,8 +328,9 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["trades"]) == 0:
-            pytest.skip("No closed positions to validate")
+        assert len(data["trades"]) > 0, (
+            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
+        )
 
         multipliers = {"MES1": 5, "MNQ1": 2, "SPY": 1, "QQQ": 1, "SPX": 1}
 
@@ -369,8 +374,9 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["trades"]) == 0:
-            pytest.skip("No closed positions to validate")
+        assert len(data["trades"]) > 0, (
+            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
+        )
 
         for pos in data["trades"]:
             exit_reason = pos.get("exit_reason", "").lower()
@@ -393,8 +399,9 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        if len(data["trades"]) == 0:
-            pytest.skip("No closed positions to validate")
+        assert len(data["trades"]) > 0, (
+            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
+        )
 
         for pos in data["trades"]:
             direction = pos.get("direction")
