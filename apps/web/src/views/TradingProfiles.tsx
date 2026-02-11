@@ -1,5 +1,10 @@
 import { api } from '@/api/client'
-import type { RestrictionCriterion, TradingProfile, TradingProfileSettings } from '@/api/types'
+import type {
+  RestrictionCriterion,
+  TimeWindow,
+  TradingProfile,
+  TradingProfileSettings,
+} from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -308,14 +313,61 @@ export function TradingProfiles() {
     })
   }
 
-  // Helper to get allowed_windows for an alert type (null if none configured)
-  const getAllowedWindows = (alertType: string) => {
+  // Helper to get allowed_windows for an alert type (empty array if none)
+  const getWindows = (alertType: string): TimeWindow[] => {
     const config = editedSettings.qualification.alert_types
       ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    if (!config || typeof config === 'boolean') return null
-    const windows = config.allowed_windows
-    if (!windows || windows.length === 0) return null
-    return windows
+    if (!config || typeof config === 'boolean') return []
+    return config.allowed_windows ?? []
+  }
+
+  const addWindow = (alertType: string) => {
+    const windows = getWindows(alertType)
+    if (windows.length >= 4) return
+    const existing = editedSettings.qualification.alert_types
+      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+    const base = typeof existing === 'object' && existing !== null ? existing : {}
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        [alertType]: {
+          ...base,
+          allowed_windows: [...windows, { enabled: true, start: '06:30', end: '13:00' }],
+        },
+      },
+    })
+  }
+
+  const removeWindow = (alertType: string, index: number) => {
+    const windows = getWindows(alertType)
+    const existing = editedSettings.qualification.alert_types
+      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+    const base = typeof existing === 'object' && existing !== null ? existing : {}
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        [alertType]: {
+          ...base,
+          allowed_windows: windows.filter((_, i) => i !== index),
+        },
+      },
+    })
+  }
+
+  const updateWindow = (alertType: string, index: number, updates: Partial<TimeWindow>) => {
+    const windows = getWindows(alertType)
+    const existing = editedSettings.qualification.alert_types
+      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
+    const base = typeof existing === 'object' && existing !== null ? existing : {}
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        [alertType]: {
+          ...base,
+          allowed_windows: windows.map((w, i) => (i === index ? { ...w, ...updates } : w)),
+        },
+      },
+    })
   }
 
   return (
@@ -1043,53 +1095,73 @@ export function TradingProfiles() {
                       Only enabled trade alerts matching the position ticker will be processed.
                     </p>
 
-                    {/* Alert type checkbox with optional allowed windows tooltip */}
+                    {/* Alert type checkboxes with inline window editors */}
                     {([
                       ['rev', 'Reversals (REV)'],
                       ['mac', '5m 8 EMA Cross (MAC)'],
                       ['orb', 'Opening Range Breakout (ORB)'],
                       ['hls', 'Prior RTH High/Low Scalp (HLS)'],
                       ['fvgrev', 'FVG Reversal (FVGREV)'],
-                    ] as const).map(([key, label]) => (
-                      <label key={key} className='flex items-center gap-[14px] text-sm'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled(key)}
-                          onChange={(e) =>
-                            updateAlertType(key, e.target.checked)}
-                          className='h-4 w-4'
-                        />
-                        {label}
-                        {getAllowedWindows(key) && (
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span className='cursor-help shrink-0 inline-flex'>
-                                  <Info size={14} className='text-blue-400' />
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                                <p className='font-medium mb-1'>Allowed Trading Windows</p>
-                                <ul className='space-y-0.5'>
-                                  {getAllowedWindows(key)!.map((w, i) => (
-                                    <li key={i}>
-                                      <span className='font-mono'>{w.start}–{w.end} PT</span>
-                                      {w.label && (
-                                        <span className='text-blue-200'>— {w.label}</span>
-                                      )}
-                                    </li>
-                                  ))}
-                                </ul>
-                                <p className='mt-2 text-blue-200 text-xs italic'>
-                                  Windows are set via backtesting analysis. Only change after
-                                  rigorous backtesting.
-                                </p>
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        )}
-                      </label>
-                    ))}
+                    ] as const).map(([key, label]) => {
+                      const windows = getWindows(key)
+                      return (
+                        <div key={key} className='space-y-1'>
+                          <div className='flex items-center gap-[14px] text-sm'>
+                            <input
+                              type='checkbox'
+                              checked={getAlertTypeEnabled(key)}
+                              onChange={(e) => updateAlertType(key, e.target.checked)}
+                              className='h-4 w-4'
+                            />
+                            <span>{label}</span>
+                            {windows.length < 4 && (
+                              <button
+                                type='button'
+                                onClick={() => addWindow(key)}
+                                className='text-xs text-blue-400 hover:text-blue-300 flex items-center gap-0.5'
+                              >
+                                <Plus size={12} />
+                                Window
+                              </button>
+                            )}
+                          </div>
+                          {windows.map((w, i) => (
+                            <div key={i} className='flex items-center gap-2 ml-8 text-sm'>
+                              <input
+                                type='checkbox'
+                                checked={w.enabled ?? true}
+                                onChange={(e) =>
+                                  updateWindow(key, i, { enabled: e.target.checked })}
+                                className='h-3.5 w-3.5'
+                                title='Enable/disable this window'
+                              />
+                              <input
+                                type='time'
+                                value={w.start}
+                                onChange={(e) =>
+                                  updateWindow(key, i, { start: e.target.value })}
+                                className='px-1.5 py-0.5 border rounded bg-background text-xs w-[90px]'
+                              />
+                              <span className='text-muted-foreground text-xs'>to</span>
+                              <input
+                                type='time'
+                                value={w.end}
+                                onChange={(e) => updateWindow(key, i, { end: e.target.value })}
+                                className='px-1.5 py-0.5 border rounded bg-background text-xs w-[90px]'
+                              />
+                              <span className='text-muted-foreground text-xs'>PT</span>
+                              <button
+                                type='button'
+                                onClick={() => removeWindow(key, i)}
+                                className='text-red-500 hover:text-red-400'
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
               </Section>

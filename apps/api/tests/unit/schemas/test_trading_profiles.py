@@ -18,7 +18,86 @@ from schemas.trading_profiles import (
     ScaleOutTarget,
     ScaleOutSettings,
     ExitSettings,
+    TimeWindow,
 )
+
+
+class TestTimeWindow:
+    """Tests for TimeWindow schema with enabled field."""
+
+    def test_default_enabled(self):
+        """TimeWindow should default enabled=True."""
+        w = TimeWindow(start="06:30", end="13:00")
+
+        assert w.enabled is True
+        assert w.start == "06:30"
+        assert w.end == "13:00"
+
+    def test_explicit_disabled(self):
+        """Should accept enabled=False."""
+        w = TimeWindow(enabled=False, start="06:30", end="09:00")
+
+        assert w.enabled is False
+
+    def test_backward_compat_no_enabled_field(self):
+        """Old JSONB without enabled field should default to True."""
+        w = TimeWindow(**{"start": "07:00", "end": "12:00"})
+
+        assert w.enabled is True
+
+    def test_with_label(self):
+        """Should accept optional label."""
+        w = TimeWindow(start="06:30", end="09:00", label="Morning session")
+
+        assert w.label == "Morning session"
+
+    def test_serialization_roundtrip(self):
+        """TimeWindow should serialize and deserialize correctly."""
+        original = TimeWindow(enabled=False, start="08:00", end="10:30", label="Test")
+
+        data = original.model_dump()
+        restored = TimeWindow(**data)
+
+        assert restored.enabled == original.enabled
+        assert restored.start == original.start
+        assert restored.end == original.end
+        assert restored.label == original.label
+
+
+class TestAlertTypeConfigWithWindows:
+    """Tests for AlertTypeConfig with windows containing mixed enabled states."""
+
+    def test_windows_with_mixed_enabled(self):
+        """Windows with mixed enabled/disabled should all persist."""
+        config = AlertTypeConfig(
+            enabled=True,
+            allowed_windows=[
+                TimeWindow(enabled=True, start="06:30", end="09:00"),
+                TimeWindow(enabled=False, start="11:00", end="12:30"),
+            ],
+        )
+
+        assert len(config.allowed_windows) == 2
+        assert config.allowed_windows[0].enabled is True
+        assert config.allowed_windows[1].enabled is False
+
+    def test_windows_roundtrip(self):
+        """AlertTypeConfig with windows should serialize and deserialize."""
+        original = AlertTypeConfig(
+            enabled=True,
+            allowed_windows=[
+                TimeWindow(enabled=True, start="06:30", end="09:00"),
+                TimeWindow(enabled=False, start="11:00", end="12:30"),
+            ],
+        )
+
+        data = original.model_dump()
+        restored = AlertTypeConfig(**data)
+
+        assert len(restored.allowed_windows) == 2
+        assert restored.allowed_windows[0].enabled is True
+        assert restored.allowed_windows[1].enabled is False
+        assert restored.allowed_windows[1].start == "11:00"
 
 
 class TestAlertTypeConfig:

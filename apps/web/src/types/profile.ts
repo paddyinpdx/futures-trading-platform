@@ -54,6 +54,7 @@ export interface RestrictionCriterion {
 }
 
 export interface TimeWindow {
+  enabled?: boolean // Whether this window is active (default true for backward compat)
   start: string // "HH:MM" PT (inclusive)
   end: string // "HH:MM" PT (inclusive)
   label?: string // Rationale for this window (shown in UI tooltip)

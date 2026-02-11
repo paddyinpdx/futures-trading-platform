@@ -743,6 +743,8 @@ class AlertQualifierSubscriber:
             alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
             if alert_type_cfg and alert_type_cfg.allowed_windows:
                 for w in alert_type_cfg.allowed_windows:
+                    if not w.enabled:
+                        continue
                     s_parts = w.start.split(":")
                     e_parts = w.end.split(":")
                     allowed_windows_minutes.append(

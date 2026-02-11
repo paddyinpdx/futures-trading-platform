@@ -721,7 +721,12 @@ async def _run_single_day_impl(
             current_time = ts_tz.time()
 
             # Skip events outside market hours
-            if current_time < trading_engine.market_open:
+            # When extended hours enabled for futures, use full Globex schedule;
+            # otherwise use RTH open (6:30 AM PT) as early cutoff
+            if allow_opening_trades_during_extended_hours and is_futures_ticker(trade_ticker):
+                if not is_market_hours_for_ticker(trade_ticker, ts_tz, allow_extended_hours=True):
+                    continue
+            elif current_time < trading_engine.market_open:
                 continue
 
             # ===================================================================
@@ -830,15 +835,11 @@ async def _run_single_day_impl(
 
             alert_time = ts_tz
 
-            # Skip alerts outside trading session
-            # Extended hours opening: use is_market_hours_for_ticker() which handles
-            # maintenance window (14:15-15:00) and Friday close (17:00)
-            # RTH: simple cutoff at market_close (13:00)
-            if allow_opening_trades_during_extended_hours and is_futures_ticker(trade_ticker):
-                if not is_market_hours_for_ticker(trade_ticker, ts_tz, allow_extended_hours=True):
+            # Skip alerts after market close (RTH mode only)
+            # Extended hours case is already handled by the early event filter above
+            if not (allow_opening_trades_during_extended_hours and is_futures_ticker(trade_ticker)):
+                if current_time >= trading_engine.market_close:
                     continue
-            elif current_time >= trading_engine.market_close:
-                continue
 
             # Update time context for this alert
             time_context.current_time = alert_time

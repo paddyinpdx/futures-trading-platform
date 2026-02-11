@@ -242,8 +242,10 @@ def is_market_hours_for_ticker(
         This includes futures — they are restricted to RTH by default.
 
     Extended (allow_extended_hours=True, futures only):
-        0630-1415 PT and 1500+ PT (Mon-Thu), 0630-1415 and 1500-1700 PT (Fri).
-        CME maintenance window (1415-1500 PT) is always blocked.
+        Full CME Globex session: nearly 23 hours/day, Mon-Fri.
+        Only blocked during maintenance (1415-1500 PT) and after Friday close (1700 PT).
+        The overnight session (0000-0630 PT) is included since Globex reopens
+        at 1500 PT the previous day and runs continuously.
         Stocks remain RTH-only even with extended hours enabled.
 
     Args:
@@ -270,24 +272,28 @@ def is_market_hours_for_ticker(
     weekday = now_pt.weekday()  # Monday=0, Sunday=6
     current_time = now_pt.time()
 
-    # Weekends: always closed
-    if weekday >= 5:
-        return False
-
     if instrument_type == "future" and allow_extended_hours:
-        # Extended futures: 0630-1415 PT, then 1500+ PT (skip maintenance)
-        rth_open = time(6, 30)
+        # CME Globex: reopens Sun 1500 PT, runs through overnight to Fri 1700 PT.
+        # Only blocked: Saturday, Sunday before 1500 PT, maintenance (1415-1500 PT),
+        # and Friday after 1700 PT.
         maintenance_start = time(14, 15)
         maintenance_end = time(15, 0)
         friday_close = time(17, 0)
+        sunday_open = time(15, 0)
 
-        if current_time < rth_open:
+        if weekday == 5:  # Saturday: always closed
             return False
+        if weekday == 6:  # Sunday: open from 1500 PT (Globex open)
+            return current_time >= sunday_open
         if maintenance_start <= current_time < maintenance_end:
             return False
         if weekday == 4 and current_time >= friday_close:
             return False
         return True
+
+    # Weekends: always closed (stocks and default futures)
+    if weekday >= 5:
+        return False
 
     # Default: RTH for all tickers (including futures)
     hours = MARKET_HOURS["stock"]

@@ -50,6 +50,9 @@ class PositionSettings(BaseModel):
 class TimeWindow(BaseModel):
     """A time window in PT (e.g., '06:30' to '06:46')."""
 
+    enabled: bool = Field(
+        True, description="Whether this window is active (disabled windows persist but are ignored)"
+    )
     start: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="Start time HH:MM PT (inclusive)")
     end: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="End time HH:MM PT (inclusive)")
     label: Optional[str] = Field(

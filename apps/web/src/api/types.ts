@@ -13,6 +13,7 @@ export type {
   ExitSettings,
   PositionSettings,
   RestrictionCriterion,
+  TimeWindow,
   TradingProfile,
   TradingProfileCreate,
   TradingProfileDuplicate,

@@ -3,6 +3,7 @@ Unit tests for trade gating stages (8-13) in the qualification pipeline.
 
 Tests cover:
 - Stage 8: Market hours check
+- Stage 8b: Allowed trading windows check
 - Stage 9: Allowed tickers check
 - Stage 10: Max open trades check
 - Stage 11: MAC price movement check
@@ -119,10 +120,9 @@ class TestStage8MarketHours:
 
         assert result.action == "skip"
 
-    def test_futures_extended_hours_passes(self, qualifier):
-        """Futures during extended hours (Mon-Fri) should pass with allow_extended_hours."""
+    def test_futures_extended_hours_afternoon_passes(self, qualifier):
+        """Futures post-maintenance (3 PM PT) should pass with allow_extended_hours."""
         pt_tz = pytz.timezone("America/Los_Angeles")
-        # Tuesday 3 PM PT — outside RTH but within extended futures session (after maintenance)
         afternoon = pt_tz.localize(datetime(2026, 1, 6, 15, 0))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
         ctx = _make_gating_context(
@@ -132,6 +132,75 @@ class TestStage8MarketHours:
         result = qualifier.process(alert, {}, 6000.0, alert_time=afternoon, gating_context=ctx)
 
         assert result.action == "trade"
+
+    def test_futures_extended_hours_overnight_passes(self, qualifier):
+        """Futures at 6:09 AM PT (overnight Globex) should pass with allow_extended_hours."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        # Tuesday 6:09 AM PT — before RTH open but Globex has been running since 3 PM PT prev day
+        early = pt_tz.localize(datetime(2026, 1, 6, 6, 9))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=early, allow_opening_trades_during_extended_hours=True
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=early, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_futures_extended_hours_pre_dawn_passes(self, qualifier):
+        """Futures at 3 AM PT (overnight Globex) should pass with allow_extended_hours."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        pre_dawn = pt_tz.localize(datetime(2026, 1, 7, 3, 0))  # Wednesday 3 AM PT
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=pre_dawn, allow_opening_trades_during_extended_hours=True
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=pre_dawn, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_futures_extended_hours_maintenance_blocked(self, qualifier):
+        """Futures during CME maintenance (2:15-3:00 PM PT) should be blocked."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        maintenance = pt_tz.localize(datetime(2026, 1, 6, 14, 30))  # Tuesday 2:30 PM PT
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=maintenance, allow_opening_trades_during_extended_hours=True
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=maintenance, gating_context=ctx)
+
+        assert result.action == "skip"
+        assert result.skip_reason == "outside_market_hours"
+
+    def test_futures_extended_hours_saturday_blocked(self, qualifier):
+        """Futures on Saturday should be blocked even with extended hours."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        saturday = pt_tz.localize(datetime(2026, 1, 3, 10, 0))  # Saturday
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=saturday, allow_opening_trades_during_extended_hours=True
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=saturday, gating_context=ctx)
+
+        assert result.action == "skip"
+        assert result.skip_reason == "outside_market_hours"
+
+    def test_stocks_extended_hours_overnight_still_blocked(self, qualifier):
+        """Stocks at 6:09 AM PT should be blocked even with allow_extended_hours."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        early = pt_tz.localize(datetime(2026, 1, 6, 6, 9))
+        alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=early, allow_opening_trades_during_extended_hours=True
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=early, gating_context=ctx)
+
+        assert result.action == "skip"
+        assert result.skip_reason == "outside_market_hours"
 
     def test_market_hours_in_trace(self, qualifier):
         """Market hours check should appear in qualification trace with correct effect."""
@@ -145,6 +214,103 @@ class TestStage8MarketHours:
         assert result.qualification_trace is not None
         steps_by_check = {s["check"]: s for s in result.qualification_trace["steps"]}
         assert steps_by_check["Market Hours"]["effect"] == "Open for MES1"
+
+
+class TestStage8bAllowedWindows:
+    """Stage 8b: Allowed trading windows check."""
+
+    def test_in_window_passes(self, qualifier):
+        """Alert inside an allowed window should pass."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        # 8:00 AM PT, window is 06:30-09:00
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[(390, 540)],  # 06:30-09:00 in minutes
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_outside_window_skips(self, qualifier):
+        """Alert outside all allowed windows should be skipped."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        # 10:00 AM PT, window is 06:30-09:00
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 10, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[(390, 540)],  # 06:30-09:00 in minutes
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "skip"
+        assert result.skip_reason == "outside_allowed_window:10:00"
+
+    def test_empty_windows_allows_all(self, qualifier):
+        """Empty allowed_windows list should allow all times (no restrictions)."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 10, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[],
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_multiple_windows_any_match(self, qualifier):
+        """Alert in any of multiple windows should pass."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        # 11:30 AM PT — in second window
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 11, 30))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[
+                (390, 540),  # 06:30-09:00
+                (660, 720),  # 11:00-12:00
+            ],
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_at_window_boundary_start(self, qualifier):
+        """Alert at exact window start should pass (inclusive)."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        # 06:30 AM PT exactly
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 6, 30))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[(390, 540)],  # 06:30-09:00
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_at_window_boundary_end(self, qualifier):
+        """Alert at exact window end should pass (inclusive)."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        # 09:00 AM PT exactly
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 9, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[(390, 540)],  # 06:30-09:00
+        )
+
+        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
 
 
 class TestStage9AllowedTickers:
