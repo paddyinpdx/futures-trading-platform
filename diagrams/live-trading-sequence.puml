@@ -93,13 +93,13 @@ else result.action != "skip"
       **Event contains:**
       - alert_id
       - ticker
-      - qualified_confidence
+      - qualification_details
       - qualification_tags
-      - **confidence_id** (new)
+      - trade_alert_qualification_id
     end note
 end
 
-AQS --> Events: return {action, confidence, tags, confidence_id}
+AQS --> Events: return {action, qualification_details, tags, qualification_id}
 deactivate AQS
 
 ' ============================================================================

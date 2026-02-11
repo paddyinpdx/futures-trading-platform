@@ -201,7 +201,7 @@ def parse_row_by_type(
     Parse a single row based on data type.
 
     New format (timestamp first, then source prefix):
-    - trade_alerts: timestamp,source,ticker,direction,price,raw_score,signal_type
+    - trade_alerts: pipe-delimited message (parsed by alert_parser)
     - levels: timestamp,source,ticker,level_name,price,display_name
     - zones: timestamp,source,ticker,zone_name,top_price,bottom_price
     - conditions: timestamp,source,ticker,condition_name,value
