@@ -237,18 +237,23 @@ class TradeMonitoringService:
             # EOD CLOSE: Highest priority — force close before market close
             # Must come BEFORE scale-out/EMA/stop checks because those use
             # `continue` which would skip the EOD close at the bottom of the
-            # loop. At EOD, we want to close everything unconditionally.
+            # loop. At EOD, we want to close RTH trades unconditionally.
+            # Extended hours trades (opened after EOD time) are exempt.
             # =================================================================
             if is_eod_close_time:
-                result.exits.append(
-                    TradeExitDecision(
-                        trade_id=trade["id"],
-                        trade=trade,
-                        reason="eod_close",
-                        exit_underlying=Decimal(str(current_price)),
+                # Only EOD-close trades that were opened before the EOD exit time.
+                # Trades opened during extended hours (after EOD time) stay open.
+                trade_opened_time = trade["opened_at"].astimezone(self.tz).time()
+                if trade_opened_time < self.eod_exit_time:
+                    result.exits.append(
+                        TradeExitDecision(
+                            trade_id=trade["id"],
+                            trade=trade,
+                            reason="eod_close",
+                            exit_underlying=Decimal(str(current_price)),
+                        )
                     )
-                )
-                continue
+                    continue
 
             # =================================================================
             # SCALE-OUT EXITS (profile-driven partial exits)

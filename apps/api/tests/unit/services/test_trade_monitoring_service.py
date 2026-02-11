@@ -694,12 +694,16 @@ class TestEodCloseExtendedHours:
 
     @pytest.fixture
     def open_trade(self):
-        """A simple open trade for EOD close tests."""
+        """A simple open trade for EOD close tests (opened during RTH)."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
         return {
             "id": uuid4(),
             "ticker": "MES1",
             "direction": "long",
             "entry_price": Decimal("6950.00"),
+            "opened_at": pt_tz.localize(
+                datetime(2026, 1, 5, 10, 30, 0)
+            ),  # 10:30 AM PT (during RTH)
             "status": "open",
             "breakeven_triggered": False,
             "ema_reclaimed": False,
@@ -728,6 +732,92 @@ class TestEodCloseExtendedHours:
             )
 
         assert len(result.exits) == 1
+        assert result.exits[0].reason == "eod_close"
+
+    @pytest.mark.asyncio
+    async def test_rth_eod_skips_extended_hours_trade(self, monitoring_service, mock_repos):
+        """RTH mode: trade opened during extended hours (after EOD) should NOT be EOD-closed."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        ext_hours_trade = {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6950.00"),
+            "opened_at": pt_tz.localize(datetime(2026, 1, 5, 13, 5, 0)),  # 13:05 PT (after EOD)
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {"stop_loss_points": 15.0},
+        }
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [ext_hours_trade]
+
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 13, 10, 0))
+        mock_time_context.levels = None
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=6960.0,
+                time_context=mock_time_context,
+                close_trades_at_end_of_rth=True,
+            )
+
+        # Extended hours trade should NOT be EOD-closed
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_rth_eod_closes_rth_trade_but_not_extended(self, monitoring_service, mock_repos):
+        """RTH mode: at EOD, close RTH trades but leave extended hours trades open."""
+        pt_tz = pytz.timezone("America/Los_Angeles")
+        rth_trade = {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6950.00"),
+            "opened_at": pt_tz.localize(datetime(2026, 1, 5, 10, 30, 0)),  # 10:30 PT (RTH)
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {"stop_loss_points": 15.0},
+        }
+        ext_trade = {
+            "id": uuid4(),
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6955.00"),
+            "opened_at": pt_tz.localize(datetime(2026, 1, 5, 13, 5, 0)),  # 13:05 PT (extended)
+            "status": "open",
+            "breakeven_triggered": False,
+            "ema_reclaimed": False,
+            "ema_reclaim_start": None,
+            "peak_pnl_pct": Decimal("0"),
+            "max_drawdown_pct": Decimal("0"),
+            "exit_settings": {"stop_loss_points": 15.0},
+        }
+        mock_repos.trades.get_open_trades_by_ticker.return_value = [rth_trade, ext_trade]
+
+        mock_time_context = MagicMock()
+        mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 13, 10, 0))
+        mock_time_context.levels = None
+
+        with patch.object(monitoring_service, "_ema_initial_logged", set()):
+            result = await monitoring_service.check_exits(
+                ticker="MES1",
+                current_price=6960.0,
+                time_context=mock_time_context,
+                close_trades_at_end_of_rth=True,
+            )
+
+        # Only the RTH trade should be EOD-closed
+        assert len(result.exits) == 1
+        assert result.exits[0].trade_id == rth_trade["id"]
         assert result.exits[0].reason == "eod_close"
 
     @pytest.mark.asyncio
