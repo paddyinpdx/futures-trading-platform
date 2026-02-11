@@ -85,7 +85,6 @@ async def run_backtest(
     log_info(f"Created backtest run {run_id}")
 
     # Build validated config for backtester
-    is_multi_day = date_start != date_end
     backtest_config = BacktestRunConfig(
         date_start=date_start,
         date_end=date_end,
@@ -96,7 +95,7 @@ async def run_backtest(
         ),
         qualification=run_config.qualification.model_dump(),
         backtest_run_id=run_id,
-        skip_qualification=is_multi_day,
+        skip_qualification=False,
         config_settings=run_config,
     )
 

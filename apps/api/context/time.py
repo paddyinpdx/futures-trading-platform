@@ -555,7 +555,8 @@ async def load_time_context(
         for row in levels_raw
     ]
 
-    # Load zones
+    # Load zones — include zones from prior days that are still active
+    # (matches live behavior: all non-invalidated zones are visible)
     zones_raw = await db_pool.fetch(
         """
         SELECT
@@ -566,7 +567,8 @@ async def load_time_context(
             invalidated_at
         FROM zones
         WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) = $3
+          AND created_at < ($3::date + interval '1 day') AT TIME ZONE $2
+          AND (invalidated_at IS NULL OR invalidated_at > $3::date AT TIME ZONE $2)
         ORDER BY created_at
         """,
         ticker,

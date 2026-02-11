@@ -292,13 +292,25 @@ class PriceUpdateResultDict(TypedDict):
 # =============================================================================
 
 
-class ParsedFVGRevAlertDict(TypedDict):
-    """Metadata for FVGREV trade alerts."""
+class TradeAlertMetadataDict(TypedDict, total=False):
+    """Metadata for trade alerts (REV, FVGREV).
+
+    Common fields (REV + FVGREV):
+    - cancel_pending_price: price that invalidates setup (signal candle extreme)
+    - confirm_time: ISO datetime in PT when bar confirms
+
+    FVGREV-only fields:
+    - zone_low, zone_high: FVG zone boundaries
+    """
 
     cancel_pending_price: float  # Extreme low/high that invalidates setup
-    zone_low: float  # FVG zone lower boundary
-    zone_high: float  # FVG zone upper boundary
     confirm_time: str  # ISO datetime in PT, e.g. "2026-02-07T08:24:00"
+    zone_low: float  # FVG zone lower boundary (FVGREV only)
+    zone_high: float  # FVG zone upper boundary (FVGREV only)
+
+
+# Keep old name as alias for backward compatibility in existing code
+ParsedFVGRevAlertDict = TradeAlertMetadataDict
 
 
 class ParsedTradeAlertDict(TypedDict, total=False):
@@ -1143,6 +1155,9 @@ class ExitSettingsDict(TypedDict, total=False):
     breakeven: Optional[BreakevenSettingsDict]
     trailing: Optional[TrailingSettingsDict]
     ema_exit: Optional[EMAExitSettingsDict]
+
+    # Alert-based stop loss (REV opt-in, FVGREV always on)
+    use_alert_stop: Optional[bool]
 
 
 # =============================================================================

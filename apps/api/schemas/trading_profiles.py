@@ -479,6 +479,15 @@ class ExitSettings(BaseModel):
         None, description="Exit when price crosses EMA against position direction"
     )
 
+    # Alert-based stop loss
+    use_alert_stop: Optional[bool] = Field(
+        None,
+        description="Use the alert's suggested stop loss (from signal candle) "
+        "instead of/in addition to profile stop. When true, stop is tightened to "
+        "min(profile_stop, alert_stop). Applies to REV alerts. "
+        "FVGREV always uses alert stop regardless of this setting.",
+    )
+
 
 class ManagementSettings(BaseModel):
     """Trade management configuration."""

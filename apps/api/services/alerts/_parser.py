@@ -683,13 +683,23 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
             # Parse based on source type
             if result["source"] in ("REV", "REVM") and len(parts) >= 5:
-                # Format: REV|TICKER|DIRECTION|PATTERN|PRICE
+                # Format: REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]
+                # Confidence (parts[7]) is stored only in raw tv_alert_message for analysis
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[3]
                 try:
                     result["price"] = float(parts[4])
                 except (ValueError, TypeError):
                     pass
+                # Stop loss and confirm time extracted for runtime use
+                if len(parts) >= 7:
+                    try:
+                        result["metadata"] = {
+                            "cancel_pending_price": float(parts[5]),
+                            "confirm_time": parts[6],
+                        }
+                    except (ValueError, TypeError):
+                        pass
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "MAC" and len(parts) >= 5:
