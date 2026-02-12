@@ -15,6 +15,7 @@ import pytz
 import pytest
 
 from context import TimeContext
+from domain.types import TradeRow
 from services.trading.trade_monitoring_service import TradeMonitoringService
 
 
@@ -35,25 +36,25 @@ def _make_trade(
     direction: str = "long",
     entry_price: float = 6000.0,
     ticker: str = "MES1",
-) -> dict:
-    """Create a mock trade dict."""
-    return {
-        "id": trade_id or uuid4(),
-        "ticker": ticker,
-        "direction": direction,
-        "entry_price": Decimal(str(entry_price)),
-        "quantity": 1,
-        "remaining_quantity": 1,
-        "initial_quantity": 1,
-        "status": "open",
-        "opened_at": datetime(2026, 2, 10, 7, 30, tzinfo=PT),
-        "exit_settings": None,
-        "breakeven_triggered": False,
-        "peak_pnl_pct": Decimal("0"),
-        "max_drawdown_pct": Decimal("0"),
-        "live": False,
-        "runner_breakeven_triggered": False,
-    }
+) -> TradeRow:
+    """Create a trade dict matching the TradeRow shape."""
+    return TradeRow(
+        id=trade_id or uuid4(),
+        ticker=ticker,
+        direction=direction,
+        entry_price=Decimal(str(entry_price)),
+        quantity=1,
+        remaining_quantity=1,
+        initial_quantity=1,
+        status="open",
+        opened_at=datetime(2026, 2, 10, 7, 30, tzinfo=PT),
+        exit_settings=None,
+        breakeven_triggered=False,
+        peak_pnl_pct=Decimal("0"),
+        max_drawdown_pct=Decimal("0"),
+        live=False,
+        runner_breakeven_triggered=False,
+    )
 
 
 class TestCircuitBreakerCloseAll:

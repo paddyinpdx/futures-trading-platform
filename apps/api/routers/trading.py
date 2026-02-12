@@ -26,6 +26,7 @@ from schemas.responses import (
     OpenTradesResponse,
     PendingTradeResponse,
     PendingTradesResponse,
+    SourcePerformanceItem,
     TagAnalysisItem,
     TimeOfDayAnalysisItem,
     TradeClosedResponse,
@@ -189,7 +190,7 @@ async def get_trade_stats(
     exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
 
     # Compute full stats using shared function
-    stats = compute_full_trade_stats(closed_trades, exits_by_trade)
+    stats = compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=engine.tz)
 
     # Get open trade info — includes carry-forward from past backtest runs
     open_count = 0
@@ -268,6 +269,9 @@ async def get_trade_stats(
         profit_factor=stats["profit_factor"],
         exit_breakdown=stats["exit_breakdown"],
         source_breakdown=stats["source_breakdown"],
+        source_performance={
+            k: SourcePerformanceItem(**v) for k, v in stats["source_performance"].items()
+        },
         tag_analysis={k: TagAnalysisItem(**v) for k, v in stats["tag_analysis"].items()},
         time_of_day_analysis={
             k: TimeOfDayAnalysisItem(**v) for k, v in stats["time_of_day_analysis"].items()

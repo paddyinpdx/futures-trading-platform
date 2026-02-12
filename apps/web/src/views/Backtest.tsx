@@ -13,6 +13,8 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { useBacktestStore } from '@/stores/useBacktestStore'
 import { StatsGrid } from '@/components/trading/StatsGrid'
 import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
+import { SourcePerformanceCard } from '@/components/trading/SourcePerformanceCard'
+import { TimeOfDayCard } from '@/components/trading/TimeOfDayCard'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
 import type { BacktestResult } from '@/types/backtest'
 
@@ -99,6 +101,8 @@ export function Backtest() {
         points: result.total_points,
         pnl: aggregate?.final_pnl ?? result.total_pnl_dollars,
         tagAnalysis: result.tag_analysis || {},
+        sourcePerformance: result.source_performance || {},
+        timeOfDayAnalysis: result.time_of_day_analysis || {},
         exitBreakdown: result.exit_breakdown || {},
         sourceBreakdown: result.source_breakdown || {},
         breakevenCount: result.breakeven_count || 0,
@@ -128,6 +132,8 @@ export function Backtest() {
       points: dayResult.points || 0,
       pnl: dayEquity?.final_pnl ?? dayResult.pnl_dollars,
       tagAnalysis: dayResult.tag_analysis || {},
+      sourcePerformance: dayResult.source_performance || {},
+      timeOfDayAnalysis: dayResult.time_of_day_analysis || {},
       exitBreakdown: dayResult.exit_breakdown || {},
       sourceBreakdown: dayResult.source_breakdown || {},
       breakevenCount: dayResult.breakeven_count || 0,
@@ -235,6 +241,8 @@ export function Backtest() {
               exit_breakdown: stats.exit_breakdown,
               source_breakdown: stats.source_breakdown,
               tag_analysis: stats.tag_analysis,
+              source_performance: stats.source_performance,
+              time_of_day_analysis: stats.time_of_day_analysis,
               breakeven_count: stats.breakeven_count,
               alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
               open_count: stats.open_count || 0,
@@ -280,6 +288,46 @@ export function Backtest() {
             })
           })
 
+          // Aggregate source performance
+          const sourcePerformance: Record<string, { count: number; wins: number; losses: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.source_performance || {}).forEach(([source, stats]) => {
+              if (!sourcePerformance[source]) {
+                sourcePerformance[source] = { count: 0, wins: 0, losses: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
+              }
+              sourcePerformance[source].count += stats.count
+              sourcePerformance[source].wins += stats.wins
+              sourcePerformance[source].losses += stats.losses
+              sourcePerformance[source].total_pnl += stats.total_pnl
+              sourcePerformance[source].total_points += stats.total_points
+            })
+          })
+          Object.values(sourcePerformance).forEach(s => {
+            const decided = s.wins + s.losses
+            s.win_rate = decided > 0 ? Math.round(100 * s.wins / decided) : 0
+            s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
+            s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
+          })
+
+          // Aggregate time of day analysis
+          const timeOfDayAnalysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.time_of_day_analysis || {}).forEach(([hour, stats]) => {
+              if (!timeOfDayAnalysis[hour]) {
+                timeOfDayAnalysis[hour] = { count: 0, wins: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
+              }
+              timeOfDayAnalysis[hour].count += stats.count
+              timeOfDayAnalysis[hour].wins += stats.wins
+              timeOfDayAnalysis[hour].total_pnl += stats.total_pnl
+              timeOfDayAnalysis[hour].total_points += stats.total_points
+            })
+          })
+          Object.values(timeOfDayAnalysis).forEach(s => {
+            s.win_rate = s.count > 0 ? Math.round(100 * s.wins / s.count) : 0
+            s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
+            s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
+          })
+
           // Win rate excludes breakeven (only wins vs losses) - matches API formula
           const decidedTrades = totalWins + totalLosses
           const results: BacktestResult = {
@@ -294,6 +342,8 @@ export function Backtest() {
             open_count: totalOpen,
             exit_breakdown: exitBreakdown,
             source_breakdown: sourceBreakdown,
+            source_performance: sourcePerformance,
+            time_of_day_analysis: timeOfDayAnalysis,
             tag_analysis: tagAnalysis,
             breakeven_count: totalBreakeven,
             daily_results: dailyResults,
@@ -486,6 +536,8 @@ export function Backtest() {
             exit_breakdown: stats.exit_breakdown,
             source_breakdown: stats.source_breakdown,
             tag_analysis: stats.tag_analysis,
+            source_performance: stats.source_performance,
+            time_of_day_analysis: stats.time_of_day_analysis,
             breakeven_count: stats.breakeven_count,
             alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
             open_count: stats.open_count || 0,
@@ -531,6 +583,46 @@ export function Backtest() {
           })
         })
 
+        // Aggregate source performance
+        const sourcePerformance: Record<string, { count: number; wins: number; losses: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+        dailyResults.forEach(d => {
+          Object.entries(d.source_performance || {}).forEach(([source, stats]) => {
+            if (!sourcePerformance[source]) {
+              sourcePerformance[source] = { count: 0, wins: 0, losses: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
+            }
+            sourcePerformance[source].count += stats.count
+            sourcePerformance[source].wins += stats.wins
+            sourcePerformance[source].losses += stats.losses
+            sourcePerformance[source].total_pnl += stats.total_pnl
+            sourcePerformance[source].total_points += stats.total_points
+          })
+        })
+        Object.values(sourcePerformance).forEach(s => {
+          const decided = s.wins + s.losses
+          s.win_rate = decided > 0 ? Math.round(100 * s.wins / decided) : 0
+          s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
+          s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
+        })
+
+        // Aggregate time of day analysis
+        const timeOfDayAnalysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+        dailyResults.forEach(d => {
+          Object.entries(d.time_of_day_analysis || {}).forEach(([hour, stats]) => {
+            if (!timeOfDayAnalysis[hour]) {
+              timeOfDayAnalysis[hour] = { count: 0, wins: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
+            }
+            timeOfDayAnalysis[hour].count += stats.count
+            timeOfDayAnalysis[hour].wins += stats.wins
+            timeOfDayAnalysis[hour].total_pnl += stats.total_pnl
+            timeOfDayAnalysis[hour].total_points += stats.total_points
+          })
+        })
+        Object.values(timeOfDayAnalysis).forEach(s => {
+          s.win_rate = s.count > 0 ? Math.round(100 * s.wins / s.count) : 0
+          s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
+          s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
+        })
+
         // Calculate win rate properly (exclude breakeven)
         const decidedTrades = totalWins + totalLosses
         const winRate = decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0
@@ -547,6 +639,8 @@ export function Backtest() {
           open_count: totalOpen,
           exit_breakdown: exitBreakdown,
           source_breakdown: sourceBreakdown,
+          source_performance: sourcePerformance,
+          time_of_day_analysis: timeOfDayAnalysis,
           tag_analysis: tagAnalysis,
           breakeven_count: totalBreakeven,
           daily_results: dailyResults,
@@ -1008,6 +1102,14 @@ export function Backtest() {
                     alertTypeCounts={displayedStats.sourceBreakdown}
                     exitBreakdown={displayedStats.exitBreakdown}
                   />
+
+                  {/* Source Performance + Time of Day */}
+                  {Object.keys(displayedStats.sourcePerformance).length > 0 && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <SourcePerformanceCard data={displayedStats.sourcePerformance} />
+                      <TimeOfDayCard data={displayedStats.timeOfDayAnalysis} />
+                    </div>
+                  )}
 
                   {/* Daily Results Table */}
                   {result.date_range && result.daily_results && result.daily_results.length > 0 ? (() => {

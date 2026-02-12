@@ -1224,6 +1224,21 @@ class TimeOfDayAnalysisDict(TypedDict):
     win_rate: float
     total_pnl: float
     avg_pnl: float
+    total_points: float
+    avg_points: float
+
+
+class SourcePerformanceDict(TypedDict):
+    """Performance stats for a single alert source (REV, MAC, etc.)."""
+
+    count: int
+    wins: int
+    losses: int
+    win_rate: float
+    total_pnl: float
+    avg_pnl: float
+    total_points: float
+    avg_points: float
 
 
 class TradeStatsDict(TypedDict, total=False):
@@ -1241,6 +1256,7 @@ class TradeStatsDict(TypedDict, total=False):
     profit_factor: float
     exit_breakdown: dict[str, int]
     source_breakdown: dict[str, int]
+    source_performance: dict[str, SourcePerformanceDict]
     tag_analysis: dict[str, TagAnalysisDict]
     time_of_day_analysis: dict[str, TimeOfDayAnalysisDict]
     equity_curve: list[list[float]]

@@ -43,4 +43,4 @@ class TradeStatsService:
         trade_ids = [t["id"] for t in closed_trades]
         exits_by_trade = await self.repos.trades.get_exits_for_trades(trade_ids)
 
-        return compute_full_trade_stats(closed_trades, exits_by_trade)
+        return compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=tz)

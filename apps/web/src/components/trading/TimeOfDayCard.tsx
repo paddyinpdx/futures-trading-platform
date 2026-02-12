@@ -1,0 +1,109 @@
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+
+interface TimeOfDayStats {
+  count: number
+  wins: number
+  win_rate: number
+  total_pnl: number
+  avg_pnl: number
+  total_points: number
+  avg_points: number
+}
+
+interface TimeOfDayCardProps {
+  data: Record<string, TimeOfDayStats>
+}
+
+export function TimeOfDayCard({ data }: TimeOfDayCardProps) {
+  const entries = Object.entries(data)
+  if (entries.length === 0) return null
+
+  // Sort chronologically by hour
+  const sorted = [...entries].sort(([a], [b]) => a.localeCompare(b))
+
+  // Find max absolute P&L for relative bar scaling
+  const maxAbsPnl = Math.max(...entries.map(([, s]) => Math.abs(s.total_pnl)), 1)
+
+  // Find best and worst hours
+  const byPnl = [...entries].sort(([, a], [, b]) => b.total_pnl - a.total_pnl)
+  const bestHour = byPnl[0][1].total_pnl > 0 ? byPnl[0][0] : null
+  const worstHour = byPnl[byPnl.length - 1][1].total_pnl < 0 ? byPnl[byPnl.length - 1][0] : null
+
+  return (
+    <Card>
+      <CardHeader className='pb-3'>
+        <CardTitle className='text-base'>Time of Day</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className='space-y-1'>
+          {/* Header row */}
+          <div className='grid grid-cols-[70px_50px_60px_70px_90px_1fr] gap-2 text-xs text-muted-foreground px-3 pb-1'>
+            <span>Hour</span>
+            <span className='text-right'>Count</span>
+            <span className='text-right'>Win %</span>
+            <span className='text-right'>Points</span>
+            <span className='text-right'>P&L</span>
+            <span />
+          </div>
+          {sorted.map(([hour, stats]) => {
+            const barWidth = Math.round((Math.abs(stats.total_pnl) / maxAbsPnl) * 100)
+
+            return (
+              <div
+                key={hour}
+                className='grid grid-cols-[70px_50px_60px_70px_90px_1fr] gap-2 items-center p-3 rounded bg-muted/30'
+              >
+                <div className='flex items-center gap-1.5'>
+                  <span className='text-sm font-mono'>{hour}</span>
+                  {hour === bestHour && (
+                    <Badge
+                      variant='outline'
+                      className='text-[10px] px-1 py-0 border-green-500/50 text-green-500'
+                    >
+                      Best
+                    </Badge>
+                  )}
+                  {hour === worstHour && (
+                    <Badge
+                      variant='outline'
+                      className='text-[10px] px-1 py-0 border-red-500/50 text-red-500'
+                    >
+                      Avoid
+                    </Badge>
+                  )}
+                </div>
+                <span className='text-right text-sm'>{stats.count}</span>
+                <span className='text-right text-sm'>{stats.win_rate.toFixed(0)}%</span>
+                <span
+                  className={`text-right text-sm ${
+                    stats.total_points >= 0 ? 'text-green-500' : 'text-red-500'
+                  }`}
+                >
+                  {stats.total_points >= 0 ? '+' : ''}
+                  {stats.total_points.toFixed(1)}
+                </span>
+                <span
+                  className={`text-right font-bold text-sm ${
+                    stats.total_pnl >= 0 ? 'text-green-500' : 'text-red-500'
+                  }`}
+                >
+                  {stats.total_pnl >= 0 ? '+' : ''}${stats.total_pnl.toFixed(0)}
+                </span>
+                {/* Relative P&L bar */}
+                <div className='flex items-center h-4'>
+                  <div
+                    className={`h-2.5 rounded-sm ${
+                      stats.total_pnl >= 0 ? 'bg-green-500/40' : 'bg-red-500/40'
+                    }`}
+                    style={{ width: `${barWidth}%`, minWidth: barWidth > 0 ? '4px' : '0' }}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}

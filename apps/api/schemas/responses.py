@@ -792,6 +792,21 @@ class TimeOfDayAnalysisItem(BaseModel):
     win_rate: float = Field(description="Win rate percentage")
     total_pnl: float = Field(description="Total P&L in dollars")
     avg_pnl: float = Field(description="Average P&L per trade")
+    total_points: float = Field(default=0.0, description="Total points gained/lost")
+    avg_points: float = Field(default=0.0, description="Average points per trade")
+
+
+class SourcePerformanceItem(BaseModel):
+    """Performance stats for a single alert source."""
+
+    count: int = Field(description="Number of trades from this source")
+    wins: int = Field(description="Number of winning trades")
+    losses: int = Field(description="Number of losing trades")
+    win_rate: float = Field(description="Win rate percentage")
+    total_pnl: float = Field(description="Total P&L in dollars")
+    avg_pnl: float = Field(description="Average P&L per trade")
+    total_points: float = Field(description="Total points gained/lost")
+    avg_points: float = Field(description="Average points per trade")
 
 
 class TradeStatsResponse(BaseModel):
@@ -837,6 +852,10 @@ class TradeStatsResponse(BaseModel):
     source_breakdown: dict[str, int] = Field(
         default_factory=dict,
         description="Trade count by alert source (e.g., {'REV': 3, 'MAC': 2})",
+    )
+    source_performance: dict[str, SourcePerformanceItem] = Field(
+        default_factory=dict,
+        description="Performance breakdown by alert source (e.g., {'REV': {...}, 'MAC': {...}})",
     )
     tag_analysis: dict[str, TagAnalysisItem] = Field(
         default_factory=dict,

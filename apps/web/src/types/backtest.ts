@@ -15,9 +15,30 @@ export interface BacktestResults {
   alerts_processed?: number
   alerts_skipped?: number
   tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+  source_performance?: Record<
+    string,
+    {
+      count: number
+      wins: number
+      losses: number
+      win_rate: number
+      total_pnl: number
+      avg_pnl: number
+      total_points: number
+      avg_points: number
+    }
+  >
   time_of_day_analysis?: Record<
     string,
-    { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }
+    {
+      count: number
+      wins: number
+      win_rate: number
+      total_pnl: number
+      avg_pnl: number
+      total_points: number
+      avg_points: number
+    }
   >
   daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
 }
@@ -142,9 +163,30 @@ export interface BacktestResult {
   profit_factor?: number
   max_drawdown_pct?: number
   tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+  source_performance?: Record<
+    string,
+    {
+      count: number
+      wins: number
+      losses: number
+      win_rate: number
+      total_pnl: number
+      avg_pnl: number
+      total_points: number
+      avg_points: number
+    }
+  >
   time_of_day_analysis?: Record<
     string,
-    { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }
+    {
+      count: number
+      wins: number
+      win_rate: number
+      total_pnl: number
+      avg_pnl: number
+      total_points: number
+      avg_points: number
+    }
   >
   daily_results?: Array<{
     date: string
@@ -157,6 +199,31 @@ export interface BacktestResult {
     open_count?: number
     win_rate?: number
     tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+    source_performance?: Record<
+      string,
+      {
+        count: number
+        wins: number
+        losses: number
+        win_rate: number
+        total_pnl: number
+        avg_pnl: number
+        total_points: number
+        avg_points: number
+      }
+    >
+    time_of_day_analysis?: Record<
+      string,
+      {
+        count: number
+        wins: number
+        win_rate: number
+        total_pnl: number
+        avg_pnl: number
+        total_points: number
+        avg_points: number
+      }
+    >
     exit_breakdown?: Record<string, number>
     source_breakdown?: Record<string, number>
     breakeven_count?: number

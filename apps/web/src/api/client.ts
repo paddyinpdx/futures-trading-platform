@@ -193,10 +193,31 @@ class KeryxAPI {
     profit_factor: number
     exit_breakdown: Record<string, number>
     source_breakdown: Record<string, number>
+    source_performance: Record<
+      string,
+      {
+        count: number
+        wins: number
+        losses: number
+        win_rate: number
+        total_pnl: number
+        avg_pnl: number
+        total_points: number
+        avg_points: number
+      }
+    >
     tag_analysis: Record<string, { count: number; wins: number; total_pnl: number }>
     time_of_day_analysis: Record<
       string,
-      { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number }
+      {
+        count: number
+        wins: number
+        win_rate: number
+        total_pnl: number
+        avg_pnl: number
+        total_points: number
+        avg_points: number
+      }
     >
     // Alert stats (added for backtest view)
     alerts_total: number

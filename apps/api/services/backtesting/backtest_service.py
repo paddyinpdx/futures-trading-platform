@@ -159,7 +159,9 @@ class BacktestTimer:
     def log_summary(self, date_str: str) -> None:
         """Log end-of-day summary with elapsed time."""
         total = self.timings.get("total", 0)
-        log_info(f"======== BACKTEST {date_str} Ended ({total:.1f}s) ========")
+        log_info(
+            f"======================== BACKTEST {date_str} Ended ({total:.1f}s) ========================"
+        )
 
         # Sort by time descending
         sorted_timings = sorted(
@@ -347,6 +349,17 @@ async def _run_backtest_impl(
     enable_backtest_trade_cache()
     enable_qual_batch_mode()
 
+    date_range_str = (
+        f"{run_config.date_start} to {run_config.date_end}"
+        if run_config.date_start != run_config.date_end
+        else str(run_config.date_start)
+    )
+    log_info(
+        f"@@@@@@@@ BACKTEST RUN Starting | {date_range_str} "
+        f"| profile={run_config.profile_name} | ticker={run_config.position.ticker} @@@@@@@@"
+    )
+    run_start_time = time.perf_counter()
+
     try:
         # Run each date
         dates_processed = []
@@ -398,6 +411,22 @@ async def _run_backtest_impl(
                     agg = cast(dict[str, JsonValue], all_equity_metrics["_aggregate"])
                     agg["circuit_breaker_days"] = cast(JsonValue, cb_days)
                     agg["circuit_breaker_count"] = len(cb_days)
+
+        # Log aggregated run results
+        run_elapsed = time.perf_counter() - run_start_time
+        agg_summary = all_equity_metrics.get("_aggregate")
+        if isinstance(agg_summary, dict):
+            final_pnl = agg_summary.get("final_pnl", 0)
+            max_profit = agg_summary.get("max_profit", 0)
+            max_dd = agg_summary.get("max_drawdown", 0)
+            log_info(
+                f"@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
+                f"| P&L: ${final_pnl} | Peak: ${max_profit} | Drawdown: ${max_dd} @@@@@@@@"
+            )
+        else:
+            log_info(
+                f"@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s @@@@@@@@"
+            )
 
         # Return minimal info - all stats come from /trades/stats endpoint
         return {
@@ -511,7 +540,7 @@ async def _run_single_day_impl(
     # Initialize timing instrumentation
     timer = BacktestTimer()
     timer.start("total")
-    log_info(f"======== BACKTEST {date_str} Starting ========")
+    log_info(f"======================== BACKTEST {date_str} Starting ========================")
 
     # Load trade alerts from database via data_availability service
     # This handles building usable pairs and fetching alerts

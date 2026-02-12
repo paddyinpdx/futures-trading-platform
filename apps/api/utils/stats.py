@@ -5,11 +5,12 @@ These are pure functions with no dependencies - they take data and return comput
 Used by both TradeStatsService and the backtester.
 """
 
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 from uuid import UUID
 
 from domain.types import (
+    SourcePerformanceDict,
     TagAnalysisDict,
     TimeOfDayAnalysisDict,
     TradeExitRow,
@@ -299,17 +300,91 @@ def compute_tag_analysis(trades: list[TradeRowWithContext]) -> dict[str, TagAnal
     return tag_stats
 
 
+def calc_points_for_trade(t: TradeRowWithContext) -> float:
+    """Calculate points for a single trade (weighted by initial quantity and multiplier).
+
+    For scale-out trades, entry/exit_price only reflects the last exit.
+    Deriving from pnl_dollars accounts for all partial exits correctly.
+    """
+    pnl_dollars = float(t.get("pnl_dollars") or 0)
+    ticker = t.get("ticker", "")
+    initial_qty = t.get("initial_quantity")
+    quantity = initial_qty if initial_qty is not None else t.get("quantity", 1)
+    multiplier = get_contract_multiplier(ticker) if ticker else 0
+    if not quantity or not multiplier:
+        return 0.0
+    return pnl_dollars / (multiplier * quantity)
+
+
+def compute_source_performance(
+    trades: list[TradeRowWithContext],
+) -> dict[str, SourcePerformanceDict]:
+    """Compute performance breakdown by alert source (REV, MAC, ORB, etc.).
+
+    Args:
+        trades: List of trade dicts with 'alert_source', 'pnl_pct', 'pnl_dollars'
+
+    Returns:
+        Dict mapping source to performance stats
+    """
+    accum: dict[str, dict[str, float]] = {}
+
+    for trade in trades:
+        source = trade.get("alert_source") or "Manual"
+        if source not in accum:
+            accum[source] = {
+                "count": 0,
+                "wins": 0,
+                "losses": 0,
+                "total_pnl": 0.0,
+                "total_points": 0.0,
+            }
+
+        accum[source]["count"] += 1
+        pnl_pct = float(trade.get("pnl_pct") or 0)
+        if pnl_pct > 0:
+            accum[source]["wins"] += 1
+        elif pnl_pct < 0:
+            accum[source]["losses"] += 1
+        accum[source]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
+        accum[source]["total_points"] += calc_points_for_trade(trade)
+
+    result: dict[str, SourcePerformanceDict] = {}
+    for source, stats in accum.items():
+        count = int(stats["count"])
+        wins = int(stats["wins"])
+        losses = int(stats["losses"])
+        decided = wins + losses
+        total_pnl = stats["total_pnl"]
+        total_points = stats["total_points"]
+        result[source] = {
+            "count": count,
+            "wins": wins,
+            "losses": losses,
+            "win_rate": round(100 * wins / decided) if decided > 0 else 0.0,
+            "total_pnl": round(total_pnl, 2),
+            "avg_pnl": round(total_pnl / count, 2) if count > 0 else 0.0,
+            "total_points": round(total_points, 2),
+            "avg_points": round(total_points / count, 2) if count > 0 else 0.0,
+        }
+
+    return result
+
+
 def compute_time_of_day_analysis(
     trades: list[TradeRowWithContext],
+    display_tz: tzinfo | None = None,
 ) -> dict[str, TimeOfDayAnalysisDict]:
     """
     Compute performance breakdown by hour of day.
 
     Args:
         trades: List of trade dicts with 'opened_at', 'pnl_pct', 'pnl_dollars'
+        display_tz: Timezone to convert opened_at to before extracting hour.
+            If None, uses the raw timestamp (UTC from DB).
 
     Returns:
-        Dict mapping hour (e.g. "09:00") to {count, wins, win_rate, total_pnl, avg_pnl}
+        Dict mapping hour (e.g. "06:00") to {count, wins, win_rate, total_pnl, avg_pnl}
     """
     # Intermediate accumulator with simpler structure
     time_accum: dict[str, dict[str, float]] = {}
@@ -325,15 +400,20 @@ def compute_time_of_day_analysis(
         else:
             entry_time = opened_at
 
+        # Convert to display timezone before extracting hour
+        if display_tz is not None:
+            entry_time = entry_time.astimezone(display_tz)
+
         hour = entry_time.strftime("%H:00")
 
         if hour not in time_accum:
-            time_accum[hour] = {"count": 0, "wins": 0, "total_pnl": 0.0}
+            time_accum[hour] = {"count": 0, "wins": 0, "total_pnl": 0.0, "total_points": 0.0}
 
         time_accum[hour]["count"] += 1
         if float(trade.get("pnl_pct") or 0) > 0:
             time_accum[hour]["wins"] += 1
         time_accum[hour]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
+        time_accum[hour]["total_points"] += calc_points_for_trade(trade)
 
     # Compute derived stats
     result: dict[str, TimeOfDayAnalysisDict] = {}
@@ -341,12 +421,15 @@ def compute_time_of_day_analysis(
         count = int(stats["count"])
         wins = int(stats["wins"])
         total_pnl = stats["total_pnl"]
+        total_points = stats["total_points"]
         result[hour] = {
             "count": count,
             "wins": wins,
             "win_rate": round(100 * wins / count) if count > 0 else 0.0,
             "total_pnl": round(total_pnl, 2),
             "avg_pnl": round(total_pnl / count, 2) if count > 0 else 0.0,
+            "total_points": round(total_points, 2),
+            "avg_points": round(total_points / count, 2) if count > 0 else 0.0,
         }
 
     return result
@@ -355,6 +438,7 @@ def compute_time_of_day_analysis(
 def compute_full_trade_stats(
     trades: list[TradeRowWithContext],
     exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
+    display_tz: tzinfo | None = None,
 ) -> TradeStatsDict:
     """
     Compute comprehensive statistics from a list of trades.
@@ -385,6 +469,7 @@ def compute_full_trade_stats(
             "profit_factor": 0.0,
             "exit_breakdown": {},
             "source_breakdown": {},
+            "source_performance": {},
             "tag_analysis": {},
             "time_of_day_analysis": {},
         }
@@ -398,20 +483,7 @@ def compute_full_trade_stats(
     gross_wins = sum(float(t.get("pnl_dollars") or 0) for t in wins)
     gross_losses = abs(sum(float(t.get("pnl_dollars") or 0) for t in losses))
 
-    # Calculate points as weighted average per contract.
-    # For scale-out trades, entry/exit_price only reflects the last exit.
-    # Deriving from pnl_dollars accounts for all partial exits correctly.
-    def calc_points(t: TradeRowWithContext) -> float:
-        pnl_dollars = float(t.get("pnl_dollars") or 0)
-        ticker = t.get("ticker", "")
-        initial_qty = t.get("initial_quantity")
-        quantity = initial_qty if initial_qty is not None else t.get("quantity", 1)
-        multiplier = get_contract_multiplier(ticker) if ticker else 0
-        if not quantity or not multiplier:
-            return 0.0
-        return pnl_dollars / (multiplier * quantity)
-
-    total_points = sum(calc_points(t) for t in trades)
+    total_points = sum(calc_points_for_trade(t) for t in trades)
 
     # Win rate excludes breakeven trades (only wins vs losses)
     decided_trades = len(wins) + len(losses)
@@ -430,6 +502,7 @@ def compute_full_trade_stats(
         "profit_factor": round(gross_wins / gross_losses, 2) if gross_losses > 0 else 0.0,
         "exit_breakdown": compute_exit_breakdown(trades, exits_by_trade),
         "source_breakdown": compute_source_breakdown(trades),
+        "source_performance": compute_source_performance(trades),
         "tag_analysis": compute_tag_analysis(trades),
-        "time_of_day_analysis": compute_time_of_day_analysis(trades),
+        "time_of_day_analysis": compute_time_of_day_analysis(trades, display_tz=display_tz),
     }
