@@ -644,11 +644,14 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     Parse trade alert from plain text message.
 
     Supports formats:
-    1. Pipe-delimited REV format: "REV|TICKER|DIRECTION|PATTERN|PRICE"
+    1. Pipe-delimited REV format (new): "REV|TICKER|DIR|PATTERN|CONF|O|H|L|C"
+       - Example: "REV|MES1|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
+       - OHLC = signal candle; backend computes retrace entry + stop from these
+    2. Pipe-delimited REV format (legacy): "REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]"
        - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
-    2. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
+    3. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
        - Example: "MAC|SPX|bullish|Golden Cross|6935.88"
-    3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH"
+    4. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900"
        - Includes metadata with cancel_pending_price, zone_low, zone_high
 
@@ -683,23 +686,42 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
             # Parse based on source type
             if result["source"] in ("REV", "REVM") and len(parts) >= 5:
-                # Format: REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]
-                # Confidence (parts[7]) is stored only in raw tv_alert_message for analysis
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[3]
-                try:
-                    result["price"] = float(parts[4])
-                except (ValueError, TypeError):
-                    pass
-                # Stop loss and confirm time extracted for runtime use
-                if len(parts) >= 7:
+
+                if len(parts) >= 9:
+                    # New format: REV|TICKER|DIR|PATTERN|CONF|O|H|L|C
                     try:
+                        confidence = float(parts[4])
+                        signal_open = float(parts[5])
+                        signal_high = float(parts[6])
+                        signal_low = float(parts[7])
+                        signal_close = float(parts[8])
+                        # Price field = signal candle close (reference; backend computes retrace entry)
+                        result["price"] = signal_close
                         result["metadata"] = {
-                            "cancel_pending_price": float(parts[5]),
-                            "confirm_time": parts[6],
+                            "confidence": confidence,
+                            "signal_open": signal_open,
+                            "signal_high": signal_high,
+                            "signal_low": signal_low,
+                            "signal_close": signal_close,
                         }
                     except (ValueError, TypeError):
+                        log_warning(f"REV parse error: could not parse OHLC from {parts}")
+                else:
+                    # Legacy format: REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]
+                    try:
+                        result["price"] = float(parts[4])
+                    except (ValueError, TypeError):
                         pass
+                    if len(parts) >= 7:
+                        try:
+                            result["metadata"] = {
+                                "cancel_pending_price": float(parts[5]),
+                                "confirm_time": parts[6],
+                            }
+                        except (ValueError, TypeError):
+                            pass
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "MAC" and len(parts) >= 5:

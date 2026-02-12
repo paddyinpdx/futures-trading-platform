@@ -644,6 +644,7 @@ class AlertQualifierSubscriber:
                 # Propagate backtest context
                 time_context=event.time_context,
                 backtest_run_id=event.backtest_run_id,
+                metadata=event.metadata,
             ),
         )
 
@@ -939,6 +940,7 @@ class TradeOpeningSubscriber:
                 "direction": event.direction,
                 "price": event.price,
                 "icons": event.icons,
+                "metadata": event.metadata,
             }
 
             trade_alert_qualification_id = (
@@ -966,6 +968,8 @@ class TradeOpeningSubscriber:
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
             effective_exit_settings: ExitSettingsDict | None = None
+            effective_retrace_pct: float | None = None
+            effective_min_body_pts: float | None = None
             if is_backtest and settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
@@ -974,6 +978,21 @@ class TradeOpeningSubscriber:
                         ExitSettingsDict,
                         settings.management.exit_settings.model_dump(),
                     )
+                # Pass entry settings for retrace-based entries
+                entry_settings = settings.management.entry_settings
+                effective_retrace_pct = entry_settings.retrace_pct
+                effective_min_body_pts = entry_settings.min_body_pts
+            elif not is_backtest:
+                # Live mode: resolve entry settings from active profile
+                profile_svc = self.get_profile_config_service()
+                if profile_svc:
+                    try:
+                        live_settings = await profile_svc.get_management_settings()
+                        live_entry = live_settings.entry_settings
+                        effective_retrace_pct = live_entry.retrace_pct
+                        effective_min_body_pts = live_entry.min_body_pts
+                    except Exception:  # noqa: BLE001 - non-critical, defaults apply
+                        pass
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,
@@ -986,6 +1005,8 @@ class TradeOpeningSubscriber:
                 backtest_run_id=effective_backtest_run_id,
                 position_config=effective_position_config,
                 exit_settings_config=effective_exit_settings,
+                retrace_pct=effective_retrace_pct,
+                min_body_pts=effective_min_body_pts,
             )
 
             result_action = result.get("action", "opened")

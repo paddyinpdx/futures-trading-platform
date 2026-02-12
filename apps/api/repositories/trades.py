@@ -1163,13 +1163,13 @@ class TradeRepository(BaseRepository):
                 initial_quantity, remaining_quantity,
                 entry_price, status, limit_price,
                 trading_account, exit_settings, approval_required,
-                opened_at, cancel_pending_price
+                opened_at, cancel_pending_price, expires_at
             ) VALUES (
                 $1, $2, $3, $4,
                 $4, $4,
                 $5, 'pending', $6,
                 $7, $8, $9,
-                COALESCE($10, NOW()), $11
+                COALESCE($10, NOW()), $11, $12
             ) RETURNING id
         """,
             trade_data.get("trade_alert_qualification_id"),
@@ -1182,7 +1182,8 @@ class TradeRepository(BaseRepository):
             exit_settings,  # JSONB serialized to JSON string
             trade_data.get("approval_required", False),
             trade_data.get("opened_at"),  # For backtesting with simulation timestamp
-            trade_data.get("cancel_pending_price"),  # FVGREV: price that invalidates pending order
+            trade_data.get("cancel_pending_price"),  # Price that invalidates pending order
+            trade_data.get("expires_at"),  # Time-based expiration (e.g., 30 min for REV retrace)
         )
 
         # Fetch the created pending trade

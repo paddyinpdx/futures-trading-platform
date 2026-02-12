@@ -82,7 +82,7 @@ class SchwabClient:
             if os.path.exists(self.token_path):
                 current_mtime = os.path.getmtime(self.token_path)
                 if self._token_mtime and current_mtime > self._token_mtime:
-                    log_info("🔄 Token file updated, reloading client...")
+                    log_debug("🔄 Token file updated, reloading client...")
                     self._client = None
                 self._token_mtime = current_mtime
         except OSError as e:
@@ -96,7 +96,7 @@ class SchwabClient:
             self._client = auth.client_from_token_file(
                 self.token_path, self.api_key, self.app_secret
             )
-            log_info("✅ Schwab client initialized from token file")
+            log_debug("✅ Schwab client initialized from token file")
         except FileNotFoundError:
             log_warning(f"Token file not found: {self.token_path}")
             log_info("Run schwab_auth.py to generate tokens first")

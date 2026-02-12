@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict wzohBpsLohjgVyJUjkuhR5y1WtDubrK2tinQEX3DAe8STNa2eT0nqTYFeSJTuou
+\restrict ytxMjkdSovNiJ6N4fSmsd4r1o4jikIlWqe2vOubtde4qXgScfHDL6v8Djd1aXm0
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -638,6 +638,7 @@ CREATE TABLE public.trades (
     initial_quantity integer DEFAULT 1 NOT NULL,
     runner_breakeven_triggered boolean DEFAULT false NOT NULL,
     cancel_pending_price numeric(10,2),
+    expires_at timestamp with time zone,
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying, 'cancelled'::character varying, 'expired'::character varying, 'invalidated'::character varying])::text[])))
@@ -875,6 +876,13 @@ COMMENT ON COLUMN public.trades.runner_breakeven_triggered IS 'True once runner 
 --
 
 COMMENT ON COLUMN public.trades.cancel_pending_price IS 'Price that invalidates pending order (FVGREV extreme)';
+
+
+--
+-- Name: COLUMN trades.expires_at; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.expires_at IS 'When this pending order expires. NULL = no time-based expiration (EOD-only). Used for REV retrace orders (30-min expiration).';
 
 
 --
@@ -1514,5 +1522,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict wzohBpsLohjgVyJUjkuhR5y1WtDubrK2tinQEX3DAe8STNa2eT0nqTYFeSJTuou
+\unrestrict ytxMjkdSovNiJ6N4fSmsd4r1o4jikIlWqe2vOubtde4qXgScfHDL6v8Djd1aXm0
 

@@ -108,7 +108,8 @@ class TradeRow(TypedDict, total=False):
     quantity: int
     exit_settings: Optional[JsonValue]
     ema_at_open: Optional[Decimal]
-    cancel_pending_price: Optional[Decimal]  # FVGREV: price that invalidates pending order
+    cancel_pending_price: Optional[Decimal]  # Price that invalidates pending order
+    expires_at: Optional[datetime]  # Time-based expiration for pending orders
     # Scale-out fields
     remaining_quantity: int
     initial_quantity: int
@@ -207,7 +208,8 @@ class TradeCreateInput(TypedDict, total=False):
     config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
     ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
-    cancel_pending_price: Optional[Decimal]  # FVGREV: price that invalidates pending order
+    cancel_pending_price: Optional[Decimal]  # Price that invalidates pending order
+    expires_at: Optional[datetime]  # Time-based expiration for pending orders
 
 
 class TradeCloseInput(TypedDict, total=False):
@@ -295,7 +297,11 @@ class PriceUpdateResultDict(TypedDict):
 class TradeAlertMetadataDict(TypedDict, total=False):
     """Metadata for trade alerts (REV, FVGREV).
 
-    Common fields (REV + FVGREV):
+    REV fields (new format):
+    - confidence: confidence score from indicator
+    - signal_open/high/low/close: signal candle OHLC for retrace entry computation
+
+    Legacy REV fields:
     - cancel_pending_price: price that invalidates setup (signal candle extreme)
     - confirm_time: ISO datetime in PT when bar confirms
 
@@ -303,6 +309,14 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     - zone_low, zone_high: FVG zone boundaries
     """
 
+    # REV new format (signal candle OHLC)
+    confidence: float  # Confidence score from indicator
+    signal_open: float  # Signal candle open
+    signal_high: float  # Signal candle high
+    signal_low: float  # Signal candle low
+    signal_close: float  # Signal candle close
+
+    # Legacy REV / FVGREV fields
     cancel_pending_price: float  # Extreme low/high that invalidates setup
     confirm_time: str  # ISO datetime in PT, e.g. "2026-02-07T08:24:00"
     zone_low: float  # FVG zone lower boundary (FVGREV only)
@@ -336,7 +350,9 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     timeframe: Optional[str]
     source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
     icons: Optional[str]  # Display icons for the alert
-    metadata: Optional[ParsedFVGRevAlertDict]  # FVGREV-specific data
+    metadata: Optional[
+        ParsedFVGRevAlertDict
+    ]  # Alert metadata (REV: signal OHLC, FVGREV: zone data)
 
     # Added when alert is stored/retrieved from DB
     timestamp: Optional[str]  # ISO format timestamp string
@@ -530,7 +546,9 @@ class TradeAlertRow(TypedDict, total=False):
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
-    metadata: Optional[ParsedFVGRevAlertDict]  # FVGREV-specific data
+    metadata: Optional[
+        ParsedFVGRevAlertDict
+    ]  # Alert metadata (REV: signal OHLC, FVGREV: zone data)
 
 
 class TradeAlertQualificationRow(TypedDict, total=False):
@@ -557,7 +575,9 @@ class TradeAlertWithQualification(TypedDict, total=False):
     price: Decimal
     tv_alert_message: str
     icons: Optional[str]
-    metadata: Optional[ParsedFVGRevAlertDict]  # FVGREV-specific data
+    metadata: Optional[
+        ParsedFVGRevAlertDict
+    ]  # Alert metadata (REV: signal OHLC, FVGREV: zone data)
 
     # From trade_alert_qualifications (joined)
     trade_alert_qualification_id: Optional[UUID]  # Aliased from eq.id

@@ -3,7 +3,7 @@ Pydantic models for alert processing.
 """
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -38,4 +38,8 @@ class TradeAlertRequest(BaseModel):
     icons: str = Field(default="", description="Icon indicators for UI display")
     timestamp: Optional[datetime] = Field(
         default=None, description="Alert timestamp (defaults to now if not provided)"
+    )
+    metadata: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Alert-specific metadata (e.g., REV signal candle OHLC, FVGREV zone data)",
     )

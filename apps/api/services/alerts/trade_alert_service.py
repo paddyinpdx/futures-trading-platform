@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Optional, cast
 from uuid import UUID
 
-from domain.types import ParsedTradeAlertDict
+from domain.types import ParsedTradeAlertDict, TradeAlertMetadataDict
 
 import asyncpg
 import pytz
@@ -114,6 +114,7 @@ class TradeAlertService:
                 "message": alert.message,
                 "icons": alert.icons,
                 "timestamp": alert.timestamp,
+                "metadata": alert.metadata,
             },
         )
 
@@ -137,6 +138,7 @@ class TradeAlertService:
                 icons=alert.icons,
                 timestamp=datetime.now(pytz.UTC),
                 time_context=time_context,
+                metadata=cast(TradeAlertMetadataDict, alert.metadata) if alert.metadata else None,
             )
             await get_event_bus().publish("TradeAlertStoredEvent", event)
             log_info(f"Published TradeAlertStoredEvent for alert {alert_id}")
@@ -185,6 +187,7 @@ class TradeAlertService:
             time_context=time_context,
             backtest_run_id=backtest_run_id,
             skip_qualification=skip_qualification,
+            metadata=alert.get("metadata"),
         )
         await get_event_bus().publish("TradeAlertStoredEvent", event)
         log_debug(f"Published historical TradeAlertStoredEvent for alert {alert_id}")

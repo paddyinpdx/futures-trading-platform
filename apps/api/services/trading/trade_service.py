@@ -48,6 +48,7 @@ from domain.types import (
     ScaleOutTargetDict,
     TickerPriceInfoDict,
     TradeActionResultDict,
+    TradeAlertMetadataDict,
     TradeAlertWithQualification,
     TradeCreateInput,
     TradeRow,
@@ -363,6 +364,8 @@ class TradeService:
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
         exit_settings_config: Optional[ExitSettingsDict] = None,
+        retrace_pct: Optional[float] = None,
+        min_body_pts: Optional[float] = None,
     ) -> TradeActionResultDict:
         """
         Open a trade from an already-qualified alert.
@@ -415,6 +418,23 @@ class TradeService:
                 "reason": "profile restrictions",
             }
 
+        # REV/REVM retrace entry: create pending limit order instead of market entry
+        alert_source = alert.get("source", "")
+        alert_metadata = alert.get("metadata")
+        if alert_source in ("REV", "REVM") and alert_metadata and "signal_open" in alert_metadata:
+            return await self._create_retrace_pending_trade(
+                alert_id=alert_id,
+                alert=alert,
+                metadata=alert_metadata,
+                trade_alert_qualification_id=trade_alert_qualification_id,
+                account_name=account_name,
+                time_context=time_context,
+                position_config=position_config,
+                profile_name=profile_name,
+                retrace_pct=retrace_pct,
+                min_body_pts=min_body_pts,
+            )
+
         # Open the trade
         trade = await self._create_trade(
             alert_id,
@@ -431,6 +451,112 @@ class TradeService:
         )
         return {
             "action": "opened",
+            "trade_id": str(trade["id"]),
+            "alert_id": str(alert_id),
+            "trade_alert_qualification_id": str(trade_alert_qualification_id)
+            if trade_alert_qualification_id
+            else None,
+            "trade": trade,
+        }
+
+    async def _create_retrace_pending_trade(
+        self,
+        alert_id: UUID,
+        alert: ParsedTradeAlertDict,
+        metadata: TradeAlertMetadataDict,
+        trade_alert_qualification_id: Optional[UUID] = None,
+        account_name: Optional[str] = None,
+        time_context: Optional[TimeContext] = None,
+        position_config: Optional[PositionSettings] = None,
+        profile_name: Optional[str] = None,
+        retrace_pct: Optional[float] = None,
+        min_body_pts: Optional[float] = None,
+    ) -> TradeActionResultDict:
+        """
+        Create a pending retrace limit order for REV/REVM alerts.
+
+        Computes limit_price from signal candle OHLC using retrace percentage,
+        and cancel_pending_price from signal candle extreme (L-1 for longs, H+1 for shorts).
+
+        Args:
+            metadata: Signal candle OHLC (signal_open, signal_high, signal_low, signal_close)
+            retrace_pct: Override for retrace percentage (default from EntrySettings: 0.61)
+            min_body_pts: Override for minimum body filter (default from EntrySettings: 5.0)
+        """
+        from schemas.trading_profiles import EntrySettings
+
+        # Resolve entry settings: use overrides or defaults
+        effective_retrace_pct = (
+            retrace_pct if retrace_pct is not None else EntrySettings().retrace_pct
+        )
+        effective_min_body = (
+            min_body_pts if min_body_pts is not None else EntrySettings().min_body_pts
+        )
+
+        signal_open = float(metadata["signal_open"])
+        signal_high = float(metadata["signal_high"])
+        signal_low = float(metadata["signal_low"])
+        signal_close = float(metadata["signal_close"])
+
+        direction = alert.get("direction") or "bullish"
+        is_bullish = direction.lower() in ("bullish", "long")
+        body = abs(signal_close - signal_open)
+
+        # Min body filter: skip if signal candle body too small
+        if effective_min_body > 0 and body < effective_min_body:
+            log_info(
+                f"Skipping REV retrace: body {body:.2f} pts < min {effective_min_body:.1f} pts",
+                "⏭️",
+            )
+            return {
+                "action": "skipped",
+                "alert_id": str(alert_id),
+                "trade_alert_qualification_id": str(trade_alert_qualification_id)
+                if trade_alert_qualification_id
+                else None,
+                "trade": None,
+                "reason": f"signal_body_too_small: {body:.2f} < {effective_min_body:.1f}",
+            }
+
+        # Compute retrace limit price and cancel price from OHLC
+        if is_bullish:
+            limit_price = signal_close - effective_retrace_pct * body
+            cancel_price = signal_low - 1  # Stop: below signal candle low
+        else:
+            limit_price = signal_close + effective_retrace_pct * body
+            cancel_price = signal_high + 1  # Stop: above signal candle high
+
+        # 30-minute expiration for retrace pending orders
+        from datetime import timedelta
+
+        now = (
+            time_context.current_time
+            if time_context and time_context.current_time
+            else datetime.now(pytz.UTC)
+        )
+        expiry = now + timedelta(minutes=30)
+
+        log_info(
+            f"REV retrace pending: {direction} limit=${limit_price:.2f} "
+            f"cancel=${cancel_price:.2f} expires={expiry.strftime('%H:%M')} "
+            f"(body={body:.1f}, retrace={effective_retrace_pct:.0%})",
+            "🔜",
+        )
+
+        trade = await self.create_pending_trade(
+            alert_id,
+            alert,
+            limit_price=limit_price,
+            trade_alert_qualification_id=trade_alert_qualification_id,
+            account_name=account_name,
+            time_context=time_context,
+            position_config=position_config,
+            profile_name=profile_name,
+            cancel_pending_price=cancel_price,
+            expires_at=expiry,
+        )
+        return {
+            "action": "pending",
             "trade_id": str(trade["id"]),
             "alert_id": str(alert_id),
             "trade_alert_qualification_id": str(trade_alert_qualification_id)
@@ -496,6 +622,8 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
+        cancel_pending_price: Optional[float] = None,
+        expires_at: Optional[datetime] = None,
     ) -> TradeRow:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -511,6 +639,8 @@ class TradeService:
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
+            cancel_pending_price: Price that invalidates the pending order (e.g., signal candle extreme)
+            expires_at: When this pending order expires (None = no time-based expiration)
         """
         # Get position config from profile or use provided override
         if position_config is None:
@@ -567,22 +697,27 @@ class TradeService:
             if resolved:
                 exit_settings = resolved
 
+        # Build trade data for repository
+        trade_data: TradeCreateInput = {
+            "trade_alert_qualification_id": trade_alert_qualification_id,
+            "ticker": ticker,
+            "direction": direction,
+            "entry_price": Decimal(str(limit_price)),
+            "limit_price": Decimal(str(limit_price)),
+            "trading_account": account_name,
+            "quantity": trade_quantity,
+            # ExitSettingsDict is JSON-serializable, cast for TradeCreateInput
+            "exit_settings": cast(JsonValue, exit_settings) if exit_settings else None,
+            "approval_required": approval_required,
+            "opened_at": simulation_timestamp,
+        }
+        if cancel_pending_price is not None:
+            trade_data["cancel_pending_price"] = Decimal(str(cancel_pending_price))
+        if expires_at is not None:
+            trade_data["expires_at"] = expires_at
+
         # Create pending trade via repository
-        trade = await self.trade_repo.create_pending_trade(
-            {
-                "trade_alert_qualification_id": trade_alert_qualification_id,
-                "ticker": ticker,
-                "direction": direction,
-                "entry_price": Decimal(str(limit_price)),
-                "limit_price": Decimal(str(limit_price)),
-                "trading_account": account_name,
-                "quantity": trade_quantity,
-                # ExitSettingsDict is JSON-serializable, cast for TradeCreateInput
-                "exit_settings": cast(JsonValue, exit_settings) if exit_settings else None,
-                "approval_required": approval_required,
-                "opened_at": simulation_timestamp,
-            }
-        )
+        trade = await self.trade_repo.create_pending_trade(trade_data)
 
         ctx = exec_context_label(
             is_backtest=account_name == "Backtest", live_trading=self.live_trading
@@ -1279,8 +1414,23 @@ class TradeService:
             direction = pending.get("direction", "bullish")
             cancel_price = pending.get("cancel_pending_price")
 
-            # First check for invalidation (e.g., FVGREV pivot violated)
-            # cancel_pending_price is the extreme that invalidates the setup
+            # Check time-based expiration (e.g., REV retrace 30-min expiry)
+            expires_at = pending.get("expires_at")
+            if isinstance(expires_at, datetime):
+                now = (
+                    time_context.current_time
+                    if time_context and time_context.current_time
+                    else datetime.now(pytz.UTC)
+                )
+                if now >= expires_at:
+                    invalidations.append(pending)
+                    log_info(
+                        f"Pending {direction} order expired: expires_at={expires_at.isoformat()}",
+                        "⏰",
+                    )
+                    continue
+
+            # Check for invalidation (e.g., cancel_pending_price violated)
             if cancel_price is not None:
                 cancel_price_float = float(cancel_price)
                 should_invalidate = False

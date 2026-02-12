@@ -492,10 +492,37 @@ class ExitSettings(BaseModel):
     )
 
 
+class EntrySettings(BaseModel):
+    """Entry execution configuration for retrace-based entries."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    retrace_pct: float = Field(
+        default=0.61,
+        ge=0.0,
+        le=1.0,
+        description="Retrace percentage of signal candle body for limit entry. "
+        "0.61 = 61% retrace (just shy of fib golden ratio). "
+        "0.0 = enter at candle close, 1.0 = enter at candle open.",
+    )
+    min_body_pts: float = Field(
+        default=5.0,
+        ge=0.0,
+        description="Minimum signal candle body size in points to create a pending order. "
+        "Candles with body < this are filtered out (doji/noise). 0 = no filter.",
+    )
+
+
 class ManagementSettings(BaseModel):
     """Trade management configuration."""
 
     model_config = ConfigDict(extra="forbid")
+
+    # Entry settings for retrace-based entries
+    entry_settings: EntrySettings = Field(
+        default_factory=EntrySettings,
+        description="Entry execution settings (retrace percentage, min body filter)",
+    )
 
     # All exit settings consolidated into single field
     exit_settings: ExitSettings = Field(

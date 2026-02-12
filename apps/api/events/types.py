@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, List, Optional
 
-from domain.types import JsonValue, TradeRow
+from domain.types import JsonValue, TradeAlertMetadataDict, TradeRow
 
 if TYPE_CHECKING:
     from context import TimeContext
@@ -227,6 +227,8 @@ class TradeAlertStoredEvent:
     backtest_run_id: Optional[str] = None
     # Skip full qualification pipeline (multi-day backtest optimization)
     skip_qualification: bool = False
+    # Alert-specific metadata (REV: signal candle OHLC, FVGREV: zone data)
+    metadata: Optional[TradeAlertMetadataDict] = None
 
 
 @dataclass
@@ -260,6 +262,8 @@ class TradeAlertQualifiedEvent:
     time_context: Optional["TimeContext"] = None
     # Backtest run ID: when present, use profile from backtest_runs table
     backtest_run_id: Optional[str] = None
+    # Alert-specific metadata (REV: signal candle OHLC, FVGREV: zone data)
+    metadata: Optional[TradeAlertMetadataDict] = None
 
 
 @dataclass

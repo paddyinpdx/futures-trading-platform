@@ -365,6 +365,7 @@ class AlertRepository(BaseRepository):
                 a.price,
                 a.tv_alert_message,
                 a.icons,
+                a.metadata,
                 c.id as trade_alert_qualification_id,
                 EXISTS (
                     SELECT 1 FROM trades t

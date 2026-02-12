@@ -310,6 +310,9 @@ async def handle_trade_alert(
                     price=float(price),
                     icons=icons,
                     timestamp=ts_value,
+                    metadata=cast(dict[str, object], parsed.get("metadata"))
+                    if parsed.get("metadata")
+                    else None,
                 )
                 trade_alert_service = TradeAlertService(db_pool)
                 alert_id, is_new = await trade_alert_service.store_trade_alert(alert)
