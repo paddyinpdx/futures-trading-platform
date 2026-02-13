@@ -12,7 +12,12 @@ from uuid import uuid4
 import pytest
 import pytz
 
-from repositories.trades import CLOSED_STATUSES, OPEN_STATUSES, TradeRepository
+from repositories.trades import (
+    CLOSED_STATUSES,
+    OPEN_STATUSES,
+    PENDING_STATUSES,
+    TradeRepository,
+)
 
 
 @pytest.fixture
@@ -344,6 +349,337 @@ class TestGetClosedTradesToday:
         assert len(trades) == 1
         assert trades[0]["id"] == real_trade_id
         assert all(t["id"] != backtest_trade_id for t in trades)
+
+
+class TestGetTradesByRun:
+    """Tests for get_trades_by_run parameterized method."""
+
+    @pytest.mark.asyncio
+    async def test_returns_open_trades_for_run(self, db):
+        """Should return open trades matching a backtest run."""
+        repo = TradeRepository(db)
+
+        run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+            VALUES ($1, CURRENT_DATE, CURRENT_DATE, '{}', 'completed')
+            """,
+            run_id,
+        )
+
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', NOW(), $2)
+            """,
+            trade_id,
+            run_id,
+        )
+
+        trades = await repo.get_trades_by_run(OPEN_STATUSES, run_id)
+
+        assert len(trades) == 1
+        assert trades[0]["id"] == trade_id
+        assert trades[0]["status"] == "open"
+
+    @pytest.mark.asyncio
+    async def test_returns_closed_trades_for_run(self, db):
+        """Should return closed trades matching a backtest run."""
+        repo = TradeRepository(db)
+        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = today_start + timedelta(days=1)
+
+        run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+            VALUES ($1, CURRENT_DATE, CURRENT_DATE, '{}', 'completed')
+            """,
+            run_id,
+        )
+
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, exit_price, status, opened_at, closed_at,
+                pnl_pct, pnl_dollars, backtest_run_id)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+                    $2, $3, 10.0, 50.0, $4)
+            """,
+            trade_id,
+            today_start + timedelta(hours=8),
+            today_start + timedelta(hours=10),
+            run_id,
+        )
+
+        trades = await repo.get_trades_by_run(
+            CLOSED_STATUSES, run_id, today_start, day_end, date_field="closed_at"
+        )
+
+        assert len(trades) == 1
+        assert trades[0]["id"] == trade_id
+
+    @pytest.mark.asyncio
+    async def test_filters_by_status(self, db):
+        """Should only return trades matching the requested statuses."""
+        repo = TradeRepository(db)
+
+        run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+            VALUES ($1, CURRENT_DATE, CURRENT_DATE, '{}', 'completed')
+            """,
+            run_id,
+        )
+
+        # Insert one open and one closed trade for the same run
+        await db.execute(
+            """
+            INSERT INTO trades (ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id)
+            VALUES ('MES1', 'Test', 'long', 6000.00, 'open', NOW(), $1)
+            """,
+            run_id,
+        )
+        await db.execute(
+            """
+            INSERT INTO trades (ticker, trading_account, direction,
+                entry_price, exit_price, status, opened_at, closed_at,
+                pnl_pct, pnl_dollars, backtest_run_id)
+            VALUES ('MES1', 'Test', 'short', 6050.00, 6030.00, 'closed',
+                    NOW(), NOW(), 5.0, 25.0, $1)
+            """,
+            run_id,
+        )
+
+        open_trades = await repo.get_trades_by_run(OPEN_STATUSES, run_id)
+        closed_trades = await repo.get_trades_by_run(CLOSED_STATUSES, run_id)
+
+        assert len(open_trades) == 1
+        assert open_trades[0]["status"] == "open"
+        assert len(closed_trades) == 1
+        assert closed_trades[0]["status"] == "closed"
+
+    @pytest.mark.asyncio
+    async def test_pending_statuses_include_cancelled_and_expired(self, db):
+        """PENDING_STATUSES should match pending, cancelled, expired, invalidated."""
+        repo = TradeRepository(db)
+
+        run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+            VALUES ($1, CURRENT_DATE, CURRENT_DATE, '{}', 'completed')
+            """,
+            run_id,
+        )
+
+        for status in ["pending", "cancelled", "expired", "invalidated"]:
+            await db.execute(
+                """
+                INSERT INTO trades (ticker, trading_account, direction,
+                    entry_price, status, opened_at, backtest_run_id)
+                VALUES ('MES1', 'Test', 'long', 6000.00, $1, NOW(), $2)
+                """,
+                status,
+                run_id,
+            )
+
+        trades = await repo.get_trades_by_run(PENDING_STATUSES, run_id)
+
+        assert len(trades) == 4
+        statuses = {t["status"] for t in trades}
+        assert statuses == {"pending", "cancelled", "expired", "invalidated"}
+
+    @pytest.mark.asyncio
+    async def test_excludes_trades_from_other_runs(self, db):
+        """Should not include trades from a different backtest run."""
+        repo = TradeRepository(db)
+
+        run_a = uuid4()
+        run_b = uuid4()
+        for run_id in [run_a, run_b]:
+            await db.execute(
+                """
+                INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+                VALUES ($1, CURRENT_DATE, CURRENT_DATE, '{}', 'completed')
+                """,
+                run_id,
+            )
+
+        trade_a = uuid4()
+        trade_b = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', NOW(), $2)
+            """,
+            trade_a,
+            run_a,
+        )
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id)
+            VALUES ($1, 'MES1', 'Test', 'short', 6050.00, 'open', NOW(), $2)
+            """,
+            trade_b,
+            run_b,
+        )
+
+        trades = await repo.get_trades_by_run(OPEN_STATUSES, run_a)
+
+        assert len(trades) == 1
+        assert trades[0]["id"] == trade_a
+
+
+class TestDateFieldFiltering:
+    """Tests for date_field parameter across parameterized methods.
+
+    Verifies that date_field="closed_at" filters by closed_at
+    (critical for showing trades closed today that were opened on prior days).
+    """
+
+    @pytest.mark.asyncio
+    async def test_closed_at_filter_finds_trade_closed_today(self, db):
+        """A trade opened yesterday but closed today should appear with date_field='closed_at'."""
+        repo = TradeRepository(db)
+        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = today_start + timedelta(days=1)
+        yesterday = today_start - timedelta(days=1)
+
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, exit_price, status, opened_at, closed_at,
+                pnl_pct, pnl_dollars)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+                    $2, $3, 10.0, 50.0)
+            """,
+            trade_id,
+            yesterday + timedelta(hours=14),  # opened yesterday afternoon
+            today_start + timedelta(hours=2),  # closed today morning
+        )
+
+        # With opened_at filter: should NOT find it (opened yesterday)
+        trades_by_opened = await repo.get_non_backtest_trades(
+            CLOSED_STATUSES, today_start, day_end, date_field="opened_at"
+        )
+        assert all(t["id"] != trade_id for t in trades_by_opened)
+
+        # With closed_at filter: SHOULD find it (closed today)
+        trades_by_closed = await repo.get_non_backtest_trades(
+            CLOSED_STATUSES, today_start, day_end, date_field="closed_at"
+        )
+        assert any(t["id"] == trade_id for t in trades_by_closed)
+
+    @pytest.mark.asyncio
+    async def test_closed_at_filter_excludes_trade_closed_yesterday(self, db):
+        """A trade closed yesterday should NOT appear with today's date range."""
+        repo = TradeRepository(db)
+        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = today_start + timedelta(days=1)
+        yesterday = today_start - timedelta(days=1)
+
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, exit_price, status, opened_at, closed_at,
+                pnl_pct, pnl_dollars)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+                    $2, $3, 10.0, 50.0)
+            """,
+            trade_id,
+            yesterday + timedelta(hours=10),
+            yesterday + timedelta(hours=14),  # closed yesterday
+        )
+
+        trades = await repo.get_non_backtest_trades(
+            CLOSED_STATUSES, today_start, day_end, date_field="closed_at"
+        )
+        assert all(t["id"] != trade_id for t in trades)
+
+    @pytest.mark.asyncio
+    async def test_date_field_works_on_get_trades_by_run(self, db):
+        """date_field='closed_at' should also work on get_trades_by_run."""
+        repo = TradeRepository(db)
+        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = today_start + timedelta(days=1)
+        yesterday = today_start - timedelta(days=1)
+
+        run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+            VALUES ($1, CURRENT_DATE - 1, CURRENT_DATE, '{}', 'completed')
+            """,
+            run_id,
+        )
+
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, exit_price, status, opened_at, closed_at,
+                pnl_pct, pnl_dollars, backtest_run_id)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+                    $2, $3, 10.0, 50.0, $4)
+            """,
+            trade_id,
+            yesterday + timedelta(hours=14),  # opened yesterday
+            today_start + timedelta(hours=2),  # closed today
+            run_id,
+        )
+
+        # opened_at filter: should NOT find it
+        trades_by_opened = await repo.get_trades_by_run(
+            CLOSED_STATUSES, run_id, today_start, day_end, date_field="opened_at"
+        )
+        assert len(trades_by_opened) == 0
+
+        # closed_at filter: SHOULD find it
+        trades_by_closed = await repo.get_trades_by_run(
+            CLOSED_STATUSES, run_id, today_start, day_end, date_field="closed_at"
+        )
+        assert len(trades_by_closed) == 1
+        assert trades_by_closed[0]["id"] == trade_id
+
+    @pytest.mark.asyncio
+    async def test_date_field_works_on_non_backtest_trades_after(self, db):
+        """date_field='closed_at' should work on get_non_backtest_trades_after."""
+        repo = TradeRepository(db)
+        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = today_start + timedelta(days=1)
+        backtest_completed = today_start + timedelta(hours=6)
+
+        trade_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trades (id, ticker, trading_account, direction,
+                entry_price, exit_price, status, opened_at, closed_at,
+                pnl_pct, pnl_dollars)
+            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+                    $2, $3, 10.0, 50.0)
+            """,
+            trade_id,
+            today_start + timedelta(hours=7),  # opened after backtest
+            today_start + timedelta(hours=9),  # closed today
+        )
+
+        # With closed_at filter
+        trades = await repo.get_non_backtest_trades_after(
+            CLOSED_STATUSES, backtest_completed, today_start, day_end, date_field="closed_at"
+        )
+        assert len(trades) == 1
+        assert trades[0]["id"] == trade_id
 
 
 class TestGetClosedTradesByDateRange:
@@ -1038,6 +1374,52 @@ class TestCreatePendingTrade:
         assert trade["status"] == "pending"
         assert trade["trade_alert_qualification_id"] == confidence_id
         assert float(trade["limit_price"]) == 6000.00
+
+    @pytest.mark.asyncio
+    async def test_stores_backtest_run_id(self, db):
+        """Should store backtest_run_id when provided."""
+        repo = TradeRepository(db)
+
+        run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+            VALUES ($1, CURRENT_DATE, CURRENT_DATE, '{}', 'running')
+            """,
+            run_id,
+        )
+
+        trade_data = {
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6000.00"),
+            "limit_price": Decimal("6000.00"),
+            "trading_account": "Test",
+            "backtest_run_id": run_id,
+        }
+
+        trade = await repo.create_pending_trade(trade_data)
+
+        assert trade is not None
+        assert trade["backtest_run_id"] == run_id
+
+    @pytest.mark.asyncio
+    async def test_backtest_run_id_null_when_not_provided(self, db):
+        """Should leave backtest_run_id NULL when not provided."""
+        repo = TradeRepository(db)
+
+        trade_data = {
+            "ticker": "MES1",
+            "direction": "long",
+            "entry_price": Decimal("6000.00"),
+            "limit_price": Decimal("6000.00"),
+            "trading_account": "Test",
+        }
+
+        trade = await repo.create_pending_trade(trade_data)
+
+        assert trade is not None
+        assert trade["backtest_run_id"] is None
 
     @pytest.mark.asyncio
     async def test_pending_future_trade(self, db):
