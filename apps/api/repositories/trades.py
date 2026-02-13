@@ -24,6 +24,11 @@ from domain.types import (
 )
 from .base import BaseRepository
 
+# Status constants for parameterized queries
+OPEN_STATUSES = ["open"]
+CLOSED_STATUSES = ["closed"]
+PENDING_STATUSES = ["pending", "cancelled", "expired", "invalidated"]
+
 # =============================================================================
 # Backtest Trade Cache — Write-through in-memory cache for backtest mode.
 # Reads served from memory (zero DB round-trips), writes always go to DB
@@ -119,18 +124,10 @@ def _normalize_direction(direction: str) -> str:
 class TradeRepository(BaseRepository):
     """Repository for trade data access."""
 
-    # Common columns for closed trade queries
-    # Note: stop/target prices are extracted from exit_settings JSONB by transformers
-    _CLOSED_TRADE_SELECT = """
+    # Unified SELECT for all trade queries (open, closed, pending)
+    _TRADE_SELECT = """
         SELECT
-            t.id, t.opened_at, t.closed_at, t.ticker, t.trading_account, t.direction,
-            t.entry_price, t.exit_price,
-            t.pnl_pct, t.pnl_dollars,
-            t.live, t.tags, t.manual, t.breakeven_triggered,
-            t.peak_pnl_pct, t.max_drawdown_pct, t.price_source,
-            t.quantity, t.exit_settings,
-            t.initial_quantity, t.remaining_quantity,
-            t.backtest_run_id,
+            t.*,
             c.qualification_details,
             c.qualification_trace,
             ta.source as alert_source
@@ -138,6 +135,128 @@ class TradeRepository(BaseRepository):
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
         LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
     """
+
+    # --- Parameterized fetch methods (replace combinatorial explosion) ---
+
+    async def get_trades_by_run(
+        self,
+        statuses: list[str],
+        run_id: UUID,
+        day_start: Optional[datetime] = None,
+        day_end: Optional[datetime] = None,
+        date_field: str = "opened_at",
+    ) -> List[TradeRowWithContext]:
+        """Get trades from a specific backtest run, optionally filtered to a day.
+
+        Args:
+            date_field: Column to use for day filtering ("opened_at" or "closed_at").
+                        Use "closed_at" for closed trades so date matches when trade closed.
+        """
+        date_col = f"t.{date_field}"
+        if day_start and day_end:
+            query = f"""
+                {self._TRADE_SELECT}
+                WHERE t.status = ANY($1)
+                AND t.backtest_run_id = $2
+                AND {date_col} >= $3
+                AND {date_col} < $4
+                ORDER BY t.opened_at ASC
+            """
+            return cast(
+                List[TradeRowWithContext],
+                await self.fetch(query, statuses, run_id, day_start, day_end),
+            )
+        else:
+            query = f"""
+                {self._TRADE_SELECT}
+                WHERE t.status = ANY($1)
+                AND t.backtest_run_id = $2
+                ORDER BY t.opened_at ASC
+            """
+            return cast(
+                List[TradeRowWithContext],
+                await self.fetch(query, statuses, run_id),
+            )
+
+    async def get_non_backtest_trades(
+        self,
+        statuses: list[str],
+        day_start: Optional[datetime] = None,
+        day_end: Optional[datetime] = None,
+        date_field: str = "opened_at",
+    ) -> List[TradeRowWithContext]:
+        """Get live/sim trades (no backtest_run_id), optionally filtered to a day.
+
+        Args:
+            date_field: Column to use for day filtering ("opened_at" or "closed_at").
+                        Use "closed_at" for closed trades so date matches when trade closed.
+        """
+        date_col = f"t.{date_field}"
+        if day_start and day_end:
+            query = f"""
+                {self._TRADE_SELECT}
+                WHERE t.status = ANY($1)
+                AND t.backtest_run_id IS NULL
+                AND {date_col} >= $2
+                AND {date_col} < $3
+                ORDER BY t.opened_at ASC
+            """
+            return cast(
+                List[TradeRowWithContext],
+                await self.fetch(query, statuses, day_start, day_end),
+            )
+        elif day_start:
+            query = f"""
+                {self._TRADE_SELECT}
+                WHERE t.status = ANY($1)
+                AND t.backtest_run_id IS NULL
+                AND {date_col} >= $2
+                ORDER BY t.opened_at ASC
+            """
+            return cast(
+                List[TradeRowWithContext],
+                await self.fetch(query, statuses, day_start),
+            )
+        else:
+            query = f"""
+                {self._TRADE_SELECT}
+                WHERE t.status = ANY($1)
+                AND t.backtest_run_id IS NULL
+                ORDER BY t.opened_at ASC
+            """
+            return cast(
+                List[TradeRowWithContext],
+                await self.fetch(query, statuses),
+            )
+
+    async def get_non_backtest_trades_after(
+        self,
+        statuses: list[str],
+        opened_after: datetime,
+        day_start: datetime,
+        day_end: datetime,
+        date_field: str = "opened_at",
+    ) -> List[TradeRowWithContext]:
+        """Get live/sim trades opened after a timestamp (post-backtest effective state).
+
+        Args:
+            date_field: Column to use for day filtering ("opened_at" or "closed_at").
+                        Use "closed_at" for closed trades so date matches when trade closed.
+        """
+        date_col = f"t.{date_field}"
+        query = f"""
+            {self._TRADE_SELECT}
+            WHERE t.status = ANY($1)
+            AND t.backtest_run_id IS NULL
+            AND {date_col} >= $2
+            AND {date_col} < $3
+            AND t.opened_at > $4
+            ORDER BY t.opened_at ASC
+        """
+        return cast(
+            List[TradeRowWithContext],
+            await self.fetch(query, statuses, day_start, day_end, opened_after),
+        )
 
     async def get_trade_by_id(self, trade_id: UUID) -> Optional[TradeRow]:
         """
@@ -158,169 +277,6 @@ class TradeRepository(BaseRepository):
         query = "SELECT * FROM trades WHERE id = $1"
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
-
-    async def get_open_trades(
-        self, today_start: Optional[datetime] = None
-    ) -> List[TradeRowWithContext]:
-        """
-        Get open trades with confidence data.
-
-        Args:
-            today_start: If provided, only returns trades opened on or after this time.
-                        Used by dashboard to show only current day's trades.
-
-        Returns:
-            List of open trade rows with confidence info
-        """
-        if today_start:
-            query = """
-                SELECT
-                    t.*,
-                    c.qualification_details,
-                    c.qualification_trace,
-                    ta.source as alert_source
-                FROM trades t
-                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'open' AND t.opened_at >= $1
-                ORDER BY t.opened_at ASC
-            """
-            return cast(List[TradeRowWithContext], await self.fetch(query, today_start))
-        else:
-            query = """
-                SELECT
-                    t.*,
-                    c.qualification_details,
-                    c.qualification_trace,
-                    ta.source as alert_source
-                FROM trades t
-                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'open'
-                ORDER BY t.opened_at ASC
-            """
-            return cast(List[TradeRowWithContext], await self.fetch(query))
-
-    async def get_open_trades_by_run_id(
-        self, run_id: UUID, today_start: Optional[datetime] = None
-    ) -> List[TradeRowWithContext]:
-        """
-        Get open trades for a specific backtest run with confidence data.
-
-        Args:
-            run_id: Backtest run UUID
-            today_start: Optional start of day filter
-
-        Returns:
-            List of open trade rows from the specified backtest run
-        """
-        if today_start:
-            query = """
-                SELECT
-                    t.*,
-                    c.qualification_details,
-                    c.qualification_trace,
-                    ta.source as alert_source
-                FROM trades t
-                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'open'
-                AND t.backtest_run_id = $1
-                AND t.opened_at >= $2
-                ORDER BY t.opened_at ASC
-            """
-            return cast(List[TradeRowWithContext], await self.fetch(query, run_id, today_start))
-        else:
-            query = """
-                SELECT
-                    t.*,
-                    c.qualification_details,
-                    c.qualification_trace,
-                    ta.source as alert_source
-                FROM trades t
-                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'open'
-                AND t.backtest_run_id = $1
-                ORDER BY t.opened_at ASC
-            """
-            return cast(List[TradeRowWithContext], await self.fetch(query, run_id))
-
-    async def get_open_trades_non_backtest(
-        self, today_start: Optional[datetime] = None
-    ) -> List[TradeRowWithContext]:
-        """
-        Get open trades that are NOT from a backtest (live/sim trades).
-
-        Args:
-            today_start: Optional start of day filter
-
-        Returns:
-            List of open trade rows where backtest_run_id IS NULL
-        """
-        if today_start:
-            query = """
-                SELECT
-                    t.*,
-                    c.qualification_details,
-                    c.qualification_trace,
-                    ta.source as alert_source
-                FROM trades t
-                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'open'
-                AND t.backtest_run_id IS NULL
-                AND t.opened_at >= $1
-                ORDER BY t.opened_at ASC
-            """
-            return cast(List[TradeRowWithContext], await self.fetch(query, today_start))
-        else:
-            query = """
-                SELECT
-                    t.*,
-                    c.qualification_details,
-                    c.qualification_trace,
-                    ta.source as alert_source
-                FROM trades t
-                LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-                LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-                WHERE t.status = 'open'
-                AND t.backtest_run_id IS NULL
-                ORDER BY t.opened_at ASC
-            """
-            return cast(List[TradeRowWithContext], await self.fetch(query))
-
-    async def get_open_trades_non_backtest_after(
-        self, opened_after: datetime, today_start: datetime
-    ) -> List[TradeRowWithContext]:
-        """
-        Get non-backtest open trades that were opened after a specific timestamp.
-
-        Used to get live/sim trades that were opened AFTER a backtest completed,
-        so they can be combined with backtest trades for the open positions view.
-
-        Args:
-            opened_after: Only include trades opened after this timestamp
-            today_start: Start of today (for date filtering)
-
-        Returns:
-            List of open trade rows with confidence info
-        """
-        query = """
-            SELECT
-                t.*,
-                c.qualification_details,
-                ta.source as alert_source
-            FROM trades t
-            LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
-            LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
-            WHERE t.status = 'open'
-            AND t.backtest_run_id IS NULL
-            AND t.opened_at >= $1
-            AND t.opened_at > $2
-            ORDER BY t.opened_at ASC
-        """
-        return cast(List[TradeRowWithContext], await self.fetch(query, today_start, opened_after))
 
     async def get_pending_trades(
         self, today_start: Optional[datetime] = None
@@ -371,93 +327,6 @@ class TradeRepository(BaseRepository):
             """
             return cast(List[TradeRowWithContext], await self.fetch(query))
 
-    async def get_closed_trades_today(self, today_start: datetime) -> List[TradeRowWithContext]:
-        """
-        Get REAL closed trades from today with confidence data (excludes backtest trades).
-
-        This is called by get_closed_trades_for_dashboard() when NO backtest exists
-        for the given date. It returns only real auto-traded positions, not any
-        stray backtest trades that might have been created today.
-
-        Args:
-            today_start: Start of today (timezone-aware datetime)
-
-        Returns:
-            List of closed trade rows (excluding backtest trades)
-        """
-        query = f"""
-            {self._CLOSED_TRADE_SELECT}
-            WHERE t.status = 'closed'
-            AND t.closed_at >= $1
-            AND t.backtest_run_id IS NULL
-            ORDER BY t.opened_at ASC
-        """
-        return cast(List[TradeRowWithContext], await self.fetch(query, today_start))
-
-    async def get_closed_trades_for_day(self, day_start: datetime) -> List[TradeRowWithContext]:
-        """
-        Get REAL closed trades for a specific day with confidence data (excludes backtest trades).
-
-        This is called by get_closed_trades_for_date() when NO backtest exists
-        for the given date. It returns only real auto-traded positions, not any
-        stray backtest trades that might have been created that day.
-
-        Args:
-            day_start: Start of the day (timezone-aware datetime)
-
-        Returns:
-            List of closed trade dicts (excluding backtest trades)
-        """
-        from datetime import timedelta
-
-        day_end = day_start + timedelta(days=1)
-        query = f"""
-            {self._CLOSED_TRADE_SELECT}
-            WHERE t.status = 'closed'
-            AND t.closed_at >= $1
-            AND t.closed_at < $2
-            AND t.backtest_run_id IS NULL
-            ORDER BY t.opened_at ASC
-        """
-        return cast(List[TradeRowWithContext], await self.fetch(query, day_start, day_end))
-
-    async def get_closed_trades_by_run_id(
-        self, run_id: UUID, day_start: Optional[datetime] = None, day_end: Optional[datetime] = None
-    ) -> List[TradeRowWithContext]:
-        """
-        Get closed trades for a specific backtest run with confidence data.
-
-        Args:
-            run_id: Backtest run UUID
-            day_start: Optional start of day filter (timezone-aware datetime)
-            day_end: Optional end of day filter (timezone-aware datetime)
-
-        Returns:
-            List of closed trade dicts (same format as get_closed_trades_today)
-        """
-        if day_start and day_end:
-            # Filter to specific day within the backtest run
-            query = f"""
-                {self._CLOSED_TRADE_SELECT}
-                WHERE t.backtest_run_id = $1
-                AND t.status = 'closed'
-                AND t.closed_at >= $2
-                AND t.closed_at < $3
-                ORDER BY t.opened_at ASC
-            """
-            return cast(
-                List[TradeRowWithContext], await self.fetch(query, run_id, day_start, day_end)
-            )
-        else:
-            # Return all trades for the run (for backtest results display)
-            query = f"""
-                {self._CLOSED_TRADE_SELECT}
-                WHERE t.backtest_run_id = $1
-                AND t.status = 'closed'
-                ORDER BY t.opened_at ASC
-            """
-            return cast(List[TradeRowWithContext], await self.fetch(query, run_id))
-
     async def get_closed_trades_by_date_range(
         self, start_date: datetime, end_date: datetime
     ) -> List[TradeRowWithContext]:
@@ -472,7 +341,7 @@ class TradeRepository(BaseRepository):
             List of closed trade dicts
         """
         query = f"""
-            {self._CLOSED_TRADE_SELECT}
+            {self._TRADE_SELECT}
             WHERE t.status = 'closed'
             AND t.opened_at >= $1
             AND t.opened_at <= $2
@@ -644,36 +513,6 @@ class TradeRepository(BaseRepository):
             total += partial_pnl
 
         return total
-
-    async def get_non_backtest_closed_trades_after(
-        self, created_after: datetime, day_start: datetime, day_end: datetime
-    ) -> List[TradeRowWithContext]:
-        """
-        Get non-backtest closed trades created after a timestamp within a day.
-
-        Used to get live/sim trades that were opened AFTER a backtest completed,
-        so they can be combined with backtest trades for Effective State.
-
-        Args:
-            created_after: Only include trades created after this timestamp
-            day_start: Start of day (for date filtering)
-            day_end: End of day (for date filtering)
-
-        Returns:
-            List of closed trade dicts with confidence data
-        """
-        query = f"""
-            {self._CLOSED_TRADE_SELECT}
-            WHERE t.status = 'closed'
-            AND t.closed_at >= $1
-            AND t.closed_at < $2
-            AND t.opened_at > $3
-            AND t.backtest_run_id IS NULL
-            ORDER BY t.opened_at ASC
-        """
-        return cast(
-            List[TradeRowWithContext], await self.fetch(query, day_start, day_end, created_after)
-        )
 
     async def cancel_trade(
         self,
@@ -1180,13 +1019,13 @@ class TradeRepository(BaseRepository):
                 initial_quantity, remaining_quantity,
                 entry_price, status, limit_price,
                 trading_account, exit_settings, approval_required,
-                opened_at, cancel_pending_price, expires_at
+                opened_at, cancel_pending_price, expires_at, backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4,
                 $4, $4,
                 $5, 'pending', $6,
                 $7, $8, $9,
-                COALESCE($10, NOW()), $11, $12
+                COALESCE($10, NOW()), $11, $12, $13
             ) RETURNING id
         """,
             trade_data.get("trade_alert_qualification_id"),
@@ -1201,6 +1040,7 @@ class TradeRepository(BaseRepository):
             trade_data.get("opened_at"),  # For backtesting with simulation timestamp
             trade_data.get("cancel_pending_price"),  # Price that invalidates pending order
             trade_data.get("expires_at"),  # Time-based expiration (e.g., 30 min for REV retrace)
+            trade_data.get("backtest_run_id"),  # Link to backtest run
         )
 
         # Fetch the created pending trade

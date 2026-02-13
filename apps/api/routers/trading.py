@@ -192,36 +192,14 @@ async def get_trade_stats(
     # Compute full stats using shared function
     stats = compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=engine.tz)
 
-    # Get open trade info — includes carry-forward from past backtest runs
-    open_count = 0
-    breakeven_count = 0
-    latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
-    if not latest_run:
-        # No backtest covers this date — check for open trades from a past run
-        fallback_run = await repos.backtest_runs.get_latest_completed_before(target_date)
-        if fallback_run:
-            carry_forward = await repos.trades.get_open_trades_by_run_id(fallback_run["id"])
-            if carry_forward:
-                latest_run = fallback_run
-
-    if latest_run:
-        # For backtest runs, get all open trades in the run (no day filter)
-        backtest_trades = await repos.trades.get_open_trades_by_run_id(latest_run["id"])
-        if is_today:
-            completed_at = latest_run.get("completed_at")
-            if completed_at is not None:
-                live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
-                    completed_at, day_start
-                )
-                open_trades = backtest_trades + live_trades_after
-            else:
-                open_trades = backtest_trades
-        else:
-            open_trades = backtest_trades
-    elif is_today:
-        open_trades = await repos.trades.get_open_trades_non_backtest(today_start=day_start)
+    # Get open trade info — uses unified effective-state logic
+    if is_today:
+        open_trades = await repos.get_trades_for_date("open", target_date, day_start)
     else:
         open_trades = []
+
+    # Determine latest_run for equity curve / backtest_run_id display
+    latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
 
     open_count = len(open_trades)
     breakeven_count = sum(1 for t in open_trades if t.get("breakeven_triggered", False))
@@ -311,30 +289,8 @@ async def get_open_trades(
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
     today_date = today_start.date()
 
-    # Apply backtest run filtering — includes carry-forward from past runs
-    latest_run = await repos.backtest_runs.get_latest_for_date(today_date)
-    if not latest_run:
-        # No backtest covers today — check for open trades from a past run
-        fallback_run = await repos.backtest_runs.get_latest_completed_before(today_date)
-        if fallback_run:
-            carry_forward = await repos.trades.get_open_trades_by_run_id(fallback_run["id"])
-            if carry_forward:
-                latest_run = fallback_run
-
-    if latest_run:
-        # No today_start filter: open positions should always be visible
-        # regardless of when they were opened (status='open' is sufficient)
-        backtest_trades = await repos.trades.get_open_trades_by_run_id(latest_run["id"])
-        completed_at = latest_run.get("completed_at")
-        if completed_at is not None:
-            live_trades_after = await repos.trades.get_open_trades_non_backtest_after(
-                completed_at, today_start
-            )
-            trades = backtest_trades + live_trades_after
-        else:
-            trades = backtest_trades
-    else:
-        trades = await repos.trades.get_open_trades_non_backtest(today_start=today_start)
+    # Use unified effective-state logic
+    trades = await repos.get_trades_for_date("open", today_date, today_start)
 
     # Batch fetch partial exits for all trades
     trade_ids = [trade["id"] for trade in trades]
@@ -497,9 +453,9 @@ async def get_pending_trades(
     engine=Depends(get_trading_engine),
 ) -> PendingTradesResponse:
     """Pending limit orders for today."""
-    # Only show today's pending orders on dashboard
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    pending_raw = await repos.trades.get_pending_trades(today_start=today_start)
+    today_date = today_start.date()
+    pending_raw = await repos.get_trades_for_date("pending", today_date, today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]
     return PendingTradesResponse(pending_trades=pending, count=len(pending))  # type: ignore[arg-type]  # Pydantic converts
 

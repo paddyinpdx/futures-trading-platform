@@ -1050,8 +1050,10 @@ async def _run_single_day_impl(
         run_uuid = UUID(backtest_run_id) if isinstance(backtest_run_id, str) else backtest_run_id
         day_start_dt = tz.localize(datetime.combine(backtest_date, dt_time.min))
         day_end_dt = tz.localize(datetime.combine(backtest_date + timedelta(days=1), dt_time.min))
-        closed_trades = await trade_repo.get_closed_trades_by_run_id(
-            run_uuid, day_start_dt, day_end_dt
+        from repositories.trades import CLOSED_STATUSES
+
+        closed_trades = await trade_repo.get_trades_by_run(
+            CLOSED_STATUSES, run_uuid, day_start_dt, day_end_dt
         )
 
         if not closed_trades and close_trades_at_end_of_rth:

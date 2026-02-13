@@ -12,9 +12,12 @@ Usage:
         return await repos.levels.get_current("SPX")
 """
 
-from typing import Optional
+from datetime import date, datetime, timedelta
+from typing import Literal, Optional
 
 from domain.types import QualificationStatsDict, TradeRowWithContext
+
+from .trades import CLOSED_STATUSES, OPEN_STATUSES, PENDING_STATUSES
 
 from .alerts import AlertRepository
 from .backtest_runs import BacktestRunRepository
@@ -130,80 +133,77 @@ class Repositories:
             self._events = EventRepository(self.db)
         return self._events
 
-    async def get_closed_trades_for_dashboard(
-        self, today_date, today_start
+    async def get_trades_for_date(
+        self,
+        category: Literal["open", "closed", "pending"],
+        target_date: date,
+        day_start: datetime,
     ) -> list[TradeRowWithContext]:
         """
-        Get closed trades for dashboard display.
+        Get trades for a date using EFFECTIVE STATE.
 
-        This is the SINGLE SOURCE OF TRUTH for determining which closed trades
-        to show for a given date. The rule is:
-        - If a completed backtest run includes this date, show ONLY trades from
-          the latest such run FOR THAT SPECIFIC DATE (not the entire run)
-        - Otherwise, show all closed trades from today
+        Single source of truth for UI trade display. For any category:
+        1. If a completed backtest exists for the date -> show backtest trades + post-backtest live trades
+        2. Otherwise -> show all live/sim trades
 
-        This logic is used by:
-        - /positions/closed endpoint
-        - PositionsSnapshotSubscriber (WebSocket broadcasts)
+        For "open" trades specifically: also checks for carry-forward from past backtests
+        (a backtest from yesterday may have left open positions).
 
         Args:
-            today_date: The date to check for backtest runs (date object)
-            today_start: Start of today as datetime (for closed_at filtering)
-
-        Returns:
-            List of closed trade dicts with confidence data
-        """
-        return await self.get_closed_trades_for_date(today_date, today_start)
-
-    async def get_closed_trades_for_date(self, target_date, day_start) -> list[TradeRowWithContext]:
-        """
-        Get closed trades for a specific date using EFFECTIVE STATE.
-
-        This is the SINGLE SOURCE OF TRUTH for determining which closed trades
-        to show for any date. The Effective State rule is:
-        - If a completed backtest run includes this date:
-          1. Show trades from the latest backtest run for that date
-          2. PLUS any live/sim trades created AFTER the backtest completed
-        - If no backtest run exists:
-          - Show all live/sim trades for that date
-
-        This logic is used by:
-        - /trades/closed endpoint
-        - /trades/stats endpoint
-        - PositionsSnapshotSubscriber (WebSocket broadcasts)
-
-        Args:
+            category: "open", "closed", or "pending"
             target_date: The date to check for backtest runs (date object)
-            day_start: Start of the day as datetime (for closed_at filtering)
+            day_start: Start of the day as datetime
 
         Returns:
-            List of closed trade dicts with confidence data
+            List of trade rows with context
         """
-        from datetime import timedelta
+        statuses = {
+            "open": OPEN_STATUSES,
+            "closed": CLOSED_STATUSES,
+            "pending": PENDING_STATUSES,
+        }[category]
+
+        # Closed trades are filtered by closed_at date; open/pending by opened_at
+        date_field = "closed_at" if category == "closed" else "opened_at"
 
         day_end = day_start + timedelta(days=1)
         latest_run = await self.backtest_runs.get_latest_for_date(target_date)
 
+        # Open trades: carry-forward from past backtests
+        if category == "open" and not latest_run:
+            fallback_run = await self.backtest_runs.get_latest_completed_before(target_date)
+            if fallback_run:
+                carry_forward = await self.trades.get_trades_by_run(statuses, fallback_run["id"])
+                if carry_forward:
+                    latest_run = fallback_run
+
         if latest_run:
-            # Get backtest trades for this specific date
-            backtest_trades = await self.trades.get_closed_trades_by_run_id(
-                latest_run["id"], day_start=day_start, day_end=day_end
+            backtest_trades = await self.trades.get_trades_by_run(
+                statuses, latest_run["id"], day_start, day_end, date_field=date_field
             )
-
-            # Get live/sim trades created AFTER the backtest completed
-            backtest_completed_at = latest_run.get("completed_at")
-            if backtest_completed_at:
-                live_trades_after = await self.trades.get_non_backtest_closed_trades_after(
-                    created_after=backtest_completed_at,
-                    day_start=day_start,
-                    day_end=day_end,
+            completed_at = latest_run.get("completed_at")
+            if completed_at:
+                live_after = await self.trades.get_non_backtest_trades_after(
+                    statuses, completed_at, day_start, day_end, date_field=date_field
                 )
-                # Combine: backtest trades + post-backtest live/sim trades
-                return backtest_trades + live_trades_after
-
+                return backtest_trades + live_after
             return backtest_trades
         else:
-            return await self.trades.get_closed_trades_for_day(day_start)
+            return await self.trades.get_non_backtest_trades(
+                statuses, day_start, day_end, date_field=date_field
+            )
+
+    async def get_closed_trades_for_dashboard(
+        self, today_date: date, today_start: datetime
+    ) -> list[TradeRowWithContext]:
+        """Get closed trades for dashboard display. Delegates to get_trades_for_date."""
+        return await self.get_trades_for_date("closed", today_date, today_start)
+
+    async def get_closed_trades_for_date(
+        self, target_date: date, day_start: datetime
+    ) -> list[TradeRowWithContext]:
+        """Get closed trades for a date using EFFECTIVE STATE. Delegates to get_trades_for_date."""
+        return await self.get_trades_for_date("closed", target_date, day_start)
 
     async def get_alert_stats_for_date(self, target_date, day_start) -> QualificationStatsDict:
         """

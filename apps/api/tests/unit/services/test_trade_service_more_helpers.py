@@ -38,9 +38,6 @@ def mock_repos():
 
     # Mock trades repository
     repos.trades = AsyncMock()
-    repos.trades.get_open_trades_by_run_id = AsyncMock(return_value=[])
-    repos.trades.get_open_trades_non_backtest = AsyncMock(return_value=[])
-    repos.trades.get_open_trades_non_backtest_after = AsyncMock(return_value=[])
     repos.trades.get_live_trades_by_ticker = AsyncMock(return_value=[])
 
     # Mock prices repository
@@ -50,6 +47,9 @@ def mock_repos():
     # Mock backtest_runs repository
     repos.backtest_runs = AsyncMock()
     repos.backtest_runs.get_latest_for_date = AsyncMock(return_value=None)
+
+    # Mock Repositories-level get_trades_for_date (unified effective-state method)
+    repos.get_trades_for_date = AsyncMock(return_value=[])
 
     return repos
 
@@ -289,29 +289,28 @@ class TestGetOpenTradesFiltered:
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
 
-        # No backtest run for today
-        mock_repos.backtest_runs.get_latest_for_date = AsyncMock(return_value=None)
-
         live_trades = [
             {"id": uuid4(), "ticker": "MES1", "status": "open"},
             {"id": uuid4(), "ticker": "MES1", "status": "open"},
         ]
-        mock_repos.trades.get_open_trades_non_backtest = AsyncMock(return_value=live_trades)
+        mock_repos.get_trades_for_date = AsyncMock(return_value=live_trades)
 
-        # Mock timezone
         pt_tz = pytz.timezone("America/Los_Angeles")
         service.tz = pt_tz
 
         result = await service.get_open_trades_filtered()
 
         assert len(result) == 2
-        mock_repos.trades.get_open_trades_non_backtest.assert_called_once()
+        mock_repos.get_trades_for_date.assert_called_once()
+        # Verify it was called with "open" category
+        call_args = mock_repos.get_trades_for_date.call_args
+        assert call_args[0][0] == "open"
 
     @pytest.mark.asyncio
     async def test_with_backtest_returns_backtest_trades(
         self, mock_db_pool, mock_system_config, mock_repos
     ):
-        """When backtest exists, return backtest trades."""
+        """When backtest exists, return backtest trades via get_trades_for_date."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
@@ -319,14 +318,10 @@ class TestGetOpenTradesFiltered:
         service.trade_repo = mock_repos.trades
 
         run_id = uuid4()
-        mock_repos.backtest_runs.get_latest_for_date = AsyncMock(
-            return_value={"id": run_id, "completed_at": None}
-        )
-
         backtest_trades = [
             {"id": uuid4(), "ticker": "MES1", "status": "open", "backtest_run_id": run_id},
         ]
-        mock_repos.trades.get_open_trades_by_run_id = AsyncMock(return_value=backtest_trades)
+        mock_repos.get_trades_for_date = AsyncMock(return_value=backtest_trades)
 
         pt_tz = pytz.timezone("America/Los_Angeles")
         service.tz = pt_tz
@@ -334,39 +329,27 @@ class TestGetOpenTradesFiltered:
         result = await service.get_open_trades_filtered()
 
         assert len(result) == 1
-        mock_repos.trades.get_open_trades_by_run_id.assert_called_once()
+        mock_repos.get_trades_for_date.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_with_completed_backtest_includes_live_after(
         self, mock_db_pool, mock_system_config, mock_repos
     ):
-        """After backtest completes, include live trades opened after."""
+        """After backtest completes, get_trades_for_date handles merging."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
 
-        run_id = uuid4()
-        pt_tz = pytz.timezone("America/Los_Angeles")
-        completed_at = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-
-        mock_repos.backtest_runs.get_latest_for_date = AsyncMock(
-            return_value={"id": run_id, "completed_at": completed_at}
-        )
-
-        backtest_trades = [
-            {"id": uuid4(), "ticker": "MES1", "backtest_run_id": run_id},
-        ]
-        live_trades_after = [
+        # get_trades_for_date handles the backtest + live merge internally
+        combined_trades = [
+            {"id": uuid4(), "ticker": "MES1", "backtest_run_id": uuid4()},
             {"id": uuid4(), "ticker": "MES1", "backtest_run_id": None},
         ]
+        mock_repos.get_trades_for_date = AsyncMock(return_value=combined_trades)
 
-        mock_repos.trades.get_open_trades_by_run_id = AsyncMock(return_value=backtest_trades)
-        mock_repos.trades.get_open_trades_non_backtest_after = AsyncMock(
-            return_value=live_trades_after
-        )
-
+        pt_tz = pytz.timezone("America/Los_Angeles")
         service.tz = pt_tz
 
         result = await service.get_open_trades_filtered()

@@ -708,10 +708,12 @@ class AlertQualifierSubscriber:
         open_trade_count = 0
         opposing_trade_count = 0
         if db_pool:
+            from repositories.trades import OPEN_STATUSES
+
             trade_repo = TradeRepository(db_pool)
             if is_backtest and event.backtest_run_id:
-                open_trades = await trade_repo.get_open_trades_by_run_id(
-                    UUID(event.backtest_run_id)
+                open_trades = await trade_repo.get_trades_by_run(
+                    OPEN_STATUSES, UUID(event.backtest_run_id)
                 )
             else:
                 from repositories.backtest_runs import BacktestRunRepository
@@ -724,8 +726,10 @@ class AlertQualifierSubscriber:
 
                 backtest_trades: list[TradeRowWithContext] = []
                 if latest_run:
-                    backtest_trades = await trade_repo.get_open_trades_by_run_id(latest_run["id"])
-                live_trades = await trade_repo.get_open_trades_non_backtest()
+                    backtest_trades = await trade_repo.get_trades_by_run(
+                        OPEN_STATUSES, latest_run["id"]
+                    )
+                live_trades = await trade_repo.get_non_backtest_trades(OPEN_STATUSES)
                 open_trades = backtest_trades + live_trades
             open_trade_count = len(open_trades)
 

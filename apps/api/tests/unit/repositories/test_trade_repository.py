@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 import pytz
 
-from repositories.trades import TradeRepository
+from repositories.trades import CLOSED_STATUSES, OPEN_STATUSES, TradeRepository
 
 
 @pytest.fixture
@@ -135,14 +135,14 @@ class TestGetTradeById:
 
 
 class TestGetOpenTrades:
-    """Tests for get_open_trades method."""
+    """Tests for get_non_backtest_trades(OPEN_STATUSES) method."""
 
     @pytest.mark.asyncio
     async def test_returns_open_trades(self, db_with_trades):
         """Should return open trades with expected fields."""
         repo = TradeRepository(db_with_trades)
 
-        trades = await repo.get_open_trades()
+        trades = await repo.get_non_backtest_trades(OPEN_STATUSES)
 
         assert len(trades) == 2
         trade = trades[0]
@@ -155,7 +155,7 @@ class TestGetOpenTrades:
         """Should not include closed or pending trades."""
         repo = TradeRepository(db_with_trades)
 
-        trades = await repo.get_open_trades()
+        trades = await repo.get_non_backtest_trades(OPEN_STATUSES)
 
         for trade in trades:
             assert trade["status"] == "open"
@@ -165,7 +165,7 @@ class TestGetOpenTrades:
         """Should return trades ordered by opened_at ascending (chronological)."""
         repo = TradeRepository(db_with_trades)
 
-        trades = await repo.get_open_trades()
+        trades = await repo.get_non_backtest_trades(OPEN_STATUSES)
 
         for i in range(len(trades) - 1):
             assert trades[i]["opened_at"] <= trades[i + 1]["opened_at"]
@@ -263,33 +263,32 @@ class TestGetPendingTrades:
 
 
 class TestGetClosedTradesToday:
-    """Tests for get_closed_trades_today method."""
+    """Tests for get_non_backtest_trades(CLOSED_STATUSES) method."""
 
     @pytest.mark.asyncio
     async def test_returns_closed_trades(self, db_with_trades):
         """Should return closed trades from today."""
         repo = TradeRepository(db_with_trades)
         today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = today_start + timedelta(days=1)
 
-        trades = await repo.get_closed_trades_today(today_start)
+        trades = await repo.get_non_backtest_trades(CLOSED_STATUSES, today_start, day_end)
 
         assert len(trades) == 2
         for trade in trades:
-            assert trade["closed_at"] >= today_start
+            assert trade["opened_at"] >= today_start
 
     @pytest.mark.asyncio
     async def test_excludes_backtest_trades(self, db):
         """
         Should EXCLUDE trades that belong to a backtest run.
 
-        This is critical for the dashboard flow:
-        - get_closed_trades_for_dashboard() checks for backtest first
-        - If NO backtest exists for the date, it calls get_closed_trades_today()
-        - get_closed_trades_today() must only return REAL trades (non-backtest)
-        - Otherwise, stray backtest trades would pollute the real trade list
+        get_non_backtest_trades filters by backtest_run_id IS NULL,
+        so stray backtest trades are excluded from real trade lists.
         """
         repo = TradeRepository(db)
         today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = today_start + timedelta(days=1)
 
         # Create a backtest run
         backtest_run_id = uuid4()
@@ -339,7 +338,7 @@ class TestGetClosedTradesToday:
             backtest_run_id,
         )
 
-        trades = await repo.get_closed_trades_today(today_start)
+        trades = await repo.get_non_backtest_trades(CLOSED_STATUSES, today_start, day_end)
 
         # Should only return the REAL trade, not the backtest trade
         assert len(trades) == 1

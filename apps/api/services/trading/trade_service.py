@@ -285,6 +285,7 @@ class TradeService:
                     time_context=time_context,
                     position_config=position_config,
                     profile_name=profile_name,
+                    backtest_run_id=backtest_run_id,
                 )
                 return {
                     "action": "approval_required",
@@ -309,6 +310,7 @@ class TradeService:
                     time_context=time_context,
                     position_config=position_config,
                     profile_name=profile_name,
+                    backtest_run_id=backtest_run_id,
                 )
                 return {
                     "action": "pending",
@@ -406,6 +408,7 @@ class TradeService:
                 time_context=time_context,
                 position_config=position_config,
                 profile_name=profile_name,
+                backtest_run_id=backtest_run_id,
             )
             return {
                 "action": "approval_required",
@@ -624,6 +627,7 @@ class TradeService:
         profile_name: Optional[str] = None,
         cancel_pending_price: Optional[float] = None,
         expires_at: Optional[datetime] = None,
+        backtest_run_id: Optional[str] = None,
     ) -> TradeRow:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -715,6 +719,8 @@ class TradeService:
             trade_data["cancel_pending_price"] = Decimal(str(cancel_pending_price))
         if expires_at is not None:
             trade_data["expires_at"] = expires_at
+        if backtest_run_id is not None:
+            trade_data["backtest_run_id"] = UUID(backtest_run_id)
 
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(trade_data)
@@ -1375,7 +1381,9 @@ class TradeService:
         Returns:
             List of open trade rows from the specified backtest run
         """
-        return await self.trade_repo.get_open_trades_by_run_id(run_id)
+        from repositories.trades import OPEN_STATUSES
+
+        return await self.trade_repo.get_trades_by_run(OPEN_STATUSES, run_id)
 
     async def trigger_pending_orders(
         self,
@@ -1733,8 +1741,10 @@ class TradeService:
         Returns:
             List of closed trade dicts with qualification details
         """
-        return await self.trade_repo.get_closed_trades_by_run_id(
-            run_id, day_start=day_start, day_end=day_end
+        from repositories.trades import CLOSED_STATUSES
+
+        return await self.trade_repo.get_trades_by_run(
+            CLOSED_STATUSES, run_id, day_start=day_start, day_end=day_end
         )
 
     # =========================================================================
@@ -2443,42 +2453,15 @@ class TradeService:
         """
         Get open trades with backtest run filtering applied.
 
-        This is the SINGLE SOURCE OF TRUTH for which open trades to display:
-        - If a backtest run exists for today, show trades from that run
-          PLUS any non-backtest open trades opened AFTER the run completed
-          (allows live trading during the day after running a backtest)
-        - Otherwise, show only non-backtest open trades (live/sim)
+        Delegates to Repositories.get_trades_for_date which is the SINGLE SOURCE
+        OF TRUTH for effective-state trade display.
 
         Returns:
             List of open trade rows
         """
         today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
         today_date = today_start.date()
-
-        latest_run = await self.repos.backtest_runs.get_latest_for_date(today_date)
-        if not latest_run:
-            # No backtest covers today — check for open trades from a past run
-            fallback_run = await self.repos.backtest_runs.get_latest_completed_before(today_date)
-            if fallback_run:
-                carry_forward = await self.trade_repo.get_open_trades_by_run_id(fallback_run["id"])
-                if carry_forward:
-                    latest_run = fallback_run
-
-        if latest_run:
-            # Get all open trades for this run — run_id is sufficient filter.
-            # No today_start filter: carryover trades were opened on prior days
-            # but must still appear (matches REST /trades/open behavior).
-            backtest_trades = await self.trade_repo.get_open_trades_by_run_id(latest_run["id"])
-            # Also get any non-backtest trades opened after the backtest completed
-            completed_at = latest_run.get("completed_at")
-            if completed_at is not None:
-                live_trades_after = await self.trade_repo.get_open_trades_non_backtest_after(
-                    completed_at, today_start
-                )
-                return backtest_trades + live_trades_after
-            return backtest_trades
-        else:
-            return await self.trade_repo.get_open_trades_non_backtest(today_start=today_start)
+        return await self.repos.get_trades_for_date("open", today_date, today_start)
 
     async def _build_ticker_prices(self, today_date: date) -> dict[str, TickerPriceInfoDict]:
         """
