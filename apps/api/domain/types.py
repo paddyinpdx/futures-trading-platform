@@ -314,16 +314,12 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     - zone_low, zone_high: FVG zone boundaries
     """
 
-    # REV new format (signal candle OHLC)
+    # REV new format (alert candle OHLC)
     confidence: float  # Confidence score from indicator
-    alert_candle_open: float  # Alert candle open (legacy key)
-    alert_candle_high: float  # Alert candle high (legacy key)
-    alert_candle_low: float  # Alert candle low (legacy key)
-    alert_candle_close: float  # Alert candle close (legacy key)
-    signal_open: float  # Signal candle open
-    signal_high: float  # Signal candle high
-    signal_low: float  # Signal candle low
-    signal_close: float  # Signal candle close
+    alert_candle_open: float  # Alert candle open
+    alert_candle_high: float  # Alert candle high
+    alert_candle_low: float  # Alert candle low
+    alert_candle_close: float  # Alert candle close
 
     # Legacy REV / FVGREV fields
     cancel_pending_price: float  # Extreme low/high that invalidates setup

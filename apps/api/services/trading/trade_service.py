@@ -424,7 +424,11 @@ class TradeService:
         # REV/REVM retrace entry: create pending limit order instead of market entry
         alert_source = alert.get("source", "")
         alert_metadata = alert.get("metadata")
-        if alert_source in ("REV", "REVM") and alert_metadata and "signal_open" in alert_metadata:
+        if (
+            alert_source in ("REV", "REVM")
+            and alert_metadata
+            and "alert_candle_open" in alert_metadata
+        ):
             return await self._create_retrace_pending_trade(
                 alert_id=alert_id,
                 alert=alert,
@@ -496,10 +500,10 @@ class TradeService:
             min_body_pts if min_body_pts is not None else EntrySettings().min_body_pts
         )
 
-        signal_open = float(metadata["signal_open"])
-        signal_high = float(metadata["signal_high"])
-        signal_low = float(metadata["signal_low"])
-        signal_close = float(metadata["signal_close"])
+        signal_open = float(metadata["alert_candle_open"])
+        signal_high = float(metadata["alert_candle_high"])
+        signal_low = float(metadata["alert_candle_low"])
+        signal_close = float(metadata["alert_candle_close"])
 
         direction = alert.get("direction") or "bullish"
         is_bullish = direction.lower() in ("bullish", "long")
