@@ -191,6 +191,21 @@ class ConvictionFadingGateSettings(BaseModel):
     enabled: bool = Field(False, description="Enable conviction fading gate")
 
 
+class DuplicateRevDirectionGateSettings(BaseModel):
+    """Blocks REV/REVM alerts when there's already an open REV trade in the same direction."""
+
+    enabled: bool = Field(False, description="Enable REV one-per-direction gate")
+
+
+class RevCounterFvgrevGateSettings(BaseModel):
+    """Blocks REV/REVM alerts that oppose an open FVGREV trade at a nearby price."""
+
+    enabled: bool = Field(False, description="Enable REV counter-FVGREV gate")
+    max_distance: float = Field(
+        20.0, ge=1.0, description="Max distance in points between alert prices to block"
+    )
+
+
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default."""
 
@@ -220,6 +235,12 @@ class TradeGatesSettings(BaseModel):
     )
     conviction_fading: ConvictionFadingGateSettings = Field(
         default_factory=lambda: ConvictionFadingGateSettings(enabled=False)
+    )
+    duplicate_rev_direction: DuplicateRevDirectionGateSettings = Field(
+        default_factory=lambda: DuplicateRevDirectionGateSettings(enabled=False)
+    )
+    rev_counter_fvgrev: RevCounterFvgrevGateSettings = Field(
+        default_factory=lambda: RevCounterFvgrevGateSettings(enabled=False, max_distance=20.0)
     )
 
 

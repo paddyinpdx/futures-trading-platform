@@ -469,6 +469,59 @@ class AlertQualifierSubscriber:
                         "trade_alert_qualification_id": str(qual_id),
                     }
 
+                # Check REV one-per-direction in fast path
+                if gating_context.has_same_direction_rev_trade and event.source in ("REV", "REVM"):
+                    from repositories.trades import _normalize_direction
+
+                    reason = (
+                        f"duplicate_rev_direction:{_normalize_direction(event.direction or '')}"
+                    )
+                    alert_id = (
+                        UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                    )
+                    backtest_run_uuid = (
+                        UUID(effective_backtest_run_id)
+                        if isinstance(effective_backtest_run_id, str)
+                        else effective_backtest_run_id
+                    )
+                    qual_id = await alert_repo.store_early_disqualification(
+                        alert_id, reason, backtest_run_uuid
+                    )
+                    await self._publish_disqualified(event, reason, None)
+                    return {
+                        "action": "disqualified",
+                        "reason": reason,
+                        "qualification_tags": [],
+                        "trade_alert_qualification_id": str(qual_id),
+                    }
+
+                # Check REV counter-FVGREV in fast path
+                if gating_context.has_nearby_opposing_fvgrev_trade and event.source in (
+                    "REV",
+                    "REVM",
+                ):
+                    from repositories.trades import _normalize_direction
+
+                    reason = f"rev_counter_fvgrev:{_normalize_direction(event.direction or '')}"
+                    alert_id = (
+                        UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                    )
+                    backtest_run_uuid = (
+                        UUID(effective_backtest_run_id)
+                        if isinstance(effective_backtest_run_id, str)
+                        else effective_backtest_run_id
+                    )
+                    qual_id = await alert_repo.store_early_disqualification(
+                        alert_id, reason, backtest_run_uuid
+                    )
+                    await self._publish_disqualified(event, reason, None)
+                    return {
+                        "action": "disqualified",
+                        "reason": reason,
+                        "qualification_tags": [],
+                        "trade_alert_qualification_id": str(qual_id),
+                    }
+
                 # Store minimal qualification record
                 alert_id = (
                     UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -707,6 +760,8 @@ class AlertQualifierSubscriber:
         # Backtest: only this run's trades. Live: Effective State (latest backtest + live).
         open_trade_count = 0
         opposing_trade_count = 0
+        has_same_direction_rev_trade = False
+        has_nearby_opposing_fvgrev_trade = False
         if db_pool:
             from repositories.trades import OPEN_STATUSES
 
@@ -741,6 +796,44 @@ class AlertQualifierSubscriber:
                 alert_trade_dir = _normalize_direction(event.direction)
                 opposing_trade_count = sum(
                     1 for t in open_trades if t.get("direction") != alert_trade_dir
+                )
+
+            # Check for same-direction REV trades (for duplicate_rev_direction gate)
+            rev_gate = settings.qualification.gates.duplicate_rev_direction
+            if (
+                rev_gate.enabled
+                and event.source in ("REV", "REVM")
+                and event.direction
+                and open_trades
+            ):
+                from repositories.trades import _normalize_direction
+
+                alert_trade_dir = _normalize_direction(event.direction)
+                has_same_direction_rev_trade = any(
+                    t.get("alert_source") in ("REV", "REVM")
+                    and t.get("direction") == alert_trade_dir
+                    for t in open_trades
+                )
+
+            # Check for nearby opposing FVGREV trades (for rev_counter_fvgrev gate)
+            rcf_gate = settings.qualification.gates.rev_counter_fvgrev
+            if (
+                rcf_gate.enabled
+                and event.source in ("REV", "REVM")
+                and event.direction
+                and event.price
+                and open_trades
+            ):
+                from repositories.trades import _normalize_direction
+
+                alert_trade_dir = _normalize_direction(event.direction)
+                alert_price = float(event.price)
+                max_dist = rcf_gate.max_distance
+                has_nearby_opposing_fvgrev_trade = any(
+                    t.get("alert_source") == "FVGREV"
+                    and t.get("direction") != alert_trade_dir
+                    and abs(float(t.get("entry_price", 0)) - alert_price) <= max_dist
+                    for t in open_trades
                 )
 
         # Fetch require_approval (skip for backtest)
@@ -794,6 +887,8 @@ class AlertQualifierSubscriber:
             system_timezone=timezone,
             current_market_price=current_market_price,
             opposing_trade_count=opposing_trade_count,
+            has_same_direction_rev_trade=has_same_direction_rev_trade,
+            has_nearby_opposing_fvgrev_trade=has_nearby_opposing_fvgrev_trade,
             allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,
             allowed_windows=allowed_windows_minutes,
         )

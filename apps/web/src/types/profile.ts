@@ -84,6 +84,8 @@ export interface TradingProfileSettings {
       choppiness?: { enabled: boolean; max_choppiness?: number }
       adx_exhaustion?: { enabled: boolean }
       conviction_fading?: { enabled: boolean }
+      duplicate_rev_direction?: { enabled: boolean }
+      rev_counter_fvgrev?: { enabled: boolean; max_distance?: number }
     }
   }
   management: {

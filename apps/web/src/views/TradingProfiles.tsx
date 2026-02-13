@@ -899,6 +899,117 @@ export function TradingProfiles() {
                     </TooltipProvider>
                   </div>
                   <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
+                    Trade Stacking
+                  </p>
+                  {/* REV One Per Direction */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.duplicate_rev_direction?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            duplicate_rev_direction: {
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      REV: One Per Direction
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>REV One Per Direction Gate</p>
+                          <p>
+                            Blocks REV/REVM trade alerts when there is already an open trade from a
+                            REV/REVM alert in the same direction. Prevents stacking multiple REV
+                            trades from consecutive candles.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+
+                  {/* REV Counter-FVGREV */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.rev_counter_fvgrev?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            rev_counter_fvgrev: {
+                              ...editedSettings.qualification?.gates?.rev_counter_fvgrev,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      REV Counter-FVGREV
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>REV Counter-FVGREV Gate</p>
+                          <p>
+                            Blocks REV/REVM trade alerts that oppose an open FVGREV trade when the
+                            alert prices are close together. Protects FVGREV zone plays from being
+                            contradicted by nearby REV noise.
+                          </p>
+                          <p className='mt-1 text-blue-200'>
+                            Settings: max_distance in pts (default 20).
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    {editedSettings.qualification?.gates?.rev_counter_fvgrev?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Max distance</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.rev_counter_fvgrev
+                            ?.max_distance ?? 20}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                rev_counter_fvgrev: {
+                                  ...editedSettings.qualification?.gates?.rev_counter_fvgrev,
+                                  enabled: true,
+                                  max_distance: parseFloat(e.target.value) || 20,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='5'
+                          min='1'
+                        />
+                        <span className='text-sm text-muted-foreground'>pts</span>
+                      </>
+                    )}
+                  </div>
+
+                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
                     Price Obstacles
                   </p>
                   {/* Opposing Zone Wall */}

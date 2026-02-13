@@ -101,6 +101,7 @@ from domain.types import (
     SystemConfigDict,
     TradeAlertForBacktest,
     TradeRow,
+    TradeRowWithContext,
     TradingEngineProtocol,
 )
 
@@ -420,12 +421,12 @@ async def _run_backtest_impl(
             max_profit = agg_summary.get("max_profit", 0)
             max_dd = agg_summary.get("max_drawdown", 0)
             log_info(
-                f"@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${final_pnl} | Peak: ${max_profit} | Drawdown: ${max_dd} @@@@@@@@"
+                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
+                f"| P&L: ${final_pnl} | Peak: ${max_profit} | Drawdown: ${max_dd} @@@@@@@@@@@@@@"
             )
         else:
             log_info(
-                f"@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s @@@@@@@@"
+                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s @@@@@@@@@@@@@@"
             )
 
         # Return minimal info - all stats come from /trades/stats endpoint
@@ -1043,6 +1044,7 @@ async def _run_single_day_impl(
     # =======================================================================
     # POST-PROCESSING: Check trades, annotate gaps, suppress empty days
     # =======================================================================
+    closed_trades: list[TradeRowWithContext] = []
     if backtest_run_id and price_coverage:
         from repositories.trades import TradeRepository
 
@@ -1084,6 +1086,32 @@ async def _run_single_day_impl(
     timer.stop("total")
     timer.log_summary(date_str)
     log_debug(f"  price_events_skipped: {price_events_skipped}")
+
+    # Day P&L summary
+    if closed_trades:
+        total_pnl = sum(float(t.get("pnl_dollars", 0) or 0) for t in closed_trades)
+        wins = sum(1 for t in closed_trades if float(t.get("pnl_dollars", 0) or 0) > 0)
+        losses = len(closed_trades) - wins
+        emoji = "🟢💲" if total_pnl >= 0 else "🔴💲"
+        summary = (
+            f"{emoji} {date_str}: {len(closed_trades)} trades "
+            f"({wins}W/{losses}L), P&L: ${total_pnl:+,.2f}"
+        )
+    else:
+        emoji = "⚪"
+        summary = f"{emoji} {date_str}: 0 trades"
+    # Match the BACKTEST header total width (24 "=" each side + inner text)
+    # Header: "======================== BACKTEST 2026-02-12 Ended (X.Xs) ========================"
+    header_width = 24 + len(f" BACKTEST {date_str} Ended (0.0s) ") + 24
+    # Emojis display as ~2 chars wide but len() counts them as 1
+    emoji_extra = (
+        summary.count("🟢") + summary.count("🔴") + summary.count("💲") + summary.count("⚪")
+    )
+    content_display_width = len(summary) + emoji_extra + 2  # +2 for surrounding spaces
+    pad_total = max(header_width - content_display_width, 0)
+    pad_left = pad_total // 2
+    pad_right = pad_total - pad_left
+    log_info(f"{'=' * pad_left} {summary} {'=' * pad_right}")
 
     # Derive equity metrics from curve
     equity_metrics: dict[str, JsonValue] = {}
