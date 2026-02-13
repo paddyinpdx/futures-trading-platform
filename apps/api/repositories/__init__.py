@@ -164,7 +164,9 @@ class Repositories:
         }[category]
 
         # Closed trades are filtered by closed_at date; open/pending by opened_at
-        date_field = "closed_at" if category == "closed" else "opened_at"
+        date_field: Literal["opened_at", "closed_at"] = (
+            "closed_at" if category == "closed" else "opened_at"
+        )
 
         day_end = day_start + timedelta(days=1)
         latest_run = await self.backtest_runs.get_latest_for_date(target_date)

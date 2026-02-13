@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Dict, List, Optional, Union, cast
+from typing import Dict, List, Literal, Optional, Union, cast
 from uuid import UUID
 
 from domain.types import (
@@ -144,7 +144,7 @@ class TradeRepository(BaseRepository):
         run_id: UUID,
         day_start: Optional[datetime] = None,
         day_end: Optional[datetime] = None,
-        date_field: str = "opened_at",
+        date_field: Literal["opened_at", "closed_at"] = "opened_at",
     ) -> List[TradeRowWithContext]:
         """Get trades from a specific backtest run, optionally filtered to a day.
 
@@ -183,7 +183,7 @@ class TradeRepository(BaseRepository):
         statuses: list[str],
         day_start: Optional[datetime] = None,
         day_end: Optional[datetime] = None,
-        date_field: str = "opened_at",
+        date_field: Literal["opened_at", "closed_at"] = "opened_at",
     ) -> List[TradeRowWithContext]:
         """Get live/sim trades (no backtest_run_id), optionally filtered to a day.
 
@@ -235,7 +235,7 @@ class TradeRepository(BaseRepository):
         opened_after: datetime,
         day_start: datetime,
         day_end: datetime,
-        date_field: str = "opened_at",
+        date_field: Literal["opened_at", "closed_at"] = "opened_at",
     ) -> List[TradeRowWithContext]:
         """Get live/sim trades opened after a timestamp (post-backtest effective state).
 
