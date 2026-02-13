@@ -1,25 +1,16 @@
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
+import { EquityCurveChart } from '@/components/trading/EquityCurveChart'
 import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
 import { PositionCard } from '@/components/trading/PositionCard'
 import { StatsGrid } from '@/components/trading/StatsGrid'
 import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip as ChartTooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 // Shared stats interface - same data for today and historical
 interface TradeStats {
@@ -36,6 +27,8 @@ interface TradeStats {
   max_drawdown: number
   open_count?: number
 }
+
+const EMPTY_EQUITY_CURVE: [number, number][] = []
 
 interface DashboardProps {
   onEditPendingOrder?: (order: PendingOrder) => void
@@ -149,16 +142,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
   }
 
-  // Transform equity curve for Recharts (must be before early return)
-  const equityCurveData = useMemo(() => {
-    if (!stats?.equity_curve || stats.equity_curve.length === 0) return []
-    return stats.equity_curve.map(([ts, equity]) => ({
-      ts,
-      time: new Date(ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
-      equity: Math.round(equity * 100) / 100,
-    }))
-  }, [stats])
-
   // Loading state
   const isLoading = isToday
     ? (loading && openPositions.length === 0 && closedPositions.length === 0) || statsLoading
@@ -204,67 +187,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         exitBreakdown={stats?.exit_breakdown}
       />
 
-      {/* Equity Curve Chart - show when curve data available */}
-      {equityCurveData.length > 0 && (
-        <Card>
-          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Equity Curve</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width='100%' height={250}>
-              <AreaChart data={equityCurveData}>
-                <CartesianGrid strokeDasharray='3 3' stroke='#374151' />
-                <XAxis
-                  dataKey='time'
-                  stroke='#9CA3AF'
-                  style={{ fontSize: '11px' }}
-                  interval='preserveStartEnd'
-                />
-                <YAxis
-                  stroke='#9CA3AF'
-                  style={{ fontSize: '11px' }}
-                  tickFormatter={(v: number) => `$${v}`}
-                />
-                <ChartTooltip
-                  contentStyle={{
-                    backgroundColor: '#1F2937',
-                    border: '1px solid #374151',
-                    borderRadius: '6px',
-                    color: '#F3F4F6',
-                  }}
-                  labelStyle={{ color: '#9CA3AF', marginBottom: '4px' }}
-                  labelFormatter={(_label, payload) => {
-                    const ts = payload?.[0]?.payload?.ts
-                    if (ts) {
-                      return new Date(ts).toLocaleTimeString('en-US', {
-                        hour: 'numeric',
-                        minute: '2-digit',
-                        second: '2-digit',
-                      })
-                    }
-                    return _label
-                  }}
-                  formatter={(value: number) => [`$${value.toFixed(2)}`, 'Equity']}
-                />
-                <ReferenceLine y={0} stroke='#6B7280' strokeDasharray='3 3' />
-                <defs>
-                  <linearGradient id='equityGradient' x1='0' y1='0' x2='0' y2='1'>
-                    <stop offset='5%' stopColor='#3B82F6' stopOpacity={0.3} />
-                    <stop offset='95%' stopColor='#3B82F6' stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <Area
-                  type='monotone'
-                  dataKey='equity'
-                  stroke='#3B82F6'
-                  strokeWidth={2}
-                  fill='url(#equityGradient)'
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-      )}
+      {/* Equity Curve Chart - memoised to avoid re-rendering on P&L updates */}
+      <EquityCurveChart equityCurve={stats?.equity_curve ?? EMPTY_EQUITY_CURVE} />
 
       {/* Pending Orders Grid - only show for today */}
       {isToday && (
