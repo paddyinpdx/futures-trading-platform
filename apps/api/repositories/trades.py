@@ -675,7 +675,12 @@ class TradeRepository(BaseRepository):
             List[TradeRowWithContext], await self.fetch(query, day_start, day_end, created_after)
         )
 
-    async def cancel_trade(self, trade_id: UUID, status: str = "cancelled") -> str:
+    async def cancel_trade(
+        self,
+        trade_id: UUID,
+        status: str = "cancelled",
+        closed_at: Optional[datetime] = None,
+    ) -> str:
         """
         Cancel a pending trade.
 
@@ -683,22 +688,34 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
             status: Cancellation status. Values:
                 - 'cancelled': Manual cancellation by user (default)
-                - 'expired': Market closed, order was still open
-                - 'invalidated': Trade engine criteria met (e.g., FVGREV pivot violated)
+                - 'expired': Time-based expiration or market closed
+                - 'invalidated': Trade engine criteria met (e.g., cancel_pending_price violated)
+            closed_at: Override for closed_at timestamp (used in backtesting for simulation time).
+                       If None, uses NOW().
 
         Returns:
             Command result string (e.g., 'UPDATE 1')
         """
-        query = """
-            UPDATE trades
-            SET status = $2, closed_at = NOW()
-            WHERE id = $1
-        """
-        result = await self.execute(query, trade_id, status)
+        if closed_at is not None:
+            query = """
+                UPDATE trades
+                SET status = $2, closed_at = $3
+                WHERE id = $1
+            """
+            result = await self.execute(query, trade_id, status, closed_at)
+        else:
+            query = """
+                UPDATE trades
+                SET status = $2, closed_at = NOW()
+                WHERE id = $1
+            """
+            result = await self.execute(query, trade_id, status)
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
             if cached:
                 cached["status"] = status
+                if closed_at is not None:
+                    cached["closed_at"] = closed_at
                 _bump_generation()
         return result
 

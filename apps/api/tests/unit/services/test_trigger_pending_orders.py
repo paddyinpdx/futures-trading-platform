@@ -563,7 +563,7 @@ class TestFVGREVInvalidation:
 
         # Should cancel with 'invalidated' reason, NOT trigger
         mock_repos.trades.cancel_trade.assert_called_once_with(
-            bullish_fvgrev_pending["id"], status="invalidated"
+            bullish_fvgrev_pending["id"], status="invalidated", closed_at=None
         )
         service._create_trade.assert_not_called()
 
@@ -619,7 +619,7 @@ class TestFVGREVInvalidation:
 
         # Should cancel with 'invalidated' reason, NOT trigger
         mock_repos.trades.cancel_trade.assert_called_once_with(
-            bearish_fvgrev_pending["id"], status="invalidated"
+            bearish_fvgrev_pending["id"], status="invalidated", closed_at=None
         )
         service._create_trade.assert_not_called()
 

@@ -17,7 +17,10 @@ Naming conventions:
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Literal, Optional, Protocol, TypedDict, Union
+from typing import TYPE_CHECKING, Literal, Optional, Protocol, TypedDict, Union
+
+if TYPE_CHECKING:
+    from context.time import TimeContext
 from uuid import UUID
 
 import pytz
@@ -52,7 +55,9 @@ class TradingEngineProtocol(Protocol):
     market_close: time
 
     # Methods for trade management
-    async def check_pending_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
+    async def check_pending_trades(
+        self, ticker: str, price: float, time_context: Optional["TimeContext"] = None
+    ) -> list["TradeRow"]: ...
     async def check_open_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
     async def check_live_trades(self, ticker: str) -> list["TradeRow"]: ...
 

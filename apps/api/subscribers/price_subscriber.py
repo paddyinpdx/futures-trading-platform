@@ -199,7 +199,9 @@ class TradeMonitoringSubscriber:
 
         try:
             # Trigger pending limit orders that hit their price
-            await trading_engine.check_pending_trades(event.ticker, event.price)
+            await trading_engine.check_pending_trades(
+                event.ticker, event.price, time_context=event.time_context
+            )
 
             # Check simulation trades (price-based exit conditions)
             backtest_run_uuid = None

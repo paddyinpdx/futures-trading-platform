@@ -1475,9 +1475,16 @@ class TradeService:
                     "⚡",
                 )
 
-        # Handle invalidations first
+        # Resolve simulation timestamp for closed_at (backtest uses sim time)
+        sim_closed_at = (
+            time_context.current_time if time_context and time_context.current_time else None
+        )
+
+        # Handle invalidations
         for pending in invalidations:
-            await self.trade_repo.cancel_trade(pending["id"], status="invalidated")
+            await self.trade_repo.cancel_trade(
+                pending["id"], status="invalidated", closed_at=sim_closed_at
+            )
 
         if not decisions:
             return
