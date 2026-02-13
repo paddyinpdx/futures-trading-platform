@@ -30,6 +30,7 @@ from domain.types import (
     ParsedPriceAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedTradeAlertDict,
+    TradeAlertMetadataDict,
     ParsedZoneFillAlertDict,
     ParsedZoneNewAlertDict,
 )
@@ -690,7 +691,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 result["pattern_type"] = parts[3]
 
                 if len(parts) >= 9:
-                    # New format: REV|TICKER|DIR|PATTERN|CONF|O|H|L|C
+                    # New format: REV|TICKER|DIR|PATTERN|CONF|O|H|L|C[|CONFIRM_TIME]
                     try:
                         confidence = float(parts[4])
                         alert_candle_open = float(parts[5])
@@ -699,13 +700,16 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                         alert_candle_close = float(parts[8])
                         # Price field = alert candle close (reference price)
                         result["price"] = alert_candle_close
-                        result["metadata"] = {
+                        metadata: TradeAlertMetadataDict = {
                             "confidence": confidence,
                             "alert_candle_open": alert_candle_open,
                             "alert_candle_high": alert_candle_high,
                             "alert_candle_low": alert_candle_low,
                             "alert_candle_close": alert_candle_close,
                         }
+                        if len(parts) >= 10 and parts[9].strip():
+                            metadata["confirm_time"] = parts[9].strip()
+                        result["metadata"] = metadata
                     except (ValueError, TypeError):
                         log_warning(f"REV parse error: could not parse OHLC from {parts}")
                 else:
