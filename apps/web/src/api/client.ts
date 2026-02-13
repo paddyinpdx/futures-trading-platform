@@ -685,6 +685,10 @@ class KeryxAPI {
     return this.request(`/backtest/runs/${runId}`)
   }
 
+  async cancelBacktestRun(runId: string): Promise<void> {
+    return this.request(`/backtest/runs/${runId}/cancel`, { method: 'POST' })
+  }
+
   // Backfill - CSV Upload
   async previewBackfillUpload(file: File, dataType?: string): Promise<{
     filename: string

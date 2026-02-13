@@ -685,11 +685,21 @@ export function Backtest() {
     }
   }
 
-  const stopBacktest = () => {
+  const stopBacktest = async () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
       abortControllerRef.current = null
       setLoading(false)
+
+      // Cancel server-side: look up the running backtest and cancel it
+      try {
+        const { runs } = await api.getBacktestRuns(1, 0, 'running')
+        if (runs.length > 0) {
+          await api.cancelBacktestRun(runs[0].id)
+        }
+      } catch {
+        // Best-effort — server may have already finished
+      }
     }
   }
 

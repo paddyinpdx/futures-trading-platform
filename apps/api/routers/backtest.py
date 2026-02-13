@@ -273,6 +273,15 @@ def _validate_backtest_request(
 # === Run History Endpoints ===
 
 
+@router.post("/runs/{run_id}/cancel")
+async def cancel_backtest_run(run_id: UUID) -> dict[str, str]:
+    """Cancel a running backtest."""
+    cancelled = backtesting.cancel_backtest(str(run_id))
+    if not cancelled:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found or already finished")
+    return {"status": "cancelled", "run_id": str(run_id)}
+
+
 @router.get("/runs", response_model=BacktestRunListResponse)
 async def list_backtest_runs(
     limit: int = Query(default=50, ge=1, le=200),
