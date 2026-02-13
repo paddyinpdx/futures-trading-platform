@@ -41,5 +41,5 @@ class TradeAlertRequest(BaseModel):
     )
     metadata: Optional[dict[str, Any]] = Field(
         default=None,
-        description="Alert-specific metadata (e.g., REV signal candle OHLC, FVGREV zone data)",
+        description="Alert-specific metadata (e.g., REV alert candle OHLC, FVGREV zone data)",
     )

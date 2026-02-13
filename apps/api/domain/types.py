@@ -299,22 +299,22 @@ class TradeAlertMetadataDict(TypedDict, total=False):
 
     REV fields (new format):
     - confidence: confidence score from indicator
-    - signal_open/high/low/close: signal candle OHLC for retrace entry computation
+    - alert_candle_open/high/low/close: alert candle OHLC
 
     Legacy REV fields:
-    - cancel_pending_price: price that invalidates setup (signal candle extreme)
+    - cancel_pending_price: price that invalidates setup (alert candle extreme)
     - confirm_time: ISO datetime in PT when bar confirms
 
     FVGREV-only fields:
     - zone_low, zone_high: FVG zone boundaries
     """
 
-    # REV new format (signal candle OHLC)
+    # REV new format (alert candle OHLC)
     confidence: float  # Confidence score from indicator
-    signal_open: float  # Signal candle open
-    signal_high: float  # Signal candle high
-    signal_low: float  # Signal candle low
-    signal_close: float  # Signal candle close
+    alert_candle_open: float  # Alert candle open
+    alert_candle_high: float  # Alert candle high
+    alert_candle_low: float  # Alert candle low
+    alert_candle_close: float  # Alert candle close
 
     # Legacy REV / FVGREV fields
     cancel_pending_price: float  # Extreme low/high that invalidates setup
@@ -352,7 +352,7 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     icons: Optional[str]  # Display icons for the alert
     metadata: Optional[
         ParsedFVGRevAlertDict
-    ]  # Alert metadata (REV: signal OHLC, FVGREV: zone data)
+    ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)
 
     # Added when alert is stored/retrieved from DB
     timestamp: Optional[str]  # ISO format timestamp string
@@ -548,7 +548,7 @@ class TradeAlertRow(TypedDict, total=False):
     icons: Optional[str]
     metadata: Optional[
         ParsedFVGRevAlertDict
-    ]  # Alert metadata (REV: signal OHLC, FVGREV: zone data)
+    ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)
 
 
 class TradeAlertQualificationRow(TypedDict, total=False):
@@ -577,7 +577,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     icons: Optional[str]
     metadata: Optional[
         ParsedFVGRevAlertDict
-    ]  # Alert metadata (REV: signal OHLC, FVGREV: zone data)
+    ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)
 
     # From trade_alert_qualifications (joined)
     trade_alert_qualification_id: Optional[UUID]  # Aliased from eq.id

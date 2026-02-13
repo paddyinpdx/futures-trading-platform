@@ -646,7 +646,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     Supports formats:
     1. Pipe-delimited REV format (new): "REV|TICKER|DIR|PATTERN|CONF|O|H|L|C"
        - Example: "REV|MES1|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
-       - OHLC = signal candle; backend computes retrace entry + stop from these
+       - OHLC = alert candle; stored in metadata for analysis
     2. Pipe-delimited REV format (legacy): "REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]"
        - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
     3. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
@@ -693,18 +693,18 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     # New format: REV|TICKER|DIR|PATTERN|CONF|O|H|L|C
                     try:
                         confidence = float(parts[4])
-                        signal_open = float(parts[5])
-                        signal_high = float(parts[6])
-                        signal_low = float(parts[7])
-                        signal_close = float(parts[8])
-                        # Price field = signal candle close (reference; backend computes retrace entry)
-                        result["price"] = signal_close
+                        alert_candle_open = float(parts[5])
+                        alert_candle_high = float(parts[6])
+                        alert_candle_low = float(parts[7])
+                        alert_candle_close = float(parts[8])
+                        # Price field = alert candle close (reference price)
+                        result["price"] = alert_candle_close
                         result["metadata"] = {
                             "confidence": confidence,
-                            "signal_open": signal_open,
-                            "signal_high": signal_high,
-                            "signal_low": signal_low,
-                            "signal_close": signal_close,
+                            "alert_candle_open": alert_candle_open,
+                            "alert_candle_high": alert_candle_high,
+                            "alert_candle_low": alert_candle_low,
+                            "alert_candle_close": alert_candle_close,
                         }
                     except (ValueError, TypeError):
                         log_warning(f"REV parse error: could not parse OHLC from {parts}")
