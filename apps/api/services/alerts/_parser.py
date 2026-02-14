@@ -652,8 +652,8 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
        - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
     3. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
        - Example: "MAC|SPX|bullish|Golden Cross|6935.88"
-    4. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH"
-       - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900"
+    4. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
+       - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
        - Includes metadata with cancel_pending_price, zone_low, zone_high
 
     Args:
@@ -750,7 +750,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
             elif result["source"] == "FVGREV" and len(parts) >= 9:
                 # FVGREV format: FVGREV|TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
-                # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|2026-02-07T08:24:00
+                # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45
                 result["direction"] = parts[2].lower()
                 result["pattern_type"] = parts[4]  # Reason text
                 try:

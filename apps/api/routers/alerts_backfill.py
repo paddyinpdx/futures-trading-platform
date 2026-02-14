@@ -283,8 +283,15 @@ def parse_row_by_type(
             metadata = parsed.get("metadata")
             if metadata and metadata.get("confirm_time"):
                 try:
-                    timestamp = datetime.fromisoformat(str(metadata["confirm_time"]))
-                except ValueError:
+                    confirm_str = str(metadata["confirm_time"])
+                    if "T" in confirm_str:
+                        # Legacy ISO format: "2026-02-07T08:24:00"
+                        timestamp = datetime.fromisoformat(confirm_str)
+                    else:
+                        # HH:MM format: "09:45" — combine with date from CSV row
+                        hour, minute = confirm_str.split(":")
+                        timestamp = timestamp.replace(hour=int(hour), minute=int(minute), second=0)
+                except (ValueError, AttributeError):
                     pass  # Keep original timestamp
 
         result: BackfillTradeAlertRow = {
