@@ -11,8 +11,8 @@ Tests the changes from Jan 2026 to fix the ticker mismatch issue:
 from typing import Optional
 
 import pytest
-import pytz
 
+from constants.market import PT_TZ
 from domain.types import FVGZoneDict, MarketConditionsDict, QualificationConfigDict
 from services.trading._qualification import LevelsDict, TradeAlertQualifier
 from utils.trace_builder import QualificationTrace
@@ -22,8 +22,7 @@ from utils.trace_builder import QualificationTrace
 def qualifier():
     """Create a TradeAlertQualifier instance for testing."""
     config: QualificationConfigDict = {}
-    tz = pytz.timezone("America/Los_Angeles")
-    return TradeAlertQualifier(config, tz)
+    return TradeAlertQualifier(config, PT_TZ)
 
 
 class TestDynamicSupportResistanceClassification:

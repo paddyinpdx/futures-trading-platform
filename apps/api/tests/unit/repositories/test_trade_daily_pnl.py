@@ -12,9 +12,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
-import pytz
 import pytest
 
+from constants.market import PT_TZ
 from repositories.trades import (
     TradeRepository,
     disable_backtest_trade_cache,
@@ -22,7 +22,7 @@ from repositories.trades import (
 )
 
 
-PT = pytz.timezone("America/Los_Angeles")
+PT = PT_TZ
 
 
 @pytest.fixture(autouse=True)
@@ -211,3 +211,32 @@ class TestGetDailyRealizedPnlCache:
 
         result = await repo.get_daily_realized_pnl(today_start)
         assert result == 0.0
+
+    @pytest.mark.asyncio
+    async def test_opened_after_excludes_carryover_trades(self, db):
+        """opened_after excludes trades opened before today (carryover trades).
+
+        This prevents carryover trade P&L from artificially buffering the
+        daily loss circuit breaker calculation.
+        """
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        now = datetime.now(PT)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+        # Carryover trade: opened yesterday, closed today (should be excluded with opened_after)
+        # closed_at=today_start+30min → helper sets opened_at=closed_at-1h → 30min before today_start
+        carryover_close = today_start + timedelta(minutes=30)
+        await _create_and_close_trade(repo, pnl_dollars=500.0, closed_at=carryover_close)
+
+        # Today's trade: opened and closed today (should be included)
+        await _create_and_close_trade(repo, pnl_dollars=-300.0)
+
+        # Without opened_after: includes carryover (+500 - 300 = +200)
+        result_all = await repo.get_daily_realized_pnl(today_start)
+        assert result_all == pytest.approx(200.0)
+
+        # With opened_after: excludes carryover (only -300)
+        result_today_only = await repo.get_daily_realized_pnl(today_start, opened_after=today_start)
+        assert result_today_only == pytest.approx(-300.0)

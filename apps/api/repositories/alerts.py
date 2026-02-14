@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 import pytz
 
+from constants.market import TIMEZONE_PT
 from domain.types import (
     GapRow,
     LevelAlertRow,
@@ -383,7 +384,7 @@ class AlertRepository(BaseRepository):
     # =========================================================================
 
     async def store_trade_alert(
-        self, alert: ParsedTradeAlertDict, timezone: str = "America/Los_Angeles"
+        self, alert: ParsedTradeAlertDict, timezone: str = TIMEZONE_PT
     ) -> tuple[UUID, bool]:
         """
         Store trade alert with deduplication.
@@ -452,10 +453,8 @@ class AlertRepository(BaseRepository):
 
         # No recent duplicate found, insert new trade alert
         # Get metadata (FVGREV alerts include cancel_pending_price, zone_low, zone_high)
-        import json
-
+        # Pass dict directly — asyncpg handles jsonb serialization natively
         metadata = alert.get("metadata")
-        metadata_json = json.dumps(metadata) if metadata else None
 
         if custom_timestamp:
             row = await self.fetchrow(
@@ -474,7 +473,7 @@ class AlertRepository(BaseRepository):
                 price,
                 message,
                 alert.get("icons"),
-                metadata_json,
+                metadata,
             )
         else:
             row = await self.fetchrow(
@@ -489,7 +488,7 @@ class AlertRepository(BaseRepository):
                 price,
                 message,
                 alert.get("icons"),
-                metadata_json,
+                metadata,
             )
         assert row is not None  # INSERT RETURNING always returns a row
         return UUID(str(row["id"])), True

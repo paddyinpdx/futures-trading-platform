@@ -9,13 +9,13 @@ freight train, and level congestion checks.
 from datetime import datetime, timedelta
 
 import pytest
-import pytz
 
 # Skip if pydantic not installed (required by core modules via schemas)
 pydantic = pytest.importorskip(
     "pydantic", reason="pydantic required for trade_alert_qualifier tests"
 )
 
+from constants.market import PT_TZ
 from services.trading._qualification import (
     TradeAlertQualificationResult,
     TradeAlertQualifier,
@@ -34,7 +34,7 @@ def base_config():
 @pytest.fixture
 def qualifier(base_config):
     """Create a qualifier instance with base config."""
-    tz = pytz.timezone("America/Los_Angeles")
+    tz = PT_TZ
     return TradeAlertQualifier(base_config, tz)
 
 
@@ -98,11 +98,11 @@ class TestQualificationGates:
     """Tests for the toggleable binary qualification gates."""
 
     def _make_qualifier(self, config):
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         return TradeAlertQualifier(config, tz)
 
     def _make_alert_time(self):
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         return pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
     # --- All gates disabled ---
@@ -379,7 +379,7 @@ class TestQualificationGates:
         }
         qualifier = self._make_qualifier(config)
         alert = {"direction": "bullish"}
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         # Supply zone above price (opposing for bullish), within max_distance
@@ -411,7 +411,7 @@ class TestQualificationGates:
         }
         qualifier = self._make_qualifier(config)
         alert = {"direction": "bullish"}
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         fvg_zones = [
@@ -448,7 +448,7 @@ class TestQualificationGates:
         }
         qualifier = self._make_qualifier(config)
         alert = {"direction": "bullish"}
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         # Supply zone far above price (bottom at 6050, distance = 50 > max_distance 30)
@@ -472,11 +472,11 @@ class TestBasicQualification:
 
     @pytest.fixture
     def qualifier(self):
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         return TradeAlertQualifier({}, tz)
 
     def _make_alert_time(self):
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         return pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
     def test_basic_bullish_qualification(self, qualifier):
@@ -604,7 +604,7 @@ class TestResampleTo5mCloses:
     """Tests for _resample_to_5m_closes."""
 
     def setup_method(self):
-        self.tz = pytz.timezone("America/Los_Angeles")
+        self.tz = PT_TZ
 
     def test_empty_prices_returns_empty(self):
         up_to = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
@@ -656,7 +656,7 @@ class TestCalculateZoneHealth:
     """Tests for _calculate_zone_health."""
 
     def setup_method(self):
-        self.tz = pytz.timezone("America/Los_Angeles")
+        self.tz = PT_TZ
         self.zone_created = self.tz.localize(datetime(2026, 1, 5, 9, 0, 0))
 
     def test_no_bars_inside_zone_full_health(self):

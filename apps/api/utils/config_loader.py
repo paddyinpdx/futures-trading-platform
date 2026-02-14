@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 import yaml
 
-from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE
+from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE_PT
 from schemas.system_config import SystemConfig
 from utils.logger import log_debug, log_info, log_warning
 
@@ -62,7 +62,7 @@ async def load_system_config(db_pool: Any = None) -> SystemConfig:
     """
     # Start with constants (market properties that never change)
     config: dict[str, Any] = {
-        "timezone": TIMEZONE,
+        "timezone": TIMEZONE_PT,
         "market_open": MARKET_OPEN,
         "market_close": MARKET_CLOSE,
     }
@@ -119,7 +119,7 @@ def load_system_config_sync() -> SystemConfig:
     """
     # Start with constants
     config: dict[str, Any] = {
-        "timezone": TIMEZONE,
+        "timezone": TIMEZONE_PT,
         "market_open": MARKET_OPEN,
         "market_close": MARKET_CLOSE,
     }

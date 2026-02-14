@@ -13,6 +13,7 @@ import pytz
 # Skip if pydantic not installed (required by core modules via schemas)
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for historical_context tests")
 
+from constants.market import PT_TZ
 from context import TimeContext
 
 
@@ -36,7 +37,7 @@ class TestTimeContext:
 
     def test_current_time_is_mutable(self):
         """current_time can be updated as simulation progresses."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         t1 = tz.localize(datetime(2026, 1, 5, 7, 0, 0))
         t2 = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
 
@@ -60,7 +61,7 @@ class TestTimeContextPrices:
     @pytest.fixture
     def context_with_prices(self):
         """Create context with test price data."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         prices = [
             (tz.localize(datetime(2026, 1, 5, 6, 30, 0)), 6900.0),
             (tz.localize(datetime(2026, 1, 5, 7, 0, 0)), 6905.0),
@@ -75,37 +76,37 @@ class TestTimeContextPrices:
 
     def test_get_price_before_first_data(self, context_with_prices):
         """Returns None when current_time is before first price."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_prices.current_time = tz.localize(datetime(2026, 1, 5, 6, 0, 0))
         assert context_with_prices.get_price("SPX") is None
 
     def test_get_price_exact_match(self, context_with_prices):
         """Returns price at exact timestamp."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_prices.current_time = tz.localize(datetime(2026, 1, 5, 7, 0, 0))
         assert context_with_prices.get_price("SPX") == 6905.0
 
     def test_get_price_between_timestamps(self, context_with_prices):
         """Returns most recent price before current_time."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_prices.current_time = tz.localize(datetime(2026, 1, 5, 7, 15, 0))
         assert context_with_prices.get_price("SPX") == 6905.0
 
     def test_get_price_after_last_data(self, context_with_prices):
         """Returns last price when current_time is after all data."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_prices.current_time = tz.localize(datetime(2026, 1, 5, 9, 0, 0))
         assert context_with_prices.get_price("SPX") == 6915.0
 
     def test_get_price_wrong_ticker(self, context_with_prices):
         """Returns None for wrong ticker."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_prices.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         assert context_with_prices.get_price("SPY") is None
 
     def test_get_price_at_specific_time(self, context_with_prices):
         """get_price_at() returns price at specific timestamp."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         ts = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         assert context_with_prices.get_price_at(ts, "SPX") == 6910.0
 
@@ -116,7 +117,7 @@ class TestTimeContextLevels:
     @pytest.fixture
     def context_with_levels(self):
         """Create context with test level data."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         levels = [
             {
                 "name": "5m8EMA",
@@ -145,19 +146,19 @@ class TestTimeContextLevels:
 
     def test_get_level_returns_most_recent(self, context_with_levels):
         """Returns most recent level value at or before current_time."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_levels.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         assert context_with_levels.get_level("SPX", "5m8EMA") == 6905.0
 
     def test_get_level_wrong_ticker(self, context_with_levels):
         """Returns None for wrong ticker."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_levels.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         assert context_with_levels.get_level("SPY", "5m8EMA") is None
 
     def test_get_levels_dict(self, context_with_levels):
         """get_levels() returns dict of all levels at current_time with metadata."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_levels.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         levels = context_with_levels.get_levels("SPX")
         # New format returns dict with price, display_name, created_at, ticker
@@ -172,7 +173,7 @@ class TestTimeContextZones:
     @pytest.fixture
     def context_with_zones(self):
         """Create context with test zone data."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         zones = [
             {
                 "direction": "demand",
@@ -197,13 +198,13 @@ class TestTimeContextZones:
 
     def test_get_active_zones_before_creation(self, context_with_zones):
         """Returns empty list when before zone creation."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_zones.current_time = tz.localize(datetime(2026, 1, 5, 6, 0, 0))
         assert context_with_zones.get_active_zones("SPX") == []
 
     def test_get_active_zones_after_creation(self, context_with_zones):
         """Returns active zones after creation."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_zones.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
         zones = context_with_zones.get_active_zones("SPX")
         assert len(zones) == 2
@@ -212,7 +213,7 @@ class TestTimeContextZones:
 
     def test_get_active_zones_respects_invalidation(self, context_with_zones):
         """Doesn't return zones that have been invalidated."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         context_with_zones.current_time = tz.localize(datetime(2026, 1, 5, 8, 30, 0))
         zones = context_with_zones.get_active_zones("SPX")
         assert len(zones) == 1
@@ -224,7 +225,7 @@ class TestTimeContextUsagePattern:
 
     def test_update_current_time_during_backtest(self):
         """Demonstrates updating current_time as backtest progresses."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         prices = [
             (tz.localize(datetime(2026, 1, 5, 7, 0, 0)), 6900.0),
             (tz.localize(datetime(2026, 1, 5, 7, 30, 0)), 6910.0),
@@ -239,7 +240,7 @@ class TestTimeContextUsagePattern:
 
     def test_context_as_authority_for_db_timestamps(self):
         """Context.current_time should be used for DB writes."""
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         signal_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
 
         context = TimeContext(ticker="SPX", current_time=signal_time)

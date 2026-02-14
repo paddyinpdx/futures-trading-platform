@@ -33,8 +33,7 @@ PENDING_STATUSES = ["pending", "cancelled", "expired", "invalidated"]
 # Backtest Trade Cache — Write-through in-memory cache for backtest mode.
 # Reads served from memory (zero DB round-trips), writes always go to DB
 # AND update cache. Enabled by backtest_service before replay, disabled
-# in its finally block. Same pattern as _backtest_config_cache in
-# alert_subscriber.py.
+# in its finally block.
 # =============================================================================
 _bt_cache: dict[str, TradeRowWithContext] | None = None  # trade_id -> trade; None = disabled
 _bt_exits: dict[str, list[TradeExitRow]] | None = None  # trade_id -> [partial exits]
@@ -375,6 +374,7 @@ class TradeRepository(BaseRepository):
         self,
         today_start: datetime,
         backtest_run_id: Optional[UUID] = None,
+        opened_after: Optional[datetime] = None,
     ) -> float:
         """
         Get total realized P&L for closed trades since today_start.
@@ -386,6 +386,9 @@ class TradeRepository(BaseRepository):
         Args:
             today_start: Start of trading day (timezone-aware datetime)
             backtest_run_id: If provided, filter to this backtest run
+            opened_after: If provided, only count trades opened on or after this time.
+                Excludes carryover trades from previous days whose P&L would
+                artificially buffer the daily loss calculation.
 
         Returns:
             Sum of pnl_dollars for closed trades (negative = losses), 0.0 if none
@@ -398,6 +401,10 @@ class TradeRepository(BaseRepository):
                 closed_at = t.get("closed_at")
                 if closed_at is None or closed_at < today_start:
                     continue
+                if opened_after:
+                    opened_at = t.get("opened_at")
+                    if opened_at is None or opened_at < opened_after:
+                        continue
                 if backtest_run_id and t.get("backtest_run_id") != backtest_run_id:
                     continue
                 pnl = t.get("pnl_dollars")
@@ -405,29 +412,34 @@ class TradeRepository(BaseRepository):
                     total += float(pnl)
             return total
 
+        opened_filter = "AND opened_at >= $3" if opened_after else ""
         if backtest_run_id:
-            result = await self.fetchval(
-                """
+            query = f"""
                 SELECT COALESCE(SUM(pnl_dollars), 0)
                 FROM trades
                 WHERE status = 'closed'
                 AND closed_at >= $1
                 AND backtest_run_id = $2
-                """,
-                today_start,
-                backtest_run_id,
-            )
+                {opened_filter}
+            """
+            params: list[object] = [today_start, backtest_run_id]
+            if opened_after:
+                params.append(opened_after)
+            result = await self.fetchval(query, *params)
         else:
-            result = await self.fetchval(
-                """
+            opened_filter_live = "AND opened_at >= $2" if opened_after else ""
+            query = f"""
                 SELECT COALESCE(SUM(pnl_dollars), 0)
                 FROM trades
                 WHERE status = 'closed'
                 AND closed_at >= $1
                 AND backtest_run_id IS NULL
-                """,
-                today_start,
-            )
+                {opened_filter_live}
+            """
+            params = [today_start]
+            if opened_after:
+                params.append(opened_after)
+            result = await self.fetchval(query, *params)
         return float(result or 0)
 
     async def get_non_backtest_realized_pnl_after(

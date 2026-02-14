@@ -27,6 +27,8 @@ from domain.types import ParsedTradeAlertDict, TradeAlertMetadataDict
 import asyncpg
 import pytz
 
+from constants.market import TIMEZONE_PT
+
 if TYPE_CHECKING:
     from context.time import TimeContext
 
@@ -64,7 +66,7 @@ class TradeAlertService:
     Design principle: Parse, store, publish event. Subscribers handle the rest.
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, timezone: str = "America/Los_Angeles"):
+    def __init__(self, db_pool: asyncpg.Pool, timezone: str = TIMEZONE_PT):
         """
         Initialize trade alert service.
 

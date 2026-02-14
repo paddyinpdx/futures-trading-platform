@@ -66,6 +66,7 @@ from schemas.trading_profiles import (
 )
 from services.profile_config import get_profile_config_service
 from utils.config import TradingConfig
+from utils.exceptions import CircuitBreakerBlockedError
 from utils.instruments import get_contract_multiplier
 from events import (
     TradeClosedEvent,
@@ -419,19 +420,29 @@ class TradeService:
             }
 
         # Open the trade
-        trade = await self._create_trade(
-            alert_id,
-            alert,
-            trade_alert_qualification_id=trade_alert_qualification_id,
-            qualification_tags=qualification_tags,
-            qualification_result=qualification_result,
-            time_context=time_context,
-            account_name=account_name,
-            backtest_run_id=backtest_run_id,
-            position_config=position_config,
-            profile_name=profile_name,
-            exit_settings_config=exit_settings_config,
-        )
+        try:
+            trade = await self._create_trade(
+                alert_id,
+                alert,
+                trade_alert_qualification_id=trade_alert_qualification_id,
+                qualification_tags=qualification_tags,
+                qualification_result=qualification_result,
+                time_context=time_context,
+                account_name=account_name,
+                backtest_run_id=backtest_run_id,
+                position_config=position_config,
+                profile_name=profile_name,
+                exit_settings_config=exit_settings_config,
+            )
+        except CircuitBreakerBlockedError as e:
+            return {
+                "action": "circuit_breaker_blocked",
+                "alert_id": str(alert_id),
+                "trade_alert_qualification_id": str(trade_alert_qualification_id)
+                if trade_alert_qualification_id
+                else None,
+                "reason": str(e),
+            }
         return {
             "action": "opened",
             "trade_id": str(trade["id"]),
@@ -1203,6 +1214,15 @@ class TradeService:
             )
             await get_event_bus().publish("TradeClosedEvent", trade_event)
 
+        # Cancel all pending orders at EOD (regardless of close_trades_at_end_of_rth)
+        if result.is_eod:
+            pending = await self.trade_repo.get_pending_trades_by_ticker(ticker)
+            sim_closed_at = time_context.current_time if time_context else None
+            for p in pending:
+                await self.trade_repo.cancel_trade(
+                    p["id"], status="expired", closed_at=sim_closed_at
+                )
+
         return closed
 
     async def check_open_trades(
@@ -1407,6 +1427,7 @@ class TradeService:
                 account_name=pending_data.get("trading_account"),
                 ticker=ticker,
                 exit_settings_config=exit_config,
+                time_context=time_context,
             )
 
             # Publish trade event for TTS announcement
@@ -1861,6 +1882,7 @@ class TradeService:
         open_trades = await self.get_open_trades(ticker)
 
         opposite_direction = "bearish" if direction == "bullish" else "bullish"
+        direction_change_count = 0
         for existing_trade in open_trades:
             if existing_trade.get("direction") in (
                 opposite_direction,
@@ -1872,6 +1894,51 @@ class TradeService:
                     "direction_change",
                     time_context=time_context,
                 )
+                direction_change_count += 1
+
+        # Re-check circuit breaker after direction_change closures.
+        # The initial CB check in AlertQualifierSubscriber uses pre-closure P&L,
+        # which can be masked by unrealized gains on the trades we just closed.
+        if direction_change_count > 0:
+            # ProfileConfigService handles both live (DB) and backtest (override)
+            dll: float | None = None
+            config_service = get_profile_config_service()
+            if config_service:
+                mgmt = await config_service.get_management_settings()
+                dll = mgmt.daily_loss_limit
+
+            if dll is not None:
+                current_time = time_context.current_time if time_context else datetime.now(self.tz)
+                assert current_time is not None
+                today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
+
+                backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
+                repos = Repositories(self.db)
+                realized_pnl = await repos.get_effective_daily_realized_pnl(
+                    target_date=current_time.date(),
+                    day_start=today_start,
+                    backtest_run_id=backtest_run_uuid,
+                    opened_after=today_start,
+                )
+
+                remaining_open = await self.trade_repo.get_open_trades_by_ticker(
+                    ticker=ticker, today_start=today_start
+                )
+                combined_pnl = await self.trade_repo.get_daily_combined_pnl(
+                    today_start=today_start,
+                    open_trades=remaining_open,
+                    current_price=float(entry_price),
+                    ticker=ticker,
+                    realized_pnl=realized_pnl,
+                )
+
+                if combined_pnl <= -dll:
+                    log_info(
+                        f"🚨 Circuit breaker triggered after direction_change: "
+                        f"${abs(combined_pnl):.0f} combined loss "
+                        f"(limit: ${dll:.0f}), blocking new trade"
+                    )
+                    raise CircuitBreakerBlockedError(combined_pnl, dll)
 
         # Determine price source
         if is_backtest:

@@ -9,6 +9,7 @@ from typing import Optional
 
 import asyncpg
 
+from constants.market import TIMEZONE_PT
 from domain.types import PriceTimestampRow, RecentPriceRow, ReferencePriceRow
 from .base import BaseRepository
 
@@ -195,7 +196,7 @@ class PriceRepository(BaseRepository):
         return None
 
     async def get_prices_for_date(
-        self, ticker: str, target_date: date, timezone: str = "America/Los_Angeles"
+        self, ticker: str, target_date: date, timezone: str = TIMEZONE_PT
     ) -> list[PriceTimestampRow]:
         """
         Get all prices for a specific date.

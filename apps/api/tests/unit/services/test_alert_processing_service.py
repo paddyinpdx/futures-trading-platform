@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-import pytz
+from constants.market import PT_TZ
 
 # Skip if pydantic not installed (required by core/services via schemas)
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for alert_processing tests")
@@ -87,7 +87,7 @@ def sample_alert():
 @pytest.fixture
 def trading_time():
     """Return a datetime during trading hours (10 AM PT)."""
-    tz = pytz.timezone("America/Los_Angeles")
+    tz = PT_TZ
     return tz.localize(datetime(2026, 1, 6, 10, 0, 0))
 
 
@@ -365,7 +365,7 @@ class TestMarketHours:
     ):
         service = service_with_mocks(base_config, qualification_config)
 
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         before_open = tz.localize(datetime(2026, 1, 6, 5, 0, 0))  # 5 AM PT
 
         with patch.object(service, "_now", return_value=before_open):
@@ -391,7 +391,7 @@ class TestMarketHours:
     ):
         service = service_with_mocks(base_config, qualification_config)
 
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         after_close = tz.localize(datetime(2026, 1, 6, 14, 0, 0))  # 2 PM PT
 
         with patch.object(service, "_now", return_value=after_close):
@@ -791,7 +791,7 @@ class TestLastEntryTime:
     ):
         service = service_with_mocks(base_config, qualification_config)
 
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
         late_time = tz.localize(datetime(2026, 1, 6, 12, 45, 0))  # Past 12:30
 
         with patch.object(service, "_now", return_value=late_time):

@@ -13,8 +13,7 @@ from datetime import date, datetime
 from datetime import time as dt_time
 from typing import TYPE_CHECKING, Any, Callable
 
-import pytz
-
+from constants.market import PT_TZ
 from utils.logger import log_debug, log_error, log_info
 from services.tts_service import DEFAULT_VOICE, process_and_broadcast_alert
 
@@ -70,7 +69,7 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
     played_today: set[int] = set()
 
     while True:
-        now = datetime.now(pytz.timezone("America/Los_Angeles"))
+        now = datetime.now(PT_TZ)
         current_time = now.time()
         today = now.date()
         weekday = now.weekday()

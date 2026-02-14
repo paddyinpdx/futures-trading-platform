@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Callable, Mapping
 
 import pytz
 
+from constants.market import PT_TZ
+
 if TYPE_CHECKING:
     import asyncpg
 
@@ -195,8 +197,7 @@ class DayCheckResult:
 
 def _is_market_hours() -> bool:
     """Check if current time is during market hours (before 1pm PT)."""
-    pt = pytz.timezone("America/Los_Angeles")
-    now_pt = datetime.now(pt)
+    now_pt = datetime.now(PT_TZ)
     return now_pt.time() < MARKET_CLOSE_PT
 
 
@@ -222,8 +223,7 @@ async def check_latest(
     today = date.today()
     should_check_staleness = _is_market_hours()
 
-    pt = pytz.timezone("America/Los_Angeles")
-    now = datetime.now(pt)
+    now = datetime.now(PT_TZ)
 
     # Check levels by source - get CURRENT levels
     levels_results: dict[str, LevelCheckResult] = {}

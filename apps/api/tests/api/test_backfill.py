@@ -579,9 +579,9 @@ class TestBackfillTimestampPreservation:
 
         assert len(records) == 5, f"Expected 5 records, found {len(records)}"
 
-        import pytz
+        from constants.market import PT_TZ
 
-        la_tz = pytz.timezone("America/Los_Angeles")
+        la_tz = PT_TZ
 
         for i, record in enumerate(records):
             # Expected timestamp was naive - repository localizes to LA then stores as UTC

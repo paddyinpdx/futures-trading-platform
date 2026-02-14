@@ -7,8 +7,15 @@ Do NOT move these to config or database - they are constants by definition.
 Regular trading hours: 6:30 AM - 1:00 PM PT (9:30 AM - 4:00 PM ET).
 """
 
-# All times in Pacific Time (America/Los_Angeles)
-TIMEZONE = "America/Los_Angeles"
+import pytz
+
+# Timezone constants — use these everywhere instead of hardcoded strings
+TIMEZONE_PT = "America/Los_Angeles"
+TIMEZONE_ET = "America/New_York"
+
+# Pre-constructed pytz timezone objects
+PT_TZ = pytz.timezone(TIMEZONE_PT)
+ET_TZ = pytz.timezone(TIMEZONE_ET)
 
 # Market hours (RTH)
 MARKET_OPEN = "06:30"  # 6:30 AM PT = 9:30 AM ET

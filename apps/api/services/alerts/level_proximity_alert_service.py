@@ -22,6 +22,7 @@ from uuid import UUID
 
 import asyncpg
 
+from constants.market import TIMEZONE_PT
 from domain.types import ProximityAlertResultDict
 from repositories.alerts import AlertRepository
 from utils.logger import log_debug
@@ -91,7 +92,7 @@ class LevelProximityAlertService:
     Storage: level_alerts table
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, timezone: str = "America/Los_Angeles"):
+    def __init__(self, db_pool: asyncpg.Pool, timezone: str = TIMEZONE_PT):
         """
         Initialize level proximity alert service.
 

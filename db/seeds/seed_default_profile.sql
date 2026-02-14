@@ -49,10 +49,6 @@ VALUES (
             "reclaim_minutes": 10,
             "loss_buffer_points": 3.0
           }
-        },
-        "eod_risk_close": {
-          "enabled": true,
-          "minutes_before_close": 1
         }
       }
     }'::jsonb,

@@ -21,6 +21,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from constants.market import TIMEZONE_PT
+
 
 class AccountConfig(BaseModel):
     """Configuration for a trading account."""
@@ -63,7 +65,7 @@ class SystemConfig(BaseModel):
     )
 
     # Market timing (all in Pacific Time)
-    timezone: str = Field(default="America/Los_Angeles", description="Timezone for market hours")
+    timezone: str = Field(default=TIMEZONE_PT, description="Timezone for market hours")
     market_open: str = Field(default="06:30", description="RTH open time (HH:MM)")
     market_close: str = Field(default="13:00", description="RTH close time (HH:MM)")
 

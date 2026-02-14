@@ -16,6 +16,8 @@ from typing import Optional, TypedDict
 import pandas_market_calendars as mcal
 import pytz
 
+from constants.market import ET_TZ, PT_TZ, TIMEZONE_PT
+
 
 class FuturesConfig(TypedDict):
     """Type definition for futures instrument config."""
@@ -231,7 +233,7 @@ def normalize_ticker(ticker: str) -> str:
 def is_market_hours_for_ticker(
     ticker: str,
     check_time: Optional[datetime] = None,
-    timezone: str = "America/Los_Angeles",
+    timezone: str = TIMEZONE_PT,
     allow_extended_hours: bool = False,
 ) -> bool:
     """
@@ -265,8 +267,7 @@ def is_market_hours_for_ticker(
         now = tz.localize(now)
 
     # Convert to PT for all comparisons
-    pt_tz = pytz.timezone("America/Los_Angeles")
-    now_pt = now.astimezone(pt_tz)
+    now_pt = now.astimezone(PT_TZ)
 
     instrument_type = get_instrument_type(ticker)
     weekday = now_pt.weekday()  # Monday=0, Sunday=6
@@ -487,8 +488,7 @@ def get_market_status(ticker: str) -> MarketStatusResult:
     from datetime import datetime
 
     # Get current time in ET (market timezone)
-    et_tz = pytz.timezone("America/New_York")
-    now_et = datetime.now(et_tz)
+    now_et = datetime.now(ET_TZ)
     today = now_et.date()
 
     # Check if today is a trading day

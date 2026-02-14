@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Callable
 
 import pytz
 
+from constants.market import PT_TZ
 from services.broadcaster import send_to_frontend
 from utils.logger import log_error, log_info, log_warning
 from services.tts_service import process_and_broadcast_alert, select_voice
@@ -24,8 +25,7 @@ if TYPE_CHECKING:
 
 def is_market_hours() -> bool:
     """Check if we're during US market hours (6:30 AM - 1:00 PM PT on weekdays)."""
-    pt = pytz.timezone("America/Los_Angeles")
-    now = datetime.now(pt)
+    now = datetime.now(PT_TZ)
 
     # Skip weekends
     if now.weekday() >= 5:

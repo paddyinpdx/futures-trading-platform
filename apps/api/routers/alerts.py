@@ -10,7 +10,7 @@ from typing import Literal, Optional
 import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from constants.market import MARKET_CLOSE, MARKET_OPEN
+from constants.market import MARKET_CLOSE, MARKET_OPEN, PT_TZ
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from routers.settings import is_approval_required
@@ -44,8 +44,7 @@ def _validate_rth(ticker: str, timestamp_str: Optional[str]) -> None:
         ts = datetime.now(pytz.UTC)
 
     # Convert to PT
-    pt = pytz.timezone("America/Los_Angeles")
-    ts_pt = ts.astimezone(pt)
+    ts_pt = ts.astimezone(PT_TZ)
 
     # Parse market hours from constants
     open_parts = MARKET_OPEN.split(":")

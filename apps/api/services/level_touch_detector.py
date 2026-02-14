@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Optional, Literal, Set
 
-import pytz
+from constants.market import PT_TZ
 
 if TYPE_CHECKING:
     import asyncpg
@@ -93,7 +93,7 @@ class LevelTouchDetector:
         self.config = config or LevelTouchConfig()
         self.repos = Repositories(db_pool)
         self.alert_service = TradeAlertService(db_pool)
-        self.tz = pytz.timezone("America/Los_Angeles")
+        self.tz = PT_TZ
         self._session: Optional[SessionState] = None
 
     async def handle_price_update(

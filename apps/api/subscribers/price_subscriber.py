@@ -158,19 +158,12 @@ class TradeMonitoringSubscriber:
 
         is_backtest = event.time_context is not None
 
-        # Resolve management flags from profile (live) or cached config (backtest)
+        # Resolve management flags — ProfileConfigService handles both
+        # live (DB lookup) and backtest (override set by backtest_service).
         allow_opening_ext = False
         close_at_eod = True
         daily_loss_limit: float | None = None
-        if is_backtest and event.backtest_run_id:
-            from subscribers.alert_subscriber import get_cached_backtest_config
-
-            cached = get_cached_backtest_config(str(event.backtest_run_id))
-            if cached:
-                allow_opening_ext = cached.management.allow_opening_trades_during_extended_hours
-                close_at_eod = cached.management.close_trades_at_end_of_rth
-                daily_loss_limit = cached.management.daily_loss_limit
-        elif not is_backtest and self.get_profile_config_service:
+        if self.get_profile_config_service:
             pcs = self.get_profile_config_service()
             if pcs:
                 try:

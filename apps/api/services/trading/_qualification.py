@@ -11,8 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, tzinfo
 from typing import Callable, Mapping, Optional, Union, cast
 
-import pytz
-
+from constants.market import PT_TZ
 from utils.instruments import is_market_hours_for_ticker
 
 from domain.types import (
@@ -40,8 +39,7 @@ ZONE_HEALTH_BAR_INTERVAL_SECONDS = 300  # 5-minute bars
 
 def _format_time_pt(dt: datetime) -> str:
     """Format datetime as 'HH:MM PT' for display."""
-    pt_tz = pytz.timezone("America/Los_Angeles")
-    pt_time = dt.astimezone(pt_tz)
+    pt_time = dt.astimezone(PT_TZ)
     return pt_time.strftime("%H:%M PT")
 
 

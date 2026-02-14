@@ -14,7 +14,8 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytz
+
+from constants.market import PT_TZ
 
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for level_touch tests")
 
@@ -33,7 +34,7 @@ from services.level_touch_detector import (
 @pytest.fixture
 def pt_tz():
     """Pacific timezone for timestamps."""
-    return pytz.timezone("America/Los_Angeles")
+    return PT_TZ
 
 
 @pytest.fixture

@@ -7,6 +7,8 @@ Provides common functionality for all repositories.
 from datetime import date
 from typing import TYPE_CHECKING, Any, List, Optional, Tuple, Union
 
+from constants.market import TIMEZONE_PT
+
 if TYPE_CHECKING:
     import asyncpg
 
@@ -66,7 +68,7 @@ class BaseRepository:
         start_date: Optional[date],
         end_date: Optional[date],
         param_idx: int = 1,
-        timezone: str = "America/Los_Angeles",
+        timezone: str = TIMEZONE_PT,
     ) -> Tuple[List[str], List[date], int]:
         """
         Build WHERE conditions for date range filtering.

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal, Optional, Protocol, TypedDict, Union
 
 if TYPE_CHECKING:
     from context.time import TimeContext
+    from repositories.trades import TradeRepository
 from uuid import UUID
 
 import pytz
@@ -49,10 +50,11 @@ class SchwabClientProtocol(Protocol):
 class TradingEngineProtocol(Protocol):
     """Protocol for trading engine interface used by price monitoring and backtesting."""
 
-    # Properties for market timing
+    # Properties for market timing and data access
     tz: pytz.BaseTzInfo
     market_open: time
     market_close: time
+    trade_repo: "TradeRepository"
 
     # Methods for trade management
     async def check_pending_trades(
@@ -308,7 +310,7 @@ class TradeAlertMetadataDict(TypedDict, total=False):
 
     Legacy REV fields:
     - cancel_pending_price: price that invalidates setup (alert candle extreme)
-    - confirm_time: ISO datetime in PT when bar confirms
+    - confirm_time: HH:MM in PT when bar confirms (FVGREV), ISO datetime (REV legacy)
 
     FVGREV-only fields:
     - zone_low, zone_high: FVG zone boundaries
@@ -323,7 +325,7 @@ class TradeAlertMetadataDict(TypedDict, total=False):
 
     # Legacy REV / FVGREV fields
     cancel_pending_price: float  # Extreme low/high that invalidates setup
-    confirm_time: str  # ISO datetime in PT, e.g. "2026-02-07T08:24:00"
+    confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
     zone_low: float  # FVG zone lower boundary (FVGREV only)
     zone_high: float  # FVG zone upper boundary (FVGREV only)
 
@@ -1014,8 +1016,6 @@ class BacktestParamsDict(TypedDict, total=False):
     breakeven: JsonValue
     trailing: JsonValue
     exit_on_loss_of_ema: JsonValue
-    eod_risk_close: JsonValue
-
     # Management settings
     allow_opening_trades_during_extended_hours: bool
     close_trades_at_end_of_rth: bool

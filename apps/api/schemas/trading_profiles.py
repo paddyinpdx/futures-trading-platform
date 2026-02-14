@@ -423,15 +423,6 @@ class EMAExitSettings(BaseModel):
     )
 
 
-class EODRiskCloseSettings(BaseModel):
-    """End of day risk close configuration."""
-
-    enabled: bool = True
-    minutes_before_close: int = Field(
-        1, description="Close positions this many minutes before market close"
-    )
-
-
 class RestrictionCriterion(BaseModel):
     """
     Auto-trade restriction criterion.
@@ -533,9 +524,6 @@ class ManagementSettings(BaseModel):
         pattern=r"^\d{2}:\d{2}$",
         description="Require confirmation for new trades after this time (HH:MM in PT)",
     )
-    eod_risk_close: EODRiskCloseSettings = Field(
-        default_factory=lambda: EODRiskCloseSettings(enabled=True, minutes_before_close=1)
-    )
     restrictions: list[RestrictionCriterion] = Field(
         default_factory=list,
         description="Auto-trade restrictions - if any condition not met, trade requires approval",
@@ -559,12 +547,16 @@ class ManagementSettings(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def migrate_extended_hours(cls, data: Any) -> Any:
-        """Migrate old allow_extended_hours to new split fields."""
-        if isinstance(data, dict) and "allow_extended_hours" in data:
-            old = data.pop("allow_extended_hours")
-            data.setdefault("allow_opening_trades_during_extended_hours", old)
-            data.setdefault("close_trades_at_end_of_rth", not old)
+    def migrate_legacy_fields(cls, data: Any) -> Any:
+        """Migrate/strip legacy fields from stored profiles."""
+        if isinstance(data, dict):
+            # Strip removed eod_risk_close (dead code, never read by any service)
+            data.pop("eod_risk_close", None)
+            # Migrate old allow_extended_hours to new split fields
+            if "allow_extended_hours" in data:
+                old = data.pop("allow_extended_hours")
+                data.setdefault("allow_opening_trades_during_extended_hours", old)
+                data.setdefault("close_trades_at_end_of_rth", not old)
         return data
 
 

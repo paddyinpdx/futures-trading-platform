@@ -19,11 +19,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-import pytz
 
 # Skip if pydantic not installed (required by services via schemas)
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for trade_monitoring tests")
 
+from constants.market import PT_TZ, TIMEZONE_PT
 from schemas.system_config import SystemConfig
 from services.trading.trade_monitoring_service import TradeMonitoringService
 
@@ -37,7 +37,7 @@ from services.trading.trade_monitoring_service import TradeMonitoringService
 def base_config():
     """Base trading configuration for tests (as SystemConfig)."""
     return SystemConfig(
-        timezone="America/Los_Angeles",
+        timezone=TIMEZONE_PT,
         market_open="06:30",
         market_close="13:00",
     )
@@ -83,7 +83,7 @@ def monitoring_service(mock_db_pool, base_config, mock_repos):
 @pytest.fixture
 def market_hours_time_context():
     """TimeContext during market hours (10:00 AM PT) - required for exit checks."""
-    pt_tz = pytz.timezone("America/Los_Angeles")
+    pt_tz = PT_TZ
     mock_context = MagicMock()
     mock_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
     mock_context.get_level = MagicMock(return_value=None)
@@ -141,7 +141,7 @@ class TestEmaExitWithEma:
         # Mock EMA level lookup (live mode uses database)
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None  # Live mode
@@ -166,7 +166,7 @@ class TestEmaExitWithEma:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -191,7 +191,7 @@ class TestEmaExitWithEma:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -255,7 +255,7 @@ class TestEmaExitNeedsReclaim:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -278,7 +278,7 @@ class TestEmaExitNeedsReclaim:
     ):
         """Long trade held above EMA for reclaim_minutes should confirm reclaim."""
         trade = trade_needs_reclaim_long
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
 
         # Set reclaim window started 11 minutes ago (window is 10 min)
         reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 49, 0))
@@ -309,7 +309,7 @@ class TestEmaExitNeedsReclaim:
     ):
         """Long trade dropping back below EMA during reclaim window should fail."""
         trade = trade_needs_reclaim_long
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
 
         # Set reclaim window started 5 minutes ago (still within window)
         reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 55, 0))
@@ -385,7 +385,7 @@ class TestBreakevenStopAndEmaInteraction:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -413,7 +413,7 @@ class TestBreakevenStopAndEmaInteraction:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6945.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -485,7 +485,7 @@ class TestShortEmaExitWithEma:
         # Mock EMA level lookup (live mode uses database)
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None  # Live mode
@@ -510,7 +510,7 @@ class TestShortEmaExitWithEma:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -535,7 +535,7 @@ class TestShortEmaExitWithEma:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -599,7 +599,7 @@ class TestShortEmaExitNeedsReclaim:
         mock_repos.trades.get_open_trades_by_ticker.return_value = [trade]
         mock_repos.levels.get_level_by_name.return_value = {"price": 6950.0}
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         mock_time_context.levels = None
@@ -622,7 +622,7 @@ class TestShortEmaExitNeedsReclaim:
     ):
         """Short trade held below EMA for reclaim_minutes should confirm reclaim."""
         trade = trade_needs_reclaim_short
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
 
         # Set reclaim window started 11 minutes ago (window is 10 min)
         reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 49, 0))
@@ -653,7 +653,7 @@ class TestShortEmaExitNeedsReclaim:
     ):
         """Short trade rising back above EMA during reclaim window should fail."""
         trade = trade_needs_reclaim_short
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
 
         # Set reclaim window started 5 minutes ago (still within window)
         reclaim_start = pt_tz.localize(datetime(2026, 1, 23, 9, 55, 0))
@@ -695,7 +695,7 @@ class TestEodCloseExtendedHours:
     @pytest.fixture
     def open_trade(self):
         """A simple open trade for EOD close tests (opened during RTH)."""
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         return {
             "id": uuid4(),
             "ticker": "MES1",
@@ -718,7 +718,7 @@ class TestEodCloseExtendedHours:
         """RTH mode: trade should EOD-close at 12:59 PT."""
         mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 12, 59, 0))
         mock_time_context.levels = None
@@ -735,9 +735,9 @@ class TestEodCloseExtendedHours:
         assert result.exits[0].reason == "eod_close"
 
     @pytest.mark.asyncio
-    async def test_rth_eod_skips_extended_hours_trade(self, monitoring_service, mock_repos):
-        """RTH mode: trade opened during extended hours (after EOD) should NOT be EOD-closed."""
-        pt_tz = pytz.timezone("America/Los_Angeles")
+    async def test_rth_eod_closes_extended_hours_trade(self, monitoring_service, mock_repos):
+        """RTH mode: trade opened during extended hours is also EOD-closed (all trades close at EOD)."""
+        pt_tz = PT_TZ
         ext_hours_trade = {
             "id": uuid4(),
             "ticker": "MES1",
@@ -766,13 +766,16 @@ class TestEodCloseExtendedHours:
                 close_trades_at_end_of_rth=True,
             )
 
-        # Extended hours trade should NOT be EOD-closed
-        assert len(result.exits) == 0
+        # All trades close at EOD unconditionally
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "eod_close"
 
     @pytest.mark.asyncio
-    async def test_rth_eod_closes_rth_trade_but_not_extended(self, monitoring_service, mock_repos):
-        """RTH mode: at EOD, close RTH trades but leave extended hours trades open."""
-        pt_tz = pytz.timezone("America/Los_Angeles")
+    async def test_rth_eod_closes_all_trades_including_extended(
+        self, monitoring_service, mock_repos
+    ):
+        """RTH mode: at EOD, close ALL open trades unconditionally (both RTH and extended)."""
+        pt_tz = PT_TZ
         rth_trade = {
             "id": uuid4(),
             "ticker": "MES1",
@@ -815,17 +818,16 @@ class TestEodCloseExtendedHours:
                 close_trades_at_end_of_rth=True,
             )
 
-        # Only the RTH trade should be EOD-closed
-        assert len(result.exits) == 1
-        assert result.exits[0].trade_id == rth_trade["id"]
-        assert result.exits[0].reason == "eod_close"
+        # All trades should be EOD-closed unconditionally
+        assert len(result.exits) == 2
+        assert all(e.reason == "eod_close" for e in result.exits)
 
     @pytest.mark.asyncio
     async def test_extended_no_eod_close_at_1259(self, monitoring_service, mock_repos, open_trade):
         """Extended hours: trade should NOT EOD-close at 12:59 PT."""
         mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 12, 59, 0))
         mock_time_context.levels = None
@@ -845,7 +847,7 @@ class TestEodCloseExtendedHours:
         """Extended hours: trade should NOT EOD-close at 14:14 PT — no EOD concept."""
         mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 14, 14, 0))
         mock_time_context.levels = None
@@ -865,7 +867,7 @@ class TestEodCloseExtendedHours:
         """Extended hours: trade should NOT EOD-close at 16:00 PT — trades carry over."""
         mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 16, 0, 0))
         mock_time_context.levels = None
@@ -887,7 +889,7 @@ class TestEodCloseExtendedHours:
         """Extended hours: stop loss must still trigger — only EOD close is disabled."""
         mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         # 14:00 PT — after RTH, during extended hours
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 14, 0, 0))
@@ -912,7 +914,7 @@ class TestEodCloseExtendedHours:
         """Extended hours: stop loss triggers even at 16:00 PT (after RTH close)."""
         mock_repos.trades.get_open_trades_by_ticker.return_value = [open_trade]
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_time_context = MagicMock()
         mock_time_context.current_time = pt_tz.localize(datetime(2026, 1, 5, 16, 0, 0))
         mock_time_context.levels = None

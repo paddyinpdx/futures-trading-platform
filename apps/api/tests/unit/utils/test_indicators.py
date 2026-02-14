@@ -10,11 +10,11 @@ Tests cover:
 from datetime import datetime, timedelta
 
 import pytest
-import pytz
 
+from constants.market import ET_TZ
 from utils.indicators import build_candles_from_ticks, compute_ema, parse_timeframe_minutes
 
-ET = pytz.timezone("US/Eastern")
+ET = ET_TZ
 
 
 # =============================================================================

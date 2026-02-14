@@ -25,8 +25,7 @@ import asyncio
 from datetime import date, tzinfo
 from typing import TYPE_CHECKING, Callable, Optional
 
-import pytz
-
+from constants.market import PT_TZ
 from domain.types import (
     PriceTimestampRow,
     PriceUpdateResultDict,
@@ -228,7 +227,7 @@ class PriceService:
         if interval_ms is None:
             interval_ms = PRICE_POLLING_INTERVAL_SECONDS * 1000
 
-        tz = pytz.timezone("America/Los_Angeles")
+        tz = PT_TZ
 
         # 1. Try database first
         prices = await self._get_db_historical_prices(ticker, target_date, tz)

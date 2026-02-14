@@ -15,7 +15,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-import pytz
+
+from constants.market import PT_TZ
 
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 
@@ -309,7 +310,7 @@ class TestPartialCloseTrade:
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         simulation_time = pt_tz.localize(datetime(2026, 1, 23, 10, 30, 0))
         time_context = TimeContext(ticker="MES1", current_time=simulation_time)
 
@@ -566,7 +567,7 @@ class TestCheckRestrictions:
         service.repos = mock_repos
 
         # Mock current time to be 10:00 AM
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_now = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
 
         with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
@@ -596,7 +597,7 @@ class TestCheckRestrictions:
         service.repos = mock_repos
 
         # Mock current time to be 9:00 AM
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_now = pt_tz.localize(datetime(2026, 1, 23, 9, 0, 0))
 
         with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
@@ -624,7 +625,7 @@ class TestCheckRestrictions:
         service.repos = mock_repos
 
         # Mock current time to be 12:00 PM
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_now = pt_tz.localize(datetime(2026, 1, 23, 12, 0, 0))
 
         with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
@@ -654,7 +655,7 @@ class TestCheckRestrictions:
         service.repos = mock_repos
 
         # Mock current time to be 1:30 PM
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_now = pt_tz.localize(datetime(2026, 1, 23, 13, 30, 0))
 
         with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
@@ -686,7 +687,7 @@ class TestCheckRestrictions:
 
         # Price is 6950, time is 10:00 AM
         mock_price_provider.get_price = AsyncMock(return_value=6950.0)
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_now = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
 
         with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
@@ -722,7 +723,7 @@ class TestCheckRestrictions:
 
         # Price is 6930 (below 6940), time is 10:00 AM
         mock_price_provider.get_price = AsyncMock(return_value=6930.0)
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         mock_now = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
 
         with patch("services.trading.trade_service.get_profile_config_service") as mock_get_config:
@@ -901,7 +902,7 @@ class TestCloseAllEod:
 
         service.close_trade = AsyncMock(side_effect=capture_close)
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         sim_time = pt_tz.localize(datetime(2026, 1, 23, 12, 59, 0))
 
         await service.close_all_eod(current_price=6950.0, simulation_timestamp=sim_time)
@@ -1182,7 +1183,7 @@ class TestOpenTradeFromQualifiedAlert:
         }
         service._create_trade = AsyncMock(return_value=created_trade)
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         sim_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         time_context = TimeContext(ticker="MES1", current_time=sim_time)
 

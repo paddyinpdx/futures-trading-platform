@@ -246,6 +246,24 @@ class SessionAlreadyActiveError(SimulationError, ConflictError):
         )
 
 
+class CircuitBreakerBlockedError(TradeError):
+    """Trade blocked by circuit breaker re-check after direction_change closures."""
+
+    def __init__(self, combined_pnl: float, daily_loss_limit: float, **kwargs: Any) -> None:
+        super().__init__(
+            message=(
+                f"Circuit breaker blocked after direction_change: "
+                f"${abs(combined_pnl):.0f} combined loss exceeds ${daily_loss_limit:.0f} limit"
+            ),
+            code="CIRCUIT_BREAKER_BLOCKED",
+            details={
+                "combined_pnl": combined_pnl,
+                "daily_loss_limit": daily_loss_limit,
+            },
+            **kwargs,
+        )
+
+
 class ConfigurationError(KeryxError):
     """
     Configuration error.

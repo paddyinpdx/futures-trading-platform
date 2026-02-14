@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Optional
 
 import pytz
 
+from constants.market import PT_TZ
 from domain.types import PriceTimestampRow
 from repositories.prices import PriceRepository
 
@@ -28,8 +29,8 @@ PRICE_GRANULARITY_SECONDS = 5
 MARKET_OPEN_PT = time(6, 30)
 MARKET_CLOSE_PT = time(13, 0)
 
-# Timezone
-PT = pytz.timezone("America/Los_Angeles")
+# Timezone — use PT_TZ from constants.market
+PT = PT_TZ
 
 
 @dataclass

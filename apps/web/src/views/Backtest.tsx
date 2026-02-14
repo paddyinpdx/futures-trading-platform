@@ -1201,7 +1201,7 @@ export function Backtest() {
                                   <SortHeader field="winRate">Win %</SortHeader>
                                   <SortHeader field="points">Points</SortHeader>
                                   <SortHeader field="pnl">P&L</SortHeader>
-                                  {hasEquity && <SortHeader field="peak">Peak</SortHeader>}
+                                  {hasEquity && <SortHeader field="peak">Peak P&L</SortHeader>}
                                   {hasEquity && <SortHeader field="drawdown">Max Drawdown</SortHeader>}
                                   <th className="p-2 w-10"></th>
                                 </tr>

@@ -130,7 +130,7 @@ def _make_fvgrev_alert(
             "cancel_pending_price": cancel_pending_price,
             "zone_low": 6875.0,
             "zone_high": 6900.0,
-            "confirm_time": "2026-02-07T08:24:00",
+            "confirm_time": "08:24",
         },
     }
 

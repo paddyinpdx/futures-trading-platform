@@ -9,7 +9,8 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-import pytz
+
+from constants.market import PT_TZ
 
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 
@@ -89,7 +90,7 @@ class TestGetEmaLevel:
         from services.trading.trade_monitoring_service import TradeMonitoringService
 
         # Create time_context with levels
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         time_context = MagicMock()
         time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         time_context.levels = {"MES1": {"5m8EMA": 6955.0}}  # Has levels = backtest mode
@@ -132,7 +133,7 @@ class TestGetEmaLevel:
         """Backtest should compute EMA from prices when not in levels."""
         from services.trading.trade_monitoring_service import TradeMonitoringService
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         time_context = MagicMock()
         time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         time_context.levels = [{"name": "other_level"}]  # Has levels but not the EMA we want
@@ -182,7 +183,7 @@ class TestGetEmaLevel:
         """Backtest compute fallback returns None when not enough price data."""
         from services.trading.trade_monitoring_service import TradeMonitoringService
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         time_context = MagicMock()
         time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
         time_context.levels = [{"name": "other_level"}]

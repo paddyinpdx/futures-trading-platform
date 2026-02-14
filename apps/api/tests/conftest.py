@@ -213,7 +213,7 @@ async def system_config(db_pool):
     import yaml
     from pathlib import Path
 
-    from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE
+    from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE_PT
     from schemas.system_config import SystemConfig, AccountConfig
 
     # Find config file relative to project root (tests run from apps/api/)
@@ -246,7 +246,7 @@ async def system_config(db_pool):
         accounts = [AccountConfig(name="Test", type="paper")]
 
     return SystemConfig(
-        timezone=TIMEZONE,
+        timezone=TIMEZONE_PT,
         market_open=MARKET_OPEN,
         market_close=MARKET_CLOSE,
         accounts=accounts,

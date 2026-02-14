@@ -245,6 +245,7 @@ class Repositories:
         target_date,
         day_start,
         backtest_run_id=None,
+        opened_after=None,
     ) -> float:
         """
         Get daily realized P&L using EFFECTIVE STATE.
@@ -260,6 +261,8 @@ class Repositories:
             target_date: The date to check for backtest runs (date object)
             day_start: Start of the day as datetime (for filtering)
             backtest_run_id: If provided, use this backtest run directly
+            opened_after: If provided, only count trades opened on or after this time.
+                Used by CB to exclude carryover trades from previous days.
 
         Returns:
             Total realized P&L in dollars (negative = losses)
@@ -274,7 +277,9 @@ class Repositories:
                 if not isinstance(backtest_run_id, UUID)
                 else backtest_run_id
             )
-            return await self.trades.get_daily_realized_pnl(day_start, run_id)
+            return await self.trades.get_daily_realized_pnl(
+                day_start, run_id, opened_after=opened_after
+            )
 
         # Live mode: check for effective state
         day_end = day_start + timedelta(days=1)
@@ -282,7 +287,9 @@ class Repositories:
 
         if latest_run:
             # Backtest trades P&L for this date
-            bt_pnl = await self.trades.get_daily_realized_pnl(day_start, latest_run["id"])
+            bt_pnl = await self.trades.get_daily_realized_pnl(
+                day_start, latest_run["id"], opened_after=opened_after
+            )
 
             # Live trades opened AFTER backtest completed
             backtest_completed_at = latest_run.get("completed_at")
@@ -297,7 +304,7 @@ class Repositories:
             return bt_pnl
         else:
             # No backtest — all non-backtest trades
-            return await self.trades.get_daily_realized_pnl(day_start)
+            return await self.trades.get_daily_realized_pnl(day_start, opened_after=opened_after)
 
     @classmethod
     def create(cls, db) -> "Repositories":

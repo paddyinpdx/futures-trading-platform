@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-import pytz
+from constants.market import PT_TZ
 
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 
@@ -295,7 +295,7 @@ class TestGetOpenTradesFiltered:
         ]
         mock_repos.get_trades_for_date = AsyncMock(return_value=trades)
 
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         service.tz = pt_tz
 
         result = await service.get_open_trades_filtered()
@@ -478,7 +478,7 @@ class TestTimeExtractionHelpers:
         from services.alert_processing import TradeAlertProcessingService
 
         service = MagicMock(spec=TradeAlertProcessingService)
-        service.tz = pytz.timezone("America/Los_Angeles")
+        service.tz = PT_TZ
         return service
 
     def test_get_check_time_from_alert_timestamp(self, alert_processing_service):
@@ -503,7 +503,7 @@ class TestTimeExtractionHelpers:
         real_method = TradeAlertProcessingService._get_check_time
 
         alert = {}  # No timestamp
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         sim_time = pt_tz.localize(datetime(2026, 1, 23, 11, 45, 0))
 
         result = real_method(alert_processing_service, alert, simulation_timestamp=sim_time)
@@ -547,7 +547,7 @@ class TestTimeExtractionHelpers:
         real_method = TradeAlertProcessingService._get_check_datetime
 
         alert = {}
-        pt_tz = pytz.timezone("America/Los_Angeles")
+        pt_tz = PT_TZ
         sim_time = pt_tz.localize(datetime(2026, 1, 23, 11, 45, 0))
 
         result = real_method(alert_processing_service, alert, simulation_timestamp=sim_time)

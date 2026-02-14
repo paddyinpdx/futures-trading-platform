@@ -10,15 +10,15 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import uuid4
 
-import pytz
 import pytest
 
+from constants.market import PT_TZ
 from context import TimeContext
 from schemas.system_config import SystemConfig
 from services.trading.trade_monitoring_service import TradeMonitoringService
 
 
-PT = pytz.timezone("America/Los_Angeles")
+PT = PT_TZ
 TEST_DATE = datetime(2026, 2, 10).date()
 
 

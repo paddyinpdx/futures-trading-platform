@@ -89,10 +89,13 @@ from uuid import UUID
 
 import pytz
 
+from constants.market import PT_TZ
+
 if TYPE_CHECKING:
     import asyncpg
 
     from schemas.backtest import BacktestRunConfig
+    from schemas.trading_profiles import ProfileSettings
 
 
 from domain.types import (
@@ -157,11 +160,11 @@ class BacktestTimer:
             self.counts[name] = self.counts.get(name, 0) + 1
             del self._starts[name]
 
-    def log_summary(self, date_str: str) -> None:
+    def log_summary(self, date_str: str, bt_short_id: str = "") -> None:
         """Log end-of-day summary with elapsed time."""
         total = self.timings.get("total", 0)
         log_info(
-            f"======================== BACKTEST {date_str} Ended ({total:.1f}s) ========================"
+            f"======================== BACKTEST {date_str} Ended ({total:.1f}s) [{bt_short_id}] ========================"
         )
 
         # Sort by time descending
@@ -237,6 +240,27 @@ def clear_cancelled(run_id: str) -> None:
 # each run creates its own qualification and trade records. No cleanup needed.
 # Previous runs are preserved for historical comparison.
 # See: plans/qualification-simplification.md Part D
+
+
+def _format_settings_summary(settings: "ProfileSettings") -> str:
+    """Format key profile settings as a compact one-liner for log output."""
+    mgmt = settings.management
+    sl = mgmt.exit_settings.stop_loss_points
+    sl_str = f"{sl:.0f}pts" if sl is not None else "off"
+    eth = "yes" if mgmt.allow_opening_trades_during_extended_hours else "no"
+    eod = "yes" if mgmt.close_trades_at_end_of_rth else "no"
+    dll = f"${mgmt.daily_loss_limit:.0f}" if mgmt.daily_loss_limit is not None else "off"
+
+    # Enabled alert types with window counts
+    alert_types = settings.qualification.alert_types
+    type_parts = []
+    for name in ("rev", "mac", "orb", "hls", "fvgrev"):
+        cfg = getattr(alert_types, name, None)
+        if cfg and cfg.enabled:
+            wc = sum(1 for w in cfg.allowed_windows if w.enabled)
+            type_parts.append(f"{name.upper()}: {wc}w")
+
+    return f"SL: {sl_str} | ETH: {eth} | EOD close: {eod} | DLL: {dll} | {' '.join(type_parts)}"
 
 
 def _create_event_stream(
@@ -328,23 +352,24 @@ async def _run_backtest_impl(
     # TODO: Refactor _run_single_day_impl to use BacktestRunConfig directly
     params = _config_to_params(run_config)
 
-    # Prime config cache + enable event bus fast path for backtest
+    # Prime config override + enable event bus fast path for backtest
     # Lazy import to avoid circular: backtest_service → subscribers → tts_service → backtesting
     from repositories.trades import (
         disable_backtest_trade_cache,
         enable_backtest_trade_cache,
         get_open_trades_from_cache,
     )
+    from services.profile_config import get_profile_config_service
     from subscribers.alert_subscriber import (
-        cache_backtest_config,
-        clear_backtest_config_cache,
         disable_qual_batch_mode,
         enable_qual_batch_mode,
     )
 
     backtest_run_id = str(run_config.backtest_run_id) if run_config.backtest_run_id else None
-    if backtest_run_id and run_config.config_settings:
-        cache_backtest_config(backtest_run_id, run_config.config_settings)
+    if run_config.config_settings:
+        pcs = get_profile_config_service()
+        if pcs:
+            pcs.set_backtest_override(run_config.config_settings)
     event_bus = get_event_bus()
     event_bus.set_backtest_mode(True)
     enable_backtest_trade_cache()
@@ -359,6 +384,8 @@ async def _run_backtest_impl(
         f"@@@@@@@@ BACKTEST RUN Starting | {date_range_str} "
         f"| profile={run_config.profile_name} | ticker={run_config.position.ticker} @@@@@@@@"
     )
+    if run_config.config_settings:
+        log_info(f"               {_format_settings_summary(run_config.config_settings)}")
     run_start_time = time.perf_counter()
 
     try:
@@ -420,13 +447,30 @@ async def _run_backtest_impl(
             final_pnl = agg_summary.get("final_pnl", 0)
             max_profit = agg_summary.get("max_profit", 0)
             max_dd = agg_summary.get("max_drawdown", 0)
+            bt_id_short = (backtest_run_id or "")[:8]
+            profile = run_config.profile_name
+            # Win rate: count days with positive final_pnl
+            day_keys = sorted(k for k in all_equity_metrics if not k.startswith("_"))
+            win_days = 0
+            for k in day_keys:
+                metrics = all_equity_metrics[k]
+                pnl_val = metrics.get("final_pnl") if isinstance(metrics, dict) else None
+                if pnl_val is not None and float(str(pnl_val)) > 0:
+                    win_days += 1
+            win_rate = f"{win_days}/{len(day_keys)}" if day_keys else "0/0"
+            cb_count = agg_summary.get("circuit_breaker_count", 0)
+            cb_suffix = f" | CB: {cb_count}" if cb_count else ""
             log_info(
-                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${final_pnl} | Peak: ${max_profit} | Drawdown: ${max_dd} @@@@@@@@@@@@@@"
+                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {profile} | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
+                f"| P&L: ${final_pnl} | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
+                f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
             )
+            if run_config.config_settings:
+                log_info(f"               {_format_settings_summary(run_config.config_settings)}")
         else:
+            bt_id_short = (backtest_run_id or "")[:8]
             log_info(
-                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed | {len(dates_processed)} day(s) in {run_elapsed:.1f}s @@@@@@@@@@@@@@"
+                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {len(dates_processed)} day(s) in {run_elapsed:.1f}s @@@@@@@@@@@@@@"
             )
 
         # Return minimal info - all stats come from /trades/stats endpoint
@@ -450,8 +494,9 @@ async def _run_backtest_impl(
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
         event_bus.set_backtest_mode(False)
-        if backtest_run_id:
-            clear_backtest_config_cache(backtest_run_id)
+        pcs = get_profile_config_service()
+        if pcs:
+            pcs.clear_backtest_override()
 
 
 def _config_to_params(run_config: "BacktestRunConfig") -> BacktestParamsDict:
@@ -541,7 +586,10 @@ async def _run_single_day_impl(
     # Initialize timing instrumentation
     timer = BacktestTimer()
     timer.start("total")
-    log_info(f"======================== BACKTEST {date_str} Starting ========================")
+    bt_short_id = params.get("backtest_run_id", "")[:8]
+    log_info(
+        f"======================== BACKTEST {date_str} Starting [{bt_short_id}] ========================"
+    )
 
     # Load trade alerts from database via data_availability service
     # This handles building usable pairs and fetching alerts
@@ -560,7 +608,7 @@ async def _run_single_day_impl(
     if not trade_alerts:
         log_info(f"No trade alerts for {date_str}, skipping")
         timer.stop("total")
-        timer.log_summary(date_str)
+        timer.log_summary(date_str, bt_short_id)
         return {"status": "completed", "date": date_str, "price_coverage": None}
 
     # =======================================================================
@@ -631,7 +679,7 @@ async def _run_single_day_impl(
                 (tz.localize(a["timestamp"]) if a["timestamp"].tzinfo is None else a["timestamp"])
                 for a in trade_alerts
             )
-            first_alert_time = earliest_ts.astimezone(pytz.timezone("America/Los_Angeles")).time()
+            first_alert_time = earliest_ts.astimezone(PT_TZ).time()
         expected = _calculate_expected_timestamps(backtest_date, first_alert_time)
         all_gaps = _identify_gaps(expected, covered_buckets)
 
@@ -910,14 +958,15 @@ async def _run_single_day_impl(
             # This simplifies the backtester - it just publishes events and collects results
 
         # ===================================================================
-        # GUARANTEED EOD CLOSE
+        # GUARANTEED EOD EVENT
         # Inject a synthetic PriceUpdatedEvent at eod_exit_time so the
         # TradeMonitoringService EOD logic fires even if the last real
         # price tick arrived a few seconds early. Idempotent: if no
         # trades are open, check_exits is a no-op.
-        # Skipped when close_trades_at_end_of_rth is disabled — trades carry
-        # over between days.
-        # Skipped for same-day backtests when market hasn't reached EOD yet.
+        # Always published so pending orders get cancelled at EOD.
+        # Trade closing respects close_trades_at_end_of_rth inside
+        # check_exits(). Skipped for same-day backtests when market
+        # hasn't reached EOD yet.
         # ===================================================================
         mc = trading_engine.market_close
         eod_minute = mc.minute - 1
@@ -929,16 +978,10 @@ async def _run_single_day_impl(
         eod_dt = tz.localize(datetime.combine(backtest_date, eod_exit_time))
         market_past_eod = datetime.now(tz) >= eod_dt
 
-        if not market_past_eod and has_processed_alerts and close_trades_at_end_of_rth:
+        if not market_past_eod and has_processed_alerts:
             log_info(f"Skipping EOD close: market still open (EOD at {eod_exit_time})")
 
-        if (
-            has_processed_alerts
-            and price_timeline
-            and not cancelled
-            and close_trades_at_end_of_rth
-            and market_past_eod
-        ):
+        if has_processed_alerts and price_timeline and not cancelled and market_past_eod:
             last_price = price_timeline[-1][1]
             time_context.current_time = eod_dt
             timer.start("eod_close")
@@ -967,13 +1010,25 @@ async def _run_single_day_impl(
                 )
                 timer.start("eod_safety_net")
                 still_open = await trading_engine.get_open_trades_by_run_id(run_uuid)
-                if still_open:
-                    log_warning(
-                        f"Safety net: {len(still_open)} trades still open after EOD close event"
-                    )
+                if still_open and close_trades_at_end_of_rth:
+                    log_info(f"{len(still_open)} trades still open after EOD close, force-closing")
                     for trade in still_open:
                         await trading_engine.close_trade(
                             trade["id"], last_price, "eod_close", time_context=time_context
+                        )
+
+                # Cancel any remaining pending orders
+                still_pending = await trading_engine.trade_repo.get_pending_trades_by_ticker(
+                    trade_ticker
+                )
+                if still_pending:
+                    log_info(
+                        f"{len(still_pending)} pending orders still open after EOD, cancelling"
+                    )
+                    sim_closed_at = time_context.current_time if time_context else None
+                    for pending in still_pending:
+                        await trading_engine.trade_repo.cancel_trade(
+                            pending["id"], status="expired", closed_at=sim_closed_at
                         )
                 timer.stop("eod_safety_net")
 
@@ -1031,7 +1086,7 @@ async def _run_single_day_impl(
         if backtest_run_id:
             clear_cancelled(backtest_run_id)
         timer.stop("total")
-        timer.log_summary(date_str)
+        timer.log_summary(date_str, bt_short_id)
         return {
             "status": "cancelled",
             "date": date_str,
@@ -1084,7 +1139,7 @@ async def _run_single_day_impl(
     # LOG TIMING AND RETURN
     # =======================================================================
     timer.stop("total")
-    timer.log_summary(date_str)
+    timer.log_summary(date_str, bt_short_id)
     log_debug(f"  price_events_skipped: {price_events_skipped}")
 
     # Day P&L summary

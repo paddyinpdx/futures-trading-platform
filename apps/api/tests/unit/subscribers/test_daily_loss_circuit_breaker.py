@@ -14,10 +14,11 @@ from uuid import uuid4
 import pytz
 import pytest
 
+from constants.market import PT_TZ, TIMEZONE_PT
 from events.types import TradeAlertStoredEvent
 
 
-PT = pytz.timezone("America/Los_Angeles")
+PT = PT_TZ
 UTC = pytz.UTC
 
 # Patch paths — these are local imports inside handle(), so patch at the source module
@@ -26,8 +27,7 @@ _TRADE_REPO = "repositories.trades.TradeRepository"
 _REPOS = "repositories.Repositories"
 _BUILD_PAIRS = "subscribers.alert_subscriber._build_usable_alert_pairs"
 _EVENT_BUS = "subscribers.alert_subscriber.get_event_bus"
-_CACHED_CONFIG = "subscribers.alert_subscriber.get_cached_backtest_config"
-_BT_RUN_REPO = "subscribers.alert_subscriber.BacktestRunRepository"
+_BT_RUN_REPO = "repositories.backtest_runs.BacktestRunRepository"
 
 
 def _make_event(
@@ -68,7 +68,7 @@ def _make_settings(daily_loss_limit: float | None = None) -> MagicMock:
 def _make_profile_config_service(settings: MagicMock) -> MagicMock:
     """Create a mock ProfileConfigService."""
     svc = MagicMock()
-    svc.system_config = {"timezone": "America/Los_Angeles", "allowed_tickers": ["MES1"]}
+    svc.system_config = {"timezone": TIMEZONE_PT, "allowed_tickers": ["MES1"]}
     svc.get_profile_settings = AsyncMock(return_value=settings)
     return svc
 
@@ -128,9 +128,7 @@ class TestDailyLossCircuitBreakerBlocks:
             result = await subscriber.handle(event)
 
         assert result["action"] == "disqualified"
-        assert "daily_loss_limit_reached" in result["reason"]
-        assert "$500 combined loss" in result["reason"]
-        assert "limit: $400" in result["reason"]
+        assert result["reason"] == "daily_loss_limit_reached"
 
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
@@ -184,11 +182,12 @@ class TestDailyLossCircuitBreakerBlocks:
         event = _make_event(backtest_run_id=backtest_run_id, time_context=tc)
 
         mock_tr = _mock_trade_repo(combined_pnl=-500.0, realized_pnl=-500.0)
+        mock_repos_instance = MagicMock()
+        mock_repos_instance.get_effective_daily_realized_pnl = AsyncMock(return_value=-500.0)
         with (
             patch(_TRADE_REPO, return_value=mock_tr),
             patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-            patch(_BT_RUN_REPO),
-            patch(_CACHED_CONFIG, return_value=settings),
+            patch(_REPOS, return_value=mock_repos_instance),
         ):
             mock_bus.return_value.publish = AsyncMock()
             result = await subscriber.handle(event)
@@ -197,8 +196,8 @@ class TestDailyLossCircuitBreakerBlocks:
         assert "daily_loss_limit_reached" in result["reason"]
 
         # Verify today_start was midnight of Feb 5
-        call_args = mock_tr.get_daily_realized_pnl.call_args
-        today_start = call_args[0][0]
+        call_args = mock_repos_instance.get_effective_daily_realized_pnl.call_args
+        today_start = call_args[1]["day_start"]
         assert today_start.hour == 0
         assert today_start.minute == 0
         assert today_start.day == 5

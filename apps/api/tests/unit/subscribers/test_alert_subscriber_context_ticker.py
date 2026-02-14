@@ -14,14 +14,14 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-import pytz
 import pytest
 
+from constants.market import PT_TZ, TIMEZONE_PT
 from context.time import TimeContext
 from events.types import TradeAlertStoredEvent
 
 
-PT = pytz.timezone("America/Los_Angeles")
+PT = PT_TZ
 
 
 class TestTimeContextCrossTickerLookup:
@@ -242,9 +242,10 @@ class TestAlertSubscriberUsesPositionTicker:
 
         # Mock profile config service
         mock_pcs = MagicMock()
+        mock_pcs.get_profile_settings = AsyncMock(return_value=profile_settings)
         mock_pcs.validate_snapshot.return_value = profile_settings
         mock_pcs.system_config = {
-            "timezone": "America/Los_Angeles",
+            "timezone": TIMEZONE_PT,
             "market_open": "06:30",
             "market_close": "13:00",
             "allowed_tickers": ["MES1", "SPX"],

@@ -11,6 +11,11 @@ DESIGN NOTE: No caching! All methods fetch fresh data from the database.
 DB calls are cheap and caching creates stale data bugs (e.g., profile
 quantity changes not being reflected in new trades).
 
+BACKTEST OVERRIDE: During backtests, set_backtest_override() injects
+a frozen ProfileSettings snapshot. All get_*_settings() methods check
+the override first — this avoids duplicating "if backtest, use cache;
+else use profile service" branching in every subscriber/service.
+
 TYPE SAFETY: All methods return typed Pydantic models, not dicts.
 Validation happens immediately on load - if required fields are missing,
 a clear error is raised rather than using silent defaults.
@@ -70,6 +75,19 @@ class ProfileConfigService:
         self.db = db_pool
         self.system_config = system_config
         self._profile_repo = TradingProfileRepository(db_pool)
+        self._backtest_override: Optional[ProfileSettings] = None
+
+    def set_backtest_override(self, settings: ProfileSettings) -> None:
+        """Set a frozen config snapshot to use during a backtest run.
+
+        While set, all get_*_settings() methods return from this snapshot
+        instead of querying the database.
+        """
+        self._backtest_override = settings
+
+    def clear_backtest_override(self) -> None:
+        """Remove the backtest override, restoring normal DB lookups."""
+        self._backtest_override = None
 
     def _validate_settings(
         self, settings: dict[str, JsonValue], context: str = "profile"
@@ -132,12 +150,17 @@ class ProfileConfigService:
         """
         Get validated profile settings from active profile.
 
+        If a backtest override is set, returns it directly (already validated).
+
         Returns:
             Validated ProfileSettings model
 
         Raises:
             ProfileValidationError: If no active profile or validation fails
         """
+        if self._backtest_override is not None:
+            return self._backtest_override
+
         profile = await self._get_active_profile()
         if not profile:
             raise ProfileValidationError("No active trading profile found")

@@ -17,15 +17,14 @@ import pytest
 from datetime import datetime
 from typing import Any, cast
 
-import pytz
-
 # Skip if pydantic not installed (required by core modules via schemas)
 pydantic = pytest.importorskip("pydantic", reason="pydantic required for qualification tests")
 
+from constants.market import PT_TZ
 from domain.types import MarketConditionsDict, ParsedTradeAlertDict, QualificationConfigDict
 from services.trading._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 
-PT = pytz.timezone("America/Los_Angeles")
+PT = PT_TZ
 ALERT_TIME = PT.localize(datetime(2026, 1, 6, 8, 0))
 
 

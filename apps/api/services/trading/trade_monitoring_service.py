@@ -88,6 +88,7 @@ class TradeMonitoringResult:
     peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     circuit_breaker_triggered: bool = False
+    is_eod: bool = False
 
 
 class TradeMonitoringService:
@@ -198,25 +199,30 @@ class TradeMonitoringService:
         # =================================================================
         # DAILY LOSS CIRCUIT BREAKER: Highest priority — close ALL trades
         # when combined daily P&L (realized + unrealized) exceeds limit.
+        # P&L baseline: only trades opened today. Carryover trades from
+        # previous days are excluded — their lifetime P&L would artificially
+        # buffer the daily loss calculation.
         # =================================================================
         if daily_loss_limit is not None:
             today_start = current_timestamp.replace(hour=0, minute=0, second=0, microsecond=0)
 
-            # Get realized P&L (effective state for live, direct for backtest)
-            if backtest_run_id is not None:
-                realized_pnl = await self.repos.trades.get_daily_realized_pnl(
-                    today_start, backtest_run_id
-                )
-            else:
-                realized_pnl = await self.repos.get_effective_daily_realized_pnl(
-                    target_date=current_timestamp.date(),
-                    day_start=today_start,
-                )
+            # Get realized P&L excluding carryover trades
+            realized_pnl = await self.repos.get_effective_daily_realized_pnl(
+                target_date=current_timestamp.date(),
+                day_start=today_start,
+                backtest_run_id=backtest_run_id,
+                opened_after=today_start,
+            )
 
-            # Combined P&L: realized + unrealized + partial exits
+            # Get only today's open trades for P&L calculation
+            todays_open_trades = await self.repos.trades.get_open_trades_by_ticker(
+                ticker, include_live=True, account_name=account_name, today_start=today_start
+            )
+
+            # Combined P&L: realized + unrealized + partial exits (today's trades only)
             combined_pnl = await self.repos.trades.get_daily_combined_pnl(
                 today_start=today_start,
-                open_trades=open_trades,
+                open_trades=todays_open_trades,
                 current_price=current_price,
                 ticker=ticker,
                 realized_pnl=realized_pnl,
@@ -228,6 +234,7 @@ class TradeMonitoringService:
                     f"combined loss (limit: ${daily_loss_limit:.0f}), closing {len(open_trades)} trades"
                 )
                 result.circuit_breaker_triggered = True
+                # Close ALL open trades (including carryover) to stop all bleeding
                 for trade in open_trades:
                     result.exits.append(
                         TradeExitDecision(
@@ -243,13 +250,13 @@ class TradeMonitoringService:
         check_time = current_timestamp
         check_time_of_day = check_time.time()
 
-        # Track if we're at EOD close time (1 min before market close)
-        # No EOD close when close_trades_at_end_of_rth is disabled — trades carry over
-        is_eod_close_time = close_trades_at_end_of_rth and check_time_of_day >= self.eod_exit_time
+        # Track if we're past EOD exit time (1 min before market close)
+        is_eod = check_time_of_day >= self.eod_exit_time
+        result.is_eod = is_eod
+        # Only close trades at EOD when close_trades_at_end_of_rth is enabled
+        is_eod_close_time = close_trades_at_end_of_rth and is_eod
         if is_eod_close_time:
-            log_debug(
-                f"EOD close time reached ({check_time_of_day}), will check exits then close remaining"
-            )
+            log_debug(f"EOD close time reached ({check_time_of_day}), will close all open trades")
 
         for trade in open_trades:
             breakeven_triggered = trade.get("breakeven_triggered", False)
@@ -286,23 +293,18 @@ class TradeMonitoringService:
             # EOD CLOSE: Highest priority — force close before market close
             # Must come BEFORE scale-out/EMA/stop checks because those use
             # `continue` which would skip the EOD close at the bottom of the
-            # loop. At EOD, we want to close RTH trades unconditionally.
-            # Extended hours trades (opened after EOD time) are exempt.
+            # loop. At EOD, we close ALL open trades unconditionally.
             # =================================================================
             if is_eod_close_time:
-                # Only EOD-close trades that were opened before the EOD exit time.
-                # Trades opened during extended hours (after EOD time) stay open.
-                trade_opened_time = trade["opened_at"].astimezone(self.tz).time()
-                if trade_opened_time < self.eod_exit_time:
-                    result.exits.append(
-                        TradeExitDecision(
-                            trade_id=trade["id"],
-                            trade=trade,
-                            reason="eod_close",
-                            exit_underlying=Decimal(str(current_price)),
-                        )
+                result.exits.append(
+                    TradeExitDecision(
+                        trade_id=trade["id"],
+                        trade=trade,
+                        reason="eod_close",
+                        exit_underlying=Decimal(str(current_price)),
                     )
-                    continue
+                )
+                continue
 
             # =================================================================
             # SCALE-OUT EXITS (profile-driven partial exits)

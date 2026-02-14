@@ -26,6 +26,7 @@ from uuid import UUID
 import asyncpg
 import pytz
 
+from constants.market import TIMEZONE_PT
 from domain.types import (
     ExitSettingsDict,
     FVGZoneDict,
@@ -56,7 +57,6 @@ from events import (
     TradeAlertDisqualifiedEvent,
     get_event_bus,
 )
-from repositories.backtest_runs import BacktestRunRepository
 from repositories.prices import PriceRepository
 from schemas.trading_profiles import PositionSettings, ProfileSettings
 from services.data_availability import ALERT_TYPE_TO_SOURCES, _build_usable_alert_pairs
@@ -69,29 +69,6 @@ _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
     for alert_type, sources in ALERT_TYPE_TO_SOURCES.items()
     for source in sources
 }
-
-# =============================================================================
-# Backtest config cache — avoids redundant DB queries + Pydantic validation
-# per alert during a backtest run. Primed by backtest_service before replay,
-# cleared in its finally block.
-# =============================================================================
-_backtest_config_cache: dict[str, ProfileSettings] = {}
-
-
-def cache_backtest_config(run_id: str, settings: ProfileSettings) -> None:
-    """Prime the config cache for a backtest run."""
-    _backtest_config_cache[run_id] = settings
-
-
-def get_cached_backtest_config(run_id: str) -> ProfileSettings | None:
-    """Get cached config for a backtest run, or None on miss."""
-    return _backtest_config_cache.get(run_id)
-
-
-def clear_backtest_config_cache(run_id: str) -> None:
-    """Remove cached config after a backtest run finishes."""
-    _backtest_config_cache.pop(run_id, None)
-
 
 # =============================================================================
 # Qualification batch mode — wrappers around repositories.alerts batch functions.
@@ -148,7 +125,7 @@ class AlertQualifierSubscriber:
     ) -> TradeAlertQualifier:
         from services.trading._qualification import TradeAlertQualifier
 
-        tz = pytz.timezone(system_config.get("timezone", "America/Los_Angeles"))
+        tz = pytz.timezone(system_config.get("timezone", TIMEZONE_PT))
         # Build the qualifier config dict from typed settings
         # exclude alert_types (used for routing, not qualification gating)
         # Cast to QualificationConfigDict since model_dump() returns dict[str, Any]
@@ -204,58 +181,24 @@ class AlertQualifierSubscriber:
             }
 
         if event.backtest_run_id:
-            # Backtest mode: try cache first, fall through to DB on miss
             effective_backtest_run_id = (
                 UUID(event.backtest_run_id)
                 if isinstance(event.backtest_run_id, str)
                 else event.backtest_run_id
             )
-            settings = get_cached_backtest_config(event.backtest_run_id)
-            if settings is None:
-                # Cache miss — fall back to DB fetch + Pydantic validation
-                backtest_repo = BacktestRunRepository(db_pool)
-                backtest_run = await backtest_repo.get_by_id(effective_backtest_run_id)
-                if not backtest_run:
-                    log_warning(f"Backtest run {event.backtest_run_id} not found")
-                    return {
-                        "action": "error",
-                        "reason": "backtest_run_not_found",
-                        "qualification_tags": [],
-                        "trade_alert_qualification_id": None,
-                    }
 
-                config_snapshot = backtest_run.get("config_snapshot")
-                if not isinstance(config_snapshot, dict):
-                    log_warning(f"Backtest run {event.backtest_run_id} has no config_snapshot")
-                    return {
-                        "action": "error",
-                        "reason": "no_config_snapshot",
-                        "qualification_tags": [],
-                        "trade_alert_qualification_id": None,
-                    }
-
-                try:
-                    settings = profile_config_service.validate_snapshot(config_snapshot)
-                except ProfileValidationError as e:
-                    log_warning(f"Invalid config_snapshot for backtest: {e}")
-                    return {
-                        "action": "error",
-                        "reason": str(e),
-                        "qualification_tags": [],
-                        "trade_alert_qualification_id": None,
-                    }
-        else:
-            # Live mode: use active profile
-            try:
-                settings = await profile_config_service.get_profile_settings()
-            except ProfileValidationError as e:
-                log_warning(f"Failed to load active profile: {e}")
-                return {
-                    "action": "error",
-                    "reason": str(e),
-                    "qualification_tags": [],
-                    "trade_alert_qualification_id": None,
-                }
+        # Single path: ProfileConfigService handles both live (DB lookup)
+        # and backtest (override set by backtest_service) transparently.
+        try:
+            settings = await profile_config_service.get_profile_settings()
+        except ProfileValidationError as e:
+            log_warning(f"Failed to load profile settings: {e}")
+            return {
+                "action": "error",
+                "reason": str(e),
+                "qualification_tags": [],
+                "trade_alert_qualification_id": None,
+            }
 
         if not settings:
             log_warning("AlertQualifierSubscriber: No profile settings, cannot qualify")
@@ -325,9 +268,7 @@ class AlertQualifierSubscriber:
             from repositories.trades import TradeRepository
 
             # Determine today_start
-            tz = pytz.timezone(
-                profile_config_service.system_config.get("timezone", "America/Los_Angeles")
-            )
+            tz = pytz.timezone(profile_config_service.system_config.get("timezone", TIMEZONE_PT))
             if event.time_context and event.time_context.current_time:
                 current_time = event.time_context.current_time
             else:
@@ -341,21 +282,23 @@ class AlertQualifierSubscriber:
                 else effective_backtest_run_id
             )
 
-            # Get realized P&L with effective state
-            if backtest_run_uuid is not None:
-                realized_pnl = await trade_repo.get_daily_realized_pnl(
-                    today_start, backtest_run_uuid
-                )
-            else:
-                repos = Repositories(db_pool)
-                realized_pnl = await repos.get_effective_daily_realized_pnl(
-                    target_date=current_time.date(),
-                    day_start=today_start,
-                )
+            # Get realized P&L (handles both backtest and live effective state).
+            # opened_after excludes carryover trades from previous days — their
+            # lifetime P&L would artificially buffer the daily loss calculation.
+            repos = Repositories(db_pool)
+            realized_pnl = await repos.get_effective_daily_realized_pnl(
+                target_date=current_time.date(),
+                day_start=today_start,
+                backtest_run_id=backtest_run_uuid,
+                opened_after=today_start,
+            )
 
-            # Get open trades for unrealized P&L calculation
+            # Get open trades opened today for unrealized P&L calculation.
+            # Carryover trades are excluded to match the realized P&L baseline.
             alert_price = event.price or 0.0
-            open_trades = await trade_repo.get_open_trades_by_ticker(ticker=position_ticker)
+            open_trades = await trade_repo.get_open_trades_by_ticker(
+                ticker=position_ticker, today_start=today_start
+            )
             combined_pnl = await trade_repo.get_daily_combined_pnl(
                 today_start=today_start,
                 open_trades=open_trades,
@@ -365,11 +308,8 @@ class AlertQualifierSubscriber:
             )
 
             if combined_pnl <= -daily_loss_limit:
-                reason = (
-                    f"daily_loss_limit_reached: "
-                    f"${abs(combined_pnl):.0f} combined loss (limit: ${daily_loss_limit:.0f})"
-                )
-                log_info(f"TradeAlertDisqualifiedEvent: {event.message} | {reason}", "⏭️")
+                reason = "daily_loss_limit_reached"
+                log_info(f"TradeAlertDisqualifiedEvent: {reason} | {event.message}", "⏭️")
                 alert_id = (
                     UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
                 )
@@ -747,7 +687,7 @@ class AlertQualifierSubscriber:
         from services.trading._qualification import TradeGatingContext
 
         is_backtest = bool(event.backtest_run_id)
-        timezone = system_config.get("timezone", "America/Los_Angeles")
+        timezone = system_config.get("timezone", TIMEZONE_PT)
         tz = pytz.timezone(timezone)
 
         # Determine current time
@@ -1002,35 +942,16 @@ class TradeOpeningSubscriber:
 
         # action="trade" — open the trade
         try:
-            # Load settings for backtest config (position, exit settings)
+            # Load settings (position, exit) — ProfileConfigService handles both
+            # live (DB lookup) and backtest (override set by backtest_service).
             settings: Optional[ProfileSettings] = None
             if is_backtest:
-                # Try cache first (primed by backtest_service)
-                if effective_backtest_run_id:
-                    run_id_str = (
-                        str(effective_backtest_run_id)
-                        if not isinstance(effective_backtest_run_id, str)
-                        else effective_backtest_run_id
-                    )
-                    settings = get_cached_backtest_config(run_id_str)
-                # Cache miss — fall back to DB
-                if settings is None:
-                    profile_config_service = self.get_profile_config_service()
-                    if profile_config_service:
-                        db_pool = self.get_db_pool()
-                        backtest_repo = BacktestRunRepository(db_pool)
-                        run_id = (
-                            UUID(effective_backtest_run_id)
-                            if isinstance(effective_backtest_run_id, str)
-                            else effective_backtest_run_id
-                        )
-                        backtest_run = await backtest_repo.get_by_id(run_id) if run_id else None
-                        snapshot = backtest_run.get("config_snapshot") if backtest_run else None
-                        if isinstance(snapshot, dict):
-                            try:
-                                settings = profile_config_service.validate_snapshot(snapshot)
-                            except ProfileValidationError as e:
-                                log_warning(f"Invalid config_snapshot for backtest: {e}")
+                profile_config_service = self.get_profile_config_service()
+                if profile_config_service:
+                    try:
+                        settings = await profile_config_service.get_profile_settings()
+                    except ProfileValidationError as e:
+                        log_warning(f"Failed to load profile settings for trade opening: {e}")
 
             alert_data: ParsedTradeAlertDict = {
                 "ticker": ticker,

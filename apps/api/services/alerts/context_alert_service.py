@@ -25,6 +25,7 @@ from typing import Mapping, Optional
 import asyncpg
 import pytz
 
+from constants.market import TIMEZONE_PT
 from domain.types import (
     ConditionsInputDict,
     ContextAlertResult,
@@ -61,7 +62,7 @@ class ContextAlertService:
     - gaps: gap metadata (from KDL)
     """
 
-    def __init__(self, db_pool: asyncpg.Pool, timezone: str = "America/Los_Angeles"):
+    def __init__(self, db_pool: asyncpg.Pool, timezone: str = TIMEZONE_PT):
         """
         Initialize context alert service.
 

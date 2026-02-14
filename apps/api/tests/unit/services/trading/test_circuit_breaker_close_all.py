@@ -11,22 +11,21 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
-import pytz
 import pytest
 
+from constants.market import PT_TZ, TIMEZONE_PT
 from context import TimeContext
 from domain.types import TradeRow
 from services.trading.trade_monitoring_service import TradeMonitoringService
 
 
-PT = pytz.timezone("America/Los_Angeles")
-UTC = pytz.UTC
+PT = PT_TZ
 
 
 def _make_system_config():
     """Create a mock system config."""
     config = MagicMock()
-    config.timezone = "America/Los_Angeles"
+    config.timezone = TIMEZONE_PT
     config.market_close = "13:00"
     return config
 
