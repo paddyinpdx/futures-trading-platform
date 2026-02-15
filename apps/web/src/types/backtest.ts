@@ -55,7 +55,6 @@ export interface EquityDayMetrics {
   max_profit_ts: number | null
   max_drawdown: number
   max_drawdown_ts: number | null
-  final_pnl: number
   curve: [number, number][] // [ts_ms, equity]
   circuit_breaker?: CircuitBreakerInfo
   // Aggregate-only fields

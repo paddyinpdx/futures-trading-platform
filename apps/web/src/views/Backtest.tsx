@@ -99,7 +99,7 @@ export function Backtest() {
         losses: result.losses,
         winRate: result.win_rate,
         points: result.total_points,
-        pnl: aggregate?.final_pnl ?? result.total_pnl_dollars,
+        pnl: result.total_pnl_dollars,
         tagAnalysis: result.tag_analysis || {},
         sourcePerformance: result.source_performance || {},
         timeOfDayAnalysis: result.time_of_day_analysis || {},
@@ -130,7 +130,7 @@ export function Backtest() {
       losses: dayResult.losses,
       winRate: dayResult.win_rate ?? 0,  // Use API value (excludes breakeven)
       points: dayResult.points || 0,
-      pnl: dayEquity?.final_pnl ?? dayResult.pnl_dollars,
+      pnl: dayResult.pnl_dollars,
       tagAnalysis: dayResult.tag_analysis || {},
       sourcePerformance: dayResult.source_performance || {},
       timeOfDayAnalysis: dayResult.time_of_day_analysis || {},
@@ -1156,7 +1156,7 @@ export function Backtest() {
                         case 'wins': cmp = a.wins - b.wins; break
                         case 'winRate': cmp = (a.win_rate ?? 0) - (b.win_rate ?? 0); break
                         case 'points': cmp = (a.points || 0) - (b.points || 0); break
-                        case 'pnl': cmp = (eqA?.final_pnl ?? a.pnl_dollars) - (eqB?.final_pnl ?? b.pnl_dollars); break
+                        case 'pnl': cmp = a.pnl_dollars - b.pnl_dollars; break
                         case 'peak': cmp = (eqA?.max_profit ?? 0) - (eqB?.max_profit ?? 0); break
                         case 'drawdown': cmp = (eqA?.max_drawdown ?? 0) - (eqB?.max_drawdown ?? 0); break
                       }
@@ -1209,7 +1209,7 @@ export function Backtest() {
                               <tbody>
                                 {sortedDays.map((day) => {
                                   const dayEquity = result.equity_metrics?.[day.date]
-                                  const pnl = dayEquity?.final_pnl ?? day.pnl_dollars
+                                  const pnl = day.pnl_dollars
                                   const be = day.trades - day.wins - day.losses
                                   const isSelected = selectedDay === day.date
                                   const hasCB = dayEquity?.circuit_breaker?.triggered

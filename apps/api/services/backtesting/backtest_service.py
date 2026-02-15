@@ -393,6 +393,7 @@ async def _run_backtest_impl(
         dates_processed = []
         all_price_coverage: list[dict[str, JsonValue]] = []
         all_equity_metrics: dict[str, JsonValue] = {}
+        day_pnl_map: dict[str, float] = {}
         for i, test_date in enumerate(dates_to_test):
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
@@ -413,6 +414,10 @@ async def _run_backtest_impl(
                 day_equity = result.get("equity_metrics")
                 if isinstance(day_equity, dict):
                     all_equity_metrics[test_date.isoformat()] = cast(JsonValue, day_equity)
+                trade_pnl = result.get("trade_pnl")
+                day_pnl_map[test_date.isoformat()] = (
+                    float(trade_pnl) if isinstance(trade_pnl, (int, float)) else 0.0
+                )
 
         if not dates_processed:
             return {"error": "No dates successfully processed"}
@@ -442,36 +447,35 @@ async def _run_backtest_impl(
 
         # Log aggregated run results
         run_elapsed = time.perf_counter() - run_start_time
+        bt_id_short = (backtest_run_id or "")[:8]
+        total_trade_pnl = sum(day_pnl_map.values())
+        win_days = sum(1 for v in day_pnl_map.values() if v > 0)
+        win_rate = f"{win_days}/{len(day_pnl_map)}" if day_pnl_map else "0/0"
         agg_summary = all_equity_metrics.get("_aggregate")
         if isinstance(agg_summary, dict):
-            final_pnl = agg_summary.get("final_pnl", 0)
             max_profit = agg_summary.get("max_profit", 0)
             max_dd = agg_summary.get("max_drawdown", 0)
-            bt_id_short = (backtest_run_id or "")[:8]
             profile = run_config.profile_name
-            # Win rate: count days with positive final_pnl
-            day_keys = sorted(k for k in all_equity_metrics if not k.startswith("_"))
-            win_days = 0
-            for k in day_keys:
-                metrics = all_equity_metrics[k]
-                pnl_val = metrics.get("final_pnl") if isinstance(metrics, dict) else None
-                if pnl_val is not None and float(str(pnl_val)) > 0:
-                    win_days += 1
-            win_rate = f"{win_days}/{len(day_keys)}" if day_keys else "0/0"
             cb_count = agg_summary.get("circuit_breaker_count", 0)
             cb_suffix = f" | CB: {cb_count}" if cb_count else ""
             log_info(
                 f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {profile} | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${final_pnl} | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
+                f"| P&L: ${total_trade_pnl} | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
                 f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
             )
             if run_config.config_settings:
                 log_info(f"               {_format_settings_summary(run_config.config_settings)}")
         else:
-            bt_id_short = (backtest_run_id or "")[:8]
             log_info(
-                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {len(dates_processed)} day(s) in {run_elapsed:.1f}s @@@@@@@@@@@@@@"
+                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
+                f"| P&L: ${total_trade_pnl} | Win days: {win_rate} @@@@@@@@@@@@@@"
             )
+
+        # Strip final_pnl from stored equity metrics — it must never be used for P&L reporting.
+        # Equity curves provide peak/drawdown only. Trade P&L comes from the trades table.
+        for _key, metrics in all_equity_metrics.items():
+            if isinstance(metrics, dict):
+                metrics.pop("final_pnl", None)
 
         # Return minimal info - all stats come from /trades/stats endpoint
         return {
@@ -1143,6 +1147,7 @@ async def _run_single_day_impl(
     log_debug(f"  price_events_skipped: {price_events_skipped}")
 
     # Day P&L summary
+    total_pnl = 0.0
     if closed_trades:
         total_pnl = sum(float(t.get("pnl_dollars", 0) or 0) for t in closed_trades)
         wins = sum(1 for t in closed_trades if float(t.get("pnl_dollars", 0) or 0) > 0)
@@ -1202,6 +1207,7 @@ async def _run_single_day_impl(
     return {
         "status": "completed",
         "date": date_str,
+        "trade_pnl": round(total_pnl, 2) if closed_trades else 0.0,
         "price_coverage": price_coverage if price_coverage else None,
         "equity_metrics": equity_metrics if equity_metrics else None,
     }

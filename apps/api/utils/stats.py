@@ -58,6 +58,12 @@ def compute_equity_metrics(
     This measures the worst absolute loss at any moment — the psychological
     pain of being in a hole — not the peak-to-trough decline.
 
+    WARNING: ``final_pnl`` in the return value is the last equity curve point — it is NOT
+    the authoritative P&L.  For cross-day trades (extended hours), equity curves track
+    trades by opened_at per day, so cross-day P&L is lost.  Always use sum of trade
+    pnl_dollars for P&L reporting.  This field exists only for internal aggregation
+    by compute_aggregate_equity_metrics().
+
     Args:
         curve: List of [timestamp_ms, equity] pairs in chronological order
 
@@ -107,6 +113,10 @@ def compute_aggregate_equity_metrics(
 
     Takes the best single-day peak and worst single-day drawdown across all days.
     This answers: "What's the most I was ever up/down in a single session?"
+
+    WARNING: This function provides peak/drawdown metrics ONLY.  Do not use ``final_pnl``
+    from the return value for P&L reporting — it is inaccurate for cross-day trades.
+    Always compute P&L from the trades table (sum of pnl_dollars).
 
     Args:
         daily_metrics: Dict mapping date string -> day metrics dict.
