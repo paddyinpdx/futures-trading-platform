@@ -63,9 +63,23 @@ function formatDuration(startTime: string, endTime?: string): string {
   return '< 1s'
 }
 
-function formatTime(timestamp: string): string {
+function formatTime(timestamp: string, referenceTimestamp?: string): string {
   const date = new Date(timestamp)
-  return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+  const time = date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+
+  if (referenceTimestamp) {
+    const refDate = new Date(referenceTimestamp)
+    if (date.toDateString() !== refDate.toDateString()) {
+      const month = (date.getMonth() + 1).toString().padStart(2, '0')
+      const day = date.getDate().toString().padStart(2, '0')
+      return `${month}/${day} ${time}`
+    }
+  }
+  return time
 }
 
 export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
@@ -79,7 +93,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   // For closed trades with exits breakdown, hide redundant Exit/Target/Stop/ExitReason sections
   const hasExitsBreakdown = isClosed && position.exits && position.exits.length >= 1
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
-  const entryTime = formatTime(position.opened_at)
+  const entryTime = formatTime(position.opened_at, position.closed_at ?? undefined)
   const exitTime = position.closed_at ? formatTime(position.closed_at) : null
 
   const handleClose = async () => {
