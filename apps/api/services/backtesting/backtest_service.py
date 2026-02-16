@@ -104,6 +104,7 @@ from domain.types import (
     JsonValue,
     SystemConfigDict,
     TradeAlertForBacktest,
+    TradeExitRow,
     TradeRow,
     TradeRowWithContext,
     TradingEngineProtocol,
@@ -255,6 +256,9 @@ def _format_settings_summary(settings: "ProfileSettings") -> str:
     eod = "yes" if mgmt.close_trades_at_end_of_rth else "no"
     dll = f"${mgmt.daily_loss_limit:.0f}" if mgmt.daily_loss_limit is not None else "off"
 
+    qty = settings.position.quantity
+    max_open = settings.management.max_open_trades
+
     # Enabled alert types with window counts
     alert_types = settings.qualification.alert_types
     type_parts = []
@@ -264,7 +268,7 @@ def _format_settings_summary(settings: "ProfileSettings") -> str:
             wc = sum(1 for w in cfg.allowed_windows if w.enabled)
             type_parts.append(f"{name.upper()}: {wc}w")
 
-    return f"SL: {sl_str} | ETH: {eth} | EOD close: {eod} | DLL: {dll} | {' '.join(type_parts)}"
+    return f"SL: {sl_str} | ETH: {eth} | EOD close: {eod} | DLL: {dll} | Qty: {qty} | Max Open: {max_open} | {' '.join(type_parts)}"
 
 
 def _create_event_stream(
@@ -403,6 +407,8 @@ async def _run_backtest_impl(
         all_price_coverage: list[dict[str, JsonValue]] = []
         all_equity_metrics: dict[str, JsonValue] = {}
         day_pnl_map: dict[str, float] = {}
+        day_points_map: dict[str, float] = {}
+        run_exit_breakdown: dict[str, int] = {}
         for i, test_date in enumerate(dates_to_test):
             # Check cancellation between days
             if backtest_run_id and is_cancelled(backtest_run_id):
@@ -436,6 +442,17 @@ async def _run_backtest_impl(
                 day_pnl_map[test_date.isoformat()] = (
                     float(trade_pnl) if isinstance(trade_pnl, (int, float)) else 0.0
                 )
+                trade_points = result.get("trade_points")
+                day_points_map[test_date.isoformat()] = (
+                    float(trade_points) if isinstance(trade_points, (int, float)) else 0.0
+                )
+                day_exits = result.get("exit_breakdown")
+                if isinstance(day_exits, dict):
+                    for reason, count in day_exits.items():
+                        if isinstance(count, (int, float)):
+                            run_exit_breakdown[reason] = run_exit_breakdown.get(reason, 0) + int(
+                                count
+                            )
 
         if not dates_processed:
             return {"error": "No dates successfully processed"}
@@ -467,6 +484,7 @@ async def _run_backtest_impl(
         run_elapsed = time.perf_counter() - run_start_time
         bt_id_short = (backtest_run_id or "")[:8]
         total_trade_pnl = sum(day_pnl_map.values())
+        total_trade_points = sum(day_points_map.values())
         win_days = sum(1 for v in day_pnl_map.values() if v > 0)
         win_rate = f"{win_days}/{len(day_pnl_map)}" if day_pnl_map else "0/0"
         agg_summary = all_equity_metrics.get("_aggregate")
@@ -478,7 +496,7 @@ async def _run_backtest_impl(
             cb_suffix = f" | CB: {cb_count}" if cb_count else ""
             log_info(
                 f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {profile} | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${total_trade_pnl} | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
+                f"| P&L: ${total_trade_pnl} / {total_trade_points:+.1f}pts | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
                 f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
             )
             if run_config.config_settings:
@@ -486,8 +504,15 @@ async def _run_backtest_impl(
         else:
             log_info(
                 f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${total_trade_pnl} | Win days: {win_rate} @@@@@@@@@@@@@@"
+                f"| P&L: ${total_trade_pnl} / {total_trade_points:+.1f}pts | Win days: {win_rate} @@@@@@@@@@@@@@"
             )
+
+        # Log aggregated exit breakdown
+        if run_exit_breakdown:
+            breakdown_parts = [
+                f"{reason}: {count}" for reason, count in sorted(run_exit_breakdown.items())
+            ]
+            log_info(f"               Exits: {' | '.join(breakdown_parts)}")
 
         # Strip final_pnl from stored equity metrics — it must never be used for P&L reporting.
         # Equity curves provide peak/drawdown only. Trade P&L comes from the trades table.
@@ -1164,6 +1189,21 @@ async def _run_single_day_impl(
     timer.log_summary(date_str, bt_short_id)
     log_debug(f"  price_events_skipped: {price_events_skipped}")
 
+    # Fetch all exits for closed trades (used for points, exit breakdown, and circuit breaker)
+    all_exits: dict[UUID, list[TradeExitRow]] = {}
+    if closed_trades:
+        trade_ids = [t["id"] for t in closed_trades]
+        all_exits = await trade_repo.get_exits_for_trades(trade_ids)
+
+    # Compute total points and exit breakdown from exits
+    total_points = 0.0
+    exit_breakdown: dict[str, int] = {}
+    for _tid, exits in all_exits.items():
+        for ex in exits:
+            total_points += float(ex.get("pnl_points", 0) or 0)
+            reason = str(ex.get("exit_reason", "unknown"))
+            exit_breakdown[reason] = exit_breakdown.get(reason, 0) + 1
+
     # Day P&L summary
     total_pnl = 0.0
     if closed_trades:
@@ -1173,7 +1213,7 @@ async def _run_single_day_impl(
         emoji = "🟢💲" if total_pnl >= 0 else "🔴💲"
         summary = (
             f"{emoji} {date_str}: {len(closed_trades)} trades "
-            f"({wins}W/{losses}L), P&L: ${total_pnl:+,.2f}"
+            f"({wins}W/{losses}L), P&L: ${total_pnl:+,.2f} / {total_points:+.1f}pts"
         )
     else:
         emoji = "⚪"
@@ -1191,6 +1231,11 @@ async def _run_single_day_impl(
     pad_right = pad_total - pad_left
     log_info(f"{'=' * pad_left} {summary} {'=' * pad_right}")
 
+    # Log exit breakdown if there were any exits
+    if exit_breakdown:
+        breakdown_parts = [f"{reason}: {count}" for reason, count in sorted(exit_breakdown.items())]
+        log_info(f"               Exits: {' | '.join(breakdown_parts)}")
+
     # Derive equity metrics from curve
     equity_metrics: dict[str, JsonValue] = {}
     if equity_curve:
@@ -1202,8 +1247,6 @@ async def _run_single_day_impl(
 
     # Annotate circuit breaker events
     if closed_trades:
-        trade_ids = [t["id"] for t in closed_trades]
-        all_exits = await trade_repo.get_exits_for_trades(trade_ids)
         cb_trades = []
         for t in closed_trades:
             exits = all_exits.get(t["id"], [])
@@ -1228,6 +1271,8 @@ async def _run_single_day_impl(
         "status": "completed",
         "date": date_str,
         "trade_pnl": round(total_pnl, 2) if closed_trades else 0.0,
+        "trade_points": round(total_points, 1) if closed_trades else 0.0,
+        "exit_breakdown": cast(JsonValue, exit_breakdown) if exit_breakdown else None,
         "price_coverage": price_coverage if price_coverage else None,
         "equity_metrics": equity_metrics if equity_metrics else None,
     }

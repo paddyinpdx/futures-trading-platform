@@ -7,6 +7,7 @@ price levels, zones, and gaps.
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Optional, cast
@@ -453,8 +454,9 @@ class AlertRepository(BaseRepository):
 
         # No recent duplicate found, insert new trade alert
         # Get metadata (FVGREV alerts include cancel_pending_price, zone_low, zone_high)
-        # Pass dict directly — asyncpg handles jsonb serialization natively
-        metadata = alert.get("metadata")
+        # asyncpg requires JSON string for JSONB inserts (auto-deserialization only applies to reads)
+        raw_metadata = alert.get("metadata")
+        metadata = json.dumps(raw_metadata) if raw_metadata else None
 
         if custom_timestamp:
             row = await self.fetchrow(

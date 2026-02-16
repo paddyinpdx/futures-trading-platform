@@ -567,22 +567,6 @@ export function TradingProfiles() {
                     />
                     <Label htmlFor='close_trades_at_end_of_rth'>Close trades at end of RTH</Label>
                   </div>
-                  <div
-                    className='flex items-center gap-2'
-                    title='When enabled, direction changes only close trades from the same source (e.g., REV only closes REV/REVM, not FVGREV). Disable to close all opposite-direction trades.'
-                  >
-                    <input
-                      type='checkbox'
-                      id='only_close_rev_on_dir_change'
-                      checked={editedSettings.management.only_close_rev_on_dir_change ?? true}
-                      onChange={(e) =>
-                        updateManagement({ only_close_rev_on_dir_change: e.target.checked })}
-                      className='h-4 w-4'
-                    />
-                    <Label htmlFor='only_close_rev_on_dir_change'>
-                      Only close same-source trades on direction changes
-                    </Label>
-                  </div>
                 </div>
               </Section>
 
@@ -1221,6 +1205,10 @@ export function TradingProfiles() {
                     <p className='text-xs text-muted-foreground mt-[5px]'>
                       Only enabled trade alerts matching the position ticker will be processed.
                     </p>
+                    <p className='text-xs text-muted-foreground'>
+                      With Max Open Positions = 1, multiple alert types compete for the same slot.
+                      It's often better to enable only one type at a time.
+                    </p>
 
                     {/* Alert type checkboxes with inline window editors */}
                     {([
@@ -1296,6 +1284,23 @@ export function TradingProfiles() {
               {/* Exit Settings */}
               <Section title='Exit Settings'>
                 <div className='space-y-3'>
+                  <div
+                    className='flex items-center gap-2'
+                    title='When enabled, direction changes only close trades from the same source (e.g., REV only closes REV/REVM, not FVGREV). Disable to close all opposite-direction trades.'
+                  >
+                    <input
+                      type='checkbox'
+                      id='only_close_rev_on_dir_change'
+                      checked={editedSettings.management.only_close_rev_on_dir_change ?? true}
+                      onChange={(e) =>
+                        updateManagement({ only_close_rev_on_dir_change: e.target.checked })}
+                      className='h-4 w-4'
+                    />
+                    <Label htmlFor='only_close_rev_on_dir_change'>
+                      Only close same-source trades on direction changes
+                    </Label>
+                  </div>
+
                   {/* Stop Loss - points against trade (always positive) */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input

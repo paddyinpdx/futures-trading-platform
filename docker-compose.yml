@@ -118,7 +118,7 @@ services:
     restart: unless-stopped
     # Option 1: Use TUNNEL_TOKEN (managed in Cloudflare Zero Trust dashboard)
     # Update the dashboard to route /webhook/* to http://webhook:8001
-    command: tunnel --no-autoupdate run
+    command: tunnel --no-autoupdate --protocol http2 run
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
     # Option 2: Use local config file (webhook-only routing)
