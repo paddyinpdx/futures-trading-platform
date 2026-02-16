@@ -185,6 +185,9 @@ async def get_trade_stats(
     # Get closed trades for this date
     closed_trades = await repos.get_closed_trades_for_date(target_date, day_start)
 
+    # Get carried-over trades (opened this day, closed on a later day)
+    carried_over = await repos.get_carried_over_trades_for_date(target_date, day_start)
+
     # Fetch exits for accurate exit breakdown (counts every individual exit)
     trade_ids = [t["id"] for t in closed_trades]
     exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
@@ -236,6 +239,7 @@ async def get_trade_stats(
         losses=stats["losses"],
         open_count=open_count,
         breakeven_count=breakeven_count,
+        carried_over_count=len(carried_over),
         alerts_total=alert_stats["alerts_total"],
         alerts_traded=alert_stats["alerts_traded"],
         alerts_skipped=alert_stats["alerts_skipped"],
@@ -427,9 +431,14 @@ async def get_closed_trades(
     date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
     closed_trades = await repos.get_closed_trades_for_date(target_date.date(), date_start)
 
-    # Batch fetch exits for all trades
+    # Get carried-over trades (opened this day, closed on a later day)
+    carried_over_raw = await repos.get_carried_over_trades_for_date(target_date.date(), date_start)
+
+    # Batch fetch exits for all trades (closed + carried-over)
     trade_ids = [trade["id"] for trade in closed_trades]
-    exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
+    carried_ids = [t["id"] for t in carried_over_raw]
+    all_ids = trade_ids + carried_ids
+    exits_by_trade = await repos.trades.get_exits_for_trades(all_ids)
 
     trades = []
     for trade in closed_trades:
@@ -444,7 +453,17 @@ async def get_closed_trades(
 
         trades.append(result)
 
-    return ClosedTradesResponse(trades=trades, count=len(trades))  # type: ignore[arg-type]  # Pydantic converts dicts
+    # Transform carried-over trades the same way
+    carried_over = []
+    for trade in carried_over_raw:
+        exits = exits_by_trade.get(trade["id"], [])
+        result = transform_closed_position(trade, exits)
+        if exits:
+            result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
+            result["exits"] = [transform_partial_exit(e) for e in exits]
+        carried_over.append(result)
+
+    return ClosedTradesResponse(trades=trades, count=len(trades), carried_over=carried_over)  # type: ignore[arg-type]  # Pydantic converts dicts
 
 
 @router.get("/pending", response_model=PendingTradesResponse, summary="List Pending Trades")

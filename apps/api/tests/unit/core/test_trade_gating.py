@@ -312,6 +312,96 @@ class TestStage8bAllowedWindows:
 
         assert result.action == "trade"
 
+    def test_overnight_window_late_evening(self, qualifier):
+        """Overnight window (15:00→06:30): 21:10 PM should pass."""
+        pt_tz = PT_TZ
+        # 9:10 PM PT, window is 15:00-06:30 (overnight)
+        alert_time = pt_tz.localize(datetime(2026, 2, 2, 21, 10))
+        alert = {"direction": "bearish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allow_opening_trades_during_extended_hours=True,
+            allowed_windows=[(900, 390)],  # 15:00-06:30 (wraps past midnight)
+        )
+
+        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_overnight_window_early_morning(self, qualifier):
+        """Overnight window (15:00→06:30): 03:00 AM should pass."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 2, 3, 3, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allow_opening_trades_during_extended_hours=True,
+            allowed_windows=[(900, 390)],  # 15:00-06:30
+        )
+
+        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_overnight_window_at_start_boundary(self, qualifier):
+        """Overnight window (15:00→06:30): exactly 15:00 should pass."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 2, 2, 15, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allow_opening_trades_during_extended_hours=True,
+            allowed_windows=[(900, 390)],  # 15:00-06:30
+        )
+
+        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_overnight_window_at_end_boundary(self, qualifier):
+        """Overnight window (15:00→06:30): exactly 06:30 should pass."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 2, 3, 6, 30))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[(900, 390)],  # 15:00-06:30
+        )
+
+        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
+    def test_overnight_window_outside_midday(self, qualifier):
+        """Overnight window (15:00→06:30): 10:00 AM should be blocked."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 2, 3, 10, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allowed_windows=[(900, 390)],  # 15:00-06:30
+        )
+
+        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "skip"
+        assert result.skip_reason == "outside_allowed_window:10:00"
+
+    def test_overnight_window_midnight(self, qualifier):
+        """Overnight window (15:00→06:30): midnight should pass."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 2, 3, 0, 0))
+        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            allow_opening_trades_during_extended_hours=True,
+            allowed_windows=[(900, 390)],  # 15:00-06:30
+        )
+
+        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+
+        assert result.action == "trade"
+
 
 class TestStage9AllowedTickers:
     """Stage 9: Allowed tickers check."""

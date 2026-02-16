@@ -1,11 +1,12 @@
 """
-Unit tests for Repositories.get_trades_for_date() effective-state logic.
+Unit tests for Repositories effective-state logic.
 
 Tests the branching logic that determines which trades to show:
 1. No backtest -> non-backtest trades
 2. Backtest exists -> backtest trades + post-backtest live trades
 3. Open trades carry-forward from past backtests
 4. Closed trades use closed_at for date filtering
+5. Carried-over trades (opened on day, closed on later day)
 """
 
 from datetime import date, datetime, timedelta
@@ -274,3 +275,99 @@ class TestGetTradesForDateCarryForward:
         await repos.get_trades_for_date("pending", today, day_start)
 
         mock_backtest_runs.get_latest_completed_before.assert_not_called()
+
+
+class TestGetCarriedOverTradesForDateNoBacktest:
+    """When no backtest exists, carried-over should query non-backtest trades."""
+
+    @pytest.mark.asyncio
+    async def test_returns_non_backtest_carried_over(self, mock_repos):
+        """Should call get_carried_over_trades without backtest_run_id."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 12)
+        day_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+        day_end = day_start + timedelta(days=1)
+
+        carried = [{"id": uuid4(), "status": "open"}]
+        mock_trades.get_carried_over_trades.return_value = carried
+
+        result = await repos.get_carried_over_trades_for_date(today, day_start)
+
+        assert result == carried
+        mock_trades.get_carried_over_trades.assert_called_once_with(day_start, day_end)
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_when_no_carried_over(self, mock_repos):
+        """Should return empty list when no carried-over trades."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 12)
+        day_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        mock_trades.get_carried_over_trades.return_value = []
+
+        result = await repos.get_carried_over_trades_for_date(today, day_start)
+
+        assert result == []
+
+
+class TestGetCarriedOverTradesForDateWithBacktest:
+    """When a backtest exists, carried-over should use backtest effective state."""
+
+    @pytest.mark.asyncio
+    async def test_returns_backtest_carried_over_only_when_not_completed(self, mock_repos):
+        """Running backtest (no completed_at) should return only backtest carried-over."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 12)
+        day_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+        day_end = day_start + timedelta(days=1)
+
+        run_id = uuid4()
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": None,
+        }
+
+        bt_trade = {"id": uuid4(), "status": "open", "backtest_run_id": run_id}
+        mock_trades.get_carried_over_trades.return_value = [bt_trade]
+
+        result = await repos.get_carried_over_trades_for_date(today, day_start)
+
+        assert result == [bt_trade]
+        mock_trades.get_carried_over_trades.assert_called_once_with(
+            day_start, day_end, backtest_run_id=run_id
+        )
+
+    @pytest.mark.asyncio
+    async def test_returns_backtest_plus_live_when_completed(self, mock_repos):
+        """Completed backtest should return backtest + post-backtest live carried-over."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 12)
+        day_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        completed_at = datetime(2026, 2, 12, 10, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": completed_at,
+        }
+
+        bt_trade = {"id": uuid4(), "status": "open", "backtest_run_id": run_id}
+        live_trade = {"id": uuid4(), "status": "open", "backtest_run_id": None}
+        mock_trades.get_carried_over_trades.side_effect = [
+            [bt_trade],  # backtest call
+            [live_trade],  # post-backtest live call
+        ]
+
+        result = await repos.get_carried_over_trades_for_date(today, day_start)
+
+        assert len(result) == 2
+        assert result[0] == bt_trade
+        assert result[1] == live_trade
+
+        # Verify the two calls
+        calls = mock_trades.get_carried_over_trades.call_args_list
+        assert len(calls) == 2
+        # First call: backtest trades
+        assert calls[0].kwargs == {"backtest_run_id": run_id}
+        # Second call: post-backtest live trades
+        assert calls[1].kwargs == {"opened_after": completed_at}

@@ -105,6 +105,11 @@ async def run_backtest(
         result = await backtesting.run_backtest(backtest_config, db, engine, config)
         duration_ms = int((time.time() - start_time) * 1000)
 
+        # Check for concurrency rejection
+        if result.get("error") and "already running" in str(result.get("error", "")):
+            await repos.backtest_runs.fail(run_id, str(result["error"]))
+            raise HTTPException(status_code=409, detail=str(result["error"]))
+
         # Update run record status
         error_msg: str | None = None
 

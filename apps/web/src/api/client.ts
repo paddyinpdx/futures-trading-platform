@@ -133,14 +133,18 @@ class KeryxAPI {
   }
 
   async getClosedPositions(): Promise<Position[]> {
-    const response = await this.request<{ trades: Position[] }>('/trades/closed')
+    const response = await this.request<{ trades: Position[]; carried_over?: Position[] }>(
+      '/trades/closed',
+    )
     return response.trades
   }
 
-  async getHistoricalPositions(date?: string): Promise<Position[]> {
+  async getHistoricalPositions(
+    date?: string,
+  ): Promise<{ trades: Position[]; carried_over: Position[] }> {
     const path = date ? `/trades/closed?date=${date}` : '/trades/closed'
-    const response = await this.request<{ trades: Position[] }>(path)
-    return response.trades
+    const response = await this.request<{ trades: Position[]; carried_over?: Position[] }>(path)
+    return { trades: response.trades, carried_over: response.carried_over ?? [] }
   }
 
   async getPositionsSummary(): Promise<PositionsPnL> {
@@ -185,6 +189,7 @@ class KeryxAPI {
     losses: number
     open_count: number
     breakeven_count: number
+    carried_over_count: number
     win_rate: number
     total_pnl_dollars: number
     total_points: number

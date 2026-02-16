@@ -306,6 +306,40 @@ class Repositories:
             # No backtest — all non-backtest trades
             return await self.trades.get_daily_realized_pnl(day_start, opened_after=opened_after)
 
+    async def get_carried_over_trades_for_date(
+        self, target_date: date, day_start: datetime
+    ) -> list[TradeRowWithContext]:
+        """
+        Get carried-over trades for a date using EFFECTIVE STATE.
+
+        Carried-over trades are opened on this date but closed on a later date
+        (or still open). Follows the same backtest effective state pattern as
+        get_trades_for_date().
+
+        Args:
+            target_date: The date to check for backtest runs (date object)
+            day_start: Start of the day as datetime
+
+        Returns:
+            List of carried-over trade rows with context
+        """
+        day_end = day_start + timedelta(days=1)
+        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
+
+        if latest_run:
+            backtest_trades = await self.trades.get_carried_over_trades(
+                day_start, day_end, backtest_run_id=latest_run["id"]
+            )
+            completed_at = latest_run.get("completed_at")
+            if completed_at:
+                live_after = await self.trades.get_carried_over_trades(
+                    day_start, day_end, opened_after=completed_at
+                )
+                return backtest_trades + live_after
+            return backtest_trades
+        else:
+            return await self.trades.get_carried_over_trades(day_start, day_end)
+
     @classmethod
     def create(cls, db) -> "Repositories":
         """Factory method to create a Repositories container."""

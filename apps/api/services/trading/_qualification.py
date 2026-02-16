@@ -918,7 +918,14 @@ class TradeAlertQualifier:
         # === Stage 8b: Allowed trading windows ===
         if ctx.allowed_windows:
             current_minutes = ctx.current_time.hour * 60 + ctx.current_time.minute
-            in_window = any(start <= current_minutes <= end for start, end in ctx.allowed_windows)
+
+            def _in_window(start: int, end: int) -> bool:
+                if start <= end:
+                    return start <= current_minutes <= end
+                # Overnight window wraps past midnight (e.g., 15:00→06:30)
+                return current_minutes >= start or current_minutes <= end
+
+            in_window = any(_in_window(start, end) for start, end in ctx.allowed_windows)
             if not in_window:
                 hh, mm = divmod(current_minutes, 60)
                 reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"

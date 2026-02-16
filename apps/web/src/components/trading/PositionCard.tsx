@@ -39,6 +39,7 @@ interface PositionCardProps {
   position: Position
   onClose?: () => void
   isClosed?: boolean
+  isCarriedOver?: boolean
 }
 
 function formatDuration(startTime: string, endTime?: string): string {
@@ -82,7 +83,12 @@ function formatTime(timestamp: string, referenceTimestamp?: string): string {
   return time
 }
 
-export function PositionCard({ position, onClose, isClosed = false }: PositionCardProps) {
+export function PositionCard({
+  position,
+  onClose,
+  isClosed = false,
+  isCarriedOver = false,
+}: PositionCardProps) {
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
   const [showPriceEditor, setShowPriceEditor] = useState(false)
@@ -94,7 +100,7 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
   const hasExitsBreakdown = isClosed && position.exits && position.exits.length >= 1
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
   const entryTime = formatTime(position.opened_at, position.closed_at ?? undefined)
-  const exitTime = position.closed_at ? formatTime(position.closed_at) : null
+  const exitTime = position.closed_at ? formatTime(position.closed_at, position.opened_at) : null
 
   const handleClose = async () => {
     setClosing(true)
@@ -159,44 +165,51 @@ export function PositionCard({ position, onClose, isClosed = false }: PositionCa
             </button>
           </div>
         </div>
-        <div className='flex items-center gap-2'>
-          {position.price_source === 'simulated' && (
-            <span className='text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20 font-semibold'>
-              SIM
+        <div className='flex flex-col items-end gap-1'>
+          {isCarriedOver && (
+            <span className='text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold'>
+              Carried Over
             </span>
           )}
-          {position.is_live && position.trading_account && (
-            <span className='text-xs px-2 py-0.5 rounded-full border font-semibold bg-blue-500/10 border-blue-500/30 text-blue-600'>
-              {position.trading_account}
-            </span>
-          )}
-          {position.is_live && (
-            <span className='text-xs px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 font-semibold'>
-              LIVE
-            </span>
-          )}
-          {position.alert_source
-            ? (() => {
-              const badge = getAlertTypeBadgeClasses(position.alert_source, direction)
-              return (
-                <span
-                  className={cn(
-                    'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border',
-                    badge.bgColor,
-                    badge.textColor,
-                    badge.borderColor,
-                  )}
-                >
-                  {badge.icon}
-                  <span className='ml-1'>{badge.label}</span>
-                </span>
-              )
-            })()
-            : (
-              <span className='inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-slate-500/20 text-slate-400 border border-slate-500/30'>
-                Manual
+          <div className='flex items-center gap-2'>
+            {position.price_source === 'simulated' && (
+              <span className='text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20 font-semibold'>
+                SIM
               </span>
             )}
+            {position.is_live && position.trading_account && (
+              <span className='text-xs px-2 py-0.5 rounded-full border font-semibold bg-blue-500/10 border-blue-500/30 text-blue-600'>
+                {position.trading_account}
+              </span>
+            )}
+            {position.is_live && (
+              <span className='text-xs px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 font-semibold'>
+                LIVE
+              </span>
+            )}
+            {position.alert_source
+              ? (() => {
+                const badge = getAlertTypeBadgeClasses(position.alert_source, direction)
+                return (
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border',
+                      badge.bgColor,
+                      badge.textColor,
+                      badge.borderColor,
+                    )}
+                  >
+                    {badge.icon}
+                    <span className='ml-1'>{badge.label}</span>
+                  </span>
+                )
+              })()
+              : (
+                <span className='inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-slate-500/20 text-slate-400 border border-slate-500/30'>
+                  Manual
+                </span>
+              )}
+          </div>
         </div>
       </CardHeader>
       <CardContent>

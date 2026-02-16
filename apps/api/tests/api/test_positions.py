@@ -54,7 +54,9 @@ class TestPositionsAPI:
 
         assert "trades" in data
         assert "count" in data
+        assert "carried_over" in data, "Response missing 'carried_over' field"
         assert isinstance(data["trades"], list)
+        assert isinstance(data["carried_over"], list)
 
         # MUST have closed positions from seed data
         assert len(data["trades"]) > 0, (
@@ -84,7 +86,9 @@ class TestPositionsAPI:
 
         assert "trades" in data
         assert "count" in data
+        assert "carried_over" in data, "Historical response missing 'carried_over' field"
         assert isinstance(data["trades"], list)
+        assert isinstance(data["carried_over"], list)
 
     @pytest.mark.asyncio
     async def test_get_closed_positions_invalid_date(self, client):
@@ -115,6 +119,11 @@ class TestPositionsAPI:
             assert "win_rate" in data
             assert "total_pnl_dollars" in data
             assert "exit_breakdown" in data
+
+            # Carried-over count
+            assert "carried_over_count" in data
+            assert isinstance(data["carried_over_count"], int)
+            assert data["carried_over_count"] >= 0
 
             # Equity curve and peak/drawdown fields
             assert "equity_curve" in data
@@ -178,6 +187,7 @@ class TestEquityCurveInStats:
         data = response.json()
 
         assert data["total_trades"] == 0
+        assert data["carried_over_count"] == 0
         assert data["equity_curve"] == []
         assert data["max_profit"] == 0.0
         assert data["max_profit_ts"] is None

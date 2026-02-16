@@ -562,9 +562,7 @@ class AlertQualifierSubscriber:
             # Check qualification result action
             if result.action == "skip":
                 skip_reason = result.skip_reason or "unknown"
-                log_info(
-                    f"TradeAlertDisqualifiedEvent: {event.message} | reason={skip_reason}", "🚫"
-                )
+                log_info(f"TradeAlertDisqualifiedEvent: {skip_reason} | {event.message}", "🚫")
                 await self._publish_disqualified(event, skip_reason, result)
                 return {
                     "action": "disqualified",

@@ -83,6 +83,7 @@ See: plans/backtester-event-driven.md for the full design.
 ===============================================================================
 """
 
+import asyncio
 from datetime import date, datetime, time as dt_time, timedelta
 from typing import TYPE_CHECKING, Union, cast
 from uuid import UUID
@@ -191,6 +192,9 @@ _cancelled_runs: set[str] = set()
 
 # Track number of active backtests (used to suppress TTS during backtests)
 _active_backtest_count: int = 0
+
+# Concurrency guard — only one backtest at a time to prevent shared singleton corruption
+_backtest_lock = asyncio.Lock()
 
 
 def is_backtest_running() -> bool:
@@ -322,12 +326,17 @@ async def run_backtest(
         Dict with backtest results including trades, win_rate, total_pnl, etc.
     """
 
-    # Track active backtest to suppress TTS announcements
-    _increment_backtest_count()
-    try:
-        return await _run_backtest_impl(run_config, db_pool, trading_engine, config)
-    finally:
-        _decrement_backtest_count()
+    # Reject concurrent backtests — they corrupt shared singleton state
+    if _backtest_lock.locked():
+        return {"error": "A backtest is already running. Cancel it first or wait for it to finish."}
+
+    async with _backtest_lock:
+        # Track active backtest to suppress TTS announcements
+        _increment_backtest_count()
+        try:
+            return await _run_backtest_impl(run_config, db_pool, trading_engine, config)
+        finally:
+            _decrement_backtest_count()
 
 
 async def _run_backtest_impl(
@@ -395,6 +404,11 @@ async def _run_backtest_impl(
         all_equity_metrics: dict[str, JsonValue] = {}
         day_pnl_map: dict[str, float] = {}
         for i, test_date in enumerate(dates_to_test):
+            # Check cancellation between days
+            if backtest_run_id and is_cancelled(backtest_run_id):
+                log_info(f"Backtest {backtest_run_id} cancelled between days")
+                break
+
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
 
@@ -405,6 +419,10 @@ async def _run_backtest_impl(
                 config,
                 is_last_day=(i == len(dates_to_test) - 1),
             )
+
+            # Stop processing further days if this day was cancelled
+            if result.get("status") == "cancelled":
+                break
 
             if "error" not in result:
                 dates_processed.append(test_date.isoformat())
@@ -1114,7 +1132,7 @@ async def _run_single_day_impl(
         from repositories.trades import CLOSED_STATUSES
 
         closed_trades = await trade_repo.get_trades_by_run(
-            CLOSED_STATUSES, run_uuid, day_start_dt, day_end_dt
+            CLOSED_STATUSES, run_uuid, day_start_dt, day_end_dt, date_field="closed_at"
         )
 
         if not closed_trades and close_trades_at_end_of_rth:

@@ -2095,8 +2095,10 @@ class TradeService:
         ctx = exec_context_label(is_backtest=is_backtest, live_trading=self.live_trading)
         src_icon = source_icon(alert.get("source"))
         src_prefix = f"{src_icon} " if src_icon else ""
+        alert_source = (alert.get("source") or "").upper()
+        src_label = f"{alert_source} " if alert_source else ""
         log_info(
-            f"TradeOpenedEvent: {ctx} {src_prefix}{ticker} {direction} @ ${entry_price:.2f}{exit_info}",
+            f"TradeOpenedEvent: {ctx} {src_prefix}{src_label}{ticker} {direction} @ ${entry_price:.2f}{exit_info}",
             "📈",
         )
 

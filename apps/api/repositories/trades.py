@@ -1452,6 +1452,62 @@ class TradeRepository(BaseRepository):
             rows = await self.fetch(query, ticker)
         return [cast(TradeRow, dict(row)) for row in rows]
 
+    async def get_carried_over_trades(
+        self,
+        day_start: datetime,
+        day_end: datetime,
+        backtest_run_id: Optional[UUID] = None,
+        opened_after: Optional[datetime] = None,
+    ) -> List[TradeRowWithContext]:
+        """
+        Get trades opened on this day that weren't closed until a later day.
+
+        These are trades that were "carried over" - opened during the day window
+        but either still open or closed after day_end.
+
+        Args:
+            day_start: Start of the day
+            day_end: End of the day
+            backtest_run_id: If provided, filter to this backtest run.
+                             If None, filter to non-backtest trades.
+            opened_after: If provided, only include trades opened after this time
+                          (for post-backtest effective state)
+
+        Returns:
+            List of carried-over trade rows with context
+        """
+        conditions = [
+            "t.opened_at >= $1",
+            "t.opened_at < $2",
+            "(t.closed_at IS NULL OR t.closed_at >= $2)",
+            "t.status IN ('open', 'closed')",
+        ]
+        params: list[object] = [day_start, day_end]
+        param_idx = 3
+
+        if backtest_run_id is not None:
+            conditions.append(f"t.backtest_run_id = ${param_idx}")
+            params.append(backtest_run_id)
+            param_idx += 1
+        else:
+            conditions.append("t.backtest_run_id IS NULL")
+
+        if opened_after is not None:
+            conditions.append(f"t.opened_at > ${param_idx}")
+            params.append(opened_after)
+            param_idx += 1
+
+        where_clause = " AND ".join(conditions)
+        query = f"""
+            {self._TRADE_SELECT}
+            WHERE {where_clause}
+            ORDER BY t.opened_at ASC
+        """
+        return cast(
+            List[TradeRowWithContext],
+            await self.fetch(query, *params),
+        )
+
     async def update_exit_conditions(
         self,
         trade_id: UUID,

@@ -26,6 +26,7 @@ interface TradeStats {
   max_profit: number
   max_drawdown: number
   open_count?: number
+  carried_over_count?: number
 }
 
 const EMPTY_EQUITY_CURVE: [number, number][] = []
@@ -47,6 +48,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   // Historical positions (for the positions grid when viewing past dates)
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
+
+  // Carried-over trades (opened on viewed date but closed on a later date)
+  const [carriedOverPositions, setCarriedOverPositions] = useState<Position[]>([])
 
   // Track the current request to prevent race conditions when switching dates quickly
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -73,22 +77,25 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         if (abortController.signal.aborted) return
         setStats(statsData)
         setHistoricalPositions([])
+        setCarriedOverPositions([])
       } else {
         // For historical: fetch both positions and stats from API
-        const [positions, statsData] = await Promise.all([
+        const [positionData, statsData] = await Promise.all([
           api.getHistoricalPositions(globalDate),
           api.getTradeStats(globalDate),
         ])
 
         if (abortController.signal.aborted) return
 
-        setHistoricalPositions(positions)
+        setHistoricalPositions(positionData.trades)
+        setCarriedOverPositions(positionData.carried_over)
         setStats(statsData)
       }
     } catch (error) {
       if (abortController.signal.aborted) return
       console.error('Failed to fetch data:', error)
       setHistoricalPositions([])
+      setCarriedOverPositions([])
       setStats(null)
     } finally {
       if (!abortController.signal.aborted) {
@@ -170,7 +177,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     <div className='space-y-6'>
       {/* Stats Row */}
       <StatsGrid
-        totalTrades={(stats?.total_trades ?? 0) + (stats?.open_count ?? 0)}
+        totalTrades={(stats?.total_trades ?? 0)
+          + (stats?.open_count ?? 0)
+          + (stats?.carried_over_count ?? 0)}
         wins={stats?.wins ?? 0}
         losses={stats?.losses ?? 0}
         totalPoints={resolvedPoints}
@@ -179,6 +188,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         maxProfit={stats?.max_profit}
         maxDrawdown={stats?.max_drawdown}
         openCount={stats?.open_count ?? 0}
+        carriedOverCount={stats?.carried_over_count ?? 0}
       />
 
       {/* Trade Alert Types + Exit Breakdown */}
@@ -288,17 +298,21 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
               })()}
             </div>
             <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
-              {displayedClosedPositions.map((position) => (
-                <PositionCard
-                  key={position.id}
-                  position={position}
-                  isClosed={true}
-                />
-              ))}
+              {displayedClosedPositions.map((position) => {
+                const openedDate = new Date(position.opened_at).toLocaleDateString('en-CA')
+                return (
+                  <PositionCard
+                    key={position.id}
+                    position={position}
+                    isClosed={true}
+                    isCarriedOver={openedDate !== globalDate}
+                  />
+                )
+              })}
             </div>
           </div>
         )
-        : !isToday && (
+        : !isToday && carriedOverPositions.length === 0 && (
           <div>
             <h2 className='text-2xl font-bold mb-4'>Trades</h2>
             <Card>
@@ -308,6 +322,28 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
             </Card>
           </div>
         )}
+
+      {/* Carried Over Trades - opened on this date but closed on a later date */}
+      {carriedOverPositions.length > 0 && (
+        <div>
+          <div className='flex items-center gap-3 mb-4'>
+            <h2 className='text-2xl font-bold'>Carried Over</h2>
+            <span className='text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20'>
+              Closed on later date
+            </span>
+          </div>
+          <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
+            {carriedOverPositions.map((position) => (
+              <PositionCard
+                key={position.id}
+                position={position}
+                isClosed={true}
+                isCarriedOver={true}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={showCloseAllConfirm}

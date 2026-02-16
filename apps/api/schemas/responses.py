@@ -713,6 +713,10 @@ class ClosedTradesResponse(BaseModel):
 
     trades: list["ClosedPosition"] = Field(description="List of closed trades")
     count: int = Field(description="Number of closed trades")
+    carried_over: list["ClosedPosition"] = Field(
+        default_factory=list,
+        description="Trades opened on this date but closed on a later date",
+    )
 
     class Config:
         json_schema_extra = {
@@ -825,6 +829,9 @@ class TradeStatsResponse(BaseModel):
     losses: int = Field(description="Number of losing trades (pnl < 0)")
     open_count: int = Field(default=0, description="Number of currently open trades (today only)")
     breakeven_count: int = Field(default=0, description="Open trades at breakeven (today only)")
+    carried_over_count: int = Field(
+        default=0, description="Trades opened on this date but closed on a later date"
+    )
 
     # Backtest context
     backtest_run_id: Optional[str] = Field(
