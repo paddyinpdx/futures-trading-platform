@@ -20,6 +20,10 @@ try:
 except ImportError:
     HAS_KOKORO = False
 
+    class Kokoro:  # type: ignore[no-redef]
+        """Stub when kokoro_onnx is not installed."""
+
+
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
 from services.trading import TradeService
