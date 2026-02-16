@@ -18,6 +18,10 @@ import pytz
 
 from constants.market import ET_TZ, PT_TZ, TIMEZONE_PT
 
+# Per-date cache for holiday checks in is_market_hours_for_ticker()
+# Avoids repeated pandas_market_calendars lookups within the same day
+_holiday_cache: dict[tuple[date, str], bool] = {}
+
 
 class FuturesConfig(TypedDict):
     """Type definition for futures instrument config."""
@@ -272,6 +276,25 @@ def is_market_hours_for_ticker(
     instrument_type = get_instrument_type(ticker)
     weekday = now_pt.weekday()  # Monday=0, Sunday=6
     current_time = now_pt.time()
+
+    # Holiday check — only on weekdays (weekends are handled by existing logic
+    # below, including the Sunday Globex open for extended-hours futures).
+    # Use NYSE calendar for all tickers: our futures (MES1, MNQ1) track equity
+    # indices, so NYSE holidays are the reference. The CME_Equity calendar in
+    # pandas_market_calendars doesn't include all equity holidays (e.g., MLK Day,
+    # Presidents' Day) even though CME equity futures are effectively closed.
+    if weekday < 5:
+        today = now_pt.date()
+        cache_key = (today, "NYSE")
+        if cache_key not in _holiday_cache:
+            is_closed, _ = is_market_closed(today, "SPX")
+            _holiday_cache[cache_key] = is_closed
+            # Evict stale entries from previous dates
+            stale = [k for k in _holiday_cache if k[0] != today]
+            for k in stale:
+                del _holiday_cache[k]
+        if _holiday_cache[cache_key]:
+            return False
 
     if instrument_type == "future" and allow_extended_hours:
         # CME Globex: reopens Sun 1500 PT, runs through overnight to Fri 1700 PT.

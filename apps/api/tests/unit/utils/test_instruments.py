@@ -10,6 +10,7 @@ from datetime import datetime
 import pytz
 
 from utils.instruments import (
+    _holiday_cache,
     get_contract_multiplier,
     get_instrument_symbol,
     get_instrument_type,
@@ -332,4 +333,51 @@ class TestIsMarketHoursForTicker:
     def test_extended_futures_friday_at_close(self):
         """Extended: futures at exactly 17:00 PT Friday should be blocked."""
         dt = self._make_datetime(2026, 1, 2, 17, 0)  # Friday 5:00 PM PT
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+
+
+class TestIsMarketHoursHolidays:
+    """Tests for holiday awareness in is_market_hours_for_ticker()."""
+
+    def setup_method(self):
+        """Clear holiday cache before each test."""
+        _holiday_cache.clear()
+
+    def teardown_method(self):
+        """Clear holiday cache after each test."""
+        _holiday_cache.clear()
+
+    def _make_datetime(self, year, month, day, hour, minute, tz_str="America/Los_Angeles"):
+        """Helper to create timezone-aware datetime."""
+        tz = pytz.timezone(tz_str)
+        return tz.localize(datetime(year, month, day, hour, minute))
+
+    def test_stocks_closed_on_presidents_day(self):
+        """Stocks should be closed on Presidents' Day (2026-02-16, Monday)."""
+        dt = self._make_datetime(2026, 2, 16, 10, 0)  # Monday 10:00 AM PT
+        assert is_market_hours_for_ticker("SPX", dt) is False
+
+    def test_futures_closed_on_presidents_day(self):
+        """Futures (default RTH) should be closed on Presidents' Day."""
+        dt = self._make_datetime(2026, 2, 16, 10, 0)  # Monday 10:00 AM PT
+        assert is_market_hours_for_ticker("MES1", dt) is False
+
+    def test_futures_extended_closed_on_holiday(self):
+        """Futures with extended hours should also be closed on holidays."""
+        dt = self._make_datetime(2026, 2, 16, 10, 0)  # Presidents' Day
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+
+    def test_stocks_open_on_regular_weekday(self):
+        """Control: stocks open on a regular Tuesday during RTH."""
+        dt = self._make_datetime(2026, 2, 17, 10, 0)  # Tuesday 10:00 AM PT
+        assert is_market_hours_for_ticker("SPX", dt) is True
+
+    def test_stocks_closed_on_mlk_day(self):
+        """Stocks should be closed on MLK Day (2026-01-19, Monday)."""
+        dt = self._make_datetime(2026, 1, 19, 10, 0)  # Monday 10:00 AM PT
+        assert is_market_hours_for_ticker("SPX", dt) is False
+
+    def test_futures_extended_closed_on_mlk_day(self):
+        """Futures extended hours should be closed on MLK Day."""
+        dt = self._make_datetime(2026, 1, 19, 5, 0)  # Monday 5:00 AM PT (overnight)
         assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False

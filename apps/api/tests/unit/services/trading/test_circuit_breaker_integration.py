@@ -123,6 +123,7 @@ class TestCircuitBreakerIntegration:
             ticker="MES1",
             current_price=6000.0,  # At entry — no unrealized P&L
             time_context=tc,
+            account_name="Test",
             daily_loss_limit=500.0,
             backtest_run_id=bt_run_id,
         )
@@ -166,6 +167,7 @@ class TestCircuitBreakerIntegration:
             ticker="MES1",
             current_price=6000.0,
             time_context=tc,
+            account_name="Test",
             daily_loss_limit=500.0,
             backtest_run_id=bt_run_id,
         )
@@ -212,6 +214,7 @@ class TestCircuitBreakerIntegration:
             ticker="MES1",
             current_price=5950.0,  # 50 pts below entry → -$250 unrealized
             time_context=tc,
+            account_name="Test",
             daily_loss_limit=500.0,
             backtest_run_id=bt_run_id,
         )
@@ -252,6 +255,7 @@ class TestCircuitBreakerIntegration:
             ticker="MES1",
             current_price=6000.0,
             time_context=tc,
+            account_name="Test",
             daily_loss_limit=500.0,
             backtest_run_id=bt_run_id,
         )
@@ -300,6 +304,7 @@ class TestCircuitBreakerIntegration:
             ticker="MES1",
             current_price=6000.0,
             time_context=tc,
+            account_name="Test",
             daily_loss_limit=500.0,
             backtest_run_id=run_b,
         )

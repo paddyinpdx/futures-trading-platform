@@ -661,6 +661,9 @@ class TradeRepository(BaseRepository):
                     continue
                 if not include_live and t.get("live"):
                     continue
+                if not account_name and t.get("backtest_run_id") is not None:
+                    # Live monitoring (account_name=None): exclude backtest trades
+                    continue
                 if account_name and t.get("trading_account") != account_name:
                     continue
                 if ticker and t.get("ticker") != ticker:
@@ -687,6 +690,10 @@ class TradeRepository(BaseRepository):
 
         if not include_live:
             base_query += " AND t.live = FALSE"
+
+        if not account_name:
+            # Live monitoring: exclude backtest trades
+            base_query += " AND t.backtest_run_id IS NULL"
 
         if account_name:
             base_query += f" AND t.trading_account = ${param_idx}"

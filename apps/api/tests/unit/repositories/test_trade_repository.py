@@ -1337,6 +1337,72 @@ class TestGetOpenTradesByTicker:
         for trade in trades:
             assert trade["live"] is False
 
+    @pytest.mark.asyncio
+    async def test_excludes_backtest_trades_when_no_account(self, db):
+        """Live monitoring (account_name=None) should exclude backtest trades."""
+        repo = TradeRepository(db)
+
+        # Create a backtest run to satisfy the FK constraint
+        backtest_run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, config_snapshot, date_range_start,
+                date_range_end, status)
+            VALUES ($1, '{}', '2026-02-16', '2026-02-16', 'completed')
+        """,
+            backtest_run_id,
+        )
+
+        # Insert a live trade and a backtest trade
+        await db.execute(
+            """
+            INSERT INTO trades (ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id)
+            VALUES
+                ('MES1', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
+                ('MES1', 'Backtest', 'long', 5995.00, 'open', NOW(), $1)
+        """,
+            backtest_run_id,
+        )
+
+        # account_name=None (live monitoring) should only return the live trade
+        trades = await repo.get_open_trades_by_ticker()
+
+        assert len(trades) == 1
+        assert trades[0]["backtest_run_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_account_filter_still_returns_backtest_trades(self, db):
+        """Filtering by account_name='Backtest' should still return backtest trades."""
+        repo = TradeRepository(db)
+
+        backtest_run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, config_snapshot, date_range_start,
+                date_range_end, status)
+            VALUES ($1, '{}', '2026-02-16', '2026-02-16', 'completed')
+        """,
+            backtest_run_id,
+        )
+
+        await db.execute(
+            """
+            INSERT INTO trades (ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id)
+            VALUES
+                ('MES1', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
+                ('MES1', 'Backtest', 'long', 5995.00, 'open', NOW(), $1)
+        """,
+            backtest_run_id,
+        )
+
+        trades = await repo.get_open_trades_by_ticker(account_name="Backtest")
+
+        assert len(trades) == 1
+        assert trades[0]["trading_account"] == "Backtest"
+        assert trades[0]["backtest_run_id"] == backtest_run_id
+
 
 class TestGetPendingTradesByTicker:
     """Tests for get_pending_trades_by_ticker method."""
