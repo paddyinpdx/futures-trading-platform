@@ -56,7 +56,7 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
   const [cancelling, setCancelling] = useState(false)
 
   const direction = order.direction as 'long' | 'short'
-  const entryTime = formatTime(order.opened_at)
+  const entryTime = formatTime(order.opened_at ?? '')
   const isCancelled = order.status === 'closed'
   const cancellationBadge = getCancellationBadge(order.exit_reason)
 
@@ -160,7 +160,7 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
             {order.exit_settings?.stop_loss_points
               ? formatPrice(
                 computeStopPrice(
-                  order.limit_price,
+                  order.limit_price ?? 0,
                   order.exit_settings.stop_loss_points,
                   direction,
                 ),
@@ -187,7 +187,9 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
                       isCancelled ? 'text-muted-foreground' : 'text-green-500',
                     )}
                   >
-                    {formatPrice(computeTargetPrice(order.limit_price, target.points, direction))}
+                    {formatPrice(
+                      computeTargetPrice(order.limit_price ?? 0, target.points, direction),
+                    )}
                   </span>
                 </div>
               ))}

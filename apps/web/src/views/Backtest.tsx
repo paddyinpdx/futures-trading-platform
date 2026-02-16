@@ -1230,10 +1230,11 @@ export function Backtest() {
                                         <span className="inline-flex items-center gap-1">
                                           {day.date}
                                           {coverageByDate[day.date] !== undefined && coverageByDate[day.date] < 97 && (
-                                            <AlertTriangle
-                                              className="w-3.5 h-3.5 text-yellow-500"
-                                              title={`Price coverage: ${coverageByDate[day.date].toFixed(1)}% — data gaps may affect results`}
-                                            />
+                                            <span title={`Price coverage: ${coverageByDate[day.date].toFixed(1)}% — data gaps may affect results`}>
+                                              <AlertTriangle
+                                                className="w-3.5 h-3.5 text-yellow-500"
+                                              />
+                                            </span>
                                           )}
                                           {hasCB && (
                                             <span

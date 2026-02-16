@@ -19,7 +19,7 @@ export function TradeConfirmationModal() {
 
   if (!pendingTrade) return null
 
-  const { alert, qualification_tags, reason } = pendingTrade
+  const { alert: tradeAlert, qualification_tags, reason } = pendingTrade
 
   const handleConfirm = async () => {
     setConfirming(true)
@@ -33,7 +33,7 @@ export function TradeConfirmationModal() {
       clearPendingTrade()
     } catch (error) {
       console.error('Failed to confirm trade:', error)
-      alert('Failed to confirm trade. Please try again.')
+      window.alert('Failed to confirm trade. Please try again.')
     } finally {
       setConfirming(false)
     }
@@ -82,22 +82,22 @@ export function TradeConfirmationModal() {
           <div className='space-y-3 p-4 bg-muted/50 rounded-lg border'>
             <div className='flex items-center justify-between'>
               <span className='text-sm text-muted-foreground'>Direction</span>
-              <DirectionBadge direction={alert.direction} />
+              <DirectionBadge direction={tradeAlert.direction as 'long' | 'short'} />
             </div>
 
             <div className='flex items-center justify-between'>
               <span className='text-sm text-muted-foreground'>Ticker</span>
-              <span className='font-mono font-semibold'>{alert.ticker}</span>
+              <span className='font-mono font-semibold'>{tradeAlert.ticker}</span>
             </div>
 
             <div className='flex items-center justify-between'>
               <span className='text-sm text-muted-foreground'>Price</span>
-              <span className='font-mono font-semibold'>${alert.price.toFixed(2)}</span>
+              <span className='font-mono font-semibold'>${tradeAlert.price.toFixed(2)}</span>
             </div>
 
             <div className='flex items-center justify-between'>
               <span className='text-sm text-muted-foreground'>Confidence</span>
-              <span className='font-semibold'>{alert.confidence}</span>
+              <span className='font-semibold'>{tradeAlert.confidence}</span>
             </div>
 
             {qualification_tags && qualification_tags.length > 0 && (

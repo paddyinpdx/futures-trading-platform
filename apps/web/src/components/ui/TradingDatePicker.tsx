@@ -19,6 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './popover'
 interface TradingDatePickerProps {
   value: string // YYYY-MM-DD format
   onChange: (date: string) => void
+  ticker?: string // Ticker for market closure checks (defaults to MES1)
   maxDate?: Date
   minDate?: Date
   className?: string
@@ -65,6 +66,7 @@ const holidayCache = getHolidayCache()
 export function TradingDatePicker({
   value,
   onChange,
+  ticker = 'MES1',
   maxDate,
   minDate,
   className,
@@ -110,7 +112,7 @@ export function TradingDatePicker({
         weekdays.map(async (day) => {
           const dateStr = format(day, 'yyyy-MM-dd')
           try {
-            const result = await api.checkMarketClosed(dateStr)
+            const result = await api.checkMarketClosed(dateStr, ticker)
             if (result.is_closed) {
               holidaySet.add(dateStr)
             }
@@ -133,7 +135,7 @@ export function TradingDatePicker({
     return () => {
       cancelled = true
     }
-  }, [currentMonth, open])
+  }, [currentMonth, open, ticker])
 
   // Determine if a date should be disabled
   const isDateDisabled = useCallback((date: Date): boolean => {

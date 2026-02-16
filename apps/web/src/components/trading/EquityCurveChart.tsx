@@ -82,7 +82,8 @@ export const EquityCurveChart = memo(function EquityCurveChart({
   const yTickFormatter = useCallback((v: number) => `$${v}`, [])
 
   const tooltipLabelFormatter = useCallback(
-    (_label: string, payload: { payload?: { ts?: number } }[]) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- recharts Tooltip callback types are loosely typed
+    (_label: string, payload: readonly any[]) => {
       const ts = payload?.[0]?.payload?.ts
       if (ts) {
         return new Date(ts).toLocaleTimeString('en-US', {
@@ -97,7 +98,8 @@ export const EquityCurveChart = memo(function EquityCurveChart({
   )
 
   const tooltipFormatter = useCallback(
-    (value: number) => [`$${value.toFixed(2)}`, 'Equity'] as [string, string],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- recharts Tooltip callback types are loosely typed
+    (value: any) => [`$${Number(value).toFixed(2)}`, 'Equity'] as [string, string],
     [],
   )
 

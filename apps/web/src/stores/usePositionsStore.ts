@@ -5,18 +5,19 @@ import { useSystemStore } from './useSystemStore'
 
 export interface PendingOrder {
   id: string
-  opened_at: string
+  opened_at?: string
   ticker: string
   direction: string
-  status: 'pending' | 'closed'
-  limit_price: number
-  entry_price_mode: string
+  status: string
+  limit_price: number | null
+  entry_price_mode?: string
+  quantity?: number
   trading_account?: string
-  target_mode?: string
-  price_profit_target?: number
-  price_stop_loss?: number
-  breakeven_mode?: string
-  price_breakeven?: number
+  target_mode?: string | null
+  price_profit_target?: number | null
+  price_stop_loss?: number | null
+  breakeven_mode?: string | null
+  price_breakeven?: number | null
   is_live?: boolean
   approval_required?: boolean
   /** Why pending order was cancelled (null if still active) */

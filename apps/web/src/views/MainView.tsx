@@ -37,7 +37,7 @@ export function MainView() {
     {
       id: string
       ticker: string
-      direction: string
+      direction: 'long' | 'short'
       limit_price: number
       price_stop_loss?: number | null
       price_profit_target?: number | null
@@ -76,8 +76,8 @@ export function MainView() {
     setEditingOrder({
       id: order.id,
       ticker: order.ticker,
-      direction: order.direction,
-      limit_price: order.limit_price,
+      direction: order.direction as 'long' | 'short',
+      limit_price: order.limit_price ?? 0,
       price_stop_loss: order.price_stop_loss,
       price_profit_target: order.price_profit_target,
       price_breakeven: order.price_breakeven,

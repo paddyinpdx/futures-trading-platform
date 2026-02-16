@@ -32,6 +32,14 @@ export interface EMAExitSettings {
   timeframe: string // '5m', '1h', etc.
   period: number // EMA period (8, 21, etc.)
   reclaim_minutes?: number // Minutes price must hold above EMA
+  loss_buffer_points?: number // Points buffer before EMA exit triggers
+}
+
+// Scale-out settings for tiered profit taking
+export interface ScaleOutSettings {
+  enabled: boolean
+  targets: Array<{ points: number; quantity: number }>
+  runner_breakeven_trigger?: number | null
 }
 
 // Consolidated exit settings - 1:1 with UI controls
@@ -43,6 +51,8 @@ export interface ExitSettings {
   trailing?: TrailingSettings
   // EMA-based exit
   ema_exit?: EMAExitSettings
+  // Scale-out (tiered profit taking)
+  scale_out?: ScaleOutSettings
 }
 
 export interface RestrictionCriterion {

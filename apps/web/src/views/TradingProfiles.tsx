@@ -171,9 +171,9 @@ export function TradingProfiles() {
         unknown
       >
 
-      const settingsToSave = {
+      const settingsToSave: TradingProfileSettings = {
         ...editedSettings,
-        position: positionWithoutType,
+        position: positionWithoutType as unknown as TradingProfileSettings['position'],
         management: {
           ...editedSettings.management,
           restrictions,
@@ -289,7 +289,15 @@ export function TradingProfiles() {
     )
   }
 
-  const currentTicker = editedSettings?.position?.ticker || 'SPX'
+  if (!editedSettings) {
+    return (
+      <div className='flex items-center justify-center h-64'>
+        <div className='text-muted-foreground'>Select a profile to edit</div>
+      </div>
+    )
+  }
+
+  const currentTicker = editedSettings.position?.ticker || 'MES1'
 
   // Helper to get alert type enabled state (handles both old bool and new object format)
   const getAlertTypeEnabled = (alertType: string): boolean => {
@@ -1520,6 +1528,7 @@ export function TradingProfiles() {
                                 : {
                                   ...currentScaleOut,
                                   enabled: false,
+                                  targets: currentScaleOut?.targets ?? [],
                                 },
                             },
                           })
@@ -1836,8 +1845,18 @@ function Section(
   )
 }
 
-function Label({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return <label className={`text-sm text-muted-foreground ${className}`}>{children}</label>
+function Label(
+  { children, className = '', htmlFor }: {
+    children: React.ReactNode
+    className?: string
+    htmlFor?: string
+  },
+) {
+  return (
+    <label htmlFor={htmlFor} className={`text-sm text-muted-foreground ${className}`}>
+      {children}
+    </label>
+  )
 }
 
 // Restriction Row Component

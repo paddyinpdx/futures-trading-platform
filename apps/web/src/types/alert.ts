@@ -4,7 +4,7 @@ export interface Alert {
   ticker: string
   source: string
   message: string
-  direction: 'long' | 'short' | null
+  direction: 'long' | 'short' | 'bullish' | 'bearish' | null
   price: number | null
   alert_type: 'trade' | 'level' | 'zone' | 'price'
   icons?: string
@@ -13,6 +13,7 @@ export interface Alert {
   traded?: boolean // Alias for has_trade (backend field name)
   trade_approval_required?: boolean // True when trade was created with restrictions
   trade_skip_reason?: string | null // Why a qualified alert was blocked from trading
+  confidence?: number // Alert confidence score (used for filtering)
 }
 
 export interface SourceFilterInfo {

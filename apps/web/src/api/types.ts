@@ -4,7 +4,7 @@ export type {
   BacktestResults,
   BacktestRun,
   BacktestRunListResponse,
-  PreflightResponse,
+  DataAvailabilityResponse,
 } from '../types/backtest'
 export type { Condition } from '../types/condition'
 export type { Level } from '../types/level'

@@ -2,7 +2,7 @@ import { cn } from '@/lib/utils'
 
 interface BadgeProps {
   children: React.ReactNode
-  variant?: 'default' | 'secondary' | 'destructive'
+  variant?: 'default' | 'secondary' | 'destructive' | 'outline'
   className?: string
 }
 
@@ -15,6 +15,7 @@ export function Badge({ children, variant = 'default', className }: BadgeProps) 
           'bg-primary text-primary-foreground': variant === 'default',
           'bg-secondary text-secondary-foreground': variant === 'secondary',
           'bg-destructive text-destructive-foreground': variant === 'destructive',
+          'border border-border bg-transparent text-foreground': variant === 'outline',
         },
         className,
       )}

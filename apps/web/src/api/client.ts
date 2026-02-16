@@ -18,6 +18,7 @@ import type {
   TradingProfileCreate,
   TradingProfileDuplicate,
   TradingProfileUpdate,
+  Zone,
 } from './types'
 
 class KeryxAPI {
@@ -123,7 +124,7 @@ class KeryxAPI {
       }
     }>('/trades/open')
     return {
-      positions: response.trades,
+      positions: response.positions,
       current_price: 0, // Prices now come via WebSocket
       open_price: null,
       open_price_timestamp: null,
@@ -417,7 +418,7 @@ class KeryxAPI {
     {
       ticker: string
       distance: number
-      direction: string
+      direction: 'up' | 'down'
       fill_price: number
       created_at: string
     } | null
@@ -427,10 +428,12 @@ class KeryxAPI {
 
   async getGapHistory(ticker: string, limit?: number): Promise<{
     items: Array<{
+      id: string
       ticker: string
       distance: number
       direction: string
       fill_price: number
+      filled_at: string | null
       created_at: string
     }>
     count: number

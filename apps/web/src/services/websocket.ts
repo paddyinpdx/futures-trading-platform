@@ -112,7 +112,8 @@ export class WebSocketService {
       const message: WebSocketMessage = JSON.parse(data)
 
       // Route message to appropriate handler
-      const handler = this.handlers[message.type]
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- WebSocket dispatch is inherently dynamic
+      const handler = this.handlers[message.type] as ((data: any) => void) | undefined
       if (handler) {
         handler(message.data)
       } else {

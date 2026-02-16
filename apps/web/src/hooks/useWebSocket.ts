@@ -1,4 +1,5 @@
 import { api } from '@/api/client'
+import type { Position } from '@/api/types'
 import { audioService } from '@/services/audio'
 import { configService, log } from '@/services/config'
 import { schedulerService } from '@/services/scheduler'
@@ -98,10 +99,10 @@ export function useWebSocket() {
         if (isFullSnapshot) {
           // Full snapshot from trade lifecycle events - replace all
           if (data.open_positions) {
-            positionsStore.setOpenPositions(data.open_positions)
+            positionsStore.setOpenPositions(data.open_positions as unknown as Position[])
           }
           if (data.closed_positions) {
-            positionsStore.setClosedPositions(data.closed_positions)
+            positionsStore.setClosedPositions(data.closed_positions as unknown as Position[])
           }
           if (data.pending_orders) {
             positionsStore.setPendingOrders(data.pending_orders)
@@ -132,7 +133,10 @@ export function useWebSocket() {
 
         // Summary always gets updated
         if (data.summary) {
-          positionsStore.setSummary(data.summary)
+          positionsStore.setSummary({
+            ...data.summary,
+            exit_breakdown: data.summary.exit_breakdown ?? {},
+          })
         }
 
         // Update system store with prices
@@ -178,9 +182,9 @@ export function useWebSocket() {
           ticker: data.ticker,
           source: data.source,
           message: data.message,
-          direction: data.direction || 'bullish',
+          direction: data.direction ?? 'bullish',
           price: data.price,
-          alert_type: 'trade_alert',
+          alert_type: 'trade',
           icons: data.icons,
           timestamp: data.timestamp,
           qualification_details: data.qualification_details,
@@ -194,9 +198,9 @@ export function useWebSocket() {
           ticker: data.ticker,
           source: data.source,
           message: data.message,
-          direction: data.direction || 'bullish',
+          direction: data.direction ?? 'bullish',
           price: data.price,
-          alert_type: 'trade_alert',
+          alert_type: 'trade',
           icons: data.icons,
           timestamp: data.timestamp,
           qualification_details: data.qualification_details,
@@ -211,7 +215,13 @@ export function useWebSocket() {
 
       GapDetectedEvent: (data) => {
         if (data.ticker === 'SPX') {
-          useSystemStore.getState().setGaps([data])
+          useSystemStore.getState().setGaps([{
+            ticker: data.ticker,
+            distance: data.gap_size,
+            direction: data.gap_type === 'gap_up' ? 'up' as const : 'down' as const,
+            fill_price: data.previous_close,
+            created_at: data.timestamp,
+          }])
         }
       },
 

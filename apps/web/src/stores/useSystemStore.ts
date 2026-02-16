@@ -87,7 +87,7 @@ interface SystemStore {
   isGlobalDateToday: () => boolean
 
   // Market status actions
-  fetchMarketStatus: () => Promise<void>
+  fetchMarketStatus: (ticker?: string) => Promise<void>
   isMarketOpen: () => boolean
 
   // Historical mode actions
@@ -207,9 +207,9 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   // Market status actions - SINGLE SOURCE OF TRUTH
-  fetchMarketStatus: async () => {
+  fetchMarketStatus: async (ticker = 'MES1') => {
     try {
-      const status = await api.getMarketStatus()
+      const status = await api.getMarketStatus(ticker)
       set({ marketStatus: status })
     } catch (error) {
       console.error('Failed to fetch market status:', error)

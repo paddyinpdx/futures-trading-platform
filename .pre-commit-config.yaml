@@ -38,6 +38,15 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      - id: frontend-typecheck
+        name: frontend typecheck (tsc)
+        entry: bash -c 'cd apps/web && npx tsc -b'
+        language: system
+        types_or: [javascript, jsx, ts, tsx]
+        files: ^apps/web/
+        pass_filenames: false
+        stages: [pre-commit]
+
   # Bandit - Python security linter
   - repo: https://github.com/PyCQA/bandit
     rev: 1.8.3

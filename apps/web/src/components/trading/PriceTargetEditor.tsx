@@ -29,8 +29,6 @@ export function PriceTargetEditor({
   currentPrice,
   direction,
   currentTarget,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  currentStop,
   initialMode = 'target',
   emaLevel,
   emaExitEnabled = false,

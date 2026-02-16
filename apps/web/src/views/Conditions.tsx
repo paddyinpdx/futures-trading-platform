@@ -197,7 +197,8 @@ export function Conditions() {
   }
 
   // Custom dot renderer for chart lines - shows star when condition is "good for trading"
-  const renderCustomDot = (checkFn: (value: number) => boolean, color: string) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- recharts dot prop has strict internal types
+  const renderCustomDot = (checkFn: (value: number) => boolean, color: string): any => {
     return (
       props: { cx: number; cy: number; value: number; payload?: Record<string, unknown> },
     ) => {
@@ -389,11 +390,12 @@ export function Conditions() {
                     wrapperStyle={{ paddingTop: '20px' }}
                     onClick={(e) => {
                       if (e.dataKey) {
-                        handleLegendClick(e.dataKey)
+                        handleLegendClick(String(e.dataKey))
                       }
                     }}
-                    formatter={(value, entry: { dataKey?: string }) => {
-                      const dataKey = entry.dataKey
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- recharts Legend formatter types are loosely defined
+                    formatter={(value: any, entry: any) => {
+                      const dataKey = entry.dataKey as string | undefined
                       const isVisible = visibleLines[dataKey as keyof typeof visibleLines]
                       return (
                         <span

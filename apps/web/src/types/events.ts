@@ -66,7 +66,10 @@ export interface PositionsSnapshotEventData {
   pending_orders: PendingOrder[]
   summary: PositionsSummary
   current_price?: number
-  ticker_prices?: Record<string, number>
+  ticker_prices?: Record<
+    string,
+    { current: number | null; reference: number | null; reference_type: string }
+  >
 }
 
 export interface OpenPosition {
@@ -74,7 +77,7 @@ export interface OpenPosition {
   opened_at: string
   ticker: string
   trading_account: string
-  direction: 'bullish' | 'bearish' | 'long' | 'short'
+  direction: 'long' | 'short'
   entry_price: number
   current_price: number
   pnl_pct: number
@@ -108,7 +111,7 @@ export interface ClosedPosition {
   closed_at: string | null
   ticker: string
   trading_account: string
-  direction: 'bullish' | 'bearish' | 'long' | 'short'
+  direction: 'long' | 'short'
   instrument_type: string
   entry_price: number
   exit_price: number
@@ -126,20 +129,20 @@ export interface PendingOrder {
   id: string
   opened_at: string
   ticker: string
-  direction: 'bullish' | 'bearish' | 'long' | 'short'
+  direction: 'long' | 'short'
   status: 'pending' | 'closed'
   limit_price: number
   entry_price_mode: string
   trading_account: string
-  target_mode: string | null
-  price_profit_target: number | null
-  price_stop_loss: number | null
-  breakeven_mode: string | null
-  price_breakeven: number | null
-  is_live: boolean
-  approval_required: boolean
+  target_mode?: string
+  price_profit_target?: number | null
+  price_stop_loss?: number | null
+  breakeven_mode?: string | null
+  price_breakeven?: number | null
+  is_live?: boolean
+  approval_required?: boolean
   /** Why pending order was cancelled (null if still active) */
-  exit_reason: 'cancelled' | 'eod_pending' | 'invalidated' | null
+  exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null
 }
 
 export interface PositionsSummary {
@@ -148,6 +151,8 @@ export interface PositionsSummary {
   pending_count: number
   breakeven_count: number
   total_pnl_dollars: number
+  total_points?: number
+  exit_breakdown?: Record<string, number>
 }
 
 // =============================================================================
@@ -157,7 +162,7 @@ export interface PositionsSummary {
 export interface TradeEventData {
   id: string
   ticker: string
-  direction: 'bullish' | 'bearish' | 'long' | 'short'
+  direction: 'long' | 'short'
   entry_price: number
   status: 'pending' | 'open' | 'closed'
   [key: string]: unknown
@@ -291,7 +296,12 @@ export interface ProfileConfigChangedEventData {
 
 export interface TradeConfirmationRequiredEventData {
   alert_id: string
-  alert: Record<string, unknown>
+  alert: {
+    ticker: string
+    direction: string
+    price: number
+    confidence: number
+  }
   qualification_tags: string[]
   reason: string
   timestamp: string

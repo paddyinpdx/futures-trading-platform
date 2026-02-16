@@ -69,8 +69,6 @@ const GapTypeLabel: Record<string, string> = {
 
 export const DataGapWarning: React.FC<DataGapWarningProps> = ({
   gapReport,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  onDismiss,
   className = '',
 }) => {
   const [expanded, setExpanded] = useState(false)
@@ -89,13 +87,6 @@ export const DataGapWarning: React.FC<DataGapWarningProps> = ({
       </div>
     )
   }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const allGaps = [
-    ...gapReport.gaps.alerts,
-    ...gapReport.gaps.price_snapshots,
-    ...gapReport.gaps.levels,
-  ]
 
   const statusSeverity: 'critical' | 'warning' | 'info' = gapReport.status === 'blocked'
     ? 'critical'
