@@ -21,6 +21,13 @@ from services.backtesting import is_backtest_running
 from services.broadcaster import get_websockets
 from utils.logger import log_debug, log_error, log_info
 
+# Kokoro → Polly voice mapping
+POLLY_VOICE_MAP = {
+    "af_sarah": "Joanna",
+    "af_heart": "Joanna",
+    "am_onyx": "Matthew",
+}
+
 if TYPE_CHECKING:
     from tts.kokoro import Kokoro
 
@@ -336,6 +343,41 @@ def select_voice(message: str, requested_voice: Optional[str] = None) -> str:
     return DEFAULT_VOICE
 
 
+async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
+    """Generate audio via AWS Polly. Returns WAV bytes or None."""
+    from main import app  # Lazy import to avoid circular
+
+    polly_client = getattr(app.state, "polly_client", None)
+    if not polly_client:
+        return None
+
+    polly_voice = POLLY_VOICE_MAP.get(voice, "Joanna")
+    loop = asyncio.get_event_loop()
+
+    try:
+        response = await loop.run_in_executor(
+            None,
+            lambda: polly_client.synthesize_speech(
+                Text=text,
+                OutputFormat="pcm",
+                VoiceId=polly_voice,
+                Engine="neural",
+                SampleRate=str(SAMPLE_RATE),
+            ),
+        )
+
+        pcm_bytes = response["AudioStream"].read()
+        pcm_array = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+
+        wav_io = io.BytesIO()
+        sf.write(wav_io, pcm_array, SAMPLE_RATE, format="WAV")
+        wav_io.seek(0)
+        return wav_io.getvalue()
+    except Exception as e:  # noqa: BLE001 - Polly API can fail in various ways
+        log_error(f"Polly TTS generation failed: {e}")
+        return None
+
+
 async def process_and_broadcast_alert(
     tts: Optional["Kokoro"],
     alert_text: str,
@@ -356,33 +398,41 @@ async def process_and_broadcast_alert(
         log_debug(f"TTS suppressed: {alert_text}")
         return
 
-    if not tts:
-        log_info("TTS model not loaded. Cannot generate audio.", "⚠️")
-        return
-
     # Normalize for TTS pronunciation
     phrase_to_synthesize = normalize_for_speech(alert_text)
 
     try:
-        full_audio_samples = []
-        log_debug(f"Normalized text: {phrase_to_synthesize}")
+        if tts:
+            # Kokoro path (local TTS)
+            full_audio_samples = []
+            log_debug(f"Normalized text: {phrase_to_synthesize}")
 
-        audio_stream = tts.create_stream(phrase_to_synthesize, voice=voice, speed=1.0)
-        async for samples, _sr in audio_stream:
-            full_audio_samples.append(samples)
+            audio_stream = tts.create_stream(phrase_to_synthesize, voice=voice, speed=1.0)
+            async for samples, _sr in audio_stream:
+                full_audio_samples.append(samples)
 
-        if not full_audio_samples:
-            log_info("TTS stream yielded no samples.", "⚠️")
+            if not full_audio_samples:
+                log_info("TTS stream yielded no samples.", "⚠️")
+                return
+
+            log_debug(f"Collected {len(full_audio_samples)} audio chunks")
+
+            final_audio_samples = np.concatenate(full_audio_samples)
+
+            wav_io = io.BytesIO()
+            sf.write(wav_io, final_audio_samples, SAMPLE_RATE, format="WAV")
+            wav_io.seek(0)
+            audio_bytes = wav_io.getvalue()
+        elif os.environ.get("TTS_BACKEND") == "polly":
+            # Polly path (cloud TTS)
+            polly_result = await _generate_polly_audio(phrase_to_synthesize, voice)
+            if not polly_result:
+                log_info("Polly TTS generation failed", "⚠️")
+                return
+            audio_bytes = polly_result
+        else:
+            log_info("TTS model not loaded. Cannot generate audio.", "⚠️")
             return
-
-        log_debug(f"Collected {len(full_audio_samples)} audio chunks")
-
-        final_audio_samples = np.concatenate(full_audio_samples)
-
-        wav_io = io.BytesIO()
-        sf.write(wav_io, final_audio_samples, SAMPLE_RATE, format="WAV")
-        wav_io.seek(0)
-        audio_bytes = wav_io.getvalue()
 
         log_debug(f"WAV buffer generated: {len(audio_bytes)} bytes")
 

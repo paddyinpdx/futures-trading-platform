@@ -24,9 +24,8 @@ class KeryxAPI {
   private baseURL: string
 
   constructor() {
-    // In development, use the proxy configured in vite.config.ts
-    // In production, API is served from the same origin
-    this.baseURL = import.meta.env.DEV ? '/api' : ''
+    // Both dev (Vite proxy) and prod (Caddy handle_path) strip /api prefix
+    this.baseURL = '/api'
   }
 
   private async request<T>(

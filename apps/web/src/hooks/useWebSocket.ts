@@ -44,7 +44,7 @@ export function useWebSocket() {
 
     const wsUrl = import.meta.env.DEV
       ? 'ws://localhost:8001'
-      : `ws://${window.location.host}`
+      : `wss://${window.location.host}/ws`
 
     log(`Connecting to WebSocket at ${wsUrl}...`)
 

@@ -41,6 +41,8 @@ services:
     build:
       context: ./apps/api
       dockerfile: Dockerfile
+      args:
+        SKIP_TTS_MODELS: "false"
     container_name: keryx-api
     ports:
       - "8000:8000" # Webhook (TradingView) and Internal API

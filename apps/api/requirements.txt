@@ -4,12 +4,9 @@ pydantic>=2.0.0
 python-multipart
 uvicorn[standard]
 
-# TTS and Audio Processing Libraries
+# Audio Processing (shared by Kokoro and Polly TTS paths)
 numpy
-pydub
 soundfile
-kokoro-onnx
-onnxruntime
 asyncpg>=0.29.0
 pyyaml>=6.0
 pytz>=2024.1

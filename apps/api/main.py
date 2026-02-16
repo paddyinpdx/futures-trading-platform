@@ -5,14 +5,20 @@ import traceback
 from typing import Any, Optional, cast
 
 import asyncpg
-import onnxruntime as rt
 import uvicorn
 import yaml
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from kokoro_onnx import Kokoro
 from websockets.asyncio.server import ServerConnection, serve as ws_serve
+
+try:
+    import onnxruntime as rt
+    from kokoro_onnx import Kokoro
+
+    HAS_KOKORO = True
+except ImportError:
+    HAS_KOKORO = False
 
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
@@ -364,11 +370,21 @@ async def startup_event():
 
     log_debug("startup_event starting")
 
-    # Load TTS model (skip if DISABLE_TTS is set - used for tests)
+    # Load TTS model based on backend selection
+    tts_backend = os.environ.get("TTS_BACKEND", "kokoro")
+
     if os.environ.get("DISABLE_TTS", "").lower() in ("true", "1", "yes"):
         log_info("TTS disabled via DISABLE_TTS environment variable")
         kokoro_tts = None
-    else:
+    elif tts_backend == "polly":
+        import boto3
+
+        app.state.polly_client = boto3.client(
+            "polly", region_name=os.environ.get("AWS_DEFAULT_REGION", "us-west-2")
+        )
+        kokoro_tts = None
+        log_info("TTS backend: AWS Polly")
+    elif tts_backend == "kokoro" and HAS_KOKORO:
         log_debug("Loading Kokoro model...")
         try:
             session = rt.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
@@ -378,6 +394,9 @@ async def startup_event():
             log_error(f"Kokoro failed: {e}")
             traceback.print_exc()
             kokoro_tts = None
+    else:
+        kokoro_tts = None
+        log_info("TTS disabled (no backend available)")
 
     # Store in app.state for dependency injection
     app.state.kokoro_tts = kokoro_tts

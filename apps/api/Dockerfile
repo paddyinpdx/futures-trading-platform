@@ -1,33 +1,32 @@
 # apps/api/Dockerfile
 FROM python:3.13-slim
 
-# Install system dependencies for audio (ffmpeg) and database
-RUN apt-get update && apt-get install -y ffmpeg curl wget espeak libpq-dev && rm -rf /var/lib/apt/lists/*
+ARG SKIP_TTS_MODELS=false
+
+# System deps: always needed
+RUN apt-get update && apt-get install -y curl libpq-dev && rm -rf /var/lib/apt/lists/*
+
+# Conditional TTS system deps (espeak, ffmpeg only for Kokoro)
+RUN if [ "$SKIP_TTS_MODELS" != "true" ]; then \
+      apt-get update && apt-get install -y ffmpeg espeak && rm -rf /var/lib/apt/lists/*; \
+    fi
 
 WORKDIR /app
 
-# 1. Install dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 2. Copy application code
-COPY main.py .
-COPY brokers/ ./brokers/
-COPY domain/ ./domain/
-COPY handlers/ ./handlers/
-COPY repositories/ ./repositories/
-COPY routers/ ./routers/
-COPY schedulers/ ./schedulers/
-COPY schemas/ ./schemas/
-COPY services/ ./services/
-COPY utils/ ./utils/
-COPY data/ ./data/
+# Conditional Kokoro TTS packages (~200MB savings when skipped)
+RUN if [ "$SKIP_TTS_MODELS" != "true" ]; then \
+      pip install --no-cache-dir kokoro-onnx onnxruntime; \
+    fi
 
-ENV PHONEMIZER_ESPEAK_VOICE "en-us"
+# Always install boto3 for Polly (lightweight)
+RUN pip install --no-cache-dir boto3
 
-# Expose ports for HTTP and WebSocket
-EXPOSE 8000
-EXPOSE 8001
+COPY . .
 
-# Command to run the service
+ENV PHONEMIZER_ESPEAK_VOICE="en-us"
+
+EXPOSE 8000 8001
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

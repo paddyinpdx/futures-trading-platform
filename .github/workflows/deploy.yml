@@ -1,0 +1,71 @@
+name: Deploy to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_backup:
+        description: 'Skip pre-deploy database backup'
+        required: false
+        default: 'false'
+        type: boolean
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download latest frontend build
+        id: download
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend-dist/
+        continue-on-error: true
+
+      - name: Build frontend if no artifact
+        if: steps.download.outcome == 'failure'
+        run: |
+          cd apps/web
+          npm ci
+          npm run build
+          cp -r dist/ ../../frontend-dist/
+
+      - name: Deploy to Linode
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.LINODE_HOST }}
+          username: deploy
+          key: ${{ secrets.LINODE_SSH_KEY }}
+          script: |
+            cd /opt/keryx
+
+            # Pre-deploy backup (unless skipped)
+            if [ "${{ inputs.skip_backup }}" != "true" ]; then
+              ./scripts/backup.sh pre-deploy
+            fi
+
+            # Pull latest images
+            docker compose -f docker-compose.prod.yml pull api webhook
+
+            # Restart services (zero-downtime for webhook)
+            docker compose -f docker-compose.prod.yml up -d --no-deps webhook
+            docker compose -f docker-compose.prod.yml up -d --no-deps api
+
+            # Health check
+            sleep 10
+            curl -sf http://localhost:8000/health || exit 1
+            curl -sf http://localhost:8002/health || exit 1
+
+            echo "Deploy complete"
+
+      - name: Deploy frontend
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.LINODE_HOST }}
+          username: deploy
+          key: ${{ secrets.LINODE_SSH_KEY }}
+          source: frontend-dist/*
+          target: /opt/keryx/frontend/dist/
+          strip_components: 1
