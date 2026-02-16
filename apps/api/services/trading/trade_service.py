@@ -1881,6 +1881,21 @@ class TradeService:
         # Close opposite direction trades before opening new one
         open_trades = await self.get_open_trades(ticker)
 
+        # Source-family filtering: when enabled, only close trades from same source family
+        _REV_FAMILY = {"REV", "REVM"}
+
+        def _same_source_family(s1: str | None, s2: str | None) -> bool:
+            if s1 in _REV_FAMILY and s2 in _REV_FAMILY:
+                return True
+            return s1 == s2
+
+        source_filtered = False
+        incoming_source = alert.get("source")
+        config_service = get_profile_config_service()
+        if config_service:
+            mgmt = await config_service.get_management_settings()
+            source_filtered = mgmt.only_close_rev_on_dir_change
+
         opposite_direction = "bearish" if direction == "bullish" else "bullish"
         direction_change_count = 0
         for existing_trade in open_trades:
@@ -1888,6 +1903,10 @@ class TradeService:
                 opposite_direction,
                 "short" if direction == "bullish" else "long",
             ):
+                if source_filtered and not _same_source_family(
+                    incoming_source, existing_trade.get("alert_source")
+                ):
+                    continue  # Skip — different source family
                 await self.close_trade(
                     existing_trade["id"],
                     float(entry_price),
@@ -2060,6 +2079,7 @@ class TradeService:
             "opened_at": simulation_timestamp,
             "backtest_run_id": UUID(backtest_run_id) if backtest_run_id else None,
             "ema_at_open": Decimal(str(ema_at_open)) if ema_at_open else None,
+            "alert_source": alert.get("source"),
         }
 
         # Create trade via repository

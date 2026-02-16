@@ -562,7 +562,13 @@ class AlertQualifierSubscriber:
             # Check qualification result action
             if result.action == "skip":
                 skip_reason = result.skip_reason or "unknown"
-                log_info(f"TradeAlertDisqualifiedEvent: {skip_reason} | {event.message}", "🚫")
+                # Format "outside_allowed_window:HH:MM" as "HHMM alert time is outside_allowed_window"
+                if skip_reason.startswith("outside_allowed_window:"):
+                    time_str = skip_reason.split(":", 1)[1].replace(":", "")
+                    log_reason = f"{time_str} alert time is outside_allowed_window"
+                else:
+                    log_reason = skip_reason
+                log_info(f"TradeAlertDisqualifiedEvent: {log_reason} | {event.message}", "🚫")
                 await self._publish_disqualified(event, skip_reason, result)
                 return {
                     "action": "disqualified",

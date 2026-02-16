@@ -994,7 +994,12 @@ class TradeRepository(BaseRepository):
         assert trade is not None  # INSERT RETURNING always returns a row
         result = cast(TradeRow, dict(trade))
         if _bt_cache is not None:
-            _bt_cache[str(result["id"])] = _normalize_for_cache(cast(TradeRowWithContext, result))
+            cached = _normalize_for_cache(cast(TradeRowWithContext, result))
+            # alert_source isn't a DB column — inject it for cache reads
+            # (direction-change logic needs it to filter by source family)
+            if "alert_source" in trade_data:
+                cached["alert_source"] = trade_data["alert_source"]
+            _bt_cache[str(result["id"])] = cached
             _bump_generation()
         return result
 
@@ -1060,7 +1065,10 @@ class TradeRepository(BaseRepository):
         assert trade is not None  # Just inserted, must exist
         result = cast(TradeRow, dict(trade))
         if _bt_cache is not None:
-            _bt_cache[str(result["id"])] = _normalize_for_cache(cast(TradeRowWithContext, result))
+            cached = _normalize_for_cache(cast(TradeRowWithContext, result))
+            if "alert_source" in trade_data:
+                cached["alert_source"] = trade_data["alert_source"]
+            _bt_cache[str(result["id"])] = cached
             _bump_generation()
         return result
 

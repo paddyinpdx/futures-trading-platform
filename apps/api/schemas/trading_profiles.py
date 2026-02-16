@@ -544,6 +544,12 @@ class ManagementSettings(BaseModel):
         description="Auto-close all open trades 1 minute before market close. "
         "When disabled, trades carry over past RTH.",
     )
+    only_close_rev_on_dir_change: bool = Field(
+        default=True,
+        description="When enabled, direction changes only close trades from the same source family "
+        "(e.g., a new REV trade closes opposite REV/REVM trades but not FVGREV). "
+        "When disabled, all opposite-direction trades are closed regardless of source.",
+    )
 
     @model_validator(mode="before")
     @classmethod

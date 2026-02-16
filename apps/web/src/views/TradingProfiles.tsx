@@ -567,6 +567,22 @@ export function TradingProfiles() {
                     />
                     <Label htmlFor='close_trades_at_end_of_rth'>Close trades at end of RTH</Label>
                   </div>
+                  <div
+                    className='flex items-center gap-2'
+                    title='When enabled, direction changes only close trades from the same source (e.g., REV only closes REV/REVM, not FVGREV). Disable to close all opposite-direction trades.'
+                  >
+                    <input
+                      type='checkbox'
+                      id='only_close_rev_on_dir_change'
+                      checked={editedSettings.management.only_close_rev_on_dir_change ?? true}
+                      onChange={(e) =>
+                        updateManagement({ only_close_rev_on_dir_change: e.target.checked })}
+                      className='h-4 w-4'
+                    />
+                    <Label htmlFor='only_close_rev_on_dir_change'>
+                      Only close same-source trades on direction changes
+                    </Label>
+                  </div>
                 </div>
               </Section>
 

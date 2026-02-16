@@ -217,6 +217,7 @@ class TradeCreateInput(TypedDict, total=False):
     ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
     cancel_pending_price: Optional[Decimal]  # Price that invalidates pending order
     expires_at: Optional[datetime]  # Time-based expiration for pending orders
+    alert_source: Optional[str]  # Source (REV, FVGREV, etc.) — not a DB column, for cache only
 
 
 class TradeCloseInput(TypedDict, total=False):
