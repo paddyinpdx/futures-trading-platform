@@ -24,7 +24,9 @@ interface TradeStats {
   source_breakdown: Record<string, number>
   equity_curve: [number, number][]
   max_profit: number
+  max_profit_points?: number | null
   max_drawdown: number
+  max_drawdown_points?: number | null
   open_count?: number
   carried_over_count?: number
 }
@@ -186,7 +188,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         totalPnl={resolvedPnl}
         winRate={stats?.win_rate ?? 0}
         maxProfit={stats?.max_profit}
+        maxProfitPoints={stats?.max_profit_points}
         maxDrawdown={stats?.max_drawdown}
+        maxDrawdownPoints={stats?.max_drawdown_points}
         openCount={stats?.open_count ?? 0}
         carriedOverCount={stats?.carried_over_count ?? 0}
       />

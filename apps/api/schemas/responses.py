@@ -880,9 +880,15 @@ class TradeStatsResponse(BaseModel):
     )
     max_profit: float = Field(default=0.0, description="Peak P&L in dollars")
     max_profit_ts: Optional[float] = Field(default=None, description="Timestamp (ms) of peak P&L")
+    max_profit_points: Optional[float] = Field(
+        default=None, description="Peak P&L in points (dollars / multiplier / quantity)"
+    )
     max_drawdown: float = Field(default=0.0, description="Max drawdown in dollars (negative)")
     max_drawdown_ts: Optional[float] = Field(
         default=None, description="Timestamp (ms) of max drawdown"
+    )
+    max_drawdown_points: Optional[float] = Field(
+        default=None, description="Max drawdown in points (dollars / multiplier / quantity)"
     )
 
     class Config:

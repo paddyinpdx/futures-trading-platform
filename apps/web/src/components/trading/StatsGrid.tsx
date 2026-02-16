@@ -18,7 +18,9 @@ interface StatsGridProps {
   totalPnl: number
   winRate: number
   maxProfit?: number | null
+  maxProfitPoints?: number | null
   maxDrawdown?: number | null
+  maxDrawdownPoints?: number | null
   openCount?: number
   carriedOverCount?: number
   circuitBreaker?: CircuitBreakerDisplay | null
@@ -32,7 +34,9 @@ export function StatsGrid({
   totalPnl,
   winRate,
   maxProfit,
+  maxProfitPoints,
   maxDrawdown,
+  maxDrawdownPoints,
   openCount,
   carriedOverCount,
   circuitBreaker,
@@ -107,7 +111,8 @@ export function StatsGrid({
           </CardHeader>
           <CardContent>
             <div className='text-2xl font-bold text-green-500'>
-              +${maxProfit.toFixed(0)}
+              {maxProfitPoints != null ? `+${maxProfitPoints.toFixed(1)} / ` : ''}+${maxProfit
+                .toFixed(0)}
             </div>
           </CardContent>
         </Card>
@@ -120,7 +125,8 @@ export function StatsGrid({
           </CardHeader>
           <CardContent>
             <div className='text-2xl font-bold text-red-500'>
-              ${maxDrawdown.toFixed(0)}
+              {maxDrawdownPoints != null ? `${maxDrawdownPoints.toFixed(1)} / ` : ''}${maxDrawdown
+                .toFixed(0)}
             </div>
           </CardContent>
         </Card>

@@ -1194,7 +1194,9 @@ async def _run_single_day_impl(
     # Derive equity metrics from curve
     equity_metrics: dict[str, JsonValue] = {}
     if equity_curve:
-        raw_metrics = compute_equity_metrics(equity_curve)
+        quantity = params.get("quantity", 1)
+        dollar_per_point = contract_multiplier * quantity if contract_multiplier else None
+        raw_metrics = compute_equity_metrics(equity_curve, dollar_per_point=dollar_per_point)
         equity_metrics = cast(dict[str, JsonValue], raw_metrics)
         equity_metrics["curve"] = cast(JsonValue, equity_curve)
 

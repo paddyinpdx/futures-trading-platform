@@ -48,6 +48,7 @@ from events import (
     get_event_bus,
 )
 from utils.instruments import (
+    get_contract_multiplier,
     get_market_status,
     is_market_closed,
     is_market_hours_for_ticker,
@@ -229,7 +230,17 @@ async def get_trade_stats(
     if not equity_curve and closed_trades:
         equity_curve = compute_equity_curve_from_trades(closed_trades, exits_by_trade)
 
-    equity_metrics = compute_equity_metrics(equity_curve)
+    # Determine dollar_per_point for points conversion in equity metrics
+    dollar_per_point: float | None = None
+    if closed_trades:
+        first = closed_trades[0]
+        ticker = first.get("ticker", "")
+        qty = first.get("initial_quantity") or first.get("quantity", 1)
+        multiplier = get_contract_multiplier(ticker) if ticker else 0
+        if multiplier and qty:
+            dollar_per_point = float(multiplier * qty)
+
+    equity_metrics = compute_equity_metrics(equity_curve, dollar_per_point=dollar_per_point)
 
     return TradeStatsResponse(
         date=target_date.isoformat(),
@@ -263,9 +274,15 @@ async def get_trade_stats(
         max_profit_ts=float(equity_metrics["max_profit_ts"])
         if equity_metrics["max_profit_ts"] is not None
         else None,
+        max_profit_points=float(v)
+        if (v := equity_metrics.get("max_profit_points")) is not None
+        else None,
         max_drawdown=float(equity_metrics["max_drawdown"] or 0),
         max_drawdown_ts=float(equity_metrics["max_drawdown_ts"])
         if equity_metrics["max_drawdown_ts"] is not None
+        else None,
+        max_drawdown_points=float(v)
+        if (v := equity_metrics.get("max_drawdown_points")) is not None
         else None,
     )
 
@@ -283,7 +300,6 @@ async def get_open_trades(
     Prices are delivered via WebSocket - not included in this response.
     Includes scale-out data (partial exits, remaining quantity) when applicable.
     """
-    from utils.instruments import get_contract_multiplier
     from utils.transformers import (
         transform_base_trade_fields,
         transform_scale_out_fields,

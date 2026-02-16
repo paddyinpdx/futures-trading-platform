@@ -51,6 +51,7 @@ def compute_equity_snapshot(
 
 def compute_equity_metrics(
     curve: list[list[float]],
+    dollar_per_point: float | None = None,
 ) -> dict[str, float | str | None]:
     """Derive max profit, max drawdown, and final P&L from equity curve.
 
@@ -66,18 +67,25 @@ def compute_equity_metrics(
 
     Args:
         curve: List of [timestamp_ms, equity] pairs in chronological order
+        dollar_per_point: Optional divisor (contract_multiplier * quantity) to also
+            emit max_profit_points / max_drawdown_points.
 
     Returns:
-        Dict with max_profit, max_profit_ts, max_drawdown, max_drawdown_ts, final_pnl
+        Dict with max_profit, max_profit_ts, max_drawdown, max_drawdown_ts, final_pnl,
+        and optionally max_profit_points, max_drawdown_points.
     """
     if not curve:
-        return {
+        result: dict[str, float | str | None] = {
             "max_profit": 0.0,
             "max_profit_ts": None,
             "max_drawdown": 0.0,
             "max_drawdown_ts": None,
             "final_pnl": 0.0,
         }
+        if dollar_per_point:
+            result["max_profit_points"] = 0.0
+            result["max_drawdown_points"] = 0.0
+        return result
 
     max_profit = 0.0
     max_profit_ts: float | None = None
@@ -97,13 +105,17 @@ def compute_equity_metrics(
 
     final_pnl = curve[-1][1]
 
-    return {
+    result = {
         "max_profit": round(max_profit, 2),
         "max_profit_ts": max_profit_ts,
         "max_drawdown": round(max_drawdown, 2),
         "max_drawdown_ts": max_drawdown_ts,
         "final_pnl": round(final_pnl, 2),
     }
+    if dollar_per_point:
+        result["max_profit_points"] = round(max_profit / dollar_per_point, 1)
+        result["max_drawdown_points"] = round(max_drawdown / dollar_per_point, 1)
+    return result
 
 
 def compute_aggregate_equity_metrics(
@@ -133,9 +145,12 @@ def compute_aggregate_equity_metrics(
 
     best_profit = 0.0
     best_profit_ts: float | str | None = None
+    best_profit_points: float | None = None
     worst_drawdown = 0.0
     worst_drawdown_ts: float | str | None = None
+    worst_drawdown_points: float | None = None
     total_final_pnl = 0.0
+    has_points = False
 
     for date_key in day_keys:
         day_data = daily_metrics[date_key]
@@ -143,21 +158,30 @@ def compute_aggregate_equity_metrics(
         day_dd = float(day_data.get("max_drawdown") or 0)
         total_final_pnl += float(day_data.get("final_pnl") or 0)
 
+        if "max_profit_points" in day_data:
+            has_points = True
+
         if day_peak > best_profit:
             best_profit = day_peak
             best_profit_ts = day_data.get("max_profit_ts")
+            best_profit_points = day_data.get("max_profit_points")
 
         if day_dd < worst_drawdown:
             worst_drawdown = day_dd
             worst_drawdown_ts = day_data.get("max_drawdown_ts")
+            worst_drawdown_points = day_data.get("max_drawdown_points")
 
-    return {
+    result: dict[str, float | str | None] = {
         "max_profit": round(best_profit, 2),
         "max_profit_ts": best_profit_ts,
         "max_drawdown": round(worst_drawdown, 2),
         "max_drawdown_ts": worst_drawdown_ts,
         "final_pnl": round(total_final_pnl, 2),
     }
+    if has_points:
+        result["max_profit_points"] = best_profit_points
+        result["max_drawdown_points"] = worst_drawdown_points
+    return result
 
 
 def compute_equity_curve_from_trades(

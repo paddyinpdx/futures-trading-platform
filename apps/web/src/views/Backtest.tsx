@@ -107,7 +107,9 @@ export function Backtest() {
         sourceBreakdown: result.source_breakdown || {},
         breakevenCount: result.breakeven_count || 0,
         maxProfit: aggMaxProfit,
+        maxProfitPoints: aggregate?.max_profit_points ?? null,
         maxDrawdown: aggMaxDrawdown,
+        maxDrawdownPoints: aggregate?.max_drawdown_points ?? null,
         maxProfitTs: null as number | null,
         maxDrawdownTs: null as number | null,
         circuitBreaker: aggregate?.circuit_breaker_count
@@ -138,7 +140,9 @@ export function Backtest() {
       sourceBreakdown: dayResult.source_breakdown || {},
       breakevenCount: dayResult.breakeven_count || 0,
       maxProfit: dayEquity?.max_profit ?? null,
+      maxProfitPoints: dayEquity?.max_profit_points ?? null,
       maxDrawdown: dayEquity?.max_drawdown ?? null,
+      maxDrawdownPoints: dayEquity?.max_drawdown_points ?? null,
       maxProfitTs: dayEquity?.max_profit_ts ?? null,
       maxDrawdownTs: dayEquity?.max_drawdown_ts ?? null,
       circuitBreaker: dayEquity?.circuit_breaker?.triggered
@@ -1102,7 +1106,9 @@ export function Backtest() {
                     totalPnl={displayedStats.pnl}
                     winRate={displayedStats.winRate}
                     maxProfit={displayedStats.maxProfit}
+                    maxProfitPoints={displayedStats.maxProfitPoints}
                     maxDrawdown={displayedStats.maxDrawdown}
+                    maxDrawdownPoints={displayedStats.maxDrawdownPoints}
                     openCount={displayedStats.openCount}
                     circuitBreaker={displayedStats.circuitBreaker}
                   />
@@ -1258,12 +1264,16 @@ export function Backtest() {
                                       </td>
                                       {hasEquity && (
                                         <td className="p-2 text-green-500">
-                                          {dayEquity && dayEquity.max_profit > 0 ? `+$${dayEquity.max_profit.toFixed(0)}` : '—'}
+                                          {dayEquity && dayEquity.max_profit > 0
+                                            ? `+${dayEquity.max_profit_points != null ? dayEquity.max_profit_points.toFixed(1) : '?'} / +$${dayEquity.max_profit.toFixed(0)}`
+                                            : '—'}
                                         </td>
                                       )}
                                       {hasEquity && (
                                         <td className="p-2 text-red-500">
-                                          {dayEquity && dayEquity.max_drawdown < 0 ? `$${dayEquity.max_drawdown.toFixed(0)}` : '—'}
+                                          {dayEquity && dayEquity.max_drawdown < 0
+                                            ? `${dayEquity.max_drawdown_points != null ? dayEquity.max_drawdown_points.toFixed(1) : '?'} / $${dayEquity.max_drawdown.toFixed(0)}`
+                                            : '—'}
                                         </td>
                                       )}
                                       <td className="p-2">

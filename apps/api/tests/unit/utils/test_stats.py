@@ -207,6 +207,54 @@ class TestDeriveEquityMetrics:
         assert result["max_drawdown_ts"] == 3000.0
         assert result["final_pnl"] == 50.0
 
+    # --- dollar_per_point / points conversion ---
+
+    def test_no_dollar_per_point_omits_points_fields(self):
+        """Without dollar_per_point, result has no points keys."""
+        result = compute_equity_metrics([[1000.0, 50.0]])
+        assert "max_profit_points" not in result
+        assert "max_drawdown_points" not in result
+
+    def test_empty_curve_with_dollar_per_point(self):
+        """Empty curve + dollar_per_point returns zero points."""
+        result = compute_equity_metrics([], dollar_per_point=10.0)
+        assert result["max_profit_points"] == 0.0
+        assert result["max_drawdown_points"] == 0.0
+
+    def test_dollar_per_point_converts_peak_and_drawdown(self):
+        """MES 2 contracts: $5/pt * 2 = $10/pt.
+
+        Peak $200 = 20.0 pts, drawdown -$100 = -10.0 pts.
+        """
+        curve = [
+            [1000.0, 200.0],  # Peak
+            [2000.0, -100.0],  # Drawdown
+            [3000.0, 50.0],
+        ]
+        result = compute_equity_metrics(curve, dollar_per_point=10.0)
+        assert result["max_profit"] == 200.0
+        assert result["max_profit_points"] == 20.0
+        assert result["max_drawdown"] == -100.0
+        assert result["max_drawdown_points"] == -10.0
+
+    def test_dollar_per_point_rounds_to_one_decimal(self):
+        """Points values round to 1 decimal place."""
+        curve = [[1000.0, 33.0], [2000.0, -17.0]]
+        # $5/pt * 1 contract = $5/pt → 33/5 = 6.6, -17/5 = -3.4
+        result = compute_equity_metrics(curve, dollar_per_point=5.0)
+        assert result["max_profit_points"] == 6.6
+        assert result["max_drawdown_points"] == -3.4
+
+    def test_dollar_per_point_mnq_multiplier(self):
+        """MNQ: $2/pt * 3 contracts = $6/pt.
+
+        Peak $180 = 30.0 pts.
+        """
+        curve = [[1000.0, 180.0]]
+        result = compute_equity_metrics(curve, dollar_per_point=6.0)
+        assert result["max_profit_points"] == 30.0
+        assert result["max_drawdown_points"] == 0.0
+
 
 class TestRealisticTradingScenarios:
     """End-to-end scenarios simulating realistic backtest equity tracking.
@@ -272,10 +320,17 @@ class TestRealisticTradingScenarios:
         assert equity == 175.0
         curve.append([4000.0, equity])
 
+        # Without points
         metrics = compute_equity_metrics(curve)
         assert metrics["max_profit"] == 175.0
         assert metrics["max_drawdown"] == 0.0  # Never went negative
         assert metrics["final_pnl"] == 175.0
+        assert "max_profit_points" not in metrics
+
+        # With points: 5 qty * $5/pt = $25/pt
+        metrics_pts = compute_equity_metrics(curve, dollar_per_point=25.0)
+        assert metrics_pts["max_profit_points"] == 7.0  # $175 / $25 = 7 pts
+        assert metrics_pts["max_drawdown_points"] == 0.0
 
     def test_losing_day_three_short_trades(self):
         """Three shorts on a day when price rises. Simulates the Jan 29 scenario.
@@ -331,6 +386,11 @@ class TestRealisticTradingScenarios:
         assert metrics["final_pnl"] == -468.75
         # Max underwater: equity hit -468.75 at T4
         assert metrics["max_drawdown"] == -468.75
+
+        # With points: 5 qty * $5/pt = $25/pt
+        metrics_pts = compute_equity_metrics(curve, dollar_per_point=25.0)
+        assert metrics_pts["max_profit_points"] == 16.5  # $412.50 / $25
+        assert metrics_pts["max_drawdown_points"] == -18.8  # $-468.75 / $25 = -18.75 → -18.8
 
     def test_day_isolation_only_current_day_trades(self):
         """Verify that equity snapshot only includes trades from the current day.
@@ -544,6 +604,50 @@ class TestComputeAggregateEquityMetrics:
         result = compute_aggregate_equity_metrics(daily_metrics)
         assert result["max_profit"] == 100.0
         assert result["final_pnl"] == 100.0
+
+    def test_aggregate_passes_through_points_from_best_worst_days(self):
+        """Points fields follow the same day selection as dollar fields."""
+        daily_metrics = {
+            "2026-01-27": {
+                "max_profit": 500.0,
+                "max_profit_ts": 2000.0,
+                "max_profit_points": 50.0,
+                "max_drawdown": -200.0,
+                "max_drawdown_ts": 3000.0,
+                "max_drawdown_points": -20.0,
+                "final_pnl": 300.0,
+            },
+            "2026-01-28": {
+                "max_profit": 800.0,
+                "max_profit_ts": 5000.0,
+                "max_profit_points": 80.0,
+                "max_drawdown": -100.0,
+                "max_drawdown_ts": 6000.0,
+                "max_drawdown_points": -10.0,
+                "final_pnl": 700.0,
+            },
+        }
+        result = compute_aggregate_equity_metrics(daily_metrics)
+        # Best peak from day 2 ($800 / 80 pts), worst drawdown from day 1 ($-200 / -20 pts)
+        assert result["max_profit"] == 800.0
+        assert result["max_profit_points"] == 80.0
+        assert result["max_drawdown"] == -200.0
+        assert result["max_drawdown_points"] == -20.0
+
+    def test_aggregate_omits_points_when_daily_data_lacks_them(self):
+        """If daily metrics don't have points, aggregate shouldn't either."""
+        daily_metrics = {
+            "2026-01-27": {
+                "max_profit": 500.0,
+                "max_profit_ts": 2000.0,
+                "max_drawdown": 0.0,
+                "max_drawdown_ts": None,
+                "final_pnl": 500.0,
+            },
+        }
+        result = compute_aggregate_equity_metrics(daily_metrics)
+        assert "max_profit_points" not in result
+        assert "max_drawdown_points" not in result
 
     def test_day_without_metrics_uses_zero(self):
         """Days with no max_profit/max_drawdown default to zero."""
