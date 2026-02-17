@@ -1388,7 +1388,7 @@ async def check_backtest_requirements(
     """
     Check data availability for a backtest, attempting to fill gaps.
 
-    This function actively tries to backfill missing price data via ThetaData.
+    This function checks data availability for a backtest and attempts to fill gaps.
     The final report reflects the "best effort" state after all backfill attempts.
 
     Args:

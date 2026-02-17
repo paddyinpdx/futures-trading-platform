@@ -1,7 +1,7 @@
 -- Migration: Add quote source metadata columns to trades table
 --
 -- These JSONB columns store metadata about where price/Greeks data came from:
--- - source: "schwab", "db", "thetadata", "calculated"
+-- - source: "schwab", "db", "calculated"
 -- - source_timestamp: when the quote was captured
 -- - greeks_source: "live", "stored", "estimated"
 -- - iv_source: "market", "stored", "estimated", "default"
