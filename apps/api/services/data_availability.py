@@ -1008,7 +1008,7 @@ async def _check_prices_for_range(
         # Get the first alert time for this day (if known)
         day_start_time = first_alert_times.get(current) if first_alert_times else None
 
-        # This attempts DB -> ThetaData fallback and persists results
+        # This attempts DB lookup and persists results
         result = await get_historical_prices(db_pool, ticker, current, day_start_time)
         total_expected += result.expected_count
         total_actual += result.actual_count

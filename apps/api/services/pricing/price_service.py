@@ -3,10 +3,7 @@ Price Service - Single source of truth for fetching prices.
 
 This is a pure service that fetches prices:
 - Live prices (no timestamp): Schwab API only
-- Historical prices (with timestamp): DB → ThetaData fallback
-
-The service has NO SIDE EFFECTS for live prices. Historical prices
-are cached to DB when fetched from ThetaData (lazy loading).
+- Historical prices (with timestamp): DB lookup
 
 Usage:
     # Live price
@@ -39,7 +36,7 @@ class PriceFetcher:
     Pure price fetching service.
 
     - Live prices: Schwab API (no DB lookup - that's historical data)
-    - Historical prices: DB → ThetaData fallback
+    - Historical prices: DB lookup
     """
 
     def __init__(
@@ -70,11 +67,11 @@ class PriceFetcher:
         Args:
             ticker: Ticker symbol (e.g., "SPX", "MES1")
             at: None = live price (Schwab API)
-                datetime = historical price (DB → ThetaData)
+                datetime = historical price (DB)
 
         Returns:
             Tuple of (price, source) or (None, None) if unavailable
-            Source is "SCHWAB", "DB", or "THETADATA"
+            Source is "SCHWAB" or "DB"
         """
         if at is None:
             return self._get_live_price(ticker)
@@ -90,9 +87,7 @@ class PriceFetcher:
         """
         Get all prices for a date (for backtesting).
 
-        Uses fallback chain:
-        1. Database (primary source for historical data)
-        2. ThetaData (if not in DB, fetches and stores for future use)
+        Loads from database (primary source for historical data).
 
         Args:
             ticker: Ticker symbol (e.g., "SPX")
@@ -107,18 +102,9 @@ class PriceFetcher:
 
         tz = PT_TZ
 
-        # 1. Try database first
         prices = await self._get_db_historical_prices(ticker, target_date, tz)
         if prices:
             log_debug(f"Loaded {len(prices)} historical prices for {ticker} from DB")
-            return prices
-
-        # 2. Fallback to ThetaData
-        prices = await self._get_thetadata_historical_prices(ticker, target_date, interval_ms)
-        if prices:
-            log_debug(f"Loaded {len(prices)} historical prices for {ticker} from ThetaData")
-            # Store to DB for future use (lazy loading cache)
-            await self._store_historical_prices(ticker, prices)
             return prices
 
         log_warning(f"No historical prices available for {ticker} on {target_date}")
@@ -183,21 +169,13 @@ class PriceFetcher:
         """
         Get historical price at specific timestamp.
 
-        Fallback chain: DB → ThetaData
+        Looks up price in DB.
         """
         # Try DB first
         price = await self._get_db_price(ticker, at)
         if price is not None:
             log_debug(f"Historical price for {ticker} at {at}: ${price:.2f} (DB)")
             return price, "DB"
-
-        # Fallback to ThetaData
-        price = await self._get_thetadata_price(ticker, at)
-        if price is not None:
-            log_debug(f"Historical price for {ticker} at {at}: ${price:.2f} (ThetaData)")
-            # Store to DB for future lookups
-            await self._store_price(ticker, price, at, "THETADATA")
-            return price, "THETADATA"
 
         log_warning(f"No historical price available for {ticker} at {at}")
         return None, None
@@ -216,53 +194,6 @@ class PriceFetcher:
 
         return None
 
-    async def _get_thetadata_price(self, ticker: str, at: datetime) -> Optional[float]:
-        """Fetch historical price from ThetaData at specific timestamp."""
-        try:
-            from brokers.thetadata.client import get_theta_client
-
-            theta_client = get_theta_client()
-            if not await theta_client.health_check():
-                return None
-
-            # Get prices for the date and find nearest to requested time
-            target_date = at.date()
-            prices = await theta_client.get_historical_index_prices(
-                ticker=ticker,
-                target_date=target_date,
-                interval_ms=PRICE_INTERVAL_SECONDS * 1000,
-            )
-
-            if not prices:
-                return None
-
-            # Find price nearest to requested timestamp
-            nearest = min(prices, key=lambda p: abs((p["timestamp"] - at).total_seconds()))
-            return float(nearest["price"])
-
-        except Exception as e:  # noqa: BLE001 - ThetaData API failure
-            log_error(f"ThetaData price fetch failed for {ticker} at {at}: {e}")
-
-        return None
-
-    async def _store_price(
-        self,
-        ticker: str,
-        price: float,
-        timestamp: datetime,
-        source: str,
-    ) -> None:
-        """Store a single price to database."""
-        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
-        if not db_pool:
-            return
-
-        try:
-            price_repo = PriceRepository(db_pool)
-            await price_repo.insert_price(ticker, price, timestamp, source)
-        except Exception as e:  # noqa: BLE001 - DB storage failure
-            log_error(f"Failed to store price: {e}")
-
     async def _get_db_historical_prices(
         self,
         ticker: str,
@@ -280,53 +211,6 @@ class PriceFetcher:
         except Exception as e:  # noqa: BLE001 - DB lookup failure
             log_error(f"DB historical price lookup failed for {ticker}: {e}")
             return []
-
-    async def _get_thetadata_historical_prices(
-        self,
-        ticker: str,
-        target_date: date,
-        interval_ms: int,
-    ) -> list[PriceTimestampRow]:
-        """Fetch all historical prices for a date from ThetaData."""
-        try:
-            from typing import cast
-
-            from brokers.thetadata.client import get_theta_client
-
-            theta_client = get_theta_client()
-            if not await theta_client.health_check():
-                log_warning("ThetaData terminal not available for historical prices")
-                return []
-
-            log_info(f"Fetching historical prices for {ticker} on {target_date} from ThetaData...")
-            # Cast from external API - ThetaData returns {timestamp, price} dicts
-            result = await theta_client.get_historical_index_prices(
-                ticker=ticker,
-                target_date=target_date,
-                interval_ms=interval_ms,
-            )
-            return cast(list[PriceTimestampRow], result)
-        except Exception as e:  # noqa: BLE001 - ThetaData API failure
-            log_error(f"ThetaData historical price fetch failed: {e}")
-            return []
-
-    async def _store_historical_prices(
-        self,
-        ticker: str,
-        prices: list[PriceTimestampRow],
-    ) -> None:
-        """Store fetched historical prices to database for future use."""
-        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
-        if not db_pool or not prices:
-            return
-
-        log_info(f"Storing {len(prices)} historical prices to DB for {ticker}...")
-
-        try:
-            price_repo = PriceRepository(db_pool)
-            await price_repo.insert_bulk_prices(ticker, prices, "THETADATA")
-        except Exception as e:  # noqa: BLE001 - DB storage failure
-            log_error(f"Failed to store historical prices: {e}")
 
 
 # Singleton instance

@@ -485,7 +485,7 @@ async def load_time_context(
     Uses caching - historical data is immutable, so once loaded for a
     (ticker, date) pair, it's returned from cache on subsequent calls.
 
-    Uses PriceService for price loading (with fallback chain: DB -> ThetaData).
+    Uses PriceService for price loading (from DB).
     All data (prices, levels, zones) uses the same ticker from position.ticker.
 
     Args:
@@ -526,7 +526,7 @@ async def load_time_context(
         )
         prices = [(p["timestamp"], p["price"]) for p in price_data]
     else:
-        # Fallback: Direct DB + ThetaData loading (for when PriceService not initialized)
+        # Fallback: Direct DB loading (for when PriceService not initialized)
         prices = await _load_historical_prices_direct(db_pool, ticker, backtest_date, tz)
 
     # Load warmup prices (previous 7 days) for EMA seeding
@@ -666,7 +666,7 @@ async def _load_historical_prices_direct(
     """
     Load historical prices directly (fallback when PriceService not available).
 
-    Prices must be pre-loaded in DB (via Databento or Schwab).
+    Prices must be pre-loaded in DB (via Databento, Schwab, or Yahoo).
 
     Args:
         db_pool: asyncpg connection pool
@@ -684,7 +684,7 @@ async def _load_historical_prices_direct(
         FROM prices
         WHERE ticker = $1
           AND DATE(created_at AT TIME ZONE $2) = $3
-          AND source IN ('SCHWAB', 'THETADATA', 'DATABENTO')
+          AND source IN ('SCHWAB', 'DATABENTO')
         ORDER BY created_at
         """,
         price_ticker,
@@ -733,7 +733,7 @@ async def _load_warmup_prices(
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) BETWEEN $3 AND $4
-              AND source IN ('SCHWAB', 'THETADATA', 'DATABENTO')
+              AND source IN ('SCHWAB', 'DATABENTO')
         ) sub
         WHERE rn = 1
         ORDER BY timestamp

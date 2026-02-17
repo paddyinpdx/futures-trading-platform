@@ -1,7 +1,7 @@
 """
 Pricing Service - Public API
 
-Fetches prices from various sources (Schwab, ThetaData, DB).
+Fetches prices from various sources (Schwab, Databento, DB).
 
 Usage:
     from services.pricing import PriceFetcher

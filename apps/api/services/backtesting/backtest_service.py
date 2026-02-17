@@ -662,7 +662,7 @@ async def _run_single_day_impl(
     # LOAD SIMULATION CONTEXT
     # Uses TimeContext for time-aware historical data lookups.
     # All data (prices, levels, zones) comes from the same ticker (position.ticker).
-    # The DA checker handles backfilling from ThetaData if data is missing.
+    # The DA checker handles backfilling from Databento if data is missing.
     # =======================================================================
     timer.start("load_time_context")
     invalidate_cache_for_date(trade_ticker, backtest_date)

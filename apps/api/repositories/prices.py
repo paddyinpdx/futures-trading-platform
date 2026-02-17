@@ -140,7 +140,7 @@ class PriceRepository(BaseRepository):
         Args:
             ticker: Ticker symbol
             price: Current price
-            source: Price source identifier (e.g., "SCHWAB", "THETADATA")
+            source: Price source identifier (e.g., "SCHWAB", "DATABENTO")
 
         Returns:
             True if insert succeeded
@@ -219,7 +219,7 @@ class PriceRepository(BaseRepository):
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) = $3
-              AND source IN ('SCHWAB', 'THETADATA', 'DATABENTO')
+              AND source IN ('SCHWAB', 'DATABENTO')
             ORDER BY created_at
             """,
             ticker,
@@ -235,7 +235,7 @@ class PriceRepository(BaseRepository):
         self,
         ticker: str,
         prices: list[PriceTimestampRow],
-        source: str = "THETADATA",
+        source: str = "DATABENTO",
     ) -> int:
         """
         Batch insert prices with ON CONFLICT handling.
@@ -297,7 +297,7 @@ class PriceRepository(BaseRepository):
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') < $2
-              AND source IN ('SCHWAB', 'THETADATA', 'DATABENTO')
+              AND source IN ('SCHWAB', 'DATABENTO')
             ORDER BY created_at DESC
             LIMIT 1
             """,
@@ -423,7 +423,7 @@ class PriceRepository(BaseRepository):
             ticker: Ticker symbol
             price: Price value
             timestamp: Price timestamp
-            source: Price source (e.g., "THETADATA")
+            source: Price source (e.g., "DATABENTO")
 
         Returns:
             True if insert succeeded
