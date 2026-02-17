@@ -141,6 +141,15 @@ Nothing special — work in this repo folder as usual:
 
 Claude never needs production credentials. The code references environment variable *names* (e.g., `os.environ["SCHWAB_CLIENT_ID"]`), and each environment provides its own *values* via its own `.env` file.
 
+### Security: Claude Cannot Access Production
+
+Claude Code runs locally with your user permissions, which *could* allow SSH access to servers. To prevent this:
+
+1. **Hook enforcement:** A pre-command hook (`.claude/hooks/docker-validator.py`) blocks `ssh`, `scp`, and `rsync` commands to external hosts
+2. **MFA on production:** SSH to the Linode server requires a 6-digit TOTP code from your authenticator app — Claude cannot complete this prompt
+
+The hook is a guardrail; MFA is the real protection. Even if Claude removed the hook, it cannot authenticate to production.
+
 ### Deploying to Production
 
 After pushing code (and CI build is green):
@@ -150,14 +159,14 @@ After pushing code (and CI build is green):
 ./scripts/deploy.sh --skip-backup  # Skip pre-deploy database backup
 ```
 
-This SSHes to Linode from your laptop, pulls the latest images, restarts services, and runs health checks. Requires your IP to be in the Linode firewall SSH rule.
+This SSHes to Linode from your laptop (you'll enter your MFA code), pulls the latest images, restarts services, and runs health checks. Requires your IP to be in the Linode firewall SSH rule.
 
 ### Adding New Secrets to Production
 
 When you get new credentials (e.g., Interactive Brokers account), SSH to the server and add them directly. Claude doesn't need to be involved.
 
 ```bash
-# 1. SSH to your server
+# 1. SSH to your server (MFA code required)
 ssh deploy@<your-linode-ip>
 
 # 2. Edit the production env file
@@ -197,6 +206,89 @@ direnv allow
 | Claude says "you'll need to add X to the server" | SSH to Linode, add to `/opt/keryx/.env`, restart service |
 | You want to change a **dev** setting | Edit `.envrc`, `direnv allow`, restart containers |
 | You want to change a **prod** setting | SSH to Linode, edit `.env`, restart containers |
+
+---
+
+## Post-Terraform Setup: SSH MFA
+
+After provisioning a new server, SSH in and configure MFA to prevent unauthorized access (including from Claude Code):
+
+### 1. Install Google Authenticator
+
+```bash
+sudo apt install libpam-google-authenticator -y
+```
+
+### 2. Configure MFA for deploy user
+
+```bash
+google-authenticator
+```
+
+Answer **y** to all prompts:
+- Time-based tokens? **y**
+- Update ~/.google_authenticator file? **y**
+- Disallow multiple uses of same token? **y**
+- Increase time window for clock skew? **y**
+- Enable rate-limiting? **y**
+
+**Important:** Scan the QR code with your authenticator app (1Password, Proton Pass, Authy, etc.) and save the emergency scratch codes somewhere safe.
+
+### 3. Configure PAM
+
+```bash
+sudo nano /etc/pam.d/sshd
+```
+
+Add at the **top** of the file:
+```
+auth required pam_google_authenticator.so
+```
+
+Then find and **comment out** this line:
+```
+#@include common-auth
+```
+
+Save and exit (`Ctrl + X`, `Y`, `Enter`).
+
+### 4. Configure SSH daemon
+
+```bash
+sudo nano /etc/ssh/sshd_config
+```
+
+Ensure this line exists (it likely does):
+```
+KbdInteractiveAuthentication yes
+```
+
+Add this line at the bottom:
+```
+AuthenticationMethods publickey,keyboard-interactive
+```
+
+Save and exit.
+
+### 5. Restart SSH
+
+```bash
+sudo systemctl restart ssh
+```
+
+**Keep your current session open!**
+
+### 6. Test MFA
+
+Open a **new terminal** and test:
+
+```bash
+ssh deploy@<your-server-ip>
+```
+
+You should be prompted for a `Verification code:`. Enter the 6-digit code from your authenticator app. If it works, MFA is configured correctly.
+
+If you get locked out, use the Linode console (Lish) to fix the configuration.
 
 ## Services
 
