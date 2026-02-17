@@ -7,7 +7,7 @@ from typing import Any, Optional, cast
 import asyncpg
 import uvicorn
 import yaml
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from websockets.asyncio.server import ServerConnection, serve as ws_serve
@@ -45,6 +45,7 @@ from services.price_service import get_price_service
 from schemas.webhook import TTSAnnounceRequest
 from services.broadcaster import add_websocket, remove_websocket
 from utils.config import load_config
+from middleware.auth import require_auth, validate_ws_token
 from utils.exceptions import KeryxError
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.notification_service import notify
@@ -257,7 +258,7 @@ openapi_tags = [
     {"name": "Zones"},
 ]
 
-app = FastAPI(openapi_tags=openapi_tags)
+app = FastAPI(openapi_tags=openapi_tags, dependencies=[Depends(require_auth)])
 
 # CORS middleware for development (allow any localhost port)
 app.add_middleware(
@@ -305,6 +306,19 @@ kokoro_tts: Optional[Kokoro] = None
 # --- WebSocket Handling ---
 async def audio_websocket_handler(websocket: ServerConnection):
     """Handles new WebSocket connections."""
+    # In production, validate JWT from query string before accepting
+    if os.environ.get("KERYX_ENVIRONMENT") == "production":
+        # Extract token from query string: wss://keryx.io/ws?token=<jwt>
+        from urllib.parse import parse_qs, urlparse
+
+        parsed = urlparse(str(websocket.request.path if websocket.request else ""))
+        params = parse_qs(parsed.query)
+        token = params.get("token", [""])[0]
+
+        if not await validate_ws_token(token):
+            await websocket.close(4001, "Authentication required")
+            return
+
     add_websocket(websocket)
     log_debug(f"Client connected: {websocket.remote_address}")
     try:

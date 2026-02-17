@@ -75,6 +75,7 @@ git push main ──▶ GitHub Actions (build.yml) ──▶ Build images ──
 | Schwab API credentials | `.envrc` | - | `/opt/keryx/.env` |
 | Cloudflare tunnel token | `.envrc` | - | `/opt/keryx/.env` |
 | Database password | Hardcoded `keryx_dev` (fine for dev) | - | `/opt/keryx/.env` |
+| AWS Cognito (auth) | - | - | `/opt/keryx/.env` |
 | AWS credentials (backups) | - | - | `/opt/keryx/.env` |
 | IB Gateway credentials | - | - | `/opt/keryx/.env` |
 | SSH key to server | `~/.ssh/` (your key) | - | - |
@@ -289,6 +290,64 @@ ssh deploy@<your-server-ip>
 You should be prompted for a `Verification code:`. Enter the 6-digit code from your authenticator app. If it works, MFA is configured correctly.
 
 If you get locked out, use the Linode console (Lish) to fix the configuration.
+
+## Post-Deployment: Authentication Setup
+
+After infrastructure provisioning (`terraform apply`) and initial deploy, set up Cognito authentication to protect the dashboard.
+
+### 1. Get Cognito identifiers from Terraform
+
+```bash
+cd infrastructure/terraform
+terraform output cognito_user_pool_id    # → us-west-2_XXXXXXXXX
+terraform output cognito_client_id       # → abc123def456...
+terraform output cognito_domain          # → https://keryx-auth.auth.us-west-2.amazoncognito.com
+```
+
+### 2. Configure the server
+
+SSH to the production server and add to `/opt/keryx/.env`:
+
+```
+COGNITO_USER_POOL_ID=us-west-2_XXXXXXXXX
+COGNITO_CLIENT_ID=abc123def456...
+COGNITO_REGION=us-west-2
+```
+
+### 3. Configure the frontend
+
+Update `apps/web/.env.production` with the actual client ID:
+
+```
+VITE_COGNITO_CLIENT_ID=abc123def456...
+```
+
+Rebuild and deploy the frontend.
+
+### 4. Create your user
+
+```bash
+aws cognito-idp admin-create-user \
+  --user-pool-id us-west-2_XXXXXXXXX \
+  --username your@email.com \
+  --temporary-password 'TempPass123!'
+```
+
+### 5. First login
+
+1. Visit `https://keryx.io` — you'll see a Login button
+2. Click Login — redirects to Cognito Hosted UI
+3. Enter the temporary password — you'll be prompted to set a permanent one
+4. Set up TOTP MFA — scan the QR code with your authenticator app
+5. Enter the 6-digit code — login completes, dashboard loads
+
+### Adding more users
+
+Repeat step 4 for each new user. Each user goes through step 5 on their own first login.
+
+### Dev mode
+
+Authentication is skipped entirely in development (`localhost`). No Cognito env vars needed.
 
 ## Services
 

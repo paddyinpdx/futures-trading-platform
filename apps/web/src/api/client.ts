@@ -1,3 +1,4 @@
+import { getAccessToken } from '@/services/auth'
 import { toast } from 'sonner'
 import type {
   Alert,
@@ -37,14 +38,29 @@ class KeryxAPI {
   ): Promise<T> {
     const url = `${this.baseURL}${path}`
 
+    // Inject auth header in production
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options?.headers as Record<string, string>),
+    }
+
+    const token = await getAccessToken()
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`
+    }
+
     try {
       const response = await fetch(url, {
         ...options,
-        headers: {
-          'Content-Type': 'application/json',
-          ...options?.headers,
-        },
+        headers,
       })
+
+      // Handle 401 — clear auth and redirect to login
+      if (response.status === 401) {
+        const { useAuthStore } = await import('@/stores/useAuthStore')
+        useAuthStore.getState().logout()
+        throw new Error('Session expired')
+      }
 
       if (!response.ok) {
         let detail = ''
@@ -697,6 +713,11 @@ class KeryxAPI {
   }
 
   // Backfill - CSV Upload
+  private async getAuthHeaders(): Promise<Record<string, string>> {
+    const token = await getAccessToken()
+    return token ? { Authorization: `Bearer ${token}` } : {}
+  }
+
   async previewBackfillUpload(file: File, dataType?: string): Promise<{
     filename: string
     data_type: string
@@ -712,8 +733,10 @@ class KeryxAPI {
       ? `${this.baseURL}/alerts/backfill/preview?data_type=${dataType}`
       : `${this.baseURL}/alerts/backfill/preview`
 
+    const authHeaders = await this.getAuthHeaders()
     const response = await fetch(url, {
       method: 'POST',
+      headers: authHeaders,
       body: formData,
     })
 
@@ -742,8 +765,10 @@ class KeryxAPI {
       ? `${this.baseURL}/alerts/backfill/upload?data_type=${dataType}`
       : `${this.baseURL}/alerts/backfill/upload`
 
+    const authHeaders = await this.getAuthHeaders()
     const response = await fetch(url, {
       method: 'POST',
+      headers: authHeaders,
       body: formData,
     })
 
