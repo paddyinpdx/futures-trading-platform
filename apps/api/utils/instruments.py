@@ -361,7 +361,11 @@ def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
         day_name = "Saturday" if check_date.weekday() == 5 else "Sunday"
         return True, f"Weekend ({day_name})"
 
+    # CME futures almost always have evening globex sessions on holidays.
+    # Don't block these dates in the date picker — overnight alerts are valid.
     normalized = ticker.rstrip("!")
+    if is_futures_ticker(normalized):
+        return False, None
     exchange = EXCHANGE_MAP.get(normalized, "NYSE")
 
     try:

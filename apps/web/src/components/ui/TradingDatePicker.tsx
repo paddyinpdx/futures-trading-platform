@@ -27,7 +27,7 @@ interface TradingDatePickerProps {
 }
 
 // LocalStorage key for holiday cache
-const HOLIDAY_CACHE_KEY = 'keryx-market-holidays'
+const HOLIDAY_CACHE_KEY = 'keryx-market-holidays-v2'
 
 // Load holiday cache from localStorage
 function getHolidayCache(): Map<string, Set<string>> {

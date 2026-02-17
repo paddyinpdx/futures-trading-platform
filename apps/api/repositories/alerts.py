@@ -115,6 +115,8 @@ class AlertRepository(BaseRepository):
         offset: int = 0,
         source_ticker_pairs: Optional[set[tuple[str, str]]] = None,
         hours_filter: str = "all",
+        session_start: Optional[datetime] = None,
+        session_end: Optional[datetime] = None,
     ) -> list[TradeAlertWithQualification]:
         """
         Get trade alerts with optional date filtering.
@@ -132,6 +134,8 @@ class AlertRepository(BaseRepository):
             offset: Number of results to skip
             source_ticker_pairs: Optional set of (source, ticker) pairs to filter by
             hours_filter: Time filter - "rth" (0630-1300 PT weekdays), "extended" (outside RTH), or "all"
+            session_start: Optional CME session start (timezone-aware datetime)
+            session_end: Optional CME session end (timezone-aware datetime)
 
         Returns:
             List of trade alert dicts with confidence info
@@ -141,11 +145,30 @@ class AlertRepository(BaseRepository):
         backtest_start = start_date or date.today()
         backtest_end = end_date or date.today()
 
-        date_conditions, date_params, param_idx = self.build_date_range_conditions(
-            "a.created_at", start_date, end_date, param_idx=3
-        )
+        # When session bounds are provided, use direct timestamp comparisons
+        # instead of DATE() extraction (which uses midnight boundaries)
+        if session_start or session_end:
+            date_conditions: list[str] = []
+            date_params: list[date | datetime] = []
+            param_idx = 3
+            if session_start:
+                date_conditions.append(f"a.created_at >= ${param_idx}")
+                date_params.append(session_start)
+                param_idx += 1
+            if session_end:
+                date_conditions.append(f"a.created_at < ${param_idx}")
+                date_params.append(session_end)
+                param_idx += 1
+        else:
+            date_conditions, date_params, param_idx = self.build_date_range_conditions(
+                "a.created_at", start_date, end_date, param_idx=3
+            )
         # Prepend backtest date params (dates now, limit/offset appended later as int)
-        params: list[date | int | list[str]] = [backtest_start, backtest_end, *date_params]
+        params: list[date | datetime | int | list[str]] = [
+            backtest_start,
+            backtest_end,
+            *date_params,
+        ]
 
         # Add (source, ticker) pair filter if provided
         if source_ticker_pairs is not None:
@@ -303,6 +326,8 @@ class AlertRepository(BaseRepository):
         end_date: Optional[date] = None,
         limit: int = 100,
         offset: int = 0,
+        session_start: Optional[datetime] = None,
+        session_end: Optional[datetime] = None,
     ) -> list[LevelAlertRow]:
         """
         Get level alerts (informational proximity alerts).
@@ -312,15 +337,30 @@ class AlertRepository(BaseRepository):
             end_date: Optional end date filter (PT timezone)
             limit: Maximum number of results
             offset: Number of results to skip
+            session_start: Optional CME session start (timezone-aware datetime)
+            session_end: Optional CME session end (timezone-aware datetime)
 
         Returns:
             List of level alert dicts
         """
-        # Build date range conditions
-        date_conditions, date_params, param_idx = self.build_date_range_conditions(
-            "a.created_at", start_date, end_date, param_idx=1
-        )
-        params: list[date | int] = list(date_params)
+        # When session bounds are provided, use direct timestamp comparisons
+        if session_start or session_end:
+            date_conditions: list[str] = []
+            date_params: list[date | datetime] = []
+            param_idx = 1
+            if session_start:
+                date_conditions.append(f"a.created_at >= ${param_idx}")
+                date_params.append(session_start)
+                param_idx += 1
+            if session_end:
+                date_conditions.append(f"a.created_at < ${param_idx}")
+                date_params.append(session_end)
+                param_idx += 1
+        else:
+            date_conditions, date_params, param_idx = self.build_date_range_conditions(
+                "a.created_at", start_date, end_date, param_idx=1
+            )
+        params: list[date | datetime | int] = list(date_params)
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         query = f"""

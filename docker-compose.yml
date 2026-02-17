@@ -42,7 +42,7 @@ services:
       context: ./apps/api
       dockerfile: Dockerfile
       args:
-        SKIP_TTS_MODELS: "false"
+        SKIP_TTS_MODELS: "true"
     container_name: keryx-api
     ports:
       - "8000:8000" # Webhook (TradingView) and Internal API
@@ -58,6 +58,10 @@ services:
       - SCHWAB_CLIENT_SECRET=${SCHWAB_CLIENT_SECRET}
       - SCHWAB_CALLBACK_URL=${SCHWAB_CALLBACK_URL}
       - TUNNEL_PUBLIC_URL=${TUNNEL_PUBLIC_URL:-https://alerts.keryx.io}
+      - TTS_BACKEND=polly
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-west-2}
     volumes:
       - ./tts_models:/app/models # To store the Kokoro-82M model files
       - ./apps/api:/app

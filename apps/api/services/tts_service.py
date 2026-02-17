@@ -51,7 +51,8 @@ def _should_suppress_tts() -> bool:
 
 
 # Audio configuration
-SAMPLE_RATE = 24000
+SAMPLE_RATE = 24000  # Kokoro native rate
+POLLY_SAMPLE_RATE = 16000  # Polly neural PCM supports 8000, 16000
 
 # Voice configuration
 # See https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX#voicessamples
@@ -362,7 +363,7 @@ async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
                 OutputFormat="pcm",
                 VoiceId=polly_voice,
                 Engine="neural",
-                SampleRate=str(SAMPLE_RATE),
+                SampleRate=str(POLLY_SAMPLE_RATE),
             ),
         )
 
@@ -370,7 +371,7 @@ async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
         pcm_array = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
 
         wav_io = io.BytesIO()
-        sf.write(wav_io, pcm_array, SAMPLE_RATE, format="WAV")
+        sf.write(wav_io, pcm_array, POLLY_SAMPLE_RATE, format="WAV")
         wav_io.seek(0)
         return wav_io.getvalue()
     except Exception as e:  # noqa: BLE001 - Polly API can fail in various ways
