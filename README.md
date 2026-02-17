@@ -130,6 +130,80 @@ Claude Code (the AI assistant) operates under these constraints:
 - **Can** see `.envrc` on the laptop (dev credentials only)
 - Prod credentials exist only on the Linode server in `/opt/keryx/.env`
 
+## Day-to-Day Workflow
+
+### Development (with Claude)
+
+Nothing special — work in this repo folder as usual:
+
+1. You and Claude edit code together in `~/Projects/keryx`
+2. Claude can run dev containers, run tests, read files
+3. When ready, commit and push to `main`
+4. CI automatically builds new Docker images
+5. You manually trigger a deploy when you want to update production
+
+Claude never needs production credentials. The code references environment variable *names* (e.g., `os.environ["SCHWAB_CLIENT_ID"]`), and each environment provides its own *values* via its own `.env` file.
+
+### Deploying to Production
+
+After pushing code:
+
+```bash
+# Option A: From terminal
+gh workflow run deploy
+
+# Option B: From GitHub
+# Go to Actions > "Deploy to Production" > "Run workflow"
+```
+
+This SSHes to Linode, pulls the latest images, restarts services, and runs health checks.
+
+### Adding New Secrets to Production
+
+When you get new credentials (e.g., Interactive Brokers account), SSH to the server and add them directly. Claude doesn't need to be involved.
+
+```bash
+# 1. SSH to your server
+ssh deploy@<your-linode-ip>
+
+# 2. Edit the production env file
+nano /opt/keryx/.env
+
+# 3. Add the new variables, e.g.:
+#    IB_USERNAME=your_username
+#    IB_PASSWORD=your_password  # pragma: allowlist secret
+#    IB_TRADING_MODE=paper
+
+# 4. Restart the affected service
+cd /opt/keryx
+docker compose -f docker-compose.prod.yml up -d ib-gateway
+```
+
+If Claude adds code that needs a *new* env var, Claude will tell you the variable name and you add the actual value on the server yourself.
+
+### Adding New Secrets to Development
+
+If you need a new credential for local dev (rare — most new secrets are prod-only like IB):
+
+```bash
+# Edit your local .envrc (never committed to git)
+nano ~/Projects/keryx/.envrc
+
+# Add the variable, then reload
+direnv allow
+# Then restart affected containers: docker-compose restart api
+```
+
+### What Goes Where — Decision Guide
+
+| Situation | Where to put it |
+|---|---|
+| New API key the **code** needs | Add env var name in code, add value to `.envrc` (dev) and `/opt/keryx/.env` (prod) |
+| New **infrastructure** credential (Terraform, CI) | `terraform.tfvars` (local) or GitHub repo secrets |
+| Claude says "you'll need to add X to the server" | SSH to Linode, add to `/opt/keryx/.env`, restart service |
+| You want to change a **dev** setting | Edit `.envrc`, `direnv allow`, restart containers |
+| You want to change a **prod** setting | SSH to Linode, edit `.env`, restart containers |
+
 ## Services
 
 | Service | Dev Port | Prod Port | Description |
