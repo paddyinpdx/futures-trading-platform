@@ -19,7 +19,6 @@ Usage:
     register_subscribers(
         event_bus=get_event_bus(),
         get_trading_engine=get_trading_engine,
-        get_kokoro_tts=get_kokoro_tts,
     )
 """
 
@@ -61,8 +60,6 @@ from utils.tts_formatters import (
 )
 
 if TYPE_CHECKING:
-    from kokoro_onnx import Kokoro
-
     from services.level_touch_detector import LevelTouchDetector
     from services.profile_config import ProfileConfigService
     from services.trading import TradeService
@@ -143,11 +140,9 @@ class TradeMonitoringSubscriber:
     def __init__(
         self,
         get_trading_engine: Callable[[], TradeService | None],
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
         get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
     ):
         self.get_trading_engine = get_trading_engine
-        self.get_kokoro_tts = get_kokoro_tts
         self.get_profile_config_service = get_profile_config_service
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
@@ -182,12 +177,6 @@ class TradeMonitoringSubscriber:
         ):
             return
 
-        # Skip TTS during backtesting
-        kokoro_tts = (
-            None
-            if is_backtest
-            else (self.get_kokoro_tts() if self.get_kokoro_tts is not None else None)
-        )
         closed_trades: list[TradeRow] = []
 
         try:
@@ -224,12 +213,12 @@ class TradeMonitoringSubscriber:
 
             # Announce closed trades via TTS (skip during backtest)
             # Log is handled by trade_service.py close_trade (canonical log point)
-            if closed_trades and not is_backtest and kokoro_tts:
+            if closed_trades and not is_backtest:
                 for trade in closed_trades:
                     msg = format_trade_close_for_tts(trade)
                     icons = select_icons(msg)
                     voice = select_voice(msg)
-                    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, icons))
+                    asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in trade monitoring: {e}")
@@ -282,18 +271,14 @@ class TradePendingSubscriber:
         self,
         get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
         get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
-        self.get_kokoro_tts = get_kokoro_tts
 
     async def handle(self, event: TradePendingEvent) -> None:
         """Handle pending trade: broadcast event (frontend fetches fresh data)."""
         if event.time_context is not None:
             return
-
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
@@ -301,14 +286,13 @@ class TradePendingSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             # Log is handled by trade_service.py (canonical log point)
-            if kokoro_tts:
-                trade = event.trade
-                ticker = trade.get("ticker", "unknown")
-                direction = trade.get("direction", "unknown")
-                limit_price = trade.get("limit_price") or trade.get("entry_price", 0)
-                msg = f"Pending {ticker} {direction} order at {float(limit_price):.2f}"
-                voice = select_voice(msg)
-                asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⏳"))
+            trade = event.trade
+            ticker = trade.get("ticker", "unknown")
+            direction = trade.get("direction", "unknown")
+            limit_price = trade.get("limit_price") or trade.get("entry_price", 0)
+            msg = f"Pending {ticker} {direction} order at {float(limit_price):.2f}"
+            voice = select_voice(msg)
+            asyncio.create_task(process_and_broadcast_alert(msg, voice, "⏳"))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradePendingSubscriber: {e}")
@@ -320,27 +304,22 @@ class TradeTriggeredSubscriber:
     def __init__(
         self,
         get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
     ):
         self.get_db_pool = get_db_pool
-        self.get_kokoro_tts = get_kokoro_tts
 
     async def handle(self, event: TradeTriggeredEvent) -> None:
         """Handle triggered trade: broadcast and announce."""
         if event.time_context is not None:
             return
 
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
-
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
             # Log is handled by trade_service.py (canonical log point)
-            if kokoro_tts:
-                msg = format_trade_open_for_tts(event.trade)
-                voice = select_voice(msg)
-                asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡"))
+            msg = format_trade_open_for_tts(event.trade)
+            voice = select_voice(msg)
+            asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚡"))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeTriggeredSubscriber: {e}")
@@ -353,18 +332,14 @@ class TradeOpenedSubscriber:
         self,
         get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
         get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
-        self.get_kokoro_tts = get_kokoro_tts
 
     async def handle(self, event: TradeOpenedEvent) -> None:
         """Handle opened trade: broadcast event (frontend fetches fresh data)."""
         if event.time_context is not None:
             return
-
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
@@ -372,10 +347,9 @@ class TradeOpenedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             # Log is handled by trade_service.py (canonical log point)
-            if kokoro_tts:
-                msg = format_trade_open_for_tts(event.trade)
-                voice = select_voice(msg)
-                asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "🎯"))
+            msg = format_trade_open_for_tts(event.trade)
+            voice = select_voice(msg)
+            asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeOpenedSubscriber: {e}")
@@ -388,18 +362,14 @@ class TradeClosedSubscriber:
         self,
         get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
         get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_trading_engine = get_trading_engine
-        self.get_kokoro_tts = get_kokoro_tts
 
     async def handle(self, event: TradeClosedEvent) -> None:
         """Handle closed trade: broadcast event (frontend fetches fresh data)."""
         if event.time_context is not None:
             return
-
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
@@ -407,11 +377,10 @@ class TradeClosedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             # Log is handled by trade_service.py close_trade (canonical log point)
-            if kokoro_tts:
-                msg = format_trade_close_for_tts(event.trade)
-                voice = select_voice(msg)
-                icons = select_icons(msg)
-                asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, icons))
+            msg = format_trade_close_for_tts(event.trade)
+            voice = select_voice(msg)
+            icons = select_icons(msg)
+            asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeClosedSubscriber: {e}")
@@ -423,17 +392,13 @@ class TradeScaleOutSubscriber:
     def __init__(
         self,
         get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
     ):
         self.get_trading_engine = get_trading_engine
-        self.get_kokoro_tts = get_kokoro_tts
 
     async def handle(self, event: TradeScaleOutEvent) -> None:
         """Handle scale-out: broadcast event (frontend fetches fresh data) and TTS."""
         if event.time_context is not None:
             return
-
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if not should_suppress_broadcast():
@@ -454,18 +419,17 @@ class TradeScaleOutSubscriber:
                 )
 
             # Log is handled by trade_service.py partial_close_trade (canonical log point)
-            if kokoro_tts:
-                msg = format_scale_out_for_tts(
-                    ticker=event.ticker,
-                    direction=event.direction,
-                    quantity=event.quantity,
-                    remaining_quantity=event.remaining_quantity,
-                    exit_reason=event.exit_reason,
-                    pnl_points=event.pnl_points,
-                    pnl_dollars=event.pnl_dollars,
-                )
-                voice = select_voice(msg)
-                asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "📤"))
+            msg = format_scale_out_for_tts(
+                ticker=event.ticker,
+                direction=event.direction,
+                quantity=event.quantity,
+                remaining_quantity=event.remaining_quantity,
+                exit_reason=event.exit_reason,
+                pnl_points=event.pnl_points,
+                pnl_dollars=event.pnl_dollars,
+            )
+            voice = select_voice(msg)
+            asyncio.create_task(process_and_broadcast_alert(msg, voice, "📤"))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeScaleOutSubscriber: {e}")
@@ -549,20 +513,10 @@ class TradeAlertDisqualifiedSubscriber:
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS when they are stored."""
 
-    def __init__(
-        self,
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
-    ):
-        self.get_kokoro_tts = get_kokoro_tts
-
     async def handle(self, event: TradeAlertStoredEvent) -> None:
         """Announce trade alert via TTS (skip during backtest)."""
         # Skip TTS during backtesting
         if event.time_context is not None:
-            return
-
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
-        if not kokoro_tts:
             return
 
         try:
@@ -571,7 +525,7 @@ class TradeAlertTTSSubscriber:
             voice = select_voice(message)
 
             log_info(f"Alert received: {message}")
-            asyncio.create_task(process_and_broadcast_alert(kokoro_tts, message, voice, icons))
+            asyncio.create_task(process_and_broadcast_alert(message, voice, icons))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeAlertTTSSubscriber: {e}")
@@ -588,10 +542,8 @@ class ProfileConfigChangedSubscriber:
     def __init__(
         self,
         get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
-        get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
     ):
         self.get_profile_config_service = get_profile_config_service
-        self.get_kokoro_tts = get_kokoro_tts
 
     async def handle(self, event: ProfileConfigChangedEvent) -> None:
         """Handle profile config changes: reload config and announce via TTS."""
@@ -600,7 +552,6 @@ class ProfileConfigChangedSubscriber:
             if self.get_profile_config_service is not None
             else None
         )
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts is not None else None
 
         try:
             if profile_config:
@@ -608,10 +559,10 @@ class ProfileConfigChangedSubscriber:
                 await profile_config.get_profile_settings()
                 log_info(f"Profile '{event.profile_name}' validated and now active")
 
-            if kokoro_tts and event.reason == "activated":
+            if event.reason == "activated":
                 msg = f"Trading profile changed to {event.profile_name}"
                 voice = select_voice(msg)
-                asyncio.create_task(process_and_broadcast_alert(kokoro_tts, msg, voice, "⚙️"))
+                asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚙️"))
                 log_info(f"Profile activated: {msg}")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
@@ -822,7 +773,6 @@ def register_subscribers(
     event_bus: EventBus,
     get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
     get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
-    get_kokoro_tts: Optional[Callable[[], Kokoro | None]] = None,
     get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
 ) -> None:
     """
@@ -832,7 +782,6 @@ def register_subscribers(
         event_bus: EventBus instance to subscribe to
         get_trading_engine: Function returning trading engine (TradeService)
         get_db_pool: Function returning database connection pool
-        get_kokoro_tts: Function returning TTS instance
         get_profile_config_service: Function returning ProfileConfigService
     """
     # Price event subscribers
@@ -842,7 +791,6 @@ def register_subscribers(
     if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,
-            get_kokoro_tts=get_kokoro_tts,
             get_profile_config_service=get_profile_config_service,
         )
         event_bus.subscribe("PriceUpdatedEvent", monitoring.handle)
@@ -866,33 +814,28 @@ def register_subscribers(
     trade_pending = TradePendingSubscriber(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
-        get_kokoro_tts=get_kokoro_tts,
     )
     event_bus.subscribe("TradePendingEvent", trade_pending.handle)
 
     trade_triggered = TradeTriggeredSubscriber(
         get_db_pool=get_db_pool,
-        get_kokoro_tts=get_kokoro_tts,
     )
     event_bus.subscribe("TradeTriggeredEvent", trade_triggered.handle)
 
     trade_opened = TradeOpenedSubscriber(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
-        get_kokoro_tts=get_kokoro_tts,
     )
     event_bus.subscribe("TradeOpenedEvent", trade_opened.handle)
 
     trade_closed = TradeClosedSubscriber(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
-        get_kokoro_tts=get_kokoro_tts,
     )
     event_bus.subscribe("TradeClosedEvent", trade_closed.handle)
 
     trade_scale_out = TradeScaleOutSubscriber(
         get_trading_engine=get_trading_engine,
-        get_kokoro_tts=get_kokoro_tts,
     )
     event_bus.subscribe("TradeScaleOutEvent", trade_scale_out.handle)
 
@@ -900,11 +843,8 @@ def register_subscribers(
     event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle)
 
     # Alert event subscribers - TTS announcement
-    if get_kokoro_tts is not None:
-        alert_tts = TradeAlertTTSSubscriber(
-            get_kokoro_tts=get_kokoro_tts,
-        )
-        event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle)
+    alert_tts = TradeAlertTTSSubscriber()
+    event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle)
 
     # Alert event subscribers - WebSocket broadcast
     alert_qualified = TradeAlertQualifiedSubscriber()
@@ -916,7 +856,6 @@ def register_subscribers(
     # Config event subscribers
     profile_config = ProfileConfigChangedSubscriber(
         get_profile_config_service=get_profile_config_service,
-        get_kokoro_tts=get_kokoro_tts,
     )
     event_bus.subscribe("ProfileConfigChangedEvent", profile_config.handle)
 

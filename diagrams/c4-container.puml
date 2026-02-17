@@ -24,7 +24,7 @@ System_Boundary(keryx, "Keryx Trading System") {
 
     ContainerDb(postgres, "Database", "PostgreSQL", "Stores alerts, trades, qualifications, levels, zones, gaps, conditions, option quotes, profiles, backtest runs, prices")
 
-    Container(tts_model, "TTS Model", "Kokoro ONNX", "Text-to-speech engine for voice announcements")
+    Container(tts_model, "TTS Engine", "AWS Polly", "Text-to-speech engine for voice announcements")
 }
 
 Rel(trader, web_ui, "Views positions, opens trades, adjusts targets, configures profiles", "HTTPS")

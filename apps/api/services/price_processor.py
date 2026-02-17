@@ -22,8 +22,6 @@ from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_f
 if TYPE_CHECKING:
     import asyncpg
 
-    from tts.kokoro import Kokoro
-
 
 async def process_price_update(
     ticker: str,
@@ -31,7 +29,6 @@ async def process_price_update(
     source: str,
     db_pool: Optional["asyncpg.Pool[asyncpg.Record]"],
     trading_engine: Optional[TradingEngineProtocol] = None,
-    kokoro_tts: Optional["Kokoro"] = None,
 ) -> PriceUpdateResultDict:
     """
     Process a price update from any source.
@@ -106,12 +103,9 @@ async def process_price_update(
                         f"Limit order triggered: {direction_label} {trade['ticker']} at {trade['entry_price']}",
                         "⚡",
                     )
-                    if kokoro_tts:
-                        msg = format_trade_open_for_tts(trade)
-                        voice = select_voice(msg)
-                        asyncio.create_task(
-                            process_and_broadcast_alert(kokoro_tts, msg, voice, "⚡")
-                        )
+                    msg = format_trade_open_for_tts(trade)
+                    voice = select_voice(msg)
+                    asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚡"))
 
             # Check simulation trades (price-based exit conditions)
             closed = await trading_engine.check_open_trades(ticker, price)
@@ -132,12 +126,9 @@ async def process_price_update(
                     # because it only uses data already in trade dict, no DB query needed
                     msg = format_trade_close_for_tts(trade)
                     log_info(f"TTS: {msg}", "🔊")
-                    if kokoro_tts:
-                        icons = select_icons(msg)
-                        voice = select_voice(msg)
-                        asyncio.create_task(
-                            process_and_broadcast_alert(kokoro_tts, msg, voice, icons)
-                        )
+                    icons = select_icons(msg)
+                    voice = select_voice(msg)
+                    asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
 
         except Exception as e:  # noqa: BLE001 - critical trade monitoring
             log_error(f"Error in trade monitoring: {e}")

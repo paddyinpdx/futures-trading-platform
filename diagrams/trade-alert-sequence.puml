@@ -18,7 +18,7 @@ participant "Trade\nRepository" as TradeRepo
 database "PostgreSQL" as DB
 participant "Event Bus" as Events
 participant "WebSocket\nBroadcaster" as WS
-participant "TTS Engine\n(Kokoro)" as TTS
+participant "TTS Engine\n(AWS Polly)" as TTS
 
 == 1. Alert Reception (Webhook Service) ==
 

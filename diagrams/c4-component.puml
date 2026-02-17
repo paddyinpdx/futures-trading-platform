@@ -86,7 +86,7 @@ Container_Boundary(api_service, "API Service") {
     ' =========================================================================
     Boundary(realtime_layer, "Real-time & Notifications") {
         Component(ws_broadcaster, "WebSocket Broadcaster", "Python/asyncio", "Sends real-time updates to connected clients")
-        Component(tts_engine, "TTS Engine", "Kokoro/ONNX", "Text-to-speech processing for voice announcements")
+        Component(tts_engine, "TTS Engine", "AWS Polly", "Text-to-speech processing for voice announcements")
     }
 
     ' =========================================================================

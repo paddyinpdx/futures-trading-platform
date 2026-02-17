@@ -11,25 +11,21 @@ import asyncio
 import traceback
 from datetime import date, datetime
 from datetime import time as dt_time
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any
 
 from constants.market import PT_TZ
 from utils.logger import log_debug, log_error, log_info
 from services.tts_service import DEFAULT_VOICE, process_and_broadcast_alert
 
-if TYPE_CHECKING:
-    from utils.tts import Kokoro
-
 
 async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
-    voice_config: dict[str, Any], get_kokoro_tts: Callable[[], Kokoro | None]
+    voice_config: dict[str, Any],
 ) -> None:
     """
     Triggers scheduled announcements from voice.yml.
 
     Args:
         voice_config: Voice configuration dict
-        get_kokoro_tts: Function that returns Kokoro TTS instance
     """
     if not voice_config or not voice_config.get("announcements"):
         log_info("Announcement scheduler: No announcements configured")
@@ -79,8 +75,6 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
             played_today = set()
             log_debug("Announcement scheduler: Reset played_today for new day")
 
-        kokoro_tts = get_kokoro_tts()
-
         # Check each scheduled announcement
         for i, item in enumerate(announcements):
             try:
@@ -127,9 +121,7 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
                     voice = voice_config.get("voices", {}).get("scheduled", DEFAULT_VOICE)
 
                     log_info(f"Triggering scheduled announcement: {message[:50]}...", "📢")
-                    asyncio.create_task(
-                        process_and_broadcast_alert(kokoro_tts, message, voice, "📢")
-                    )
+                    asyncio.create_task(process_and_broadcast_alert(message, voice, "📢"))
 
                     played_today.add(i)
 

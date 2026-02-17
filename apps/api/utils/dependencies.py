@@ -64,11 +64,6 @@ def get_config(request: Request) -> SystemConfigDict:
     return cast(SystemConfigDict, getattr(request.app.state, "config", {}))
 
 
-def get_tts(request: Request) -> Optional[Any]:
-    """Dependency that provides the Kokoro TTS instance (may be None)."""
-    return getattr(request.app.state, "kokoro_tts", None)
-
-
 def get_schwab_clients(request: Request) -> dict[str, Any]:
     """Dependency that provides the Schwab clients dict."""
     return getattr(request.app.state, "schwab_clients", {})

@@ -17,7 +17,7 @@ from routers.settings import is_approval_required
 from schemas.alerts import ManualAlertRequest
 from schemas.responses import AlertsHealthResponse, AlertsResponse, SourceFilterInfo
 from services.profile_config import get_profile_config_service
-from utils.dependencies import get_db, get_trading_engine_optional, get_tts, get_repositories
+from utils.dependencies import get_db, get_trading_engine_optional, get_repositories
 from utils.validation import parse_date_param
 
 
@@ -328,7 +328,6 @@ async def submit_manual_alert(
     request: ManualAlertRequest,
     db_pool=Depends(get_db),
     trading_engine=Depends(get_trading_engine_optional),
-    kokoro_tts=Depends(get_tts),
 ):
     """
     Submit a manual trade alert for processing.
@@ -366,7 +365,6 @@ async def submit_manual_alert(
         payload=payload,
         db_pool=db_pool,
         trading_engine=trading_engine,
-        kokoro_tts=kokoro_tts,
         is_approval_required_func=is_approval_required,
     )
 

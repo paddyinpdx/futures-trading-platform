@@ -2,7 +2,7 @@
 Speech and Voice Utilities for Keryx TTS
 
 Handles text normalization for speech, voice selection, icon selection,
-and TTS audio generation/broadcasting.
+and TTS audio generation/broadcasting via AWS Polly.
 """
 
 import asyncio
@@ -12,7 +12,7 @@ import os
 import re
 import struct
 import traceback
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 import numpy as np
 import soundfile as sf
@@ -20,16 +20,6 @@ import soundfile as sf
 from services.backtesting import is_backtest_running
 from services.broadcaster import get_websockets
 from utils.logger import log_debug, log_error, log_info
-
-# Kokoro → Polly voice mapping
-POLLY_VOICE_MAP = {
-    "af_sarah": "Joanna",
-    "af_heart": "Joanna",
-    "am_onyx": "Matthew",
-}
-
-if TYPE_CHECKING:
-    from tts.kokoro import Kokoro
 
 
 def _should_suppress_tts() -> bool:
@@ -51,14 +41,12 @@ def _should_suppress_tts() -> bool:
 
 
 # Audio configuration
-SAMPLE_RATE = 24000  # Kokoro native rate
-POLLY_SAMPLE_RATE = 16000  # Polly neural PCM supports 8000, 16000
+SAMPLE_RATE = 16000  # Polly neural PCM supports 8000, 16000
 
-# Voice configuration
-# See https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX#voicessamples
-DEFAULT_VOICE = "af_sarah"
-VOICE_BULLISH = "af_heart"
-VOICE_BEARISH = "am_onyx"
+# Voice configuration (AWS Polly Neural voices)
+DEFAULT_VOICE = "Joanna"
+VOICE_BULLISH = "Joanna"
+VOICE_BEARISH = "Matthew"
 
 # How to speak acronyms
 # - Value is None: speak as a word ("VWAP" → "vwap")
@@ -352,7 +340,6 @@ async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
     if not polly_client:
         return None
 
-    polly_voice = POLLY_VOICE_MAP.get(voice, "Joanna")
     loop = asyncio.get_event_loop()
 
     try:
@@ -361,9 +348,9 @@ async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
             lambda: polly_client.synthesize_speech(
                 Text=text,
                 OutputFormat="pcm",
-                VoiceId=polly_voice,
+                VoiceId=voice,
                 Engine="neural",
-                SampleRate=str(POLLY_SAMPLE_RATE),
+                SampleRate=str(SAMPLE_RATE),
             ),
         )
 
@@ -371,7 +358,7 @@ async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
         pcm_array = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
 
         wav_io = io.BytesIO()
-        sf.write(wav_io, pcm_array, POLLY_SAMPLE_RATE, format="WAV")
+        sf.write(wav_io, pcm_array, SAMPLE_RATE, format="WAV")
         wav_io.seek(0)
         return wav_io.getvalue()
     except Exception as e:  # noqa: BLE001 - Polly API can fail in various ways
@@ -380,18 +367,16 @@ async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
 
 
 async def process_and_broadcast_alert(
-    tts: Optional["Kokoro"],
     alert_text: str,
     voice: str = DEFAULT_VOICE,
     icons: str = ICON_INFO,
 ) -> None:
     """
-    Generate TTS audio and broadcast to all connected WebSocket clients.
+    Generate TTS audio via AWS Polly and broadcast to all connected WebSocket clients.
 
     Args:
-        tts: Kokoro TTS instance (may be None if TTS unavailable)
         alert_text: The text to synthesize and broadcast
-        voice: Voice to use for synthesis
+        voice: Polly voice to use for synthesis
         icons: Icons to include in the broadcast header
     """
     # Suppress TTS during backtests, tests, or when explicitly disabled
@@ -403,36 +388,9 @@ async def process_and_broadcast_alert(
     phrase_to_synthesize = normalize_for_speech(alert_text)
 
     try:
-        if tts:
-            # Kokoro path (local TTS)
-            full_audio_samples = []
-            log_debug(f"Normalized text: {phrase_to_synthesize}")
-
-            audio_stream = tts.create_stream(phrase_to_synthesize, voice=voice, speed=1.0)
-            async for samples, _sr in audio_stream:
-                full_audio_samples.append(samples)
-
-            if not full_audio_samples:
-                log_info("TTS stream yielded no samples.", "⚠️")
-                return
-
-            log_debug(f"Collected {len(full_audio_samples)} audio chunks")
-
-            final_audio_samples = np.concatenate(full_audio_samples)
-
-            wav_io = io.BytesIO()
-            sf.write(wav_io, final_audio_samples, SAMPLE_RATE, format="WAV")
-            wav_io.seek(0)
-            audio_bytes = wav_io.getvalue()
-        elif os.environ.get("TTS_BACKEND") == "polly":
-            # Polly path (cloud TTS)
-            polly_result = await _generate_polly_audio(phrase_to_synthesize, voice)
-            if not polly_result:
-                log_info("Polly TTS generation failed", "⚠️")
-                return
-            audio_bytes = polly_result
-        else:
-            log_info("TTS model not loaded. Cannot generate audio.", "⚠️")
+        audio_bytes = await _generate_polly_audio(phrase_to_synthesize, voice)
+        if not audio_bytes:
+            log_debug("TTS not available (Polly client not configured)")
             return
 
         log_debug(f"WAV buffer generated: {len(audio_bytes)} bytes")

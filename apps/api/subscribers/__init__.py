@@ -17,7 +17,7 @@ Subscribers:
 Usage:
     from subscribers import register_subscribers
 
-    register_subscribers(event_bus, get_trading_engine, get_db_pool, get_kokoro_tts)
+    register_subscribers(event_bus, get_trading_engine, get_db_pool)
 """
 
 from .alert_subscriber import (

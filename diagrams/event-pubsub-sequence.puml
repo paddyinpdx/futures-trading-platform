@@ -14,7 +14,7 @@ participant "Subscribers\n(subscribers/)" as Subscribers
 participant "PositionsService" as Positions
 participant "WebSocket\n(broadcaster)" as WebSocket
 participant "Frontend" as Frontend
-participant "KokoroTTS" as TTS
+participant "AWS Polly TTS" as TTS
 
 == ARCHITECTURE OVERVIEW ==
 
@@ -97,7 +97,7 @@ else live mode
         WebSocket -> Frontend: JSON {type: "PositionsSnapshotEvent", data: {...}}
     end
 
-    alt kokoro_tts available
+    alt TTS available
         Subscribers -> TTS: process_and_broadcast_alert(msg, voice, icons)
         note right: "Opening MES1 long at 6050"
     end

@@ -49,7 +49,6 @@ async def handle_context_alert(
     message: str,
     db_pool,
     trading_engine,
-    kokoro_tts=None,
 ) -> ContextAlertResult:
     """
     Handle context alert (levels, zones, conditions, prices).
@@ -62,7 +61,6 @@ async def handle_context_alert(
         message: Raw alert message from TradingView
         db_pool: Database pool
         trading_engine: Trading engine instance (only for trade monitoring, not storage)
-        kokoro_tts: Kokoro TTS instance for trade exit announcements
 
     Returns:
         Response dict with status and type
@@ -204,7 +202,6 @@ async def handle_trade_alert(
     payload,
     db_pool,
     trading_engine,
-    kokoro_tts,
     is_approval_required_func,
     icon_info: str = "ℹ️",
 ) -> dict[str, object]:
@@ -227,7 +224,6 @@ async def handle_trade_alert(
         payload: WebhookPayload object or None (from request parsing)
         db_pool: Database pool
         trading_engine: Trading engine instance (unused - trade decisions via events)
-        kokoro_tts: Kokoro TTS instance (unused - TTS handled by subscriber)
         is_approval_required_func: Unused - confirmation handled by subscriber
         icon_info: Default icon for informational alerts
 

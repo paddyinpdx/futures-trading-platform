@@ -13,7 +13,6 @@ from services.broadcaster import websocket_count
 from utils.dependencies import (
     get_repositories_optional,
     get_trading_engine_optional,
-    get_tts,
 )
 from schemas.responses import HealthResponse
 from utils.logger import log_debug, log_warning
@@ -61,13 +60,12 @@ async def health(
     request: Request,
     repos=Depends(get_repositories_optional),
     engine=Depends(get_trading_engine_optional),
-    tts=Depends(get_tts),
     internal: bool = Query(False, description="Internal call - skip tunnel check"),
 ):
     """Get the current service status and health information."""
     result = {
         "status": "running",
-        "tts_available": tts is not None,
+        "tts_available": getattr(request.app.state, "polly_client", None) is not None,
         "database_connected": repos is not None,
         "trading_enabled": engine.is_trading_enabled() if engine else False,
         "connected_clients": websocket_count(),

@@ -36,7 +36,6 @@ from domain.types import (
 if TYPE_CHECKING:
     import asyncpg
 
-    from tts.kokoro import Kokoro
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info, log_warning
@@ -63,12 +62,10 @@ class PriceService:
         get_db_pool: Optional[Callable[[], "asyncpg.Pool[asyncpg.Record]"]] = None,
         get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
         get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
-        get_kokoro_tts: Optional[Callable[[], "Kokoro"]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_schwab_client = get_schwab_client
         self.get_trading_engine = get_trading_engine
-        self.get_kokoro_tts = get_kokoro_tts
         self._polling_task: Optional[asyncio.Task[None]] = None
 
     async def start_polling(self) -> None:
@@ -192,15 +189,12 @@ class PriceService:
             if self.get_trading_engine and trigger_trade_monitoring
             else None
         )
-        kokoro_tts = self.get_kokoro_tts() if self.get_kokoro_tts else None
-
         return await process_price_update(
             ticker=ticker,
             price=price,
             source=source,
             db_pool=db_pool,
             trading_engine=trading_engine,
-            kokoro_tts=kokoro_tts,
         )
 
     async def get_historical_prices(
@@ -391,7 +385,6 @@ def init_price_service(
     get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
     get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
     get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
-    get_kokoro_tts: Optional[Callable[[], "Kokoro"]] = None,
 ) -> PriceService:
     """Initialize global PriceService instance."""
     global _price_service
@@ -399,7 +392,6 @@ def init_price_service(
         get_db_pool=get_db_pool,
         get_schwab_client=get_schwab_client,
         get_trading_engine=get_trading_engine,
-        get_kokoro_tts=get_kokoro_tts,
     )
     log_info(f"PriceService initialized (interval={PRICE_POLLING_INTERVAL_SECONDS}s)")
     return _price_service

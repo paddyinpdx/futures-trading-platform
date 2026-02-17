@@ -4,7 +4,7 @@ pydantic>=2.0.0
 python-multipart
 uvicorn[standard]
 
-# Audio Processing (shared by Kokoro and Polly TTS paths)
+# Audio Processing (for AWS Polly TTS)
 numpy
 soundfile
 asyncpg>=0.29.0

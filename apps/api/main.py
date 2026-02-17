@@ -12,18 +12,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from websockets.asyncio.server import ServerConnection, serve as ws_serve
 
-try:
-    import onnxruntime as rt
-    from kokoro_onnx import Kokoro
-
-    HAS_KOKORO = True
-except ImportError:
-    HAS_KOKORO = False
-
-    class Kokoro:  # type: ignore[no-redef]
-        """Stub when kokoro_onnx is not installed."""
-
-
 from brokers.schwab.auth import router as schwab_router
 from brokers.schwab.client import SchwabClient
 from services.trading import TradeService
@@ -61,9 +49,6 @@ trading_engine: Optional[TradeService] = None
 # --- Configuration ---
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
-MODEL_PATH = "./models/kokoro-v1.0.onnx"
-VOICES_PATH = "./models/voices-v1.0.bin"
-SAMPLE_RATE = 24000
 
 
 config = load_config()
@@ -218,7 +203,6 @@ async def get_db_pool():
                 get_db_pool=_get_db_pool,
                 get_schwab_client=_get_schwab_client,
                 get_trading_engine=_get_trading_engine,
-                get_kokoro_tts=_get_kokoro_tts,
             )
 
             # Store in app.state for dependency injection in routers
@@ -300,9 +284,6 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-kokoro_tts: Optional[Kokoro] = None
-
-
 # --- WebSocket Handling ---
 async def audio_websocket_handler(websocket: ServerConnection):
     """Handles new WebSocket connections."""
@@ -341,7 +322,7 @@ async def announce(body: TTSAnnounceRequest):
     log_info(f"Announcement: {body.message}", icons)
 
     # Broadcast TTS without storing to database
-    asyncio.create_task(process_and_broadcast_alert(kokoro_tts, body.message, voice, icons))
+    asyncio.create_task(process_and_broadcast_alert(body.message, voice, icons))
 
     return {"status": "ok", "action": "announced"}
 
@@ -377,47 +358,25 @@ def _get_db_pool():
     return db_pool
 
 
-def _get_kokoro_tts():
-    return kokoro_tts
-
-
 @app.on_event("startup")
 async def startup_event():
     """Start background tasks on startup."""
-    global kokoro_tts, schwab_monitor_task, ws_server_task, schwab_client, schwab_clients
+    global schwab_monitor_task, ws_server_task, schwab_client, schwab_clients
 
     log_debug("startup_event starting")
 
-    # Load TTS model based on backend selection
-    tts_backend = os.environ.get("TTS_BACKEND", "kokoro")
-
-    if os.environ.get("DISABLE_TTS", "").lower() in ("true", "1", "yes"):
-        log_info("TTS disabled via DISABLE_TTS environment variable")
-        kokoro_tts = None
-    elif tts_backend == "polly":
+    # Initialize TTS (AWS Polly)
+    tts_enabled = os.environ.get("DISABLE_TTS", "").lower() not in ("true", "1", "yes")
+    if tts_enabled:
         import boto3
 
         app.state.polly_client = boto3.client(
             "polly", region_name=os.environ.get("AWS_DEFAULT_REGION", "us-west-2")
         )
-        kokoro_tts = None
         log_info("TTS backend: AWS Polly")
-    elif tts_backend == "kokoro" and HAS_KOKORO:
-        log_debug("Loading Kokoro model...")
-        try:
-            session = rt.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
-            kokoro_tts = Kokoro.from_session(session, VOICES_PATH)
-            log_debug("Kokoro loaded successfully")
-        except Exception as e:  # noqa: BLE001 - TTS model load failure
-            log_error(f"Kokoro failed: {e}")
-            traceback.print_exc()
-            kokoro_tts = None
     else:
-        kokoro_tts = None
-        log_info("TTS disabled (no backend available)")
+        log_info("TTS disabled via DISABLE_TTS environment variable")
 
-    # Store in app.state for dependency injection
-    app.state.kokoro_tts = kokoro_tts
     app.state.schwab_clients = schwab_clients
 
     # Start WebSocket server — suppress noisy handshake errors from the
@@ -437,7 +396,7 @@ async def startup_event():
     ws_server_task = asyncio.create_task(run_ws_server())
 
     # Start Schwab auth monitor
-    asyncio.create_task(schwab_auth_monitor(_get_trading_engine, _get_kokoro_tts))
+    asyncio.create_task(schwab_auth_monitor(_get_trading_engine))
     log_info("Schwab auth monitor started", "🔐")
 
     await get_db_pool()
@@ -452,7 +411,6 @@ async def startup_event():
         event_bus=event_bus,
         get_trading_engine=_get_trading_engine,
         get_db_pool=_get_db_pool,
-        get_kokoro_tts=_get_kokoro_tts,
         get_profile_config_service=lambda: app.state.profile_config_service
         if hasattr(app.state, "profile_config_service")
         else None,
@@ -480,15 +438,14 @@ async def startup_event():
     await start_alert_consumers(
         get_db_pool=_get_db_pool,
         get_trading_engine=_get_trading_engine,
-        get_kokoro_tts=_get_kokoro_tts,
         is_approval_required_func=is_approval_required,
     )
 
     # TTS-related schedulers (skip if TTS is disabled)
-    if kokoro_tts:
+    if tts_enabled:
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
         # Time-based events (EOD close) are handled by TradeMonitoringService
-        asyncio.create_task(announcement_scheduler(voice_config, _get_kokoro_tts))
+        asyncio.create_task(announcement_scheduler(voice_config))
 
     log_debug("startup_event complete")
 
