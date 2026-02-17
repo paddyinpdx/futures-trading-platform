@@ -1,5 +1,5 @@
 """
-Unit tests for trade gating stages (8-13) in the qualification pipeline.
+Unit tests for trade gating stages (8-12) in the qualification pipeline.
 
 Tests cover:
 - Stage 8: Market hours check
@@ -7,8 +7,7 @@ Tests cover:
 - Stage 9: Allowed tickers check
 - Stage 10: Max open trades check
 - Stage 11: MAC price movement check
-- Stage 12: Last entry time check
-- Stage 13: Require approval check
+- Stage 12: Last entry time (RTH only) check
 """
 
 from datetime import datetime
@@ -45,8 +44,7 @@ def _make_gating_context(**overrides: Any) -> TradeGatingContext:
         "current_time": pt_tz.localize(datetime(2026, 1, 6, 8, 0)),  # Tuesday 8 AM PT
         "open_trade_count": 0,
         "max_open_trades": 3,
-        "require_approval": False,
-        "last_entry_time": None,
+        "last_entry_time_during_rth": None,
         "allowed_tickers": [],
         "system_timezone": TIMEZONE_PT,
         "current_market_price": None,
@@ -646,20 +644,20 @@ class TestStage11MacPriceMovement:
 
 
 class TestStage12LastEntryTime:
-    """Stage 12: Last entry time check."""
+    """Stage 12: Last entry time (RTH only) check."""
 
-    def test_past_last_entry_time_requires_confirmation(self, qualifier):
-        """Alert past last entry time should require confirmation."""
+    def test_past_last_entry_time_during_rth_skips(self, qualifier):
+        """Alert past last entry time during RTH should be skipped."""
         pt_tz = PT_TZ
-        # 12:55 PT, last entry at 12:50
+        # 12:55 PT, last entry at 12:50 — within RTH (6:30-13:00 PT for MES1)
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 55))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(current_time=alert_time, last_entry_time="12:50")
+        ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
 
-        assert result.action == "confirmation_required"
-        assert result.skip_reason == "past_last_entry_time"
+        assert result.action == "skip"
+        assert result.skip_reason == "past_last_entry_time_during_rth"
 
     def test_before_last_entry_time_passes(self, qualifier):
         """Alert before last entry time should pass."""
@@ -667,58 +665,47 @@ class TestStage12LastEntryTime:
         # 12:30 PT, last entry at 12:50
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 30))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(current_time=alert_time, last_entry_time="12:50")
+        ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
 
         assert result.action == "trade"
 
     def test_no_last_entry_time_passes(self, qualifier):
-        """No last entry time configured (backtest mode) should pass."""
+        """No last entry time configured should pass."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 55))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(current_time=alert_time, last_entry_time=None)
+        ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth=None)
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
 
         assert result.action == "trade"
 
-    def test_at_exactly_last_entry_time_requires_confirmation(self, qualifier):
-        """Alert at exactly last entry time should require confirmation."""
+    def test_at_exactly_last_entry_time_skips(self, qualifier):
+        """Alert at exactly last entry time during RTH should be skipped."""
         pt_tz = PT_TZ
         # Exactly 12:50 PT
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 50))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(current_time=alert_time, last_entry_time="12:50")
+        ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
 
-        assert result.action == "confirmation_required"
-        assert result.skip_reason == "past_last_entry_time"
+        assert result.action == "skip"
+        assert result.skip_reason == "past_last_entry_time_during_rth"
 
-
-class TestStage13RequireApproval:
-    """Stage 13: Require approval check."""
-
-    def test_require_approval_enabled_requires_confirmation(self, qualifier):
-        """When require_approval is True, trade should require confirmation."""
+    def test_past_last_entry_time_during_extended_hours_not_blocked(self, qualifier):
+        """Alert past last_entry_time during extended hours should NOT be blocked (RTH-only gate)."""
         pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        # 3:30 PM PT — extended hours, past last_entry_time of 12:50
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 15, 30))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(require_approval=True)
-
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "confirmation_required"
-        assert result.skip_reason == "require_approval_enabled"
-
-    def test_require_approval_disabled_passes(self, qualifier):
-        """When require_approval is False, trade should pass."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(require_approval=False)
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            last_entry_time_during_rth="12:50",
+            allow_opening_trades_during_extended_hours=True,
+        )
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
 
@@ -746,20 +733,20 @@ class TestGatingOrder:
         # Should fail on market hours first
         assert result.skip_reason == "outside_market_hours"
 
-    def test_skip_takes_priority_over_confirmation(self, qualifier):
-        """Skip actions (Stages 8-11) should take priority over confirmation (12-13)."""
+    def test_skip_takes_priority_over_later_stages(self, qualifier):
+        """Skip actions (Stages 8-11) should take priority over later stages (12)."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bullish", "ticker": "MNQ1", "source": "REV"}
-        # Ticker not allowed AND require_approval=True
+        # Ticker not allowed AND last_entry_time_during_rth set
         ctx = _make_gating_context(
             allowed_tickers=["MES1"],
-            require_approval=True,
+            last_entry_time_during_rth="12:50",
         )
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
 
-        # Should fail on allowed tickers (skip), not require_approval (confirmation)
+        # Should fail on allowed tickers (skip), not last_entry_time
         assert result.action == "skip"
         assert result.skip_reason == "ticker_MNQ1_not_allowed"
 
@@ -783,8 +770,7 @@ class TestGatingTraceOutput:
         assert (
             steps_by_check["Max Open Trades"]["effect"] == "Pass (0/3 same-direction, 0 opposing)"
         )
-        assert steps_by_check["Last Entry Time"]["effect"] == "N/A (not configured)"
-        assert steps_by_check["Require Approval"]["effect"] == "Not required"
+        assert steps_by_check["Last Entry Time (RTH)"]["effect"] == "N/A (not configured)"
 
     def test_blocked_gate_shows_blocker_in_trace(self, qualifier):
         """When a gate blocks, the trace should show BLOCKED."""
@@ -801,14 +787,15 @@ class TestGatingTraceOutput:
         )
         assert market_hours_step["effect"] == "BLOCKED: Outside market hours for SPX"
 
-    def test_confirmation_required_shows_in_trace(self, qualifier):
-        """Confirmation_required action should show in trace result."""
+    def test_last_entry_time_skip_shows_in_trace(self, qualifier):
+        """Last entry time skip should show in trace result."""
         pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        # 12:55 PT, last entry at 12:50 — within RTH
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 12, 55))
         alert = {"direction": "bullish", "ticker": "MES1", "source": "REV"}
-        ctx = _make_gating_context(require_approval=True)
+        ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
         result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
 
         assert result.qualification_trace is not None
-        assert result.qualification_trace["result"]["action"] == "confirmation_required"
+        assert result.qualification_trace["result"]["action"] == "disqualified"

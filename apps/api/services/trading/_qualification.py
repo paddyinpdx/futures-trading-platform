@@ -145,7 +145,7 @@ def _calculate_zone_health(
 class TradeAlertQualificationResult:
     """Result of trade alert qualification pipeline."""
 
-    action: str  # "trade", "skip"
+    action: str  # "trade" or "skip"
     tags: list[str] = field(default_factory=list)
     skip_reason: Optional[str] = None
 
@@ -179,8 +179,7 @@ class TradeGatingContext:
     current_time: datetime  # For market hours + last entry time
     open_trade_count: int  # Count of currently open trades
     max_open_trades: int  # From profile.management.max_open_trades
-    require_approval: bool  # From system_settings DB (False for backtest)
-    last_entry_time: Optional[str]  # "HH:MM" from profile, None = skip check
+    last_entry_time_during_rth: Optional[str]  # "HH:MM" from profile, None = skip check
     allowed_tickers: list[str]  # From system config, empty = all allowed
     system_timezone: str  # For market hours check
     current_market_price: Optional[float]  # Fresh price for MAC check
@@ -288,7 +287,7 @@ class TradeAlertQualifier:
         if gate_result is not None:
             return gate_result
 
-        # === Operational Gates (Stages 8-13) ===
+        # === Operational Gates (Stages 8-12) ===
         if gating_context is not None:
             op_result = self._apply_trade_gates(
                 alert,
@@ -877,13 +876,13 @@ class TradeAlertQualifier:
         nearest_resistance: Optional[NearestLevelDict],
     ) -> Optional[TradeAlertQualificationResult]:
         """
-        Apply operational trade gating checks (Stages 8-13).
+        Apply operational trade gating checks (Stages 8-12).
 
         These run AFTER qualification gates. They check external conditions
         (market hours, open trades, etc.) that determine whether the trade can proceed.
 
         Returns:
-            TradeAlertQualificationResult if gated (skip or confirmation_required),
+            TradeAlertQualificationResult if gated (skip),
             None if all gates pass.
         """
         ticker = alert.get("ticker") or ""
@@ -1023,30 +1022,29 @@ class TradeAlertQualifier:
         elif source == "MAC":
             trace.add_step("MAC Price Movement", "N/A (no current price)")
 
-        # === Stage 12: Last entry time ===
-        if ctx.last_entry_time is not None:
-            parts = ctx.last_entry_time.split(":")
-            last_entry = time(int(parts[0]), int(parts[1]))
-            current_time = ctx.current_time.time()
-            if current_time >= last_entry:
-                reason = "past_last_entry_time"
-                trace.add_step(
-                    "Last Entry Time",
-                    f"Past {ctx.last_entry_time} → requires confirmation",
-                )
-                return _make_result("confirmation_required", reason, "confirmation_required")
+        # === Stage 12: Last entry time (RTH only) ===
+        if ctx.last_entry_time_during_rth is not None:
+            # Only apply during RTH — extended hours are not subject to this gate
+            in_rth = is_market_hours_for_ticker(
+                ticker, ctx.current_time, ctx.system_timezone, allow_extended_hours=False
+            )
+            if in_rth:
+                parts = ctx.last_entry_time_during_rth.split(":")
+                last_entry = time(int(parts[0]), int(parts[1]))
+                current_time_val = ctx.current_time.time()
+                if current_time_val >= last_entry:
+                    reason = "past_last_entry_time_during_rth"
+                    trace.add_blocker(
+                        "Last Entry Time (RTH)",
+                        f"Past {ctx.last_entry_time_during_rth} during RTH",
+                    )
+                    return _make_result("skip", reason, "disqualified")
 
-            trace.add_step("Last Entry Time", f"Before {ctx.last_entry_time}")
+                trace.add_step("Last Entry Time (RTH)", f"Before {ctx.last_entry_time_during_rth}")
+            else:
+                trace.add_step("Last Entry Time (RTH)", "N/A (extended hours, RTH-only gate)")
         else:
-            trace.add_step("Last Entry Time", "N/A (not configured)")
-
-        # === Stage 13: Require approval ===
-        if ctx.require_approval:
-            reason = "require_approval_enabled"
-            trace.add_step("Require Approval", "Enabled → requires confirmation")
-            return _make_result("confirmation_required", reason, "confirmation_required")
-
-        trace.add_step("Require Approval", "Not required")
+            trace.add_step("Last Entry Time (RTH)", "N/A (not configured)")
 
         # All gates passed
         return None

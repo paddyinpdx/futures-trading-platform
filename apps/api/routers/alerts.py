@@ -13,7 +13,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from constants.market import MAINTENANCE_END, MARKET_CLOSE, MARKET_OPEN, PT_TZ
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
-from routers.settings import is_approval_required
 from schemas.alerts import ManualAlertRequest
 from schemas.responses import AlertsHealthResponse, AlertsResponse, SourceFilterInfo
 from services.profile_config import get_profile_config_service
@@ -365,7 +364,6 @@ async def submit_manual_alert(
         payload=payload,
         db_pool=db_pool,
         trading_engine=trading_engine,
-        is_approval_required_func=is_approval_required,
     )
 
     return {"status": "ok", **result}

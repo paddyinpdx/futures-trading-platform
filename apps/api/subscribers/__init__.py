@@ -12,7 +12,7 @@ Subscribers:
 - TradeAlertDisqualifiedEvent: Frontend notifications
 - MarketConditionsChangedEvent: Dashboard updates
 - ProfileConfigChangedEvent: Config reload, TTS
-- GapDetectedEvent, TradeConfirmationRequiredEvent: Frontend notifications
+- GapDetectedEvent: Frontend notifications
 
 Usage:
     from subscribers import register_subscribers
@@ -45,8 +45,6 @@ from .price_subscriber import (
     # Market handlers
     MarketConditionsChangedSubscriber,
     GapDetectedSubscriber,
-    # Confirmation handlers
-    TradeConfirmationRequiredSubscriber,
     # Registration
     register_subscribers,
     register_price_subscribers,  # Backward compatibility alias
@@ -76,8 +74,6 @@ __all__ = [
     # Market handlers
     "MarketConditionsChangedSubscriber",
     "GapDetectedSubscriber",
-    # Confirmation handlers
-    "TradeConfirmationRequiredSubscriber",
     # Registration
     "register_subscribers",
     "register_alert_subscribers",

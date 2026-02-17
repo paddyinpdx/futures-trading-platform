@@ -147,50 +147,6 @@ class TestTradeOpeningInvariant:
         assert skip_reason is None
 
     @pytest.mark.asyncio
-    async def test_confirmation_required_preserves_existing_skip_reason(self, db):
-        """confirmation_required path returns without overwriting the qualifier's skip_reason."""
-        alert_id = uuid4()
-        qual_id = uuid4()
-
-        await db.execute(
-            """
-            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
-            VALUES ($1, 'MES1', 'REV', 'long', 6000.00, 'REV|MES1|long|6000')
-            """,
-            alert_id,
-        )
-        # Qualifier already stored skip_reason for confirmation_required
-        await db.execute(
-            """
-            INSERT INTO trade_alert_qualifications
-                (id, trade_alert_id, qualification_details, trade_skip_reason, backtest_run_id)
-            VALUES ($1, $2, '{"action": "confirmation_required", "skip_reason": "requires_confirmation"}'::jsonb, 'requires_confirmation', NULL)
-            """,
-            qual_id,
-            alert_id,
-        )
-
-        engine = AsyncMock()
-        subscriber = self._make_subscriber(db, trading_engine=engine)
-        event = _make_event(
-            str(alert_id),
-            str(qual_id),
-            qualification_details={
-                "action": "confirmation_required",
-                "skip_reason": "requires_confirmation",
-            },
-        )
-
-        result = await subscriber.handle(event)
-
-        assert result["action"] == "confirmation_required"
-        # Verify qualifier's skip_reason was NOT overwritten
-        skip_reason = await _get_skip_reason(db, str(alert_id))
-        assert skip_reason == "requires_confirmation"
-        # Engine should NOT have been called
-        engine.open_trade_from_qualified_alert.assert_not_called()
-
-    @pytest.mark.asyncio
     async def test_engine_error_sets_skip_reason(self, db):
         """When engine returns error, trade_skip_reason is written to DB."""
         alert_id, qual_id = await _insert_alert_and_qualification(db)

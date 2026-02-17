@@ -196,7 +196,6 @@ class TradeService:
         self,
         alert: ParsedTradeAlertDict,
         time_context: TimeContext,
-        require_approval: bool = False,
         account_name: Optional[str] = None,
         backtest_run_id: Optional[str] = None,
         existing_alert_id: Optional[str] = None,
@@ -214,7 +213,6 @@ class TradeService:
         Args:
             alert: Alert data dictionary
             time_context: For backtesting/simulation
-            require_approval: Whether to require user approval
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
             existing_alert_id: Existing alert ID to link to
@@ -226,7 +224,7 @@ class TradeService:
         """
         # Delegate alert processing to service
         result = await self.alert_service.process_trade_alert(
-            alert, time_context, require_approval, existing_alert_id
+            alert, time_context, existing_alert_id
         )
 
         # Handle skip actions - return as-is with API-compatible format
@@ -247,19 +245,6 @@ class TradeService:
                     dict[str, "JsonValue"], result.qualification_result.to_dict()
                 )
             return response
-
-        # Handle requires_confirmation
-        if result.action == "requires_confirmation":
-            return {
-                "action": "requires_confirmation",
-                "alert_id": str(result.alert_id),
-                "alert": result.alert,
-                "qualification_tags": result.qualification_tags,
-                "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
-                if result.trade_alert_qualification_id
-                else None,
-                "reason": result.reason.replace("_", " ") if result.reason else None,
-            }
 
         # Handle ready_to_trade - open the trade
         if result.action == "ready_to_trade":
@@ -296,31 +281,6 @@ class TradeService:
                     else None,
                     "trade": trade,
                     "reason": "profile restrictions",
-                }
-
-            # Legacy: If require_approval was passed (from old checkbox), create pending
-            if require_approval:
-                alert_price = alert.get("price")
-                current_price = float(alert_price) if alert_price is not None else 0.0
-                trade = await self.create_pending_trade(
-                    alert_id,
-                    alert,
-                    limit_price=current_price,
-                    trade_alert_qualification_id=result.trade_alert_qualification_id,
-                    time_context=time_context,
-                    position_config=position_config,
-                    profile_name=profile_name,
-                    backtest_run_id=backtest_run_id,
-                )
-                return {
-                    "action": "pending",
-                    "trade_id": str(trade["id"]),
-                    "alert_id": str(alert_id),
-                    "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
-                    if result.trade_alert_qualification_id
-                    else None,
-                    "trade": trade,
-                    "reason": "require_approval enabled",
                 }
 
             # Open the trade
@@ -457,7 +417,6 @@ class TradeService:
         self,
         alert: ParsedTradeAlertDict,
         time_context: TimeContext,
-        require_approval: bool = False,
         account_name: Optional[str] = None,
         backtest_run_id: Optional[str] = None,
         existing_alert_id: Optional[str] = None,
@@ -473,7 +432,6 @@ class TradeService:
         Args:
             alert: Alert data dictionary
             time_context: TimeContext for time-aware operations (required)
-            require_approval: Whether to require user approval
             account_name: Account to use (e.g., "Backtest")
             backtest_run_id: ID of backtest run if applicable
             existing_alert_id: Existing alert ID to link to
@@ -486,7 +444,6 @@ class TradeService:
         return await self.open_trade(
             alert=alert,
             time_context=time_context,
-            require_approval=require_approval,
             account_name=account_name,
             backtest_run_id=backtest_run_id,
             existing_alert_id=existing_alert_id,

@@ -39,7 +39,7 @@ def _profile_settings(only_close_rev: bool = True) -> dict:
         "management": {
             "exit_settings": {"stop_loss_points": 10.0},
             "max_open_trades": 5,
-            "last_entry_time": "12:30",
+            "last_entry_time_during_rth": "12:30",
             "only_close_rev_on_dir_change": only_close_rev,
         },
     }

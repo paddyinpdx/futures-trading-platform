@@ -116,7 +116,6 @@ note over EventBus, EventRepo
     - TradeSettingsChangedEvent
     - TradeAlertQualifiedEvent
     - TradeAlertDisqualifiedEvent
-    - TradeConfirmationRequiredEvent
     - MarketConditionsChangedEvent
     - GapDetectedEvent
     - ProfileConfigChangedEvent
@@ -209,8 +208,6 @@ note over EventBus, Subscribers
     ErrorRaisedEvent:
       1. ErrorRaisedSubscriber (WS)
 
-    TradeConfirmationRequiredEvent:
-      1. TradeConfirmationRequiredSubscriber (WS)
 end note
 
 @enduml

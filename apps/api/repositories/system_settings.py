@@ -26,7 +26,7 @@ class SystemSettingsRepository(BaseRepository):
         Get a setting value by key.
 
         Args:
-            key: Setting key (e.g., 'live_trading', 'require_approval_always')
+            key: Setting key (e.g., 'live_trading')
             default: Default value if key not found
 
         Returns:

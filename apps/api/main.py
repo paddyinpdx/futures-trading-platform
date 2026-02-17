@@ -22,7 +22,6 @@ from routers.backtest import router as backtest_router
 from routers.conditions import router as conditions_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
-from routers.settings import is_approval_required
 from routers.settings import router as settings_router
 from routers.health import router as health_router
 from routers.trading import router as trading_router
@@ -438,7 +437,6 @@ async def startup_event():
     await start_alert_consumers(
         get_db_pool=_get_db_pool,
         get_trading_engine=_get_trading_engine,
-        is_approval_required_func=is_approval_required,
     )
 
     # TTS-related schedulers (skip if TTS is disabled)

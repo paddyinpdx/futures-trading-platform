@@ -8,7 +8,6 @@ Tests the alert processing and trade decision logic including:
 - Confidence thresholds
 - Max open trades limits
 - Last entry time checks
-- Require approval flow
 """
 
 from datetime import datetime, time
@@ -178,13 +177,13 @@ def service_with_mocks(
     return _create
 
 
-def create_patches(market_hours=True, max_open_trades=3, last_entry_time="12:30"):
+def create_patches(market_hours=True, max_open_trades=3, last_entry_time_during_rth="12:30"):
     """Create the common patches needed for each test."""
     # Mock profile config service to return management settings
     mock_profile_service = MagicMock()
     mock_management = MagicMock()
     mock_management.max_open_trades = max_open_trades
-    mock_management.last_entry_time = last_entry_time
+    mock_management.last_entry_time_during_rth = last_entry_time_during_rth
     mock_profile_service.get_management_settings = AsyncMock(return_value=mock_management)
 
     # Mock repository classes - these are instantiated by the service
@@ -781,32 +780,6 @@ class TestLastEntryTime:
     """Tests for last entry time check."""
 
     @pytest.mark.asyncio
-    async def test_requires_confirmation_past_last_entry(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        sample_alert,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-
-        tz = PT_TZ
-        late_time = tz.localize(datetime(2026, 1, 6, 12, 45, 0))  # Past 12:30
-
-        with patch.object(service, "_now", return_value=late_time):
-            with patch.object(service, "_current_time", return_value=time(12, 45)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(sample_alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.action == "requires_confirmation"
-        assert "past_last_entry_time" in result.reason
-
-    @pytest.mark.asyncio
     async def test_ready_to_trade_before_last_entry(
         self,
         base_config,
@@ -824,66 +797,6 @@ class TestLastEntryTime:
                     p.start()
                 try:
                     result = await service.process_trade_alert(sample_alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.action == "ready_to_trade"
-
-
-# =============================================================================
-# Require Approval Tests
-# =============================================================================
-
-
-class TestRequireApproval:
-    """Tests for require_approval flag."""
-
-    @pytest.mark.asyncio
-    async def test_requires_confirmation_when_approval_enabled(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        sample_alert,
-        trading_time,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(
-                        sample_alert, time_context, require_approval=True
-                    )
-                finally:
-                    patch.stopall()
-
-        assert result.action == "requires_confirmation"
-        assert "require_approval_enabled" in result.reason
-
-    @pytest.mark.asyncio
-    async def test_ready_to_trade_when_approval_not_required(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        sample_alert,
-        trading_time,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(
-                        sample_alert, time_context, require_approval=False
-                    )
                 finally:
                     patch.stopall()
 
@@ -922,7 +835,7 @@ class TestResultData:
         assert isinstance(result.qualification_tags, list)
 
     @pytest.mark.asyncio
-    async def test_result_includes_alert_for_confirmation(
+    async def test_result_includes_alert_data(
         self,
         base_config,
         qualification_config,
@@ -938,13 +851,11 @@ class TestResultData:
                 for p in create_patches(market_hours=True):
                     p.start()
                 try:
-                    result = await service.process_trade_alert(
-                        sample_alert, time_context, require_approval=True
-                    )
+                    result = await service.process_trade_alert(sample_alert, time_context)
                 finally:
                     patch.stopall()
 
-        assert result.action == "requires_confirmation"
+        assert result.action == "ready_to_trade"
         assert result.alert == sample_alert
 
 

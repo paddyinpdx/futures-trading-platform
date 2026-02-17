@@ -6,7 +6,6 @@ import { configService, log } from '@/services/config'
 import { schedulerService } from '@/services/scheduler'
 import { wsService } from '@/services/websocket'
 import { useAlertsStore } from '@/stores/useAlertsStore'
-import { usePendingTradeStore } from '@/stores/usePendingTradeStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect } from 'react'
@@ -15,8 +14,6 @@ export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
   const { addAlert } = useAlertsStore()
   const { setConnected, updatePrice } = useSystemStore()
-  const { setPendingTrade } = usePendingTradeStore()
-
   useEffect(() => {
     // Try to enable audio (may be suspended until user interaction)
     audioService.enable().catch((error) => {
@@ -232,16 +229,6 @@ export function useWebSocket() {
             }])
           }
         },
-
-        // Confirmation Events
-        TradeConfirmationRequiredEvent: (data) => {
-          setPendingTrade({
-            alert_id: data.alert_id,
-            alert: data.alert,
-            qualification_tags: data.qualification_tags,
-            reason: data.reason,
-          })
-        },
       })
     }) // end buildWsUrl().then()
 
@@ -256,7 +243,6 @@ export function useWebSocket() {
     setConnected,
     updatePrice,
     addAlert,
-    setPendingTrade,
   ])
 
   return {

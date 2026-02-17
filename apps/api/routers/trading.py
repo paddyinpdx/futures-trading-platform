@@ -19,7 +19,6 @@ from schemas.responses import (
     CancelTradeResponse,
     CloseAllResponse,
     ClosedTradesResponse,
-    ConfirmTradeResponse,
     ManualTradeOpenedResponse,
     MarketDateCheckResponse,
     MarketStatusResponse,
@@ -35,7 +34,6 @@ from schemas.responses import (
     TradeUpdateResponse,
 )
 from schemas.trading import (
-    ConfirmTradeRequest,
     ExitConditionsUpdate,
     ManualTradeRequest,
     PendingTradeUpdate,
@@ -61,7 +59,6 @@ from utils.dependencies import (
     get_trading_engine,
 )
 from utils.exceptions import (
-    AlertNotFoundError,
     InvalidTradeOperationError,
     QuoteNotAvailableError,
     ServiceUnavailableError,
@@ -961,59 +958,6 @@ async def open_manual_trade(
         breakeven_mode=body.breakeven_mode,
         price_breakeven=body.price_breakeven,
     )
-
-
-@router.post("/confirm", response_model=ConfirmTradeResponse)
-async def confirm_trade(
-    body: ConfirmTradeRequest,
-    engine=Depends(get_trading_engine),
-    repos: Repositories = Depends(get_repositories),
-):
-    """
-    Confirm or decline a trade that requires confirmation (e.g., past last entry time).
-    """
-    if body.action == "decline":
-        log_info(f"Trade declined by user: {body.alert_id}")
-        return {"status": "declined", "alert_id": body.alert_id}
-
-    # Validate UUIDs
-    alert_uuid = parse_uuid(body.alert_id, "alert_id")
-    confidence_uuid = (
-        parse_uuid(body.trade_alert_qualification_id, "trade_alert_qualification_id")
-        if body.trade_alert_qualification_id
-        else None
-    )
-
-    # Get alert details - use provided or fetch from database
-    alert = body.alert
-    if not alert:
-        db_alert = await repos.alerts.get_alert_by_id(alert_uuid)
-        if not db_alert:
-            raise AlertNotFoundError(body.alert_id)
-        alert = {
-            "ticker": db_alert["ticker"],
-            "direction": db_alert["direction"],
-            "price": float(db_alert["price"]),
-            "confidence": db_alert["confidence"],
-        }
-
-    try:
-        # TradeOpenedEvent is published internally by trade_service._create_trade()
-        trade = await engine.open_trade(
-            alert_uuid,
-            alert,
-            trade_alert_qualification_id=confidence_uuid,
-            qualification_tags=body.qualification_tags,
-        )
-
-        log_info(f"Trade confirmed and opened: {trade['id']}")
-
-        return {"status": "confirmed", "trade_id": str(trade["id"]), "alert_id": body.alert_id}
-    except Exception as e:  # noqa: BLE001 - API endpoint boundary
-        log_error(f"Failed to open confirmed trade: {e}")
-        raise ServiceUnavailableError(
-            f"Failed to open confirmed trade: {e}", code="TRADE_CONFIRM_FAILED"
-        )
 
 
 @router.post("/{trade_id}/close", response_model=TradeClosedResponse)

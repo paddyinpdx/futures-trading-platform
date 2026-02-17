@@ -114,15 +114,6 @@ class TestManualTradeAPI:
         assert "detail" in data
 
     @pytest.mark.asyncio
-    async def test_confirm_trade_missing_params(self, client):
-        """POST trades/confirm - missing required params returns 422"""
-        response = await client.post("trades/confirm", json={})
-
-        assert response.status_code == 422  # Pydantic validation error
-        data = response.json()
-        assert "detail" in data
-
-    @pytest.mark.asyncio
     async def test_close_all_trades(self, client):
         """POST trades/close-all - close all open trades"""
         response = await client.post("trades/close-all")

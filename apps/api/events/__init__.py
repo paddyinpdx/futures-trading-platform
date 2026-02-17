@@ -64,8 +64,6 @@ from events.types import (
     GapFilledEvent,
     MarketConditionsChangedEvent,
     ZoneFilledEvent,
-    # Confirmation Events
-    TradeConfirmationRequiredEvent,
 )
 
 __all__ = [
@@ -101,6 +99,4 @@ __all__ = [
     "ZoneFilledEvent",
     "GapDetectedEvent",
     "GapFilledEvent",
-    # Confirmation Events
-    "TradeConfirmationRequiredEvent",
 ]

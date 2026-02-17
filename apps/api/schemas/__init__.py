@@ -3,7 +3,6 @@
 from schemas.alerts import TradeAlertRequest
 from schemas.responses import (
     CloseAllResponse,
-    ConfirmTradeResponse,
     ErrorResponse,
     PendingTradeResponse,
     StatusResponse,
@@ -12,9 +11,7 @@ from schemas.responses import (
     TradeOpenedResponse,
     TradeUpdateResponse,
 )
-from schemas.settings import RequireApprovalUpdate
 from schemas.trading import (
-    ConfirmTradeRequest,
     ManualTradeRequest,
     PendingTradeUpdate,
     PriceProfitTargetUpdate,
@@ -31,13 +28,10 @@ __all__ = [
     "PriceStopLossUpdate",
     "PendingTradeUpdate",
     "ManualTradeRequest",
-    "ConfirmTradeRequest",
     "TradeModeUpdate",
     # Webhook
     "WebhookPayload",
     "TTSAnnounceRequest",
-    # Settings
-    "RequireApprovalUpdate",
     # Responses
     "StatusResponse",
     "ErrorResponse",
@@ -47,5 +41,4 @@ __all__ = [
     "TradeClosedResponse",
     "CloseAllResponse",
     "TradeModeResponse",
-    "ConfirmTradeResponse",
 ]

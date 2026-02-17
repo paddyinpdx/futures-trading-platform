@@ -36,8 +36,6 @@ export type WebSocketEventType =
   | 'ZoneFilledEvent'
   // Config Events
   | 'ProfileConfigChangedEvent'
-  // Confirmation Events
-  | 'TradeConfirmationRequiredEvent'
   // Auth Events
   | 'SchwabAuthStatus'
 
@@ -291,23 +289,6 @@ export interface ProfileConfigChangedEventData {
 }
 
 // =============================================================================
-// Confirmation Events
-// =============================================================================
-
-export interface TradeConfirmationRequiredEventData {
-  alert_id: string
-  alert: {
-    ticker: string
-    direction: string
-    price: number
-    confidence: number
-  }
-  qualification_tags: string[]
-  reason: string
-  timestamp: string
-}
-
-// =============================================================================
 // Auth Events
 // =============================================================================
 
@@ -356,8 +337,6 @@ export interface WebSocketMessageHandlers {
   ZoneFilledEvent?: (data: ZoneFilledEventData) => void
   // Config Events
   ProfileConfigChangedEvent?: (data: ProfileConfigChangedEventData) => void
-  // Confirmation Events
-  TradeConfirmationRequiredEvent?: (data: TradeConfirmationRequiredEventData) => void
   // Auth Events
   SchwabAuthStatus?: (data: SchwabAuthStatusData) => void
   // Audio/Connection

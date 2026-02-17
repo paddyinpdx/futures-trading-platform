@@ -202,39 +202,3 @@ class TestPriceTargetValidation:
             json={"price_profit_target": 0.01},
         )
         assert response.status_code == 200
-
-
-class TestConfirmTradeValidation:
-    """Tests for trade confirmation validation."""
-
-    @pytest.mark.asyncio
-    async def test_confirm_missing_alert_id(self, client):
-        """POST trades/confirm - missing alert_id returns 422"""
-        response = await client.post("trades/confirm", json={"action": "confirm"})
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_confirm_missing_action(self, client):
-        """POST trades/confirm - missing action returns 422"""
-        response = await client.post("trades/confirm", json={"alert_id": "some-id"})
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_confirm_invalid_action(self, client):
-        """POST trades/confirm - invalid action value returns 422"""
-        response = await client.post(
-            "trades/confirm", json={"alert_id": "some-id", "action": "maybe"}
-        )
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_confirm_valid_actions(self, client):
-        """POST trades/confirm - valid action values"""
-        # Use a valid UUID format (even though alert doesn't exist)
-        fake_uuid = "00000000-0000-0000-0000-000000000000"
-        for action in ["confirm", "decline"]:
-            response = await client.post(
-                "trades/confirm", json={"alert_id": fake_uuid, "action": action}
-            )
-            # Should pass validation (404 for nonexistent alert, or 200 if found)
-            assert response.status_code in [200, 404]

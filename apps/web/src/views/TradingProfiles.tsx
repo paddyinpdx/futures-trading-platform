@@ -540,6 +540,23 @@ export function TradingProfiles() {
                       placeholder='Off'
                     />
                   </div>
+                  <div
+                    className='flex items-center gap-2'
+                    title='Block new auto-trades after this time during RTH (PT). Does not apply during extended hours. Leave empty to disable.'
+                  >
+                    <Label>Last Entry (RTH):</Label>
+                    <input
+                      type='time'
+                      value={editedSettings.management.last_entry_time_during_rth ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        updateManagement({
+                          last_entry_time_during_rth: val === '' ? null : val,
+                        })
+                      }}
+                      className='w-28 px-2 py-1 border rounded-md bg-background text-sm'
+                    />
+                  </div>
                 </div>
                 <div className='flex flex-wrap gap-x-6 gap-y-2 mt-2'>
                   <div

@@ -3,7 +3,7 @@ Pydantic models for trading endpoints.
 """
 
 from decimal import Decimal
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -105,16 +105,6 @@ class ManualTradeRequest(BaseModel):
                     raise ValueError("For short, profit_target must be below current price")
 
         return self
-
-
-class ConfirmTradeRequest(BaseModel):
-    """Request to confirm or decline a trade."""
-
-    alert_id: str
-    action: Literal["confirm", "decline"]
-    alert: Optional[dict[str, Any]] = None
-    trade_alert_qualification_id: Optional[str] = None
-    qualification_tags: list[str] = Field(default_factory=list)
 
 
 class ExitConditionsUpdate(BaseModel):

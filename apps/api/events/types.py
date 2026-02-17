@@ -398,27 +398,3 @@ class GapFilledEvent:
     gap_size: float
     fill_price: float
     timestamp: datetime
-
-
-# =============================================================================
-# Confirmation Events
-# =============================================================================
-
-
-@dataclass
-class TradeConfirmationRequiredEvent:
-    """
-    Trade confirmation required - emitted when a trade needs manual approval.
-
-    Publishers:
-        - handlers/alerts.py (when trade is past last entry time)
-
-    Subscribers:
-        - WebSocket broadcast
-    """
-
-    alert_id: str
-    alert: dict[str, JsonValue]
-    qualification_tags: List[str]
-    reason: str
-    timestamp: datetime

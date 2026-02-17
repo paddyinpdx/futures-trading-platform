@@ -10,7 +10,7 @@ Subscribers:
 - TradeAlertQualifiedEvent/TradeAlertDisqualifiedEvent: Frontend notifications
 - MarketConditionsChangedEvent: Dashboard updates
 - ProfileConfigChangedEvent: Config reload, TTS
-- GapDetectedEvent, TradeConfirmationRequiredEvent: Frontend notifications
+- GapDetectedEvent: Frontend notifications
 
 Usage:
     from events import get_event_bus
@@ -42,7 +42,6 @@ from events import (
     TradeAlertQualifiedEvent,
     TradeAlertStoredEvent,
     TradeClosedEvent,
-    TradeConfirmationRequiredEvent,
     TradeOpenedEvent,
     TradePendingEvent,
     TradeScaleOutEvent,
@@ -617,34 +616,6 @@ class GapDetectedSubscriber:
 
 
 # =============================================================================
-# Confirmation Event Subscribers
-# =============================================================================
-
-
-class TradeConfirmationRequiredSubscriber:
-    """Forwards trade confirmation required events to frontend."""
-
-    async def handle(self, event: TradeConfirmationRequiredEvent) -> None:
-        """Send trade confirmation request to frontend."""
-        if should_suppress_broadcast():
-            return
-
-        try:
-            await send_to_frontend(
-                "TradeConfirmationRequiredEvent",
-                {
-                    "alert_id": event.alert_id,
-                    "alert": event.alert,
-                    "qualification_tags": cast(list[JsonValue], event.qualification_tags),
-                    "reason": event.reason,
-                    "timestamp": event.timestamp.isoformat(),
-                },
-            )
-        except Exception as e:  # noqa: BLE001 - event handler boundary
-            log_error(f"Error broadcasting trade confirmation required: {e}")
-
-
-# =============================================================================
 # Level Touch Subscriber
 # =============================================================================
 
@@ -866,16 +837,12 @@ def register_subscribers(
     gap_detected = GapDetectedSubscriber()
     event_bus.subscribe("GapDetectedEvent", gap_detected.handle)
 
-    # Confirmation event subscribers
-    confirmation_required = TradeConfirmationRequiredSubscriber()
-    event_bus.subscribe("TradeConfirmationRequiredEvent", confirmation_required.handle)
-
     log_info(
         "Event subscribers registered: PriceUpdatedEvent, TradePendingEvent, "
         "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeScaleOutEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
         "ProfileConfigChangedEvent, MarketConditionsChangedEvent, GapDetectedEvent, "
-        "TradeConfirmationRequiredEvent, LevelTouchSubscriber"
+        "LevelTouchSubscriber"
     )
 
 

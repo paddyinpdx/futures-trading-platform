@@ -14,7 +14,6 @@ TradeOpeningSubscriber:
     - Subscribes to TradeAlertQualifiedEvent
     - Thin dispatcher: reads action from qualification_details
     - action="trade" → opens trade via trading engine
-    - action="confirmation_required" → publishes TradeConfirmationRequiredEvent
 """
 
 from __future__ import annotations
@@ -589,8 +588,6 @@ class AlertQualifierSubscriber:
                 log_info(
                     f"TradeAlertQualifiedEvent: {event.message} | action={result.action}", "✅"
                 )
-                # Both "trade" and "confirmation_required" are published as qualified
-                # The TradeOpeningSubscriber reads the action from qualification_details
                 await self._publish_qualified(
                     event,
                     qualification_tags,
@@ -787,16 +784,6 @@ class AlertQualifierSubscriber:
                     for t in open_trades
                 )
 
-        # Fetch require_approval (skip for backtest)
-        require_approval = False
-        if not is_backtest and db_pool:
-            from repositories.system_settings import SystemSettingsRepository
-
-            settings_repo = SystemSettingsRepository(db_pool)
-            require_approval = await settings_repo.get_bool(
-                "require_approval_always", default=False
-            )
-
         # Get current market price for MAC check
         current_market_price: Optional[float] = None
         if event.time_context:
@@ -805,10 +792,8 @@ class AlertQualifierSubscriber:
             price_repo = PriceRepository(db_pool)
             current_market_price = await price_repo.get_ticker_price(ticker)
 
-        # Last entry time: skip for backtest (None = no check)
-        last_entry_time: Optional[str] = None
-        if not is_backtest:
-            last_entry_time = settings.management.last_entry_time
+        # Last entry time during RTH (always pass, including backtests)
+        last_entry_time_during_rth: Optional[str] = settings.management.last_entry_time_during_rth
 
         # Per-source allowed trading windows
         allowed_windows_minutes: list[tuple[int, int]] = []
@@ -832,8 +817,7 @@ class AlertQualifierSubscriber:
             current_time=current_time,
             open_trade_count=open_trade_count,
             max_open_trades=settings.management.max_open_trades,
-            require_approval=require_approval,
-            last_entry_time=last_entry_time,
+            last_entry_time_during_rth=last_entry_time_during_rth,
             allowed_tickers=system_config.get("allowed_tickers", []),
             system_timezone=timezone,
             current_market_price=current_market_price,
@@ -850,10 +834,9 @@ class TradeOpeningSubscriber:
     Thin dispatcher: opens trades from qualified alerts.
 
     Subscribes to: TradeAlertQualifiedEvent
-    Publishes: TradeConfirmationRequiredEvent (when action=confirmation_required)
 
     All trade gating logic (market hours, max trades, MAC price check, etc.)
-    has been consolidated into the qualification pipeline (Stages 8-13).
+    has been consolidated into the qualification pipeline (Stages 8-12).
     This subscriber simply dispatches based on the qualification action.
     """
 
@@ -877,11 +860,7 @@ class TradeOpeningSubscriber:
         position_config: Optional[PositionSettings] = None,
     ) -> TradeOpeningHandlerResultDict:
         """
-        Dispatch a qualified alert to the appropriate action.
-
-        Reads the action from qualification_details:
-        - "trade" → open trade via trading engine
-        - "confirmation_required" → publish TradeConfirmationRequiredEvent
+        Dispatch a qualified alert to open a trade.
 
         Args:
             event: Qualified trade alert event
@@ -895,13 +874,6 @@ class TradeOpeningSubscriber:
             Dict with trade result for callers that need synchronous processing
             (e.g., backtester). Event bus ignores return value.
         """
-        from events import TradeConfirmationRequiredEvent
-
-        # Read action from qualification pipeline result
-        qualification_action = "trade"  # default for backward compatibility
-        if event.qualification_details:
-            qualification_action = str(event.qualification_details.get("action", "trade"))
-
         ticker = event.ticker
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
 
@@ -920,38 +892,7 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        # Handle confirmation_required: publish event and return
-        if qualification_action == "confirmation_required":
-            skip_reason = str(
-                event.qualification_details.get("skip_reason", "requires_confirmation")
-                if event.qualification_details
-                else "requires_confirmation"
-            )
-            log_info(f"TradeConfirmationRequiredEvent: {event.message} | {skip_reason}", "⏳")
-            await get_event_bus().publish(
-                "TradeConfirmationRequiredEvent",
-                TradeConfirmationRequiredEvent(
-                    alert_id=str(alert_id),
-                    alert={
-                        "ticker": ticker,
-                        "source": event.source,
-                        "message": event.message,
-                        "direction": event.direction,
-                        "price": event.price,
-                        "icons": event.icons,
-                    },
-                    qualification_tags=event.qualification_tags or [],
-                    reason=skip_reason,
-                    timestamp=datetime.now(pytz.UTC),
-                ),
-            )
-            return {
-                "action": "confirmation_required",
-                "reason": skip_reason,
-                "trade": None,
-            }
-
-        # action="trade" — open the trade
+        # Open the trade
         try:
             # Load settings (position, exit) — ProfileConfigService handles both
             # live (DB lookup) and backtest (override set by backtest_service).

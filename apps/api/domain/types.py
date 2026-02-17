@@ -1478,7 +1478,7 @@ class TradeOpeningHandlerResultDict(TypedDict, total=False):
     Event bus ignores return value.
     """
 
-    action: str  # "opened", "skip", "confirmation_required", "error", "approval_required"
+    action: str  # "opened", "skip", "error", "approval_required"
     reason: Optional[str]
     trade: Optional[TradeRow]
 

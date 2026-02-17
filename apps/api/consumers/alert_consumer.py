@@ -42,7 +42,6 @@ class AlertConsumer:
         self,
         get_db_pool: Callable[[], asyncpg.Pool | None],
         get_trading_engine: Callable[[], TradeService | None],
-        is_approval_required_func: Callable[[], bool],
     ) -> None:
         """
         Initialize the alert consumer.
@@ -50,11 +49,9 @@ class AlertConsumer:
         Args:
             get_db_pool: Function to get database pool
             get_trading_engine: Function to get trading engine
-            is_approval_required_func: Function to check approval requirements
         """
         self._get_db_pool = get_db_pool
         self._get_trading_engine = get_trading_engine
-        self._is_approval_required = is_approval_required_func
         self._running = False
         self._tasks: list[asyncio.Task[object]] = []
 
@@ -147,7 +144,6 @@ class AlertConsumer:
                 payload=None,  # No payload from Redis
                 db_pool=db_pool,
                 trading_engine=trading_engine,
-                is_approval_required_func=self._is_approval_required,
             )
 
             trade_result = result.get("trade", {})
@@ -208,7 +204,6 @@ _alert_consumer: Optional[AlertConsumer] = None
 async def start_alert_consumers(
     get_db_pool: Callable[[], asyncpg.Pool | None],
     get_trading_engine: Callable[[], TradeService | None],
-    is_approval_required_func: Callable[[], bool],
 ) -> Optional[AlertConsumer]:
     """
     Start the alert consumers (called from main.py startup).
@@ -216,7 +211,6 @@ async def start_alert_consumers(
     Args:
         get_db_pool: Function to get database pool
         get_trading_engine: Function to get trading engine
-        is_approval_required_func: Function to check approval requirements
 
     Returns:
         AlertConsumer instance or None if Redis not available
@@ -243,7 +237,6 @@ async def start_alert_consumers(
     _alert_consumer = AlertConsumer(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
-        is_approval_required_func=is_approval_required_func,
     )
 
     await _alert_consumer.start()

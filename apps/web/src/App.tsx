@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { GapWarningBanner } from './components/common/GapWarningBanner'
 import { AppShell } from './components/layout/AppShell'
-import { TradeConfirmationModal } from './components/trading/TradeConfirmationModal'
 import { useWebSocket } from './hooks/useWebSocket'
 import { useAuthStore } from './stores/useAuthStore'
 import { MainView } from './views/MainView'
@@ -15,7 +14,6 @@ function AuthenticatedApp() {
       <AppShell>
         <MainView />
       </AppShell>
-      <TradeConfirmationModal />
     </>
   )
 }

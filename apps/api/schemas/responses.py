@@ -348,23 +348,6 @@ class TradeModeResponse(BaseModel):
     new_mode: str
 
 
-class ConfirmTradeResponse(BaseModel):
-    """Response from trade confirmation."""
-
-    status: str
-    trade_id: Optional[str] = None
-    alert_id: str
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "status": "confirmed",
-                "trade_id": "550e8400-e29b-41d4-a716-446655440000",
-                "alert_id": "660e8400-e29b-41d4-a716-446655440000",
-            }
-        }
-
-
 # --- Scale-Out Models ---
 
 
@@ -1417,12 +1400,6 @@ class SimulationStatusResponse(BaseModel):
 
 
 # --- Settings Responses ---
-
-
-class RequireApprovalResponse(BaseModel):
-    """Response from GET/PATCH /settings/require-approval."""
-
-    require_approval: bool = Field(description="Whether trade approval is required")
 
 
 class ProfileValidationResult(BaseModel):

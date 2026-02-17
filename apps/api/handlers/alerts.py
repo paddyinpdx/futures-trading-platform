@@ -202,7 +202,6 @@ async def handle_trade_alert(
     payload,
     db_pool,
     trading_engine,
-    is_approval_required_func,
     icon_info: str = "ℹ️",
 ) -> dict[str, object]:
     """
@@ -224,7 +223,6 @@ async def handle_trade_alert(
         payload: WebhookPayload object or None (from request parsing)
         db_pool: Database pool
         trading_engine: Trading engine instance (unused - trade decisions via events)
-        is_approval_required_func: Unused - confirmation handled by subscriber
         icon_info: Default icon for informational alerts
 
     Returns:

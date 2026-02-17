@@ -370,23 +370,6 @@ class KeryxAPI {
     }, true)
   }
 
-  async confirmTrade(params: {
-    alert_id: string
-    action: 'confirm' | 'decline'
-    alert: {
-      ticker: string
-      direction: string
-      price: number
-      confidence: number
-    }
-    qualification_tags: string[]
-  }): Promise<{ status: string; trade_id?: string; alert_id: string }> {
-    return this.request('/trades/confirm', {
-      method: 'POST',
-      body: JSON.stringify(params),
-    })
-  }
-
   async getAccounts(): Promise<{
     accounts: Array<{
       name: string
@@ -608,17 +591,6 @@ class KeryxAPI {
       method: 'POST',
       body: JSON.stringify(payload),
     }, true)
-  }
-
-  async getRequireApproval(): Promise<{ require_approval: boolean }> {
-    return this.request('/settings/require-approval')
-  }
-
-  async setRequireApproval(enabled: boolean): Promise<{ require_approval: boolean }> {
-    return this.request('/settings/require-approval', {
-      method: 'PATCH',
-      body: JSON.stringify({ enabled }),
-    })
   }
 
   // Trading Profiles

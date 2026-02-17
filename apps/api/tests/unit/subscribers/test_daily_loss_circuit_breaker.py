@@ -59,7 +59,7 @@ def _make_settings(daily_loss_limit: float | None = None) -> MagicMock:
     settings.position.ticker = "MES1"
     settings.management.daily_loss_limit = daily_loss_limit
     settings.management.max_open_trades = 3
-    settings.management.last_entry_time = "12:50"
+    settings.management.last_entry_time_during_rth = "12:50"
     settings.qualification.alert_types = MagicMock()
     settings.qualification.model_dump.return_value = {"gates": {}}
     return settings

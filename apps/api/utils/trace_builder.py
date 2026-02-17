@@ -96,7 +96,7 @@ class QualificationTrace:
         Build final trace.
 
         Args:
-            action: "qualified", "disqualified", or "confirmation_required"
+            action: "qualified" or "disqualified"
 
         Returns:
             Complete trace dict with signal, steps, and result

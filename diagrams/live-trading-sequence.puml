@@ -122,15 +122,11 @@ group Execution Checks
     TOS -> DB: get_open_trades_by_ticker()\n(count open trades)
     TOS -> TOS: Check max_open_trades
 
-    TOS -> TOS: Check past last_entry_time
 end
 
 alt any check fails
     TOS -> DB: set_trade_skip_reason(alert_id, reason)
     TOS --> Events: {action: "skip", reason}
-else past_last_entry_time
-    TOS -> Events: publish(TradeConfirmationRequiredEvent)
-    TOS --> Events: {action: "skip", reason: "requires_confirmation"}
 else all checks pass
     TOS -> TS: open_trade_from_qualified_alert(\n  alert_id, alert_data,\n  confidence_id,\n  qualification_tags)
     activate TS

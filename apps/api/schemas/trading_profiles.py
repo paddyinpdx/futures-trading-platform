@@ -519,10 +519,11 @@ class ManagementSettings(BaseModel):
     max_open_trades: int = Field(
         ..., ge=1, le=10, description="Maximum concurrent open trades - REQUIRED"
     )
-    last_entry_time: str = Field(
+    last_entry_time_during_rth: Optional[str] = Field(
         default="12:50",
         pattern=r"^\d{2}:\d{2}$",
-        description="Require confirmation for new trades after this time (HH:MM in PT)",
+        description="Block new auto-trades after this time during RTH (HH:MM in PT). "
+        "Does not apply during extended hours. None = disabled.",
     )
     restrictions: list[RestrictionCriterion] = Field(
         default_factory=list,
@@ -563,6 +564,11 @@ class ManagementSettings(BaseModel):
                 old = data.pop("allow_extended_hours")
                 data.setdefault("allow_opening_trades_during_extended_hours", old)
                 data.setdefault("close_trades_at_end_of_rth", not old)
+            # Migrate last_entry_time → last_entry_time_during_rth
+            if "last_entry_time" in data and "last_entry_time_during_rth" not in data:
+                data["last_entry_time_during_rth"] = data.pop("last_entry_time")
+            elif "last_entry_time" in data:
+                data.pop("last_entry_time")
         return data
 
 

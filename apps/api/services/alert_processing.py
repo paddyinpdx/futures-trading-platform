@@ -58,7 +58,7 @@ if TYPE_CHECKING:
 class TradeAlertProcessingResult:
     """Result of trade alert processing - determines what action to take."""
 
-    action: str  # "skip", "ready_to_trade", "requires_confirmation"
+    action: str  # "skip" or "ready_to_trade"
     alert_id: Optional[UUID] = None
     trade_alert_qualification_id: Optional[UUID] = None
     reason: Optional[str] = None
@@ -92,7 +92,7 @@ class TradeAlertProcessingService:
     - Store incoming trade alerts
     - Run trade alert qualification pipeline
     - Apply trading rules (market hours, max trades, etc.)
-    - Return decision (skip, ready_to_trade, requires_confirmation)
+    - Return decision (skip or ready_to_trade)
 
     Does NOT open or manage trades - that's TradeManager/TradeExecutionService.
     """
@@ -161,19 +161,10 @@ class TradeAlertProcessingService:
         current = check_time if check_time else self._current_time()
         return self.market_open <= current < self.market_close
 
-    def is_past_last_entry(
-        self, last_entry_time_str: str, check_time: Optional[time] = None
-    ) -> bool:
-        """Check if past last entry time (no new trades)."""
-        current = check_time if check_time else self._current_time()
-        last_entry = self._parse_time(last_entry_time_str)
-        return current >= last_entry
-
     async def process_trade_alert(
         self,
         alert: ParsedTradeAlertDict,
         time_context: TimeContext,
-        require_approval: bool = False,
         existing_alert_id: Optional[str] = None,
     ) -> TradeAlertProcessingResult:
         """
@@ -184,7 +175,6 @@ class TradeAlertProcessingService:
             time_context: TimeContext for time-aware operations (required).
                           context.current_time is the authority for all
                           time-dependent operations.
-            require_approval: If True, always return requires_confirmation
             existing_alert_id: If provided, use this alert ID instead of storing a new alert.
                               Used for backtesting with historical alerts already in DB.
 
@@ -219,9 +209,6 @@ class TradeAlertProcessingService:
         # NOTE: (source, ticker) validation is handled by AlertQualifierSubscriber
         # in the event-driven flow. This service is used by the legacy direct-call
         # path which will be removed when the backtester is fully event-driven.
-
-        # Determine check time for market hours (used by both qualification and execution)
-        check_time = self._get_check_time(alert, simulation_timestamp)
 
         # =======================================================================
         # QUALIFICATION: Always qualify trade alerts with confidence > 0
@@ -331,31 +318,6 @@ class TradeAlertProcessingService:
                     qualification_tags=qualification_tags,
                     qualification_result=qualification_result,
                 )
-
-        # Check if past last entry time
-        last_entry_str = management.last_entry_time if management else "12:50"
-        if self.is_past_last_entry(last_entry_str, check_time):
-            return TradeAlertProcessingResult(
-                action="requires_confirmation",
-                alert_id=alert_id,
-                trade_alert_qualification_id=trade_alert_qualification_id,
-                reason="past_last_entry_time",
-                qualification_tags=qualification_tags,
-                qualification_result=qualification_result,
-                alert=alert,
-            )
-
-        # If require_approval is enabled
-        if require_approval:
-            return TradeAlertProcessingResult(
-                action="requires_confirmation",
-                alert_id=alert_id,
-                trade_alert_qualification_id=trade_alert_qualification_id,
-                reason="require_approval_enabled",
-                qualification_tags=qualification_tags,
-                qualification_result=qualification_result,
-                alert=alert,
-            )
 
         # Ready to trade
         return TradeAlertProcessingResult(

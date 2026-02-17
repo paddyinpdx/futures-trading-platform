@@ -42,7 +42,7 @@ PROFILE_WITH_DLL = {
     "management": {
         "exit_settings": {"stop_loss_points": 10.0},
         "max_open_trades": 3,
-        "last_entry_time": "12:30",
+        "last_entry_time_during_rth": "12:30",
         "daily_loss_limit": 1500.0,
     },
 }
@@ -56,7 +56,7 @@ PROFILE_WITHOUT_DLL = {
     "management": {
         "exit_settings": {"stop_loss_points": 10.0},
         "max_open_trades": 3,
-        "last_entry_time": "12:30",
+        "last_entry_time_during_rth": "12:30",
     },
 }
 
