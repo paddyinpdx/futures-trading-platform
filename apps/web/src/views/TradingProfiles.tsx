@@ -331,7 +331,7 @@ export function TradingProfiles() {
 
   const addWindow = (alertType: string) => {
     const windows = getWindows(alertType)
-    if (windows.length >= 4) return
+    if (windows.length >= 6) return
     const existing = editedSettings.qualification.alert_types
       ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
     const base = typeof existing === 'object' && existing !== null ? existing : {}
@@ -1237,7 +1237,7 @@ export function TradingProfiles() {
                               className='h-4 w-4'
                             />
                             <span>{label}</span>
-                            {windows.length < 4 && (
+                            {windows.length < 6 && (
                               <button
                                 type='button'
                                 onClick={() => addWindow(key)}
@@ -1273,6 +1273,14 @@ export function TradingProfiles() {
                                 className='px-1.5 py-0.5 border rounded bg-background text-xs w-[90px]'
                               />
                               <span className='text-muted-foreground text-xs'>PT</span>
+                              <input
+                                type='text'
+                                value={w.label ?? ''}
+                                onChange={(e) =>
+                                  updateWindow(key, i, { label: e.target.value || undefined })}
+                                placeholder='Label'
+                                className='px-1.5 py-0.5 border rounded bg-background text-xs w-[360px]'
+                              />
                               <button
                                 type='button'
                                 onClick={() => removeWindow(key, i)}
