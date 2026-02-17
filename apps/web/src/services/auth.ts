@@ -58,7 +58,7 @@ export async function login(): Promise<void> {
     code_challenge: challenge,
   })
 
-  window.location.href = `${COGNITO_DOMAIN}/oauth2/authorize?${params}`
+  window.location.href = `${COGNITO_DOMAIN}/login?${params}`
 }
 
 /** Exchange authorization code for tokens. */
