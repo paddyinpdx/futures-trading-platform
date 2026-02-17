@@ -13,7 +13,13 @@ tts_models/  # Stored models will be ignored
 .DS_Store
 
 .env
+.envrc
 docker-compose.local.yml
+
+# Terraform secrets and state
+infrastructure/terraform/terraform.tfvars
+infrastructure/terraform/terraform.tfstate*
+infrastructure/terraform/.terraform/
 
 data/
 tts_models/
