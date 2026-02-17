@@ -123,12 +123,8 @@ class KeryxAPI {
     }
   }> {
     const response = await this.request<{
-      positions: Position[]
-      current_price: number
-      open_price: number | null
-      open_price_timestamp: string | null
-      price_time: string
-      open_positions: number
+      trades: Position[]
+      count: number
       total_pnl_pct: number
       total_pnl_dollars: number
       ticker_prices?: {
@@ -140,7 +136,7 @@ class KeryxAPI {
       }
     }>('/trades/open')
     return {
-      positions: response.positions,
+      positions: response.trades,
       current_price: 0, // Prices now come via WebSocket
       open_price: null,
       open_price_timestamp: null,
