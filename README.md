@@ -53,11 +53,11 @@ Keryx runs in two environments with strict separation:
 ```
 git push main ──▶ GitHub Actions (build.yml) ──▶ Build images ──▶ Push to GHCR
                                                                        │
-                  Manual trigger (deploy.yml) ──▶ SSH to Linode ──▶ docker compose pull + up
+                  ./scripts/deploy.sh ──▶ SSH to Linode ──▶ docker compose pull + up
 ```
 
 - **build.yml** triggers automatically on push to `main` — builds API, webhook, and frontend
-- **deploy.yml** is manual (`workflow_dispatch`) — SSHes to Linode, pulls new images, restarts services, runs health checks
+- **deploy.sh** runs from your laptop — SSHes to Linode, pulls new images, restarts services, runs health checks
 
 ## Secrets Management
 
@@ -77,8 +77,7 @@ git push main ──▶ GitHub Actions (build.yml) ──▶ Build images ──
 | Database password | Hardcoded `keryx_dev` (fine for dev) | - | `/opt/keryx/.env` |
 | AWS credentials (backups) | - | - | `/opt/keryx/.env` |
 | IB Gateway credentials | - | - | `/opt/keryx/.env` |
-| Linode SSH key | - | `LINODE_SSH_KEY` | - |
-| Linode host IP | - | `LINODE_HOST` | - |
+| SSH key to server | `~/.ssh/` (your key) | - | - |
 | Linode API token | `terraform.tfvars` (local only) | - | - |
 | Cloudflare API token | `terraform.tfvars` (local only) | - | - |
 
@@ -116,9 +115,7 @@ LOG_LEVEL=INFO
 ```
 
 **GitHub Actions:**
-Only two secrets needed (repo-level):
-- `LINODE_HOST` — server IP address
-- `LINODE_SSH_KEY` — SSH private key for the `deploy` user
+No secrets needed — CI only builds images and pushes to GHCR (authenticated via `GITHUB_TOKEN` which is automatic). Deploys run from your laptop via `./scripts/deploy.sh`.
 
 ### Claude Code Boundaries
 
@@ -146,17 +143,14 @@ Claude never needs production credentials. The code references environment varia
 
 ### Deploying to Production
 
-After pushing code:
+After pushing code (and CI build is green):
 
 ```bash
-# Option A: From terminal
-gh workflow run deploy
-
-# Option B: From GitHub
-# Go to Actions > "Deploy to Production" > "Run workflow"
+./scripts/deploy.sh              # Full deploy (backup + pull + restart + health check)
+./scripts/deploy.sh --skip-backup  # Skip pre-deploy database backup
 ```
 
-This SSHes to Linode, pulls the latest images, restarts services, and runs health checks.
+This SSHes to Linode from your laptop, pulls the latest images, restarts services, and runs health checks. Requires your IP to be in the Linode firewall SSH rule.
 
 ### Adding New Secrets to Production
 
