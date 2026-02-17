@@ -5,7 +5,6 @@ participant "PriceService\n(services/price_service.py)" as PriceService
 participant "PriceRepository\n(repositories/prices.py)" as PriceRepo
 participant "Database\n(prices table)" as DB
 participant "SchwabClient\n(brokers/schwab/client.py)" as Schwab
-participant "ThetaData\n(brokers/thetadata/client.py)" as ThetaData
 participant "PriceProcessor\n(services/price_processor.py)" as Processor
 participant "EventBus" as Events
 participant "Subscribers\n(subscribers/price_subscriber.py)" as Subscribers
@@ -100,23 +99,8 @@ alt DB has data
     PriceService --> PriceService: return prices[]
     note right: "Loaded N historical prices for {ticker} from DB"
 else DB empty for this date
-
-    ' Step 2: Fallback to ThetaData (historical data API)
-    PriceService -> ThetaData: get_historical_index_prices(\n  ticker, target_date, interval_ms)
-    ThetaData -> ThetaData: Query ThetaData Terminal API
-    ThetaData --> PriceService: prices[] or []
-
-    alt ThetaData success
-        ' Store to DB for future backtest runs
-        loop for each price in prices[]
-            PriceService -> DB: INSERT INTO prices\n(ticker, price, created_at, source)\nVALUES ($1, $2, $3, 'THETADATA')\nON CONFLICT DO NOTHING
-        end
-        note right: "Loaded N historical prices for {ticker} from ThetaData"
-        PriceService --> PriceService: return prices[]
-    else ThetaData unavailable
-        note right: "No historical prices available"
-        PriceService --> PriceService: return []
-    end
+    note right: "No historical prices available"
+    PriceService --> PriceService: return []
 end
 
 == ONE-OFF LOOKUPS: DbPriceProvider.get_price() ==

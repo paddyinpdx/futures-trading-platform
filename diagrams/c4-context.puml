@@ -11,11 +11,8 @@ System(keryx, "Keryx Trading System", "0DTE SPX/SPY options trading platform wit
 
 System_Ext(tradingview, "TradingView", "Sends webhooks with trade alerts, level alerts, market conditions, and price data from Pine Script indicators")
 System_Ext(schwab, "Schwab API", "Provides live option quotes, underlying prices, account data, and order execution")
-System_Ext(thetadata, "ThetaData API", "Historical options data for backtesting and data gap filling")
-
 Rel(trader, keryx, "Monitors positions, opens manual trades, adjusts targets, configures profiles, runs backtests", "HTTPS/WebSocket")
 Rel(tradingview, keryx, "Sends alerts, levels, zones, gaps, market conditions", "Webhook/HTTPS")
 Rel(keryx, schwab, "Fetches quotes, places orders", "REST API")
-Rel(keryx, thetadata, "Fetches historical data", "REST API")
 
 @enduml

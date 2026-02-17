@@ -10,7 +10,6 @@ title Component Diagram for Keryx API Service
 Person(trader, "Trader")
 System_Ext(tradingview, "TradingView")
 System_Ext(schwab, "Schwab API")
-System_Ext(thetadata, "ThetaData API")
 ContainerDb(postgres, "Database")
 ContainerDb(redis, "Redis")
 Container(ws_server, "WebSocket Server")
@@ -54,7 +53,6 @@ Container_Boundary(api_service, "API Service") {
         Component(price_service, "Price Service", "Python", "Polls Schwab for live prices, publishes PriceUpdatedEvent. Historical price loading.")
         Component(price_processor, "Price Processor", "Python", "Processes price updates, stores to DB, publishes events.")
         Component(schwab_client, "Schwab Client", "schwab-py", "Wrapper for Schwab API: quotes, chains, orders, account data")
-        Component(thetadata_client, "ThetaData Client", "Python/requests", "Fetches historical prices and option quotes for backtesting")
     }
 
     ' =========================================================================
@@ -163,7 +161,6 @@ Rel(repositories, postgres, "SQL queries via asyncpg")
 
 ' --- External APIs ---
 Rel(schwab_client, schwab, "REST API calls")
-Rel(thetadata_client, thetadata, "REST API calls")
 
 ' --- Real-time ---
 Rel(ws_broadcaster, ws_server, "Pushes to clients")

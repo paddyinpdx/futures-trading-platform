@@ -6,7 +6,7 @@ This directory contains C4 architecture diagrams for the Keryx trading system.
 
 | File | Description |
 |------|-------------|
-| `c4-context.puml` | System context - Keryx and external systems (TradingView, Schwab, ThetaData) |
+| `c4-context.puml` | System context - Keryx and external systems (TradingView, Schwab) |
 | `c4-container.puml` | Container view - API, database, web app, and their interactions |
 | `c4-component.puml` | Component view - Internal modules within the API container |
 

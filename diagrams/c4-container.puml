@@ -9,8 +9,6 @@ Person(trader, "Trader", "User who monitors alerts and manages trades")
 
 System_Ext(tradingview, "TradingView", "Pine Script indicators")
 System_Ext(schwab, "Schwab API", "Quotes and order execution")
-System_Ext(thetadata, "ThetaData API", "Historical options data")
-
 System_Boundary(keryx, "Keryx Trading System") {
     Container(web_ui, "Web UI", "React/TypeScript/Vite", "Trading dashboard with positions, alerts, zones, gaps, manual trade entry, trading profiles, backtest history, and real-time updates")
 
@@ -40,7 +38,6 @@ Rel(webhook, redis, "Publishes alerts", "Redis Streams")
 Rel(api_service, redis, "Consumes alerts, publishes UI events", "Streams/Pub-Sub")
 Rel(api_service, postgres, "Reads/writes data", "asyncpg")
 Rel(api_service, schwab, "Fetches quotes, places orders", "schwab-py/REST")
-Rel(api_service, thetadata, "Fetches historical data", "REST API")
 Rel(api_service, ws_server, "Broadcasts updates", "Python/asyncio")
 Rel(api_service, tts_model, "Generates speech", "ONNX Runtime")
 
