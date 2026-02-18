@@ -31,6 +31,7 @@ from schemas.responses import (
     TradeClosedResponse,
     TradeLogsResponse,
     TradeStatsResponse,
+    TradeSummaryItem,
     TradeUpdateResponse,
 )
 from schemas.trading import (
@@ -48,6 +49,7 @@ from events import (
 from utils.instruments import (
     get_contract_multiplier,
     get_market_status,
+    get_trade_pnl_dollars,
     is_market_closed,
     is_market_hours_for_ticker,
     normalize_ticker,
@@ -239,6 +241,19 @@ async def get_trade_stats(
 
     equity_metrics = compute_equity_metrics(equity_curve, dollar_per_point=dollar_per_point)
 
+    # Build per-trade summaries for client-side cross-filtering
+    trade_summaries = [
+        TradeSummaryItem(
+            alert_source=t.get("alert_source") or "Manual",
+            opened_at=t["opened_at"].isoformat()
+            if hasattr(t["opened_at"], "isoformat")
+            else str(t["opened_at"]),
+            pnl_dollars=get_trade_pnl_dollars(t),
+            pnl_points=float(t.get("pnl_points") or 0),
+        )
+        for t in closed_trades
+    ]
+
     return TradeStatsResponse(
         date=target_date.isoformat(),
         backtest_run_id=str(latest_run["id"]) if latest_run else None,
@@ -266,6 +281,7 @@ async def get_trade_stats(
         time_of_day_analysis={
             k: TimeOfDayAnalysisItem(**v) for k, v in stats["time_of_day_analysis"].items()
         },
+        trade_summaries=trade_summaries,
         equity_curve=equity_curve,
         max_profit=float(equity_metrics["max_profit"] or 0),
         max_profit_ts=float(equity_metrics["max_profit_ts"])

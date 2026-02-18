@@ -116,6 +116,8 @@ class TradeOpenedEvent:
     time_context: Optional["TimeContext"] = None
     backtest_run_id: Optional[str] = None
     alert_source: Optional[str] = None  # Trade alert source (REV, MAC, etc.)
+    # Alert metadata for frontend broadcast (alert data + qualification details)
+    alert_metadata: Optional[dict[str, JsonValue]] = None
 
 
 @dataclass

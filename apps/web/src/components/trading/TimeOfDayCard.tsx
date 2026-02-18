@@ -13,9 +13,10 @@ interface TimeOfDayStats {
 
 interface TimeOfDayCardProps {
   data: Record<string, TimeOfDayStats>
+  filterLabel?: string | null
 }
 
-export function TimeOfDayCard({ data }: TimeOfDayCardProps) {
+export function TimeOfDayCard({ data, filterLabel }: TimeOfDayCardProps) {
   const entries = Object.entries(data)
   if (entries.length === 0) return null
 
@@ -33,7 +34,17 @@ export function TimeOfDayCard({ data }: TimeOfDayCardProps) {
   return (
     <Card>
       <CardHeader className='pb-3'>
-        <CardTitle className='text-base'>Time of Day</CardTitle>
+        <CardTitle className='text-base flex items-center gap-2'>
+          Time of Day
+          {filterLabel && (
+            <Badge
+              variant='outline'
+              className='text-xs px-1.5 py-0 border-blue-500/50 text-blue-400 font-normal'
+            >
+              {filterLabel}
+            </Badge>
+          )}
+        </CardTitle>
       </CardHeader>
       <CardContent>
         <div className='space-y-1'>

@@ -174,8 +174,21 @@ export interface TradeTriggeredEventData extends TradeEventData {
   trigger_price?: number
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface TradeOpenedEventData extends TradeEventData {}
+export interface AlertMetadata {
+  alert_id: string
+  ticker: string
+  source: string
+  message: string
+  direction: 'bullish' | 'bearish' | null
+  price: number | null
+  icons: string
+  qualification_details: Record<string, unknown> | null
+}
+
+export interface TradeOpenedEventData extends TradeEventData {
+  /** Alert data piggybacked onto trade opened event for alerts store. */
+  alert_metadata?: AlertMetadata
+}
 
 export interface TradeClosedEventData extends TradeEventData {
   exit_price: number

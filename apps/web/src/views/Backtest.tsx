@@ -77,6 +77,17 @@ export function Backtest() {
   // Profile snapshot state (fetched on-demand)
   const [configSnapshotLoading, setConfigSnapshotLoading] = useState(false)
 
+  // Source filter state for cross-filtering Time of Day by source
+  // Reset when selectedDay changes
+  const [selectedSource, setSelectedSource] = useState<string | null>(null)
+  const prevSelectedDay = React.useRef(selectedDay)
+  useEffect(() => {
+    if (prevSelectedDay.current !== selectedDay) {
+      setSelectedSource(null)
+      prevSelectedDay.current = selectedDay
+    }
+  }, [selectedDay])
+
   // Sort state for daily results table
   type DaySortField = 'date' | 'trades' | 'wins' | 'winRate' | 'points' | 'pnl' | 'peak' | 'drawdown'
   const [daySortField, setDaySortField] = useState<DaySortField>('pnl')
@@ -106,6 +117,7 @@ export function Backtest() {
         exitBreakdown: result.exit_breakdown || {},
         sourceBreakdown: result.source_breakdown || {},
         breakevenCount: result.breakeven_count || 0,
+        tradeSummaries: result.trade_summaries || [],
         maxProfit: aggMaxProfit,
         maxProfitPoints: aggregate?.max_profit_points ?? null,
         maxDrawdown: aggMaxDrawdown,
@@ -139,6 +151,7 @@ export function Backtest() {
       exitBreakdown: dayResult.exit_breakdown || {},
       sourceBreakdown: dayResult.source_breakdown || {},
       breakevenCount: dayResult.breakeven_count || 0,
+      tradeSummaries: dayResult.trade_summaries || [],
       maxProfit: dayEquity?.max_profit ?? null,
       maxProfitPoints: dayEquity?.max_profit_points ?? null,
       maxDrawdown: dayEquity?.max_drawdown ?? null,
@@ -155,6 +168,45 @@ export function Backtest() {
         : null,
     }
   }, [result, selectedDay])
+
+  // Compute filtered time-of-day stats when a source is selected
+  const filteredTimeOfDay = useMemo(() => {
+    if (!selectedSource || !displayedStats) return null
+
+    const summaries = displayedStats.tradeSummaries.filter(
+      t => t.alert_source === selectedSource
+    )
+    if (summaries.length === 0) return {}
+
+    // Group by hour and compute stats
+    const byHour: Record<string, { count: number; wins: number; total_pnl: number; total_points: number }> = {}
+    for (const t of summaries) {
+      const d = new Date(t.opened_at)
+      const hour = `${String(d.getHours()).padStart(2, '0')}:00`
+      if (!byHour[hour]) {
+        byHour[hour] = { count: 0, wins: 0, total_pnl: 0, total_points: 0 }
+      }
+      byHour[hour].count += 1
+      if (t.pnl_dollars > 0) byHour[hour].wins += 1
+      byHour[hour].total_pnl += t.pnl_dollars
+      byHour[hour].total_points += t.pnl_points
+    }
+
+    // Compute derived fields
+    const result: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+    for (const [hour, s] of Object.entries(byHour)) {
+      result[hour] = {
+        count: s.count,
+        wins: s.wins,
+        win_rate: s.count > 0 ? Math.round(100 * s.wins / s.count) : 0,
+        total_pnl: Math.round(s.total_pnl * 100) / 100,
+        avg_pnl: s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0,
+        total_points: Math.round(s.total_points * 100) / 100,
+        avg_points: s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0,
+      }
+    }
+    return result
+  }, [selectedSource, displayedStats])
 
   // Profile selection (single profile) — always re-fetched, may have changed
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -250,6 +302,7 @@ export function Backtest() {
               breakeven_count: stats.breakeven_count,
               alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
               open_count: stats.open_count || 0,
+              trade_summaries: stats.trade_summaries || [],
             }))
 
           // Aggregate totals from daily stats
@@ -262,6 +315,9 @@ export function Backtest() {
           const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
           // Open count: use max (each day reports total open for the run, not per-day)
           const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
+
+          // Aggregate trade summaries across all days
+          const allTradeSummaries = dailyResults.flatMap(d => d.trade_summaries || [])
 
           // Aggregate exit breakdown
           const exitBreakdown: Record<string, number> = {}
@@ -351,6 +407,7 @@ export function Backtest() {
             tag_analysis: tagAnalysis,
             breakeven_count: totalBreakeven,
             daily_results: dailyResults,
+            trade_summaries: allTradeSummaries,
             date_range: latestRun.date_range_start !== latestRun.date_range_end ? {
               start: latestRun.date_range_start,
               end: latestRun.date_range_end,
@@ -545,6 +602,7 @@ export function Backtest() {
             breakeven_count: stats.breakeven_count,
             alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
             open_count: stats.open_count || 0,
+            trade_summaries: stats.trade_summaries || [],
           }))
 
         // Aggregate totals from daily stats
@@ -557,6 +615,9 @@ export function Backtest() {
         const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
         // Open count: use max (each day reports total open for the run, not per-day)
         const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
+
+        // Aggregate trade summaries across all days
+        const allTradeSummaries = dailyResults.flatMap(d => d.trade_summaries || [])
 
         // Aggregate exit breakdown
         const exitBreakdown: Record<string, number> = {}
@@ -648,6 +709,7 @@ export function Backtest() {
           tag_analysis: tagAnalysis,
           breakeven_count: totalBreakeven,
           daily_results: dailyResults,
+          trade_summaries: allTradeSummaries,
           date_range: dateStart !== dateEnd ? {
             start: dateStart,
             end: dateEnd,
@@ -1123,8 +1185,15 @@ export function Backtest() {
                   {/* Source Performance + Time of Day */}
                   {Object.keys(displayedStats.sourcePerformance).length > 0 && (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      <SourcePerformanceCard data={displayedStats.sourcePerformance} />
-                      <TimeOfDayCard data={displayedStats.timeOfDayAnalysis} />
+                      <SourcePerformanceCard
+                        data={displayedStats.sourcePerformance}
+                        onSourceSelect={setSelectedSource}
+                        selectedSource={selectedSource}
+                      />
+                      <TimeOfDayCard
+                        data={filteredTimeOfDay ?? displayedStats.timeOfDayAnalysis}
+                        filterLabel={selectedSource}
+                      />
                     </div>
                   )}
 

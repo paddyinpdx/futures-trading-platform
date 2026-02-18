@@ -16,9 +16,13 @@ interface SourcePerformance {
 
 interface SourcePerformanceCardProps {
   data: Record<string, SourcePerformance>
+  onSourceSelect?: (source: string | null) => void
+  selectedSource?: string | null
 }
 
-export function SourcePerformanceCard({ data }: SourcePerformanceCardProps) {
+export function SourcePerformanceCard(
+  { data, onSourceSelect, selectedSource }: SourcePerformanceCardProps,
+) {
   const entries = Object.entries(data)
   if (entries.length === 0) return null
 
@@ -57,11 +61,15 @@ export function SourcePerformanceCard({ data }: SourcePerformanceCardProps) {
             const info = ALERT_TYPE_MAP[source.toUpperCase()]
             const icon = info?.icon ?? '📢'
             const textColor = info?.textColor ?? 'text-slate-400'
+            const isSelected = selectedSource === source
 
             return (
               <div
                 key={source}
-                className='grid grid-cols-[1fr_60px_80px_70px_80px_90px] gap-2 items-center p-3 rounded bg-muted/30'
+                className={`grid grid-cols-[1fr_60px_80px_70px_80px_90px] gap-2 items-center p-3 rounded transition-colors ${
+                  isSelected ? 'bg-blue-500/20 ring-1 ring-blue-500/40' : 'bg-muted/30'
+                } ${onSourceSelect ? 'cursor-pointer hover:bg-muted/50' : ''}`}
+                onClick={() => onSourceSelect?.(isSelected ? null : source)}
               >
                 <div className='flex items-center gap-2'>
                   <span className={textColor}>

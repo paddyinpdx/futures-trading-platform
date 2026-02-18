@@ -330,13 +330,18 @@ class TradeOpenedSubscriber:
         self.get_trading_engine = get_trading_engine
 
     async def handle(self, event: TradeOpenedEvent) -> None:
-        """Handle opened trade: broadcast event (frontend fetches fresh data)."""
+        """Handle opened trade: broadcast event with alert metadata (frontend fetches fresh data)."""
         if event.time_context is not None:
             return
 
         try:
             if not should_suppress_broadcast():
-                await send_to_frontend("TradeOpenedEvent", serialize_for_json(event.trade))
+                payload = serialize_for_json(event.trade)
+                # Include alert metadata so frontend can add the alert to the
+                # alerts store with has_trade=true (replaces TradeAlertQualifiedEvent)
+                if event.alert_metadata:
+                    payload["alert_metadata"] = event.alert_metadata
+                await send_to_frontend("TradeOpenedEvent", payload)
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             # Log is handled by trade_service.py (canonical log point)
@@ -442,35 +447,18 @@ class TradeSettingsChangedSubscriber:
 
 
 class TradeAlertQualifiedSubscriber:
-    """Forwards qualified trade alert events to frontend and TTS."""
+    """No-op for frontend: alert data is piggybacked onto TradeOpenedEvent instead.
+
+    The internal event bus still routes TradeAlertQualifiedEvent to
+    TradeOpeningSubscriber for trade execution. This subscriber previously
+    broadcast to the frontend, but that caused alerts to appear with
+    has_trade=false (trade hadn't opened yet). Now the frontend learns about
+    qualified alerts via TradeOpenedEvent.alert_metadata.
+    """
 
     async def handle(self, event: TradeAlertQualifiedEvent) -> None:
-        """Send qualified alert notification to frontend and announce via TTS."""
-        if event.time_context is not None:
-            return
-
-        try:
-            if not should_suppress_broadcast():
-                await send_to_frontend(
-                    "TradeAlertQualifiedEvent",
-                    {
-                        "alert_id": event.alert_id,
-                        "ticker": event.ticker,
-                        "source": event.source,
-                        "message": event.message,
-                        "direction": event.direction,
-                        "price": event.price,
-                        "icons": event.icons,
-                        "timestamp": event.timestamp.isoformat(),
-                        "qualification_details": event.qualification_details,
-                        "qualification_tags": cast(list[JsonValue], event.qualification_tags),
-                        "trade_opened": event.trade_opened,
-                        "trade_id": event.trade_id,
-                    },
-                )
-
-        except Exception as e:  # noqa: BLE001 - event handler boundary
-            log_error(f"Error broadcasting qualified alert: {e}")
+        """No-op — frontend broadcast moved to TradeOpenedSubscriber."""
+        pass
 
 
 class TradeAlertDisqualifiedSubscriber:

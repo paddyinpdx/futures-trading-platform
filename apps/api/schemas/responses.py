@@ -800,6 +800,15 @@ class SourcePerformanceItem(BaseModel):
     avg_points: float = Field(description="Average points per trade")
 
 
+class TradeSummaryItem(BaseModel):
+    """Minimal per-trade data for client-side cross-filtering (e.g. source x time-of-day)."""
+
+    alert_source: str = Field(description="Alert source (REV, MAC, etc.) or 'Manual'")
+    opened_at: str = Field(description="ISO timestamp when trade opened")
+    pnl_dollars: float = Field(description="Realized P&L in dollars")
+    pnl_points: float = Field(description="Realized P&L in points")
+
+
 class TradeStatsResponse(BaseModel):
     """
     Comprehensive trade statistics for a date.
@@ -858,6 +867,12 @@ class TradeStatsResponse(BaseModel):
     time_of_day_analysis: dict[str, TimeOfDayAnalysisItem] = Field(
         default_factory=dict,
         description="Performance breakdown by hour (e.g., {'09:00': {...}})",
+    )
+
+    # Per-trade summaries for client-side cross-filtering
+    trade_summaries: list[TradeSummaryItem] = Field(
+        default_factory=list,
+        description="Minimal per-trade data for client-side cross-filtering (e.g. source x time-of-day)",
     )
 
     # Equity curve and peak/drawdown metrics

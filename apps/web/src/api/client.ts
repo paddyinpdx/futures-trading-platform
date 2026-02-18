@@ -244,6 +244,13 @@ class KeryxAPI {
         avg_points: number
       }
     >
+    // Per-trade summaries for cross-filtering (e.g. source x time-of-day)
+    trade_summaries: Array<{
+      alert_source: string
+      opened_at: string
+      pnl_dollars: number
+      pnl_points: number
+    }>
     // Alert stats (added for backtest view)
     alerts_total: number
     alerts_traded: number

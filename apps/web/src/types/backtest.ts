@@ -228,12 +228,24 @@ export interface BacktestResult {
     exit_breakdown?: Record<string, number>
     source_breakdown?: Record<string, number>
     breakeven_count?: number
+    trade_summaries?: Array<{
+      alert_source: string
+      opened_at: string
+      pnl_dollars: number
+      pnl_points: number
+    }>
   }>
   trade_log?: string[]
   trades_detail?: Record<string, unknown>[]
   exit_breakdown?: Record<string, number>
   source_breakdown?: Record<string, number>
   breakeven_count?: number
+  trade_summaries?: Array<{
+    alert_source: string
+    opened_at: string
+    pnl_dollars: number
+    pnl_points: number
+  }>
   price_coverage?: Array<PriceCoverageDay>
   equity_metrics?: Record<string, EquityDayMetrics>
 }

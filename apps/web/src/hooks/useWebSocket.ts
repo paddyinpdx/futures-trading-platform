@@ -162,8 +162,26 @@ export function useWebSocket() {
           fetchAll()
         },
 
-        TradeOpenedEvent: () => {
+        TradeOpenedEvent: (data) => {
           fetchAll()
+          // Alert metadata is piggybacked onto TradeOpenedEvent so the alert
+          // appears in the alerts store with has_trade=true immediately
+          if (data.alert_metadata) {
+            const meta = data.alert_metadata
+            addAlert({
+              id: meta.alert_id,
+              ticker: meta.ticker,
+              source: meta.source,
+              message: meta.message,
+              direction: meta.direction ?? 'bullish',
+              price: meta.price,
+              alert_type: 'trade',
+              icons: meta.icons,
+              timestamp: new Date().toISOString(),
+              qualification_details: meta.qualification_details,
+              has_trade: true,
+            })
+          }
         },
 
         TradeClosedEvent: () => {
@@ -181,22 +199,6 @@ export function useWebSocket() {
         },
 
         // Alert Events
-        TradeAlertQualifiedEvent: (data) => {
-          addAlert({
-            id: data.alert_id,
-            ticker: data.ticker,
-            source: data.source,
-            message: data.message,
-            direction: data.direction ?? 'bullish',
-            price: data.price,
-            alert_type: 'trade',
-            icons: data.icons,
-            timestamp: data.timestamp,
-            qualification_details: data.qualification_details,
-            has_trade: data.trade_opened,
-          })
-        },
-
         TradeAlertDisqualifiedEvent: (data) => {
           addAlert({
             id: data.alert_id,

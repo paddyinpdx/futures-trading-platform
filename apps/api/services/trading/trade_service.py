@@ -2120,6 +2120,26 @@ class TradeService:
         # Publish TradeOpenedEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
         # Skip during backtesting to avoid noise
         if not is_backtest:
+            # Include alert metadata so frontend can add alert with has_trade=true
+            # (replaces separate TradeAlertQualifiedEvent broadcast)
+            alert_meta: dict[str, JsonValue] | None = None
+            if alert_id:
+                price_val = alert.get("price")
+                alert_meta = {
+                    "alert_id": str(alert_id),
+                    "ticker": ticker,
+                    "source": alert.get("source") or "",
+                    "message": alert.get("message") or "",
+                    "direction": direction,
+                    "price": float(price_val) if price_val is not None else None,
+                    "icons": alert.get("icons") or "",
+                    "qualification_details": cast(
+                        dict[str, JsonValue], qualification_result.to_dict()
+                    )
+                    if qualification_result
+                    else None,
+                }
+
             await get_event_bus().publish(
                 "TradeOpenedEvent",
                 TradeOpenedEvent(
@@ -2127,6 +2147,7 @@ class TradeService:
                     timestamp=simulation_timestamp or datetime.now(pytz.UTC),
                     time_context=time_context,
                     alert_source=alert.get("source"),
+                    alert_metadata=alert_meta,
                 ),
             )
 
