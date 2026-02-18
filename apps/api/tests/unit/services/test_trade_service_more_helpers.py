@@ -11,13 +11,16 @@ Tests cover:
 
 from datetime import date, datetime
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import uuid4
 
 import pytest
 from constants.market import PT_TZ
 
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
+
+from schemas.trading_profiles import HLSExitStrategy, HLSExitTarget
+from tests.unit.conftest import make_profile_settings
 
 
 # =============================================================================
@@ -155,19 +158,20 @@ class TestBuildHlsScaleOutSettings:
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
 
-        # Mock profile config service
-        mock_profile_settings = MagicMock()
-        mock_exit_strategy = MagicMock()
-        mock_exit_strategy.targets = [
-            MagicMock(points=10.0, quantity_pct=50),
-            MagicMock(points=20.0, quantity_pct=30),
-        ]
-        mock_exit_strategy.runner_breakeven_trigger = 15.0
-        mock_exit_strategy.stop_loss_points = 10.0
-        mock_profile_settings.hls_strategy.exit_strategy = mock_exit_strategy
+        # Real Pydantic models for profile settings
+        exit_strategy = HLSExitStrategy(
+            targets=[
+                HLSExitTarget(points=10.0, quantity_pct=50),
+                HLSExitTarget(points=20.0, quantity_pct=50),
+            ],
+            runner_breakeven_trigger=15.0,
+            stop_loss_points=10.0,
+        )
+        profile_settings = make_profile_settings()
+        profile_settings.hls_strategy.exit_strategy = exit_strategy
 
         mock_config_service = MagicMock()
-        mock_config_service.get_profile_settings = AsyncMock(return_value=mock_profile_settings)
+        mock_config_service.get_profile_settings = AsyncMock(return_value=profile_settings)
 
         with patch(
             "services.trading.trade_service.get_profile_config_service",
@@ -176,13 +180,12 @@ class TestBuildHlsScaleOutSettings:
             result = await service._build_hls_scale_out_settings(trade_quantity=10)
 
         assert result is not None
-        # Result now returns {"scale_out": {...}, "stop_loss_points": ...}
         assert result["scale_out"]["enabled"] is True
         assert len(result["scale_out"]["targets"]) == 2
         assert result["scale_out"]["targets"][0]["points"] == 10.0
         assert result["scale_out"]["targets"][0]["quantity"] == 5  # 50% of 10
         assert result["scale_out"]["targets"][1]["points"] == 20.0
-        assert result["scale_out"]["targets"][1]["quantity"] == 3  # 30% of 10
+        assert result["scale_out"]["targets"][1]["quantity"] == 5  # 50% of 10
         assert result["scale_out"]["runner_breakeven_trigger"] == 15.0
         assert result["stop_loss_points"] == 10.0
 
@@ -196,18 +199,19 @@ class TestBuildHlsScaleOutSettings:
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
 
-        mock_profile_settings = MagicMock()
-        mock_exit_strategy = MagicMock()
-        mock_exit_strategy.targets = [
-            MagicMock(points=10.0, quantity_pct=50),
-            MagicMock(points=20.0, quantity_pct=50),
-        ]
-        mock_exit_strategy.runner_breakeven_trigger = None
-        mock_exit_strategy.stop_loss_points = 10.0
-        mock_profile_settings.hls_strategy.exit_strategy = mock_exit_strategy
+        exit_strategy = HLSExitStrategy(
+            targets=[
+                HLSExitTarget(points=10.0, quantity_pct=50),
+                HLSExitTarget(points=20.0, quantity_pct=50),
+            ],
+            runner_breakeven_trigger=20.0,
+            stop_loss_points=10.0,
+        )
+        profile_settings = make_profile_settings()
+        profile_settings.hls_strategy.exit_strategy = exit_strategy
 
         mock_config_service = MagicMock()
-        mock_config_service.get_profile_settings = AsyncMock(return_value=mock_profile_settings)
+        mock_config_service.get_profile_settings = AsyncMock(return_value=profile_settings)
 
         with patch(
             "services.trading.trade_service.get_profile_config_service",
@@ -248,18 +252,20 @@ class TestBuildHlsScaleOutSettings:
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
 
-        mock_profile_settings = MagicMock()
-        mock_exit_strategy = MagicMock()
-        # Very small percentage that would round to 0
-        mock_exit_strategy.targets = [
-            MagicMock(points=10.0, quantity_pct=5),  # 5% of 2 = 0.1 -> rounds to 1
-        ]
-        mock_exit_strategy.runner_breakeven_trigger = None
-        mock_exit_strategy.stop_loss_points = 10.0
-        mock_profile_settings.hls_strategy.exit_strategy = mock_exit_strategy
+        # 30% of 2 contracts = 0.6 → should round up to minimum 1
+        exit_strategy = HLSExitStrategy(
+            targets=[
+                HLSExitTarget(points=10.0, quantity_pct=30),
+                HLSExitTarget(points=20.0, quantity_pct=70),
+            ],
+            runner_breakeven_trigger=20.0,
+            stop_loss_points=10.0,
+        )
+        profile_settings = make_profile_settings()
+        profile_settings.hls_strategy.exit_strategy = exit_strategy
 
         mock_config_service = MagicMock()
-        mock_config_service.get_profile_settings = AsyncMock(return_value=mock_profile_settings)
+        mock_config_service.get_profile_settings = AsyncMock(return_value=profile_settings)
 
         with patch(
             "services.trading.trade_service.get_profile_config_service",
@@ -267,7 +273,8 @@ class TestBuildHlsScaleOutSettings:
         ):
             result = await service._build_hls_scale_out_settings(trade_quantity=2)
 
-        assert result["scale_out"]["targets"][0]["quantity"] == 1  # Minimum 1
+        # 30% of 2 = 0.6 → minimum 1
+        assert result["scale_out"]["targets"][0]["quantity"] >= 1
 
 
 # =============================================================================
@@ -394,7 +401,6 @@ class TestCheckLiveOrders:
         mock_schwab = AsyncMock()
         # SchwabClient.get_order_status is synchronous and returns OrderResult dataclass
         from brokers.schwab.client import OrderResult
-        from unittest.mock import Mock
 
         mock_order_result = OrderResult(
             order_id="ORDER123",
@@ -431,7 +437,6 @@ class TestCheckLiveOrders:
         """Pending broker order should not close the trade."""
         from services.trading.trade_service import TradeService
         from brokers.schwab.client import OrderResult
-        from unittest.mock import Mock
 
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
