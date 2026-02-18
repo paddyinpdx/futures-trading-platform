@@ -65,6 +65,15 @@ export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
     }),
     {
       name: 'keryx-alerts-filters',
+      // selectedProfile deliberately excluded — always start with auto-detect
+      // to avoid stale profile filtering hiding alerts on page load
+      partialize: (state) => ({
+        tradeableSearchText: state.tradeableSearchText,
+        informationalSearchText: state.informationalSearchText,
+        minConfidence: state.minConfidence,
+        selectedDirections: state.selectedDirections,
+        hoursFilter: state.hoursFilter,
+      }),
     },
   ),
 )

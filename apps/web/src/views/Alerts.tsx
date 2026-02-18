@@ -391,6 +391,17 @@ export function Alerts() {
                     }
                   })()}
                 </p>
+                {selectedProfile && (
+                  <p className='text-sm text-muted-foreground'>
+                    Filtering by profile &ldquo;{selectedProfile}&rdquo;.{' '}
+                    <button
+                      onClick={() => setSelectedProfile('')}
+                      className='text-blue-400 hover:underline'
+                    >
+                      Switch to Auto-detect
+                    </button>
+                  </p>
+                )}
               </CardContent>
             </Card>
           )

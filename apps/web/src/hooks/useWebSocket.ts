@@ -209,6 +209,7 @@ export function useWebSocket() {
             icons: data.icons,
             timestamp: data.timestamp,
             qualification_details: data.qualification_details,
+            trade_skip_reason: data.disqualification_reason,
             has_trade: false,
           })
         },
