@@ -599,6 +599,9 @@ class AlertQualifierSubscriber:
                             f"TradeAlertDisqualifiedEvent: {skip_reason} | {event.message}",
                             "🚫",
                         )
+                        await alert_repo.set_trade_skip_reason(
+                            alert_id, skip_reason, effective_backtest_run_id
+                        )
                         await self._publish_disqualified(event, skip_reason, result)
                         return {
                             "action": "disqualified",
@@ -631,6 +634,16 @@ class AlertQualifierSubscriber:
 
             # Publish disqualified on error
             await self._publish_disqualified(event, f"qualification_error: {e}", None)
+
+            # Notify user via TTS + UI toast
+            from services.tts_service import notify_trade_error
+
+            await notify_trade_error(
+                source=event.source,
+                error_msg=str(e),
+                alert_id=event.alert_id,
+            )
+
             return {
                 "action": "error",
                 "reason": f"qualification_error: {e}",
@@ -744,14 +757,25 @@ class AlertQualifierSubscriber:
             )
             open_trade_count = len(open_trades)
 
-            # Count trades opposing the alert direction (they'll be closed by
-            # direction_change logic before the new trade opens)
+            # Count trades opposing the alert direction that will actually be
+            # closed by direction_change before the new trade opens.
+            # When only_close_rev_on_dir_change is enabled, only same-source-family
+            # opposing trades are closed — so only count those.
             if event.direction and open_trades:
                 from repositories.trades import _normalize_direction
 
+                from constants.market import same_source_family
+
                 alert_trade_dir = _normalize_direction(event.direction)
+                only_close_rev = settings.management.only_close_rev_on_dir_change
                 opposing_trade_count = sum(
-                    1 for t in open_trades if t.get("direction") != alert_trade_dir
+                    1
+                    for t in open_trades
+                    if t.get("direction") != alert_trade_dir
+                    and (
+                        not only_close_rev
+                        or same_source_family(event.source, t.get("alert_source"))
+                    )
                 )
 
             # Check for same-direction REV trades (for duplicate_rev_direction gate)

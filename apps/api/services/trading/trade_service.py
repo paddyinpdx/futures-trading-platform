@@ -29,6 +29,7 @@ from uuid import UUID
 import asyncpg
 import pytz
 
+from constants.market import same_source_family
 from context import TimeContext
 from domain import Trade, TradeAlert
 from domain.types import (
@@ -806,8 +807,9 @@ class TradeService:
         label = exit_label(reason)
         points = abs(float(exit_price) - float(trade["entry_price"]))
         pnl_sign = "+" if pnl_dollars >= 0 else "-"
+        trade_id_short = str(trade_id)[:8]
         log_info(
-            f"TradeClosedEvent: {ctx} {ticker_val} {direction_val}|{label}|"
+            f"TradeClosedEvent: [{trade_id_short}] {ctx} {ticker_val} {direction_val}|{label}|"
             f"{pnl_sign}{points:.1f} pts|{pnl_sign}${abs(float(pnl_dollars)):.0f} {pnl_icon(pnl_pct > 0)}",
             exit_reason_icon(reason),
         )
@@ -933,7 +935,6 @@ class TradeService:
                 reason=exit_reason,
                 time_context=time_context,
             )
-            log_info(f"Trade {trade_id} fully closed via {exit_reason}")
 
         return {
             "exit_record": exit_record,
@@ -1837,13 +1838,6 @@ class TradeService:
         open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
 
         # Source-family filtering: when enabled, only close trades from same source family
-        _REV_FAMILY = {"REV", "REVM"}
-
-        def _same_source_family(s1: str | None, s2: str | None) -> bool:
-            if s1 in _REV_FAMILY and s2 in _REV_FAMILY:
-                return True
-            return s1 == s2
-
         source_filtered = False
         incoming_source = alert.get("source")
         config_service = get_profile_config_service()
@@ -1858,7 +1852,7 @@ class TradeService:
                 opposite_direction,
                 "short" if direction == "bullish" else "long",
             ):
-                if source_filtered and not _same_source_family(
+                if source_filtered and not same_source_family(
                     incoming_source, existing_trade.get("alert_source")
                 ):
                     continue  # Skip — different source family
@@ -2076,8 +2070,9 @@ class TradeService:
         src_prefix = f"{src_icon} " if src_icon else ""
         alert_source = (alert.get("source") or "").upper()
         src_label = f"{alert_source} " if alert_source else ""
+        trade_id_short = str(trade["id"])[:8]
         log_info(
-            f"TradeOpenedEvent: {ctx} {src_prefix}{src_label}{ticker} {direction} @ ${entry_price:.2f}{exit_info}",
+            f"TradeOpenedEvent: [{trade_id_short}] {ctx} {src_prefix}{src_label}{ticker} {direction} @ ${entry_price:.2f}{exit_info}",
             "📈",
         )
 
