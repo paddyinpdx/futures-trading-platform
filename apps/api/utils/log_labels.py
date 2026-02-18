@@ -13,6 +13,7 @@ ALERT_SOURCE_ICONS: dict[str, str] = {
     "ORB": "💥",
     "HLS": "📍",
     "FVGREV": "🔷",
+    "FVGMO": "🔶",
 }
 
 # Exit reason → label (from formatExitReason in apps/web/src/utils/exitReasons.ts)

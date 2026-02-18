@@ -36,6 +36,8 @@ export type WebSocketEventType =
   | 'ZoneFilledEvent'
   // Config Events
   | 'ProfileConfigChangedEvent'
+  // Error Events
+  | 'TradeErrorEvent'
   // Auth Events
   | 'SchwabAuthStatus'
 
@@ -302,6 +304,17 @@ export interface ProfileConfigChangedEventData {
 }
 
 // =============================================================================
+// Error Events
+// =============================================================================
+
+export interface TradeErrorEventData {
+  source: string
+  error: string
+  alert_id: string | null
+  timestamp: string
+}
+
+// =============================================================================
 // Auth Events
 // =============================================================================
 
@@ -350,6 +363,8 @@ export interface WebSocketMessageHandlers {
   ZoneFilledEvent?: (data: ZoneFilledEventData) => void
   // Config Events
   ProfileConfigChangedEvent?: (data: ProfileConfigChangedEventData) => void
+  // Error Events
+  TradeErrorEvent?: (data: TradeErrorEventData) => void
   // Auth Events
   SchwabAuthStatus?: (data: SchwabAuthStatusData) => void
   // Audio/Connection

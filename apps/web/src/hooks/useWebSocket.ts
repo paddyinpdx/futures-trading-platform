@@ -9,6 +9,7 @@ import { useAlertsStore } from '@/stores/useAlertsStore'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect } from 'react'
+import { toast } from 'sonner'
 
 export function useWebSocket() {
   const { updatePosition, fetchAll } = usePositionsStore()
@@ -231,6 +232,11 @@ export function useWebSocket() {
               created_at: data.timestamp,
             }])
           }
+        },
+
+        // Error Events
+        TradeErrorEvent: (data) => {
+          toast.error(`Trade error (${data.source}): ${data.error}`, { duration: Infinity })
         },
       })
     }) // end buildWsUrl().then()
