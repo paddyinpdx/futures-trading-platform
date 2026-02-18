@@ -7,11 +7,24 @@ Each test runs in a transaction that gets rolled back for isolation.
 Schema is loaded from db/init.sql + db/migrations/ to match production.
 """
 
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import asyncpg
 import pytest
 from testcontainers.postgres import PostgresContainer
+
+from constants.market import PT_TZ, TIMEZONE_PT
+from schemas.trading_profiles import (
+    ExitSettings,
+    ManagementSettings,
+    PositionSettings,
+    ProfileSettings,
+    QualificationSettings,
+)
 
 
 def get_db_path():
@@ -232,3 +245,170 @@ async def db_with_sample_data(db):
     """)
 
     yield db
+
+
+# =============================================================================
+# Shared test helpers for DB-based tests
+# =============================================================================
+
+TEST_DATE = datetime(2026, 2, 10).date()
+PT = PT_TZ
+
+
+async def insert_test_trade(
+    db,
+    *,
+    ticker: str = "MES1",
+    direction: str = "long",
+    entry_price: float = 6000.0,
+    status: str = "open",
+    pnl_points: float | None = None,
+    closed_at: datetime | None = None,
+    opened_at: datetime | None = None,
+    backtest_run_id=None,
+    exit_settings: str = '{"stop_loss": {"static_price": 5900}}',
+    quantity: int = 1,
+    remaining_quantity: int | None = None,
+    initial_quantity: int | None = None,
+) -> str:
+    """Insert a trade into the real test DB and return its UUID string.
+
+    Sensible defaults for all required columns. Override any field via kwargs.
+    """
+    trade_id = uuid4()
+    if opened_at is None:
+        opened_at = datetime(2026, 2, 10, 7, 30, tzinfo=PT)
+    if remaining_quantity is None:
+        remaining_quantity = quantity
+    if initial_quantity is None:
+        initial_quantity = quantity
+
+    await db.execute(
+        """
+        INSERT INTO trades (
+            id, ticker, direction, entry_price, trading_account,
+            status, pnl_points, closed_at, opened_at, backtest_run_id,
+            exit_settings, quantity, remaining_quantity, initial_quantity
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        """,
+        trade_id,
+        ticker,
+        direction,
+        Decimal(str(entry_price)),
+        "Test",
+        status,
+        Decimal(str(pnl_points)) if pnl_points is not None else None,
+        closed_at,
+        opened_at,
+        backtest_run_id,
+        exit_settings,
+        quantity,
+        remaining_quantity,
+        initial_quantity,
+    )
+    return str(trade_id)
+
+
+async def insert_backtest_run(db, run_id=None, **overrides) -> str:
+    """Insert a minimal backtest_runs row to satisfy FK constraints.
+
+    Returns the run_id as a string.
+    """
+    if run_id is None:
+        run_id = uuid4()
+    date = overrides.get("date", TEST_DATE)
+    config = overrides.get("config_snapshot", "{}")
+
+    await db.execute(
+        """
+        INSERT INTO backtest_runs (id, config_snapshot, date_range_start, date_range_end)
+        VALUES ($1, $2::jsonb, $3, $3)
+        """,
+        run_id,
+        config,
+        date,
+    )
+    return str(run_id)
+
+
+async def insert_alert_and_qualification(
+    db,
+    *,
+    ticker: str = "MES1",
+    source: str = "REV",
+    direction: str = "long",
+    price: float = 6000.0,
+    backtest_run_id=None,
+) -> tuple[str, str]:
+    """Insert a trade_alert and a qualification with action='trade'.
+
+    Returns (alert_id_str, qual_id_str).
+    """
+    alert_id = uuid4()
+    qual_id = uuid4()
+
+    await db.execute(
+        """
+        INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        """,
+        alert_id,
+        ticker,
+        source,
+        direction,
+        Decimal(str(price)),
+        f"{source}|{ticker}|{direction}|{price}",
+    )
+    await db.execute(
+        """
+        INSERT INTO trade_alert_qualifications
+            (id, trade_alert_id, qualification_details, backtest_run_id)
+        VALUES ($1, $2, '{"action": "trade", "tags": []}'::jsonb, $3)
+        """,
+        qual_id,
+        alert_id,
+        backtest_run_id,
+    )
+
+    return str(alert_id), str(qual_id)
+
+
+def make_profile_settings(**overrides) -> ProfileSettings:
+    """Create a real ProfileSettings Pydantic model with sensible defaults.
+
+    Override any nested field via kwargs:
+        make_profile_settings(daily_loss_limit=500.0)
+        make_profile_settings(ticker="MNQ1", max_open_trades=5)
+    """
+    # Extract known shorthand overrides
+    ticker = overrides.pop("ticker", "MES1")
+    quantity = overrides.pop("quantity", 1)
+    stop_loss_points = overrides.pop("stop_loss_points", 10.0)
+    max_open_trades = overrides.pop("max_open_trades", 3)
+    daily_loss_limit = overrides.pop("daily_loss_limit", None)
+    last_entry_time_during_rth = overrides.pop("last_entry_time_during_rth", "12:50")
+
+    return ProfileSettings(
+        position=PositionSettings(ticker=ticker, quantity=quantity),
+        qualification=QualificationSettings(),
+        management=ManagementSettings(
+            exit_settings=ExitSettings(stop_loss_points=stop_loss_points),
+            max_open_trades=max_open_trades,
+            daily_loss_limit=daily_loss_limit,
+            last_entry_time_during_rth=last_entry_time_during_rth,
+        ),
+    )
+
+
+def make_profile_config_service(settings: ProfileSettings | None = None) -> MagicMock:
+    """Create a mock ProfileConfigService that returns real ProfileSettings.
+
+    The service itself is mocked (it's a judgment-call boundary), but
+    the settings it returns are real Pydantic models — not MagicMock.
+    """
+    if settings is None:
+        settings = make_profile_settings()
+    svc = MagicMock()
+    svc.system_config = {"timezone": TIMEZONE_PT, "allowed_tickers": ["MES1"]}
+    svc.get_profile_settings = AsyncMock(return_value=settings)
+    return svc

@@ -1,136 +1,126 @@
 """
 Tests for the daily loss circuit breaker in TradeMonitoringService.
 
+Uses db fixture (testcontainers) — see test_circuit_breaker_integration.py for pattern.
+
 The circuit breaker CLOSES ALL open trades when combined daily P&L
 (realized + unrealized) exceeds the configured daily_loss_limit.
 It fires before all other exit checks (highest priority).
+
+These tests focus on edge cases not covered by test_circuit_breaker_integration.py:
+- CB skipped when limit is None
+- CB skipped when no open trades
+- CB preempts stop loss exit
+- CB exit uses current price as exit_underlying
 """
 
 from datetime import datetime
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
-from constants.market import PT_TZ, TIMEZONE_PT
+from constants.market import PT_TZ
 from context import TimeContext
-from domain.types import TradeRow
+from schemas.system_config import SystemConfig
 from services.trading.trade_monitoring_service import TradeMonitoringService
-
+from tests.unit.conftest import insert_backtest_run, insert_test_trade
 
 PT = PT_TZ
-
-
-def _make_system_config():
-    """Create a mock system config."""
-    config = MagicMock()
-    config.timezone = TIMEZONE_PT
-    config.market_close = "13:00"
-    return config
-
-
-def _make_trade(
-    trade_id: UUID | None = None,
-    direction: str = "long",
-    entry_price: float = 6000.0,
-    ticker: str = "MES1",
-) -> TradeRow:
-    """Create a trade dict matching the TradeRow shape."""
-    return TradeRow(
-        id=trade_id or uuid4(),
-        ticker=ticker,
-        direction=direction,
-        entry_price=Decimal(str(entry_price)),
-        quantity=1,
-        remaining_quantity=1,
-        initial_quantity=1,
-        status="open",
-        opened_at=datetime(2026, 2, 10, 7, 30, tzinfo=PT),
-        exit_settings=None,
-        breakeven_triggered=False,
-        peak_pnl_pts=Decimal("0"),
-        max_drawdown_pts=Decimal("0"),
-        live=False,
-        runner_breakeven_triggered=False,
-    )
 
 
 class TestCircuitBreakerCloseAll:
     """Tests for circuit breaker closing all open trades."""
 
     @pytest.mark.asyncio
-    async def test_cb_closes_all_trades_when_combined_pnl_exceeds_limit(self):
+    async def test_cb_closes_all_trades_when_combined_pnl_exceeds_limit(self, db):
         """Circuit breaker should close ALL open trades when combined P&L exceeds limit."""
-        db_pool = MagicMock()
-        config = _make_system_config()
-        service = TradeMonitoringService(db_pool, config)
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+        bt_run_id = uuid4()
+        await insert_backtest_run(db, bt_run_id)
 
-        trade1 = _make_trade()
-        trade2 = _make_trade()
-        backtest_run_id = uuid4()
+        # Insert realized losses: -110pts * $5 = -$550
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-110.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
 
-        # Mock repos
-        service.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade1, trade2])
-        service.repos.trades.get_daily_realized_pnl = AsyncMock(return_value=-300.0)
-        service.repos.trades.get_daily_combined_pnl = AsyncMock(return_value=-550.0)
+        # Two open trades
+        trade1_id = await insert_test_trade(
+            db, status="open", entry_price=6000.0, backtest_run_id=bt_run_id
+        )
+        trade2_id = await insert_test_trade(
+            db, status="open", entry_price=6010.0, backtest_run_id=bt_run_id
+        )
 
         tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
             ticker="MES1",
-            current_price=5970.0,
+            current_price=6000.0,  # At entry for trade1, no extra unrealized
             time_context=tc,
             daily_loss_limit=500.0,
-            backtest_run_id=backtest_run_id,
+            backtest_run_id=bt_run_id,
         )
 
         assert result.circuit_breaker_triggered is True
         assert len(result.exits) == 2
         assert all(e.reason == "daily_loss_circuit_breaker" for e in result.exits)
-        assert {e.trade_id for e in result.exits} == {trade1["id"], trade2["id"]}
+        assert {str(e.trade_id) for e in result.exits} == {trade1_id, trade2_id}
 
     @pytest.mark.asyncio
-    async def test_cb_not_triggered_when_below_limit(self):
+    async def test_cb_not_triggered_when_below_limit(self, db):
         """Circuit breaker should NOT trigger when combined P&L is above negative limit."""
-        db_pool = MagicMock()
-        config = _make_system_config()
-        service = TradeMonitoringService(db_pool, config)
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+        bt_run_id = uuid4()
+        await insert_backtest_run(db, bt_run_id)
 
-        trade1 = _make_trade()
-        backtest_run_id = uuid4()
-
-        service.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade1])
-        service.repos.trades.get_daily_realized_pnl = AsyncMock(return_value=-100.0)
-        service.repos.trades.get_daily_combined_pnl = AsyncMock(return_value=-200.0)
+        # Small realized loss: -20pts * $5 = -$100
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-20.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+        await insert_test_trade(db, status="open", entry_price=6000.0, backtest_run_id=bt_run_id)
 
         tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
             ticker="MES1",
-            current_price=5990.0,
+            current_price=5990.0,  # 10pts loss unrealized → -$50
             time_context=tc,
             daily_loss_limit=500.0,
-            backtest_run_id=backtest_run_id,
+            backtest_run_id=bt_run_id,
         )
 
+        # -$100 realized + -$50 unrealized = -$150 < -$500 limit
         assert result.circuit_breaker_triggered is False
-        # No CB exits (may have other exits from per-trade logic)
         assert not any(e.reason == "daily_loss_circuit_breaker" for e in result.exits)
 
     @pytest.mark.asyncio
-    async def test_cb_skipped_when_limit_is_none(self):
+    async def test_cb_skipped_when_limit_is_none(self, db):
         """Circuit breaker should be skipped when daily_loss_limit is None."""
-        db_pool = MagicMock()
-        config = _make_system_config()
-        service = TradeMonitoringService(db_pool, config)
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+        bt_run_id = uuid4()
+        await insert_backtest_run(db, bt_run_id)
 
-        trade1 = _make_trade()
-
-        service.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade1])
-        # These should NOT be called when limit is None
-        service.repos.trades.get_daily_realized_pnl = AsyncMock()
-        service.repos.trades.get_daily_combined_pnl = AsyncMock()
+        # Huge realized loss — should be irrelevant since CB is disabled
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-500.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+        await insert_test_trade(db, status="open", entry_price=6000.0, backtest_run_id=bt_run_id)
 
         tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
@@ -139,21 +129,18 @@ class TestCircuitBreakerCloseAll:
             current_price=5990.0,
             time_context=tc,
             daily_loss_limit=None,  # Disabled
+            backtest_run_id=bt_run_id,
         )
 
         assert result.circuit_breaker_triggered is False
-        service.repos.trades.get_daily_combined_pnl.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_cb_skipped_when_no_open_trades(self):
+    async def test_cb_skipped_when_no_open_trades(self, db):
         """Circuit breaker should be skipped when there are no open trades."""
-        db_pool = MagicMock()
-        config = _make_system_config()
-        service = TradeMonitoringService(db_pool, config)
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
 
-        service.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[])
-        service.repos.trades.get_daily_combined_pnl = AsyncMock()
-
+        # No trades at all
         tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
@@ -165,34 +152,46 @@ class TestCircuitBreakerCloseAll:
 
         assert result.circuit_breaker_triggered is False
         assert len(result.exits) == 0
-        service.repos.trades.get_daily_combined_pnl.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_cb_preempts_other_exit_checks(self):
-        """When CB fires, it should preempt ALL other exit checks (stop loss, trailing, etc.)."""
-        db_pool = MagicMock()
-        config = _make_system_config()
-        service = TradeMonitoringService(db_pool, config)
+    async def test_cb_preempts_other_exit_checks(self, db):
+        """When CB fires, it should preempt ALL other exit checks (stop loss, etc.).
 
-        # Create a trade with exit_settings that would trigger a stop loss
-        trade1 = _make_trade(entry_price=6000.0)
-        trade1["exit_settings"] = {
-            "stop_loss_points": 5,  # Would trigger at 5995
-        }
-        backtest_run_id = uuid4()
+        Trade has stop_loss_points=5 which would trigger at 5995.
+        But CB also fires. CB should take priority — exit reason should be
+        'daily_loss_circuit_breaker', not 'stop_loss'.
+        """
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+        bt_run_id = uuid4()
+        await insert_backtest_run(db, bt_run_id)
 
-        service.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade1])
-        service.repos.trades.get_daily_realized_pnl = AsyncMock(return_value=-400.0)
-        service.repos.trades.get_daily_combined_pnl = AsyncMock(return_value=-600.0)
+        # Big realized loss to trigger CB
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-120.0,
+            closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+
+        # Open trade with tight stop loss (5pts from 6000 → triggers at 5995)
+        await insert_test_trade(
+            db,
+            status="open",
+            entry_price=6000.0,
+            exit_settings='{"stop_loss_points": 5}',
+            backtest_run_id=bt_run_id,
+        )
 
         tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
             ticker="MES1",
-            current_price=5980.0,  # Below stop loss AND circuit breaker
+            current_price=5980.0,  # Below both stop loss AND circuit breaker
             time_context=tc,
             daily_loss_limit=500.0,
-            backtest_run_id=backtest_run_id,
+            backtest_run_id=bt_run_id,
         )
 
         # CB should have fired, not stop loss
@@ -201,18 +200,22 @@ class TestCircuitBreakerCloseAll:
         assert result.exits[0].reason == "daily_loss_circuit_breaker"
 
     @pytest.mark.asyncio
-    async def test_cb_result_flag_set(self):
-        """The circuit_breaker_triggered flag should be set on the result."""
-        db_pool = MagicMock()
-        config = _make_system_config()
-        service = TradeMonitoringService(db_pool, config)
+    async def test_cb_uses_current_price_as_exit_underlying(self, db):
+        """The exit_underlying should be the current market price when CB fires."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+        bt_run_id = uuid4()
+        await insert_backtest_run(db, bt_run_id)
 
-        trade1 = _make_trade()
-        backtest_run_id = uuid4()
-
-        service.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade1])
-        service.repos.trades.get_daily_realized_pnl = AsyncMock(return_value=-500.0)
-        service.repos.trades.get_daily_combined_pnl = AsyncMock(return_value=-600.0)
+        # Realized loss to trigger CB
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-120.0,
+            closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+        await insert_test_trade(db, status="open", entry_price=6000.0, backtest_run_id=bt_run_id)
 
         tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
@@ -221,9 +224,8 @@ class TestCircuitBreakerCloseAll:
             current_price=5970.0,
             time_context=tc,
             daily_loss_limit=500.0,
-            backtest_run_id=backtest_run_id,
+            backtest_run_id=bt_run_id,
         )
 
         assert result.circuit_breaker_triggered is True
-        # Should use current price as exit price
         assert result.exits[0].exit_underlying == Decimal("5970.0")

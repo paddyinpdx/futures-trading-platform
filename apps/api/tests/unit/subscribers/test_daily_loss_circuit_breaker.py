@@ -1,46 +1,52 @@
 """
 Tests for the daily loss circuit breaker in AlertQualifierSubscriber.
 
+Uses db fixture (testcontainers) — see test_trade_opening_invariant.py for pattern.
+
 The circuit breaker blocks new trades when combined daily P&L
 (realized + unrealized) exceeds a configurable threshold (daily_loss_limit).
 The monitoring service handles closing open trades; this subscriber
 prevents opening NEW trades on top of existing losses.
+
+These tests exercise REAL P&L calculations against a real PostgreSQL database.
+Only true externals are mocked: event bus and alert pair routing.
 """
 
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
 
 import pytz
 import pytest
 
-from constants.market import PT_TZ, TIMEZONE_PT
+from constants.market import PT_TZ
 from events.types import TradeAlertStoredEvent
+from tests.unit.conftest import (
+    insert_alert_and_qualification,
+    insert_test_trade,
+    make_profile_config_service,
+    make_profile_settings,
+)
 
 
 PT = PT_TZ
 UTC = pytz.UTC
 
-# Patch paths — these are local imports inside handle(), so patch at the source module
-_ALERT_REPO = "repositories.alerts.AlertRepository"
-_TRADE_REPO = "repositories.trades.TradeRepository"
-_REPOS = "repositories.Repositories"
+# Patch paths — true externals only
 _BUILD_PAIRS = "subscribers.alert_subscriber._build_usable_alert_pairs"
 _EVENT_BUS = "subscribers.alert_subscriber.get_event_bus"
-_BT_RUN_REPO = "repositories.backtest_runs.BacktestRunRepository"
 
 
 def _make_event(
+    alert_id: str,
     source: str = "REV",
     ticker: str = "MES1",
     direction: str = "bullish",
     price: float = 6000.0,
-    backtest_run_id: str | None = None,
     time_context: MagicMock | None = None,
 ) -> TradeAlertStoredEvent:
-    """Create a TradeAlertStoredEvent for testing."""
+    """Create a TradeAlertStoredEvent with a real alert_id from the DB."""
     return TradeAlertStoredEvent(
-        alert_id=str(uuid4()),
+        alert_id=alert_id,
         ticker=ticker,
         source=source,
         message=f"REV {direction}",
@@ -48,84 +54,123 @@ def _make_event(
         price=price,
         icons="🔄",
         timestamp=datetime.now(UTC),
-        backtest_run_id=backtest_run_id,
+        backtest_run_id=None,
         time_context=time_context,
     )
 
 
-def _make_settings(daily_loss_limit: float | None = None) -> MagicMock:
-    """Create a mock ProfileSettings with daily_loss_limit."""
-    settings = MagicMock()
-    settings.position.ticker = "MES1"
-    settings.management.daily_loss_limit = daily_loss_limit
-    settings.management.max_open_trades = 3
-    settings.management.last_entry_time_during_rth = "12:50"
-    settings.qualification.alert_types = MagicMock()
-    settings.qualification.model_dump.return_value = {"gates": {}}
-    return settings
+def _make_time_context(current_time: datetime) -> MagicMock:
+    """Create a minimal time_context mock with a known current_time.
 
-
-def _make_profile_config_service(settings: MagicMock) -> MagicMock:
-    """Create a mock ProfileConfigService."""
-    svc = MagicMock()
-    svc.system_config = {"timezone": TIMEZONE_PT, "allowed_tickers": ["MES1"]}
-    svc.get_profile_settings = AsyncMock(return_value=settings)
-    return svc
-
-
-def _mock_alert_repo(qual_id=None):
-    """Create a mock AlertRepository."""
-    repo = MagicMock()
-    repo.store_qualification = AsyncMock(return_value=qual_id or uuid4())
-    repo.store_early_disqualification = AsyncMock(return_value=qual_id or uuid4())
-    return repo
-
-
-def _mock_trade_repo(combined_pnl: float = 0.0, realized_pnl: float = 0.0):
-    """Create a mock TradeRepository with given daily P&L."""
-    repo = MagicMock()
-    repo.get_daily_realized_pnl = AsyncMock(return_value=realized_pnl)
-    repo.get_daily_combined_pnl = AsyncMock(return_value=combined_pnl)
-    repo.get_open_trades_by_ticker = AsyncMock(return_value=[])
-    return repo
-
-
-def _mock_repos(realized_pnl: float = 0.0):
-    """Create a mock Repositories class for live mode effective state."""
-    mock_repos_instance = MagicMock()
-    mock_repos_instance.get_effective_daily_realized_pnl = AsyncMock(return_value=realized_pnl)
-    mock_repos_cls = MagicMock(return_value=mock_repos_instance)
-    return mock_repos_cls
+    TimeContext is an external boundary (backtest time provider), so mocking
+    is appropriate. We only need current_time for the circuit breaker check.
+    After the CB check, the code uses time_context for levels/zones too.
+    """
+    tc = MagicMock()
+    tc.current_time = current_time
+    tc.get_levels = MagicMock(return_value={})
+    tc.get_active_zones = MagicMock(return_value=[])
+    tc.get_market_conditions = MagicMock(return_value=None)
+    tc.prices = []
+    tc.get_price = MagicMock(return_value=None)
+    return tc
 
 
 class TestDailyLossCircuitBreakerBlocks:
-    """Tests where the circuit breaker SHOULD block trades."""
+    """Tests where the circuit breaker SHOULD block trades.
+
+    These insert real trades into the DB with known P&L values, then verify
+    the subscriber correctly calculates combined P&L and blocks the trade.
+    Disqualification records are verified in the database.
+    """
 
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
-    async def test_triggered_when_combined_losses_exceed_limit(self, mock_bus, mock_pairs):
-        """When combined P&L exceeds the limit, trade is blocked."""
+    async def test_triggered_when_realized_losses_exceed_limit(self, mock_bus, mock_pairs, db):
+        """When realized P&L exceeds the limit, trade is blocked.
+
+        MES1 multiplier = 5, so pnl_points=-100 → -$500 per contract.
+        With daily_loss_limit=400, -$500 > -$400 → CB fires.
+        """
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
-        settings = _make_settings(daily_loss_limit=400.0)
-        profile_svc = _make_profile_config_service(settings)
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
         mock_pairs.return_value = {("REV", "MES1")}
-        db_pool = MagicMock()
+        mock_bus.return_value.publish = AsyncMock()
+
+        # Insert a real trade_alert for the event's alert_id
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # Insert a closed trade with enough losses to exceed limit
+        # MES1 multiplier=5, pnl_points=-100 → -$500 realized
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-100.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
 
         subscriber = AlertQualifierSubscriber(
-            get_db_pool=lambda: db_pool,
+            get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
         )
-        event = _make_event()
 
-        with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=-500.0)),
-            patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-            patch(_REPOS, _mock_repos()),
-        ):
-            mock_bus.return_value.publish = AsyncMock()
-            result = await subscriber.handle(event)
+        result = await subscriber.handle(event)
+
+        assert result["action"] == "disqualified"
+        assert result["reason"] == "daily_loss_limit_reached"
+
+        # Verify disqualification record was persisted in DB
+        row = await db.fetchrow(
+            """
+            SELECT trade_skip_reason FROM trade_alert_qualifications
+            WHERE trade_alert_id = $1 ORDER BY created_at DESC LIMIT 1
+            """,
+            __import__("uuid").UUID(alert_id),
+        )
+        assert row is not None
+        assert row["trade_skip_reason"] == "daily_loss_limit_reached"
+
+    @pytest.mark.asyncio
+    @patch(_BUILD_PAIRS)
+    @patch(_EVENT_BUS)
+    async def test_triggered_at_exact_limit(self, mock_bus, mock_pairs, db):
+        """When combined P&L exactly equals the negative limit, trade is blocked.
+
+        MES1 multiplier=5, pnl_points=-80 → -$400. daily_loss_limit=400.
+        combined_pnl (-$400) <= -daily_loss_limit (-$400) → CB fires.
+        """
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
+        mock_pairs.return_value = {("REV", "MES1")}
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # -80 points * 5 multiplier = exactly -$400
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-80.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: profile_svc,
+        )
+
+        result = await subscriber.handle(event)
 
         assert result["action"] == "disqualified"
         assert result["reason"] == "daily_loss_limit_reached"
@@ -133,193 +178,278 @@ class TestDailyLossCircuitBreakerBlocks:
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
-    async def test_triggered_at_exact_limit(self, mock_bus, mock_pairs):
-        """When combined P&L exactly equals the limit, trade is blocked."""
+    async def test_triggered_with_multiple_losing_trades(self, mock_bus, mock_pairs, db):
+        """Combined losses from multiple closed trades exceed the limit.
+
+        Two losing trades: -40pts (-$200) + -50pts (-$250) = -$450 > -$400 limit.
+        """
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
-        settings = _make_settings(daily_loss_limit=400.0)
-        profile_svc = _make_profile_config_service(settings)
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
         mock_pairs.return_value = {("REV", "MES1")}
-        db_pool = MagicMock()
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-40.0,
+            closed_at=datetime(2026, 2, 10, 8, 30, tzinfo=PT),
+        )
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-50.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
 
         subscriber = AlertQualifierSubscriber(
-            get_db_pool=lambda: db_pool,
+            get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
         )
-        event = _make_event()
 
-        with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=-400.0)),
-            patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-            patch(_REPOS, _mock_repos()),
-        ):
-            mock_bus.return_value.publish = AsyncMock()
-            result = await subscriber.handle(event)
+        result = await subscriber.handle(event)
 
         assert result["action"] == "disqualified"
-        assert "daily_loss_limit_reached" in result["reason"]
+        assert result["reason"] == "daily_loss_limit_reached"
 
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
-    async def test_backtest_uses_time_context_for_today_start(self, mock_bus, mock_pairs):
-        """In backtest mode, today_start is derived from time_context.current_time."""
+    async def test_unrealized_loss_pushes_past_limit(self, mock_bus, mock_pairs, db):
+        """Unrealized losses on open trades push combined P&L past the limit.
+
+        Realized: -30pts → -$150 (below $400 limit)
+        Open long at 6000, current_price=5970 → 30pts unrealized loss → -$150
+        Combined: -$150 + -$150 = -$300 (still below)
+
+        But with larger losses:
+        Realized: -60pts → -$300
+        Open long at 6000, current_price=5970 → -30pts → -$150
+        Combined: -$300 + -$150 = -$450 > -$400 → CB fires
+        """
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
-        settings = _make_settings(daily_loss_limit=400.0)
-        profile_svc = _make_profile_config_service(settings)
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
         mock_pairs.return_value = {("REV", "MES1")}
-        db_pool = MagicMock()
-        backtest_run_id = str(uuid4())
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # Closed trade: -60pts * 5 = -$300 realized
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-60.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        # Open long at 6000; at current_price=5970, unrealized = -30pts * 5 = -$150
+        await insert_test_trade(
+            db,
+            status="open",
+            direction="long",
+            entry_price=6000.0,
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        # Alert price = current price for unrealized calculation
+        event = _make_event(alert_id=alert_id, price=5970.0, time_context=tc)
 
         subscriber = AlertQualifierSubscriber(
-            get_db_pool=lambda: db_pool,
+            get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
         )
 
-        tc = MagicMock()
-        tc.current_time = datetime(2026, 2, 5, 14, 30, tzinfo=PT)
-        event = _make_event(backtest_run_id=backtest_run_id, time_context=tc)
+        result = await subscriber.handle(event)
 
-        mock_tr = _mock_trade_repo(combined_pnl=-500.0, realized_pnl=-500.0)
-        mock_repos_instance = MagicMock()
-        mock_repos_instance.get_effective_daily_realized_pnl = AsyncMock(return_value=-500.0)
-        with (
-            patch(_TRADE_REPO, return_value=mock_tr),
-            patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-            patch(_REPOS, return_value=mock_repos_instance),
-        ):
-            mock_bus.return_value.publish = AsyncMock()
-            result = await subscriber.handle(event)
-
+        # -$300 realized + -$150 unrealized = -$450 > -$400 limit
         assert result["action"] == "disqualified"
-        assert "daily_loss_limit_reached" in result["reason"]
-
-        # Verify today_start was midnight of Feb 5
-        call_args = mock_repos_instance.get_effective_daily_realized_pnl.call_args
-        today_start = call_args[1]["day_start"]
-        assert today_start.hour == 0
-        assert today_start.minute == 0
-        assert today_start.day == 5
+        assert result["reason"] == "daily_loss_limit_reached"
 
 
 class TestDailyLossCircuitBreakerPassThrough:
     """Tests where the circuit breaker should NOT block trades.
 
-    These verify the circuit breaker itself doesn't fire — they don't exercise
-    the full qualification pipeline, so if the result is 'error' from downstream
-    mocking issues, that's fine as long as it's not 'daily_loss_limit_reached'.
+    These verify the circuit breaker doesn't fire when P&L is within limits.
+    After passing the CB check, the code continues to the full qualification
+    pipeline — we provide a time_context with empty data so the qualifier
+    runs but with no context (all gates disabled = trade action).
     """
 
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
-    async def test_disabled_when_limit_is_none(self, mock_bus, mock_pairs):
+    async def test_disabled_when_limit_is_none(self, mock_bus, mock_pairs, db):
         """When daily_loss_limit is None, circuit breaker is skipped entirely."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
-        settings = _make_settings(daily_loss_limit=None)
-        profile_svc = _make_profile_config_service(settings)
+        settings = make_profile_settings(daily_loss_limit=None)
+        profile_svc = make_profile_config_service(settings)
         mock_pairs.return_value = {("REV", "MES1")}
-        db_pool = MagicMock()
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # Insert a trade with big losses — should be irrelevant since CB is disabled
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-200.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
 
         subscriber = AlertQualifierSubscriber(
-            get_db_pool=lambda: db_pool,
+            get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
         )
-        event = _make_event()
 
-        # We don't mock TradeRepository — if circuit breaker tried to call it,
-        # it would fail. The test passing proves the breaker was skipped.
-        with (
-            patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-        ):
-            mock_bus.return_value.publish = AsyncMock()
-            result = await subscriber.handle(event)
+        result = await subscriber.handle(event)
 
-        # Circuit breaker should NOT have fired
+        # CB should NOT have fired — trade proceeds to qualification
         assert "daily_loss_limit_reached" not in result.get("reason", "")
 
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
-    async def test_not_triggered_when_losses_below_limit(self, mock_bus, mock_pairs):
-        """When combined P&L is below the limit, circuit breaker does not fire."""
+    async def test_not_triggered_when_losses_below_limit(self, mock_bus, mock_pairs, db):
+        """When combined P&L is below the limit, circuit breaker does not fire.
+
+        -30pts * 5 = -$150 realized. Limit=$400. -$150 > -$400 → no trigger.
+        """
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
-        settings = _make_settings(daily_loss_limit=400.0)
-        profile_svc = _make_profile_config_service(settings)
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
         mock_pairs.return_value = {("REV", "MES1")}
-        db_pool = MagicMock()
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # Modest loss: -30pts * 5 = -$150 (well below $400 limit)
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-30.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
 
         subscriber = AlertQualifierSubscriber(
-            get_db_pool=lambda: db_pool,
+            get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
         )
-        event = _make_event()
 
-        with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=-200.0)),
-            patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-            patch(_REPOS, _mock_repos()),
-        ):
-            mock_bus.return_value.publish = AsyncMock()
-            result = await subscriber.handle(event)
-
-        assert "daily_loss_limit_reached" not in result.get("reason", "")
-
-    @pytest.mark.asyncio
-    @patch(_BUILD_PAIRS)
-    @patch(_EVENT_BUS)
-    async def test_zero_pnl_does_not_trigger(self, mock_bus, mock_pairs):
-        """When combined P&L is zero, circuit breaker does not fire."""
-        from subscribers.alert_subscriber import AlertQualifierSubscriber
-
-        settings = _make_settings(daily_loss_limit=400.0)
-        profile_svc = _make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
-        db_pool = MagicMock()
-
-        subscriber = AlertQualifierSubscriber(
-            get_db_pool=lambda: db_pool,
-            get_profile_config_service=lambda: profile_svc,
-        )
-        event = _make_event()
-
-        with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=0.0)),
-            patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-            patch(_REPOS, _mock_repos()),
-        ):
-            mock_bus.return_value.publish = AsyncMock()
-            result = await subscriber.handle(event)
+        result = await subscriber.handle(event)
 
         assert "daily_loss_limit_reached" not in result.get("reason", "")
 
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
-    async def test_positive_pnl_does_not_trigger(self, mock_bus, mock_pairs):
-        """When combined P&L is positive, circuit breaker does not fire."""
+    async def test_zero_pnl_does_not_trigger(self, mock_bus, mock_pairs, db):
+        """When there are no closed trades (zero P&L), circuit breaker does not fire."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
-        settings = _make_settings(daily_loss_limit=400.0)
-        profile_svc = _make_profile_config_service(settings)
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
         mock_pairs.return_value = {("REV", "MES1")}
-        db_pool = MagicMock()
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+        # No trades inserted — zero P&L
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
 
         subscriber = AlertQualifierSubscriber(
-            get_db_pool=lambda: db_pool,
+            get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
         )
-        event = _make_event()
 
-        with (
-            patch(_TRADE_REPO, return_value=_mock_trade_repo(combined_pnl=300.0)),
-            patch(_ALERT_REPO, return_value=_mock_alert_repo()),
-            patch(_REPOS, _mock_repos()),
-        ):
-            mock_bus.return_value.publish = AsyncMock()
-            result = await subscriber.handle(event)
+        result = await subscriber.handle(event)
+
+        assert "daily_loss_limit_reached" not in result.get("reason", "")
+
+    @pytest.mark.asyncio
+    @patch(_BUILD_PAIRS)
+    @patch(_EVENT_BUS)
+    async def test_positive_pnl_does_not_trigger(self, mock_bus, mock_pairs, db):
+        """When combined P&L is positive (winning trades), circuit breaker does not fire."""
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
+        mock_pairs.return_value = {("REV", "MES1")}
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # Winning trade: +40pts * 5 = +$200
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=40.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: profile_svc,
+        )
+
+        result = await subscriber.handle(event)
+
+        assert "daily_loss_limit_reached" not in result.get("reason", "")
+
+    @pytest.mark.asyncio
+    @patch(_BUILD_PAIRS)
+    @patch(_EVENT_BUS)
+    async def test_yesterday_losses_not_counted(self, mock_bus, mock_pairs, db):
+        """Losses from yesterday should NOT count toward today's circuit breaker.
+
+        Trade closed yesterday (Feb 9) with huge loss. Today (Feb 10) should start fresh.
+        """
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
+        mock_pairs.return_value = {("REV", "MES1")}
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # Yesterday's loss — should not count
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-200.0,
+            closed_at=datetime(2026, 2, 9, 12, 0, tzinfo=PT),
+            opened_at=datetime(2026, 2, 9, 7, 30, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: profile_svc,
+        )
+
+        result = await subscriber.handle(event)
 
         assert "daily_loss_limit_reached" not in result.get("reason", "")
