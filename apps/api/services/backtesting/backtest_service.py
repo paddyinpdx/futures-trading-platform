@@ -126,6 +126,7 @@ from utils.instruments import (
     get_contract_multiplier,
     get_futures_multiplier,
     get_instrument_type,
+    get_trade_pnl_dollars as _get_trade_pnl_dollars,
     is_futures_ticker,
     is_market_hours_for_ticker,
 )
@@ -937,7 +938,7 @@ async def _run_single_day_impl(
                         _eq_open_trades = []
                         for t in _eq_day_trades:
                             if t["status"] == "closed":
-                                _eq_realized += float(t.get("pnl_dollars") or 0)
+                                _eq_realized += _get_trade_pnl_dollars(t)
                             else:
                                 for ex in (_bt_exits or {}).get(str(t["id"]), []):
                                     _eq_realized += (
@@ -1100,7 +1101,7 @@ async def _run_single_day_impl(
                         _eq_open_trades = []
                         for t in _eq_day_trades:
                             if t["status"] == "closed":
-                                _eq_realized += float(t.get("pnl_dollars") or 0)
+                                _eq_realized += _get_trade_pnl_dollars(t)
                             else:
                                 for ex in (_bt_exits or {}).get(str(t["id"]), []):
                                     _eq_realized += (
@@ -1213,8 +1214,8 @@ async def _run_single_day_impl(
     # Day P&L summary
     total_pnl = 0.0
     if closed_trades:
-        total_pnl = sum(float(t.get("pnl_dollars", 0) or 0) for t in closed_trades)
-        wins = sum(1 for t in closed_trades if float(t.get("pnl_dollars", 0) or 0) > 0)
+        total_pnl = sum(_get_trade_pnl_dollars(t) for t in closed_trades)
+        wins = sum(1 for t in closed_trades if float(t.get("pnl_points", 0) or 0) > 0)
         losses = len(closed_trades) - wins
         emoji = "🟢💲" if total_pnl >= 0 else "🔴💲"
         summary = (
@@ -1262,7 +1263,7 @@ async def _run_single_day_impl(
         if cb_trades:
             cb_closed_times = [t["closed_at"] for t in cb_trades if t["closed_at"] is not None]
             earliest_cb = min(cb_closed_times) if cb_closed_times else None
-            cb_pnl = sum(float(t.get("pnl_dollars", 0) or 0) for t in cb_trades)
+            cb_pnl = sum(_get_trade_pnl_dollars(t) for t in cb_trades)
             equity_metrics["circuit_breaker"] = cast(
                 JsonValue,
                 {

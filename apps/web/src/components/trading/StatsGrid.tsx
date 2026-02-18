@@ -24,6 +24,7 @@ interface StatsGridProps {
   openCount?: number
   carriedOverCount?: number
   circuitBreaker?: CircuitBreakerDisplay | null
+  days?: number
 }
 
 export function StatsGrid({
@@ -40,6 +41,7 @@ export function StatsGrid({
   openCount,
   carriedOverCount,
   circuitBreaker,
+  days,
 }: StatsGridProps) {
   const breakevens = totalTrades - wins - losses - (openCount ?? 0) - (carriedOverCount ?? 0)
   const showEquity = (maxProfit != null && maxProfit > 0)
@@ -57,10 +59,20 @@ export function StatsGrid({
     >
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-          <CardTitle className='text-sm font-medium'>Total Trades</CardTitle>
+          <CardTitle className='text-sm font-medium'>
+            {days != null && days > 1 ? 'Trades / Days' : 'Total Trades'}
+          </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className='text-2xl font-bold'>{totalTrades}</div>
+          <div className='text-2xl font-bold'>
+            {days != null && days > 1
+              ? (
+                <>
+                  {totalTrades} <span className='text-sm font-normal'>over</span> {days}
+                </>
+              )
+              : totalTrades}
+          </div>
         </CardContent>
       </Card>
 

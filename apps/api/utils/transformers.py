@@ -395,30 +395,19 @@ def transform_pnl_from_trade(
 ) -> dict[str, Any]:
     """Transform P&L fields from stored trade values (for closed trades).
 
-    Uses 2 decimal places for pnl_pct to accurately represent small percentage
-    changes for futures trades (e.g., 0.08% on a 5-point move).
-
-    Points are the weighted average per contract, derived from pnl_dollars.
-    This correctly handles scale-out trades where exits occur at different prices.
+    pnl_points is stored in DB. pnl_dollars and pnl_pct are derived at read time.
     """
-    pnl_dollars = float(trade.get("pnl_dollars") or 0)
-    ticker = trade.get("ticker", "")
-    initial_qty = trade.get("initial_quantity")
-    quantity = initial_qty if initial_qty is not None else trade.get("quantity", 1)
-    multiplier = get_contract_multiplier(ticker) if ticker else 0
-    if quantity and multiplier:
-        points = round(pnl_dollars / (multiplier * quantity), 2)
-    else:
-        # Fallback to entry/exit calculation
-        entry_price = float(trade.get("entry_price") or 0)
-        exit_price = float(trade.get("exit_price") or entry_price)
-        direction = trade.get("direction", "long")
-        points = compute_points(entry_price, exit_price, direction)
+    from utils.instruments import derive_pnl_pct, get_trade_pnl_dollars
+
+    points = float(trade.get("pnl_points") or 0)
+    pnl_dollars = get_trade_pnl_dollars(trade)
+    entry_price = float(trade.get("entry_price") or 0)
+    pnl_pct = round(derive_pnl_pct(points, entry_price), 2)
 
     return {
-        "points": points,
-        "pnl_pct": safe_round(trade.get("pnl_pct"), 2) or 0,
-        "pnl_dollars": safe_round(trade.get("pnl_dollars"), 2) or 0,
+        "points": round(points, 2),
+        "pnl_pct": pnl_pct,
+        "pnl_dollars": round(pnl_dollars, 2),
         "peak_pnl_pts": safe_round(trade.get("peak_pnl_pts"), 2) or 0,
         "max_drawdown_pts": safe_round(trade.get("max_drawdown_pts"), 2) or 0,
     }
@@ -463,12 +452,16 @@ def transform_history_position(
         max_drawdown_pts: Max drawdown in points
         max_drawdown_dollars: Max drawdown in dollars
     """
+    from utils.instruments import derive_pnl_pct, get_trade_pnl_dollars
+
     result = transform_base_trade_fields(trade)
     result.update(transform_exit_fields(trade))
 
-    # Use calculated P&L values (2 decimal places for accuracy)
-    result["pnl_pct"] = safe_round(trade.get("pnl_pct"), 2) or 0
-    result["pnl_dollars"] = safe_round(trade.get("pnl_dollars"), 2) or 0
+    # Derive pnl_pct and pnl_dollars from stored pnl_points
+    pnl_pts = float(trade.get("pnl_points") or 0)
+    entry_price = float(trade.get("entry_price") or 0)
+    result["pnl_pct"] = round(derive_pnl_pct(pnl_pts, entry_price), 2)
+    result["pnl_dollars"] = round(get_trade_pnl_dollars(trade), 2)
     result["peak_pnl_pts"] = round(peak_pnl_pts, 2)
     result["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
     result["max_drawdown_pts"] = round(max_drawdown_pts, 2)

@@ -52,10 +52,12 @@ async def _create_and_close_trade(
         trade_data["opened_at"] = closed_at - timedelta(hours=1)
     trade = await repo.create_trade(trade_data)
 
+    # Convert dollars to points: pnl_points = pnl_dollars / (multiplier * quantity)
+    # MES1 multiplier = 5, quantity = 1
+    pnl_points = pnl_dollars / (5 * 1)
     close_data = {
         "exit_price": Decimal("6010.00") if pnl_dollars >= 0 else Decimal("5990.00"),
-        "pnl_pct": Decimal("1.0"),
-        "pnl_dollars": Decimal(str(pnl_dollars)),
+        "pnl_points": Decimal(str(pnl_points)),
     }
     if closed_at:
         close_data["closed_at"] = closed_at

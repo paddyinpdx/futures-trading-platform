@@ -274,7 +274,7 @@ class TestRealisticTradingScenarios:
         entry_price: float,
         qty: int = 5,
         status: str = "open",
-        pnl_dollars: float = 0.0,
+        pnl_points: float = 0.0,
         opened_at: datetime | None = None,
     ) -> dict:
         return {
@@ -284,7 +284,8 @@ class TestRealisticTradingScenarios:
             "remaining_quantity": qty,
             "initial_quantity": qty,
             "status": status,
-            "pnl_dollars": Decimal(str(pnl_dollars)),
+            "pnl_points": Decimal(str(pnl_points)),
+            "ticker": "MES1",
             "backtest_run_id": "run-1",
             "opened_at": opened_at or datetime(2026, 1, 29, 14, 0, tzinfo=timezone.utc),
         }
@@ -313,9 +314,9 @@ class TestRealisticTradingScenarios:
         assert equity == 175.0
         curve.append([3000.0, equity])
 
-        # T4: EOD close — trade closed at 6997.50 with pnl_dollars = 175
+        # T4: EOD close — trade closed at 6997.50 with pnl_points = 7
         trade["status"] = "closed"
-        trade["pnl_dollars"] = Decimal("175")
+        trade["pnl_points"] = Decimal("7")
         equity = compute_equity_snapshot([], 175.0, 6997.50, self.MULTIPLIER)
         assert equity == 175.0
         curve.append([4000.0, equity])
@@ -370,11 +371,11 @@ class TestRealisticTradingScenarios:
 
         # T5: EOD close — all closed at 6997.50
         t1["status"] = "closed"
-        t1["pnl_dollars"] = Decimal("175")
+        t1["pnl_points"] = Decimal("7")
         t2["status"] = "closed"
-        t2["pnl_dollars"] = Decimal("-387.50")
+        t2["pnl_points"] = Decimal("-15.50")
         t3["status"] = "closed"
-        t3["pnl_dollars"] = Decimal("-256.25")
+        t3["pnl_points"] = Decimal("-10.25")
         realized = 175 + (-387.50) + (-256.25)
         equity = compute_equity_snapshot([], realized, 6997.50, self.MULTIPLIER)
         assert equity == -468.75

@@ -139,8 +139,7 @@ class TestCacheReadWriteRoundTrip:
             trade["id"],
             {
                 "exit_price": Decimal("6010.00"),
-                "pnl_pct": Decimal("20.0"),
-                "pnl_dollars": Decimal("50.00"),
+                "pnl_points": Decimal("10.0"),
             },
         )
 
@@ -284,8 +283,7 @@ class TestHasOpenOrPendingTrades:
             trade1["id"],
             {
                 "exit_price": Decimal("5990.00"),
-                "pnl_pct": Decimal("-20.0"),
-                "pnl_dollars": Decimal("-50.00"),
+                "pnl_points": Decimal("-10.0"),
             },
         )
         assert has_open_or_pending_trades() is False

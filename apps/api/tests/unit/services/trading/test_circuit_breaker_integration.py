@@ -41,7 +41,7 @@ async def _insert_trade(
     direction: str = "long",
     entry_price: float = 6000.0,
     status: str = "open",
-    pnl_dollars: float | None = None,
+    pnl_points: float | None = None,
     closed_at: datetime | None = None,
     opened_at: datetime | None = None,
     backtest_run_id=None,
@@ -55,7 +55,7 @@ async def _insert_trade(
         """
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account,
-            status, pnl_dollars, closed_at, opened_at, backtest_run_id,
+            status, pnl_points, closed_at, opened_at, backtest_run_id,
             exit_settings
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         """,
@@ -65,7 +65,7 @@ async def _insert_trade(
         Decimal(str(entry_price)),
         "Test",
         status,
-        Decimal(str(pnl_dollars)) if pnl_dollars is not None else None,
+        Decimal(str(pnl_points)) if pnl_points is not None else None,
         closed_at,
         opened_at,
         backtest_run_id,
@@ -96,7 +96,7 @@ class TestCircuitBreakerIntegration:
             db,
             status="closed",
             entry_price=6000.0,
-            pnl_dollars=-350.0,
+            pnl_points=-70.0,
             closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             backtest_run_id=bt_run_id,
         )
@@ -104,7 +104,7 @@ class TestCircuitBreakerIntegration:
             db,
             status="closed",
             entry_price=6000.0,
-            pnl_dollars=-250.0,
+            pnl_points=-50.0,
             closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
             backtest_run_id=bt_run_id,
         )
@@ -147,7 +147,7 @@ class TestCircuitBreakerIntegration:
             db,
             status="closed",
             entry_price=6000.0,
-            pnl_dollars=-200.0,
+            pnl_points=-40.0,
             closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             backtest_run_id=bt_run_id,
         )
@@ -191,7 +191,7 @@ class TestCircuitBreakerIntegration:
             db,
             status="closed",
             entry_price=6000.0,
-            pnl_dollars=-300.0,
+            pnl_points=-60.0,
             closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             backtest_run_id=bt_run_id,
         )
@@ -233,7 +233,7 @@ class TestCircuitBreakerIntegration:
             db,
             status="closed",
             entry_price=6000.0,
-            pnl_dollars=-600.0,
+            pnl_points=-120.0,
             closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             backtest_run_id=bt_run_id,
         )
@@ -281,7 +281,7 @@ class TestCircuitBreakerIntegration:
             db,
             status="closed",
             entry_price=6000.0,
-            pnl_dollars=-800.0,
+            pnl_points=-160.0,
             closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             backtest_run_id=run_a,
         )

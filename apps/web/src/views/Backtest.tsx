@@ -1111,6 +1111,7 @@ export function Backtest() {
                     maxDrawdownPoints={displayedStats.maxDrawdownPoints}
                     openCount={displayedStats.openCount}
                     circuitBreaker={displayedStats.circuitBreaker}
+                    days={selectedDay === 'all' ? result.daily_results?.length : undefined}
                   />
 
                   {/* Alert Types + Exit Breakdown */}

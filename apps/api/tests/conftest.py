@@ -395,7 +395,7 @@ class TestDataHelper:
         rows = await self.pool.fetch(
             """
             SELECT id, ticker, direction, entry_price, exit_price,
-                   pnl_dollars, status, backtest_run_id, quantity
+                   pnl_points, status, backtest_run_id, quantity
             FROM trades
             WHERE backtest_run_id = $1::uuid
             ORDER BY opened_at

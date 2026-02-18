@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict wVe8JKJUgv3jnJJfponH2Np7LEkheyR8MtEtpFVpeEfyX6Ku4h7ULBZawB3dCEG
+\restrict zpEC0toI7WoOKbHnyY7kCFbvQE2bGUyyK5cbmtnFXJdrwECMKVHN0BXlVa1IApK
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -604,8 +604,6 @@ CREATE TABLE public.trades (
     entry_price numeric(10,2) NOT NULL,
     closed_at timestamp with time zone,
     exit_price numeric(10,2),
-    pnl_pct numeric(10,2),
-    pnl_dollars numeric(10,2),
     status character varying(15) DEFAULT 'open'::character varying,
     breakeven_triggered boolean DEFAULT false,
     max_drawdown_pts numeric(10,2) DEFAULT 0,
@@ -631,6 +629,7 @@ CREATE TABLE public.trades (
     runner_breakeven_triggered boolean DEFAULT false NOT NULL,
     cancel_pending_price numeric(10,2),
     expires_at timestamp with time zone,
+    pnl_points numeric(10,2),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying, 'cancelled'::character varying, 'expired'::character varying, 'invalidated'::character varying])::text[])))
@@ -686,20 +685,6 @@ COMMENT ON COLUMN public.trades.closed_at IS '[Exit] Timestamp when trade was cl
 --
 
 COMMENT ON COLUMN public.trades.exit_price IS '[Exit] SPX/underlying price at exit';
-
-
---
--- Name: COLUMN trades.pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.pnl_pct IS '[Performance] P&L as percentage';
-
-
---
--- Name: COLUMN trades.pnl_dollars; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.pnl_dollars IS '[Performance] P&L in dollars';
 
 
 --
@@ -875,6 +860,13 @@ COMMENT ON COLUMN public.trades.cancel_pending_price IS 'Price that invalidates 
 --
 
 COMMENT ON COLUMN public.trades.expires_at IS 'When this pending order expires. NULL = no time-based expiration (EOD-only). Used for REV retrace orders (30-min expiration).';
+
+
+--
+-- Name: COLUMN trades.pnl_points; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.pnl_points IS '[Performance] P&L in points per contract (weighted avg across all exits)';
 
 
 --
@@ -1514,5 +1506,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict wVe8JKJUgv3jnJJfponH2Np7LEkheyR8MtEtpFVpeEfyX6Ku4h7ULBZawB3dCEG
+\unrestrict zpEC0toI7WoOKbHnyY7kCFbvQE2bGUyyK5cbmtnFXJdrwECMKVHN0BXlVa1IApK
 

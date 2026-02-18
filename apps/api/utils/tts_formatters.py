@@ -6,6 +6,7 @@ This module is a pure formatter - no database access.
 """
 
 from domain.types import TradeRow
+from utils.instruments import get_trade_pnl_dollars
 
 
 def format_trade_open_for_tts(trade: TradeRow) -> str:
@@ -59,13 +60,12 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
 
     Args:
         trade: Trade dict with keys: ticker, direction, exit_reason,
-               pnl_pct, pnl_dollars, entry_price, exit_price
+               pnl_points, entry_price, exit_price
 
     Returns:
         TTS-friendly string
     """
-    pnl_dollars = trade.get("pnl_dollars")
-    pnl_amount = float(pnl_dollars) if pnl_dollars is not None else 0.0
+    pnl_amount = get_trade_pnl_dollars(trade)
     pnl_word = "profit" if pnl_amount >= 0 else "loss"
 
     reason_map = {

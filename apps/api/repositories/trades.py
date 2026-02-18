@@ -358,10 +358,10 @@ class TradeRepository(BaseRepository):
             today_start: Start of today (timezone-aware datetime)
 
         Returns:
-            List of TradePnlRow with pnl_dollars
+            List of TradePnlRow with pnl_points, ticker, initial_quantity
         """
         query = """
-            SELECT pnl_dollars
+            SELECT pnl_points, ticker, initial_quantity
             FROM trades
             WHERE status = 'closed'
             AND closed_at >= $1
@@ -392,6 +392,8 @@ class TradeRepository(BaseRepository):
         Returns:
             Sum of pnl_dollars for closed trades (negative = losses), 0.0 if none
         """
+        from utils.instruments import get_trade_pnl_dollars
+
         if _bt_cache is not None:
             total = 0.0
             for t in _bt_cache.values():
@@ -406,15 +408,14 @@ class TradeRepository(BaseRepository):
                         continue
                 if backtest_run_id and t.get("backtest_run_id") != backtest_run_id:
                     continue
-                pnl = t.get("pnl_dollars")
-                if pnl is not None:
-                    total += float(pnl)
+                total += get_trade_pnl_dollars(t)
             return total
 
+        # Fetch rows and sum in Python (avoids hardcoding multiplier in SQL)
         opened_filter = "AND opened_at >= $3" if opened_after else ""
         if backtest_run_id:
             query = f"""
-                SELECT COALESCE(SUM(pnl_dollars), 0)
+                SELECT pnl_points, ticker, initial_quantity
                 FROM trades
                 WHERE status = 'closed'
                 AND closed_at >= $1
@@ -424,11 +425,11 @@ class TradeRepository(BaseRepository):
             params: list[object] = [today_start, backtest_run_id]
             if opened_after:
                 params.append(opened_after)
-            result = await self.fetchval(query, *params)
+            rows = await self.fetch(query, *params)
         else:
             opened_filter_live = "AND opened_at >= $2" if opened_after else ""
             query = f"""
-                SELECT COALESCE(SUM(pnl_dollars), 0)
+                SELECT pnl_points, ticker, initial_quantity
                 FROM trades
                 WHERE status = 'closed'
                 AND closed_at >= $1
@@ -438,8 +439,8 @@ class TradeRepository(BaseRepository):
             params = [today_start]
             if opened_after:
                 params.append(opened_after)
-            result = await self.fetchval(query, *params)
-        return float(result or 0)
+            rows = await self.fetch(query, *params)
+        return sum(get_trade_pnl_dollars(r) for r in rows)
 
     async def get_non_backtest_realized_pnl_after(
         self,
@@ -458,11 +459,13 @@ class TradeRepository(BaseRepository):
             created_after: Only include trades opened after this timestamp
 
         Returns:
-            Sum of pnl_dollars, 0.0 if none
+            Sum of pnl_dollars (derived from pnl_points), 0.0 if none
         """
-        result = await self.fetchval(
+        from utils.instruments import get_trade_pnl_dollars
+
+        rows = await self.fetch(
             """
-            SELECT COALESCE(SUM(pnl_dollars), 0)
+            SELECT pnl_points, ticker, initial_quantity
             FROM trades
             WHERE status = 'closed'
             AND closed_at >= $1
@@ -474,7 +477,7 @@ class TradeRepository(BaseRepository):
             day_end,
             created_after,
         )
-        return float(result or 0)
+        return sum(get_trade_pnl_dollars(r) for r in rows)
 
     async def get_daily_combined_pnl(
         self,
@@ -1091,8 +1094,7 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID to close
             exit_data: Dict with exit fields:
                 - exit_price: Price at exit
-                - pnl_pct: P&L percentage
-                - pnl_dollars: P&L in dollars
+                - pnl_points: P&L in points (weighted avg per contract)
                 - And optional: max_drawdown_pts, peak_pnl_pts, closed_at
 
         Returns:
@@ -1104,19 +1106,17 @@ class TradeRepository(BaseRepository):
         updated = await self.fetchrow(
             """
             UPDATE trades
-            SET closed_at = COALESCE($6, NOW()),
+            SET closed_at = COALESCE($5, NOW()),
                 exit_price = $1,
-                pnl_pct = $2,
-                pnl_dollars = $3,
-                max_drawdown_pts = $4,
-                peak_pnl_pts = COALESCE($5, peak_pnl_pts),
+                pnl_points = $2,
+                max_drawdown_pts = $3,
+                peak_pnl_pts = COALESCE($4, peak_pnl_pts),
                 status = 'closed'
-            WHERE id = $7
+            WHERE id = $6
             RETURNING *
         """,
             exit_data.get("exit_price"),
-            exit_data.get("pnl_pct"),
-            exit_data.get("pnl_dollars"),
+            exit_data.get("pnl_points"),
             exit_data.get("max_drawdown_pts"),
             exit_data.get("peak_pnl_pts"),
             closed_at,

@@ -761,13 +761,14 @@ class TradeService:
             )
             await self.trade_repo.create_partial_exit(exit_data)
 
-        # Calculate overall P&L percentage based on initial quantity
+        # Compute pnl_points (weighted avg per contract across all exits)
         init_qty = trade.get("initial_quantity")
         initial_quantity = init_qty if init_qty is not None else trade.get("quantity", 1)
-        total_value = entry_price * contract_multiplier * initial_quantity
-        pnl_pct = (
-            Decimal(str((float(pnl_dollars) / total_value) * 100)) if total_value else Decimal("0")
-        )
+        divisor = contract_multiplier * initial_quantity
+        pnl_points_value = float(pnl_dollars) / divisor if divisor else 0.0
+
+        # Keep local derived values for logging/downstream injection
+        pnl_pct = (pnl_points_value / entry_price * 100) if entry_price else 0.0
 
         # Update max drawdown if final P&L (in points) is worse than previous drawdown
         current_drawdown = float(trade.get("max_drawdown_pts") or 0)
@@ -783,15 +784,14 @@ class TradeService:
         else:
             peak_pnl_pts = current_peak
 
-        # Close trade via repository
+        # Close trade via repository — stores only pnl_points (dollars/pct derived at read time)
         # Note: exit_reason is NOT written to trades table; it's in trade_exits.
         # We inject it into the returned dict below for downstream consumers.
         updated = await self.trade_repo.close_trade(
             trade_id,
             {
                 "exit_price": exit_price_decimal,
-                "pnl_pct": pnl_pct,
-                "pnl_dollars": pnl_dollars,
+                "pnl_points": Decimal(str(round(pnl_points_value, 2))),
                 "max_drawdown_pts": Decimal(str(max_drawdown_pts)),
                 "peak_pnl_pts": Decimal(str(peak_pnl_pts)),
                 "closed_at": simulation_timestamp,
@@ -819,15 +819,17 @@ class TradeService:
             trade_id=trade_id,
             exit_price=exit_price_float,
             exit_reason=reason,
-            pnl_pct=float(pnl_pct),
+            pnl_pct=pnl_pct,
             context_time=context_time,
         )
 
         assert updated is not None, f"close_trade: trade {trade_id} not found after close"
-        # Inject exit_reason into returned dict for downstream consumers (events, TTS, logging).
-        # The reason lives in trade_exits, not in the trades table for closed trades.
-        # Cast needed: updated is a plain dict at runtime, but typed as TradeRow (which lacks exit_reason).
-        cast(dict[str, object], updated)["exit_reason"] = reason
+        # Inject computed values into returned dict for downstream consumers (events, TTS, logging).
+        # pnl_dollars and pnl_pct are derived from pnl_points — not stored in DB.
+        result_dict = cast(dict[str, object], updated)
+        result_dict["exit_reason"] = reason
+        result_dict["pnl_dollars"] = pnl_dollars
+        result_dict["pnl_pct"] = Decimal(str(round(pnl_pct, 2)))
         return updated
 
     async def partial_close_trade(
@@ -2484,19 +2486,10 @@ class TradeService:
             closed_count = len(closed_trades)
 
             # Sum P&L and points from the properly filtered closed trades
-            closed_pnl_total = sum(float(trade.get("pnl_dollars") or 0) for trade in closed_trades)
+            from utils.instruments import get_trade_pnl_dollars
 
-            def calc_closed_points(trade_row: TradeRow) -> float:
-                pnl_dollars = float(trade_row.get("pnl_dollars") or 0)
-                ticker = trade_row.get("ticker", "")
-                initial_qty = trade_row.get("initial_quantity")
-                quantity = initial_qty if initial_qty is not None else trade_row.get("quantity", 1)
-                multiplier = get_contract_multiplier(ticker) if ticker else 0
-                if not quantity or not multiplier:
-                    return 0.0
-                return pnl_dollars / (multiplier * quantity)
-
-            closed_points_total = sum(calc_closed_points(t) for t in closed_trades)
+            closed_pnl_total = sum(get_trade_pnl_dollars(trade) for trade in closed_trades)
+            closed_points_total = sum(float(t.get("pnl_points") or 0) for t in closed_trades)
 
             # Pending orders count
             pending_count = await self.trade_repo.count_pending_trades(today_start)

@@ -18,7 +18,7 @@ from domain.types import (
     TradeRowWithContext,
     TradeStatsDict,
 )
-from utils.instruments import get_contract_multiplier
+from utils.instruments import get_contract_multiplier, get_trade_pnl_dollars
 
 
 def compute_equity_snapshot(
@@ -203,8 +203,6 @@ def compute_equity_curve_from_trades(
     """
     events: list[tuple[float, float]] = []  # (timestamp_ms, pnl_dollars)
 
-    from utils.instruments import get_contract_multiplier
-
     for trade in trades:
         trade_id = trade.get("id")
         closed_at = trade.get("closed_at")
@@ -230,7 +228,7 @@ def compute_equity_curve_from_trades(
         else:
             # No partial exits — use the trade-level close
             ts_ms = closed_at.timestamp() * 1000
-            pnl = float(trade.get("pnl_dollars") or 0)
+            pnl = get_trade_pnl_dollars(trade)
             events.append((ts_ms, pnl))
 
     if not events:
@@ -331,9 +329,10 @@ def compute_tag_analysis(trades: list[TradeRowWithContext]) -> dict[str, TagAnal
             if tag not in tag_stats:
                 tag_stats[tag] = {"count": 0, "wins": 0, "total_pnl": 0.0}
             tag_stats[tag]["count"] += 1
-            if float(trade.get("pnl_pct") or 0) > 0:
+            pnl_pts = float(trade.get("pnl_points") or 0)
+            if pnl_pts > 0:
                 tag_stats[tag]["wins"] += 1
-            tag_stats[tag]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
+            tag_stats[tag]["total_pnl"] += get_trade_pnl_dollars(trade)
 
     # Round total_pnl
     for tag in tag_stats:
@@ -343,19 +342,12 @@ def compute_tag_analysis(trades: list[TradeRowWithContext]) -> dict[str, TagAnal
 
 
 def calc_points_for_trade(t: TradeRowWithContext) -> float:
-    """Calculate points for a single trade (weighted by initial quantity and multiplier).
+    """Calculate points for a single trade.
 
-    For scale-out trades, entry/exit_price only reflects the last exit.
-    Deriving from pnl_dollars accounts for all partial exits correctly.
+    Now simply returns pnl_points directly — the DB stores the weighted
+    average per-contract P&L in points.
     """
-    pnl_dollars = float(t.get("pnl_dollars") or 0)
-    ticker = t.get("ticker", "")
-    initial_qty = t.get("initial_quantity")
-    quantity = initial_qty if initial_qty is not None else t.get("quantity", 1)
-    multiplier = get_contract_multiplier(ticker) if ticker else 0
-    if not quantity or not multiplier:
-        return 0.0
-    return pnl_dollars / (multiplier * quantity)
+    return float(t.get("pnl_points") or 0)
 
 
 def compute_source_performance(
@@ -383,12 +375,12 @@ def compute_source_performance(
             }
 
         accum[source]["count"] += 1
-        pnl_pct = float(trade.get("pnl_pct") or 0)
-        if pnl_pct > 0:
+        pnl_pts = float(trade.get("pnl_points") or 0)
+        if pnl_pts > 0:
             accum[source]["wins"] += 1
-        elif pnl_pct < 0:
+        elif pnl_pts < 0:
             accum[source]["losses"] += 1
-        accum[source]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
+        accum[source]["total_pnl"] += get_trade_pnl_dollars(trade)
         accum[source]["total_points"] += calc_points_for_trade(trade)
 
     result: dict[str, SourcePerformanceDict] = {}
@@ -452,9 +444,9 @@ def compute_time_of_day_analysis(
             time_accum[hour] = {"count": 0, "wins": 0, "total_pnl": 0.0, "total_points": 0.0}
 
         time_accum[hour]["count"] += 1
-        if float(trade.get("pnl_pct") or 0) > 0:
+        if float(trade.get("pnl_points") or 0) > 0:
             time_accum[hour]["wins"] += 1
-        time_accum[hour]["total_pnl"] += float(trade.get("pnl_dollars") or 0)
+        time_accum[hour]["total_pnl"] += get_trade_pnl_dollars(trade)
         time_accum[hour]["total_points"] += calc_points_for_trade(trade)
 
     # Compute derived stats
@@ -517,13 +509,13 @@ def compute_full_trade_stats(
         }
 
     # Categorize: wins (pnl > 0), losses (pnl < 0), breakeven (pnl = 0)
-    wins = [t for t in trades if float(t.get("pnl_pct") or 0) > 0]
-    losses = [t for t in trades if float(t.get("pnl_pct") or 0) < 0]
-    breakeven = [t for t in trades if float(t.get("pnl_pct") or 0) == 0]
+    wins = [t for t in trades if float(t.get("pnl_points") or 0) > 0]
+    losses = [t for t in trades if float(t.get("pnl_points") or 0) < 0]
+    breakeven = [t for t in trades if float(t.get("pnl_points") or 0) == 0]
 
-    total_pnl = sum(float(t.get("pnl_dollars") or 0) for t in trades)
-    gross_wins = sum(float(t.get("pnl_dollars") or 0) for t in wins)
-    gross_losses = abs(sum(float(t.get("pnl_dollars") or 0) for t in losses))
+    total_pnl = sum(get_trade_pnl_dollars(t) for t in trades)
+    gross_wins = sum(get_trade_pnl_dollars(t) for t in wins)
+    gross_losses = abs(sum(get_trade_pnl_dollars(t) for t in losses))
 
     total_points = sum(calc_points_for_trade(t) for t in trades)
 

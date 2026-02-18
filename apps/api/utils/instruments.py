@@ -9,6 +9,7 @@ This module provides helpers to determine instrument type and trading parameters
 including market holiday detection using the pandas_market_calendars library.
 """
 
+from collections.abc import Mapping
 from datetime import date, datetime, time
 from functools import lru_cache
 from typing import Optional, TypedDict
@@ -561,6 +562,31 @@ def get_market_status(ticker: str) -> MarketStatusResult:
         "market_close": market_close_dt,
         "reason": reason,
     }
+
+
+def derive_pnl_dollars(pnl_points: float, ticker: str, initial_quantity: int) -> float:
+    """Derive P&L in dollars from points, ticker, and quantity.
+
+    pnl_dollars = pnl_points * contract_multiplier * initial_quantity
+    """
+    return pnl_points * get_contract_multiplier(ticker) * initial_quantity
+
+
+def derive_pnl_pct(pnl_points: float, entry_price: float) -> float:
+    """Derive P&L percentage from points and entry price.
+
+    pnl_pct = (pnl_points / entry_price) * 100
+    """
+    return (pnl_points / entry_price * 100) if entry_price else 0.0
+
+
+def get_trade_pnl_dollars(trade: Mapping[str, object]) -> float:
+    """Extract pnl_points from a trade row and derive dollars."""
+    pnl_points = float(trade.get("pnl_points") or 0)  # type: ignore[arg-type]
+    ticker = str(trade.get("ticker") or "")
+    init_qty = trade.get("initial_quantity")
+    qty = int(init_qty) if init_qty is not None else int(trade.get("quantity") or 1)  # type: ignore[call-overload]
+    return derive_pnl_dollars(pnl_points, ticker, qty)
 
 
 def _check_market_hours_fallback(now_et: datetime, ticker: str) -> bool:

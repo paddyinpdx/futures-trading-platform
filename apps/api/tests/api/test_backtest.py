@@ -554,7 +554,7 @@ class TestBacktestFuturesInstrumentType:
         POST backtest with MES1 - P&L should be calculated from underlying price movements.
 
         For futures:
-        - pnl_dollars = (exit_price - entry_price) * contract_multiplier * quantity
+        - pnl_dollars = pnl_points * contract_multiplier * quantity
         - MES1 multiplier is $5 per point
         - No option pricing involved
         """
@@ -597,7 +597,8 @@ class TestBacktestFuturesInstrumentType:
             # Get trades for this run via direct DB query
             trades = await db_pool.fetch(
                 """
-                SELECT id, ticker, direction, entry_price, exit_price, pnl_dollars, quantity
+                SELECT id, ticker, direction, entry_price, exit_price,
+                       pnl_points, quantity, initial_quantity
                 FROM trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
@@ -612,8 +613,10 @@ class TestBacktestFuturesInstrumentType:
                 # Contract multiplier is derived from ticker (MES1 = 5)
                 multiplier = 5  # MES1 futures multiplier
                 quantity = trade["quantity"] or 1
+                init_qty = trade["initial_quantity"] or quantity
                 direction = trade["direction"]
-                pnl_dollars = float(trade["pnl_dollars"])
+                pnl_points = float(trade["pnl_points"])
+                pnl_dollars = pnl_points * multiplier * init_qty
 
                 # Calculate expected P&L (trades use long/short)
                 if direction == "long":
@@ -795,7 +798,8 @@ class TestBacktestBearishDirection:
             # Get closed trades
             trades = await db_pool.fetch(
                 """
-                SELECT id, ticker, direction, entry_price, exit_price, pnl_dollars, quantity
+                SELECT id, ticker, direction, entry_price, exit_price,
+                       pnl_points, quantity, initial_quantity
                 FROM trades
                 WHERE backtest_run_id = $1::uuid AND exit_price IS NOT NULL
                 """,
@@ -810,7 +814,9 @@ class TestBacktestBearishDirection:
                 exit_p = float(trade["exit_price"])
                 multiplier = 5  # MES1 futures multiplier
                 quantity = trade["quantity"] or 1
-                pnl_dollars = float(trade["pnl_dollars"])
+                init_qty = trade["initial_quantity"] or quantity
+                pnl_points = float(trade["pnl_points"])
+                pnl_dollars = pnl_points * multiplier * init_qty
 
                 # SHORT formula: (entry - exit) * multiplier * quantity
                 expected_pnl = (entry - exit_p) * multiplier * quantity
@@ -887,7 +893,8 @@ class TestBacktestBearishDirection:
             # Get all trades
             trades = await db_pool.fetch(
                 """
-                SELECT id, direction, entry_price, exit_price, pnl_dollars, quantity
+                SELECT id, direction, entry_price, exit_price,
+                       pnl_points, quantity, initial_quantity
                 FROM trades WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
@@ -909,7 +916,8 @@ class TestBacktestBearishDirection:
                 entry = float(trade["entry_price"])
                 exit_p = float(trade["exit_price"])
                 quantity = trade["quantity"] or 1
-                pnl_dollars = float(trade["pnl_dollars"])
+                init_qty = trade["initial_quantity"] or quantity
+                pnl_dollars = float(trade["pnl_points"]) * multiplier * init_qty
 
                 # LONG formula: (exit - entry) * multiplier * quantity
                 expected_pnl = (exit_p - entry) * multiplier * quantity
@@ -923,7 +931,8 @@ class TestBacktestBearishDirection:
                 entry = float(trade["entry_price"])
                 exit_p = float(trade["exit_price"])
                 quantity = trade["quantity"] or 1
-                pnl_dollars = float(trade["pnl_dollars"])
+                init_qty = trade["initial_quantity"] or quantity
+                pnl_dollars = float(trade["pnl_points"]) * multiplier * init_qty
 
                 # SHORT formula: (entry - exit) * multiplier * quantity
                 expected_pnl = (entry - exit_p) * multiplier * quantity

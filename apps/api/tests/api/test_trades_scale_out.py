@@ -356,16 +356,16 @@ class TestClosedTradesScaleOut:
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status, quantity,
                 initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                pnl_dollars, pnl_pct,
+                pnl_points,
                 peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source,
                 closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
-                $14, $15,
-                $16, $17, $18, $19,
-                $20
+                $14,
+                $15, $16, $17, $18,
+                $19
             )
             """,
             trade_id,
@@ -381,8 +381,7 @@ class TestClosedTradesScaleOut:
             10,  # initial
             0,  # remaining (fully closed)
             True,  # runner_be triggered during trade
-            Decimal("750.00"),  # total pnl_dollars
-            Decimal("0.25"),  # pnl_pct
+            Decimal("15.00"),  # pnl_points (750 / (5 * 10))
             Decimal("0.30"),
             Decimal("0.05"),
             True,
@@ -505,16 +504,16 @@ class TestClosedTradesScaleOut:
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status, quantity,
                 initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                pnl_dollars, pnl_pct,
+                pnl_points,
                 peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source,
                 closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
-                $14, $15,
-                $16, $17, $18, $19,
-                $20
+                $14,
+                $15, $16, $17, $18,
+                $19
             )
             """,
             trade_id,
@@ -530,8 +529,7 @@ class TestClosedTradesScaleOut:
             1,  # initial = 1 (single contract)
             0,
             False,
-            Decimal("75.00"),
-            Decimal("0.25"),
+            Decimal("15.00"),  # pnl_points (75 / (5 * 1))
             Decimal("0.30"),
             Decimal("0.05"),
             False,
@@ -1024,16 +1022,16 @@ class TestShortPositionScaleOut:
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status, quantity,
                 initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                pnl_dollars, pnl_pct,
+                pnl_points,
                 peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source,
                 closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
-                $14, $15,
-                $16, $17, $18, $19,
-                $20
+                $14,
+                $15, $16, $17, $18,
+                $19
             )
             """,
             trade_id,
@@ -1049,8 +1047,7 @@ class TestShortPositionScaleOut:
             10,
             0,
             True,
-            Decimal("750.00"),  # Total profit
-            Decimal("0.25"),
+            Decimal("15.00"),  # pnl_points (750 / (5 * 10))
             Decimal("0.30"),
             Decimal("0.05"),
             True,

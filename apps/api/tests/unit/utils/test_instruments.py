@@ -9,11 +9,16 @@ from datetime import datetime
 
 import pytz
 
+from decimal import Decimal
+
 from utils.instruments import (
     _holiday_cache,
+    derive_pnl_dollars,
+    derive_pnl_pct,
     get_contract_multiplier,
     get_instrument_symbol,
     get_instrument_type,
+    get_trade_pnl_dollars,
     get_valid_tickers,
     is_futures_ticker,
     is_market_hours_for_ticker,
@@ -381,3 +386,132 @@ class TestIsMarketHoursHolidays:
         """Futures with extended hours trade on MLK Day (CME shortened session)."""
         dt = self._make_datetime(2026, 1, 19, 5, 0)  # Monday 5:00 AM PT (overnight)
         assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+
+
+class TestDerivePnlDollars:
+    """Tests for derive_pnl_dollars()."""
+
+    def test_mes1_positive_points(self):
+        """MES1: 10 pts * 5 multiplier * 2 qty = $100."""
+        result = derive_pnl_dollars(10.0, "MES1", 2)
+        assert result == 100.0
+
+    def test_mes1_negative_points(self):
+        """MES1: -7.5 pts * 5 multiplier * 1 qty = -$37.50."""
+        result = derive_pnl_dollars(-7.5, "MES1", 1)
+        assert result == -37.5
+
+    def test_mnq1_positive_points(self):
+        """MNQ1: 20 pts * 2 multiplier * 3 qty = $120."""
+        result = derive_pnl_dollars(20.0, "MNQ1", 3)
+        assert result == 120.0
+
+    def test_spx_stock_multiplier_1(self):
+        """SPX: 5 pts * 1 multiplier * 10 qty = $50."""
+        result = derive_pnl_dollars(5.0, "SPX", 10)
+        assert result == 50.0
+
+    def test_zero_points(self):
+        """Zero points = zero dollars."""
+        result = derive_pnl_dollars(0.0, "MES1", 5)
+        assert result == 0.0
+
+    def test_unknown_ticker_uses_multiplier_1(self):
+        """Unknown tickers default to multiplier 1."""
+        result = derive_pnl_dollars(10.0, "AAPL", 1)
+        assert result == 10.0
+
+
+class TestDerivePnlPct:
+    """Tests for derive_pnl_pct()."""
+
+    def test_positive_pnl(self):
+        """10 pts on 6000 entry = (10/6000)*100 = 0.1667%."""
+        result = derive_pnl_pct(10.0, 6000.0)
+        assert abs(result - 0.16667) < 0.001
+
+    def test_negative_pnl(self):
+        """Negative points produce negative pct."""
+        result = derive_pnl_pct(-5.0, 5000.0)
+        assert result == -0.1
+
+    def test_zero_entry_price(self):
+        """Zero entry price returns 0.0 to avoid division by zero."""
+        result = derive_pnl_pct(10.0, 0.0)
+        assert result == 0.0
+
+    def test_zero_points(self):
+        """Zero points = 0%."""
+        result = derive_pnl_pct(0.0, 6000.0)
+        assert result == 0.0
+
+
+class TestGetTradePnlDollars:
+    """Tests for get_trade_pnl_dollars()."""
+
+    def test_mes1_trade(self):
+        """MES1 trade with pnl_points=10, qty=5 -> 10 * 5 * 5 = $250."""
+        trade = {
+            "pnl_points": Decimal("10.0"),
+            "ticker": "MES1",
+            "initial_quantity": 5,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 250.0
+
+    def test_mnq1_trade(self):
+        """MNQ1 trade with pnl_points=-8, qty=3 -> -8 * 2 * 3 = -$48."""
+        trade = {
+            "pnl_points": Decimal("-8.0"),
+            "ticker": "MNQ1",
+            "initial_quantity": 3,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == -48.0
+
+    def test_falls_back_to_quantity(self):
+        """Uses quantity if initial_quantity is missing."""
+        trade = {
+            "pnl_points": Decimal("5.0"),
+            "ticker": "MES1",
+            "quantity": 2,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 50.0  # 5 * 5 * 2
+
+    def test_defaults_to_qty_1(self):
+        """Defaults to quantity 1 if neither initial_quantity nor quantity present."""
+        trade = {
+            "pnl_points": Decimal("10.0"),
+            "ticker": "MES1",
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 50.0  # 10 * 5 * 1
+
+    def test_none_pnl_points(self):
+        """None pnl_points treated as 0."""
+        trade = {
+            "pnl_points": None,
+            "ticker": "MES1",
+            "initial_quantity": 5,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 0.0
+
+    def test_missing_pnl_points(self):
+        """Missing pnl_points treated as 0."""
+        trade = {
+            "ticker": "MES1",
+            "initial_quantity": 5,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 0.0
+
+    def test_missing_ticker(self):
+        """Missing ticker defaults to multiplier 1."""
+        trade = {
+            "pnl_points": Decimal("10.0"),
+            "initial_quantity": 1,
+        }
+        result = get_trade_pnl_dollars(trade)
+        assert result == 10.0  # 10 * 1 * 1

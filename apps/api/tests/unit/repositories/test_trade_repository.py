@@ -83,11 +83,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
-            status, opened_at, closed_at, pnl_pct, pnl_dollars, live
+            status, opened_at, closed_at, pnl_points, live
         )
         VALUES ($1, 'MES1', 'Test', 'long',
                 5975.00, 6010.00,
-                'closed', $2, $3, 50.0, 150.0, TRUE)
+                'closed', $2, $3, 30.0, TRUE)
     """,
         closed1_id,
         today_start + timedelta(hours=8),  # opened at 8am UTC today
@@ -98,11 +98,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
-            status, opened_at, closed_at, pnl_pct, pnl_dollars, live
+            status, opened_at, closed_at, pnl_points, live
         )
         VALUES ($1, 'MES1', 'Test', 'short',
                 6025.00, 6000.00,
-                'closed', $2, $3, -40.0, -100.0, TRUE)
+                'closed', $2, $3, -20.0, TRUE)
     """,
         closed2_id,
         today_start + timedelta(hours=9),  # opened at 9am UTC today
@@ -312,11 +312,11 @@ class TestGetClosedTradesToday:
             INSERT INTO trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars
+                status, opened_at, closed_at, pnl_points
             )
             VALUES ($1, 'MES1', 'Test', 'long',
                     5975.00, 6010.00,
-                    'closed', $2, $3, 50.0, 150.0)
+                    'closed', $2, $3, 30.0)
             """,
             real_trade_id,
             today_start + timedelta(hours=8),
@@ -330,12 +330,12 @@ class TestGetClosedTradesToday:
             INSERT INTO trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars,
+                status, opened_at, closed_at, pnl_points,
                 backtest_run_id
             )
             VALUES ($1, 'MES1', 'Backtest', 'long',
                     5975.00, 6010.00,
-                    'closed', $2, $3, 100.0, 300.0, $4)
+                    'closed', $2, $3, 60.0, $4)
             """,
             backtest_trade_id,
             today_start + timedelta(hours=8),
@@ -406,9 +406,9 @@ class TestGetTradesByRun:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars, backtest_run_id)
+                pnl_points, backtest_run_id)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0, $4)
+                    $2, $3, 10.0, $4)
             """,
             trade_id,
             today_start + timedelta(hours=8),
@@ -450,9 +450,9 @@ class TestGetTradesByRun:
             """
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars, backtest_run_id)
+                pnl_points, backtest_run_id)
             VALUES ('MES1', 'Test', 'short', 6050.00, 6030.00, 'closed',
-                    NOW(), NOW(), 5.0, 25.0, $1)
+                    NOW(), NOW(), 5.0, $1)
             """,
             run_id,
         )
@@ -559,9 +559,9 @@ class TestDateFieldFiltering:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars)
+                pnl_points)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0)
+                    $2, $3, 10.0)
             """,
             trade_id,
             yesterday + timedelta(hours=14),  # opened yesterday afternoon
@@ -593,9 +593,9 @@ class TestDateFieldFiltering:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars)
+                pnl_points)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0)
+                    $2, $3, 10.0)
             """,
             trade_id,
             yesterday + timedelta(hours=10),
@@ -629,9 +629,9 @@ class TestDateFieldFiltering:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars, backtest_run_id)
+                pnl_points, backtest_run_id)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0, $4)
+                    $2, $3, 10.0, $4)
             """,
             trade_id,
             yesterday + timedelta(hours=14),  # opened yesterday
@@ -665,9 +665,9 @@ class TestDateFieldFiltering:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars)
+                pnl_points)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0)
+                    $2, $3, 10.0)
             """,
             trade_id,
             today_start + timedelta(hours=7),  # opened after backtest
@@ -702,9 +702,9 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars)
+                pnl_points)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0)
+                    $2, $3, 10.0)
             """,
             trade_id,
             today_start + timedelta(hours=10),  # opened today
@@ -753,9 +753,9 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars)
+                pnl_points)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0)
+                    $2, $3, 10.0)
             """,
             trade_id,
             today_start + timedelta(hours=8),  # opened today
@@ -1030,9 +1030,9 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars)
+                pnl_points)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0)
+                    $2, $3, 10.0)
             """,
             trade_id,
             today_start - timedelta(hours=14),  # opened yesterday
@@ -1076,9 +1076,9 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
-                pnl_pct, pnl_dollars)
+                pnl_points)
             VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0, 50.0)
+                    $2, $3, 10.0)
             """,
             trade_id,
             today_start - timedelta(days=2),  # opened 2 days ago
@@ -1261,11 +1261,11 @@ class TestGetClosedTradesByDateRange:
             INSERT INTO trades (
                 id, ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_dollars
+                status, opened_at, closed_at, pnl_points
             )
             VALUES ($1, 'MES1', 'Test', 'long',
                     5995.00, 6010.00,
-                    'closed', NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days', 50.0)
+                    'closed', NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days', 10.0)
         """,
             trade_id,
         )
@@ -1292,8 +1292,15 @@ class TestGetTodayClosedPnl:
         pnl_records = await repo.get_today_closed_pnl(today_start)
 
         assert len(pnl_records) == 2
-        total_pnl = sum(float(r["pnl_dollars"]) for r in pnl_records if r["pnl_dollars"])
-        assert total_pnl == 50.0  # 150 - 100
+        # pnl_points: 30.0 (long winner) + (-20.0) (short loser) = 10.0 pts
+        # In dollars: 30.0*5*1 + (-20.0)*5*1 = 150 - 100 = $50
+        multiplier = 5  # MES1
+        total_pnl_dollars = sum(
+            float(r["pnl_points"]) * multiplier * r["initial_quantity"]
+            for r in pnl_records
+            if r["pnl_points"]
+        )
+        assert total_pnl_dollars == 50.0  # (30 - 20) * 5 * 1
 
     @pytest.mark.asyncio
     async def test_excludes_backtest_trades_from_pnl(self, db):
@@ -1318,34 +1325,34 @@ class TestGetTodayClosedPnl:
             backtest_run_id,
         )
 
-        # Insert a REAL closed trade with $100 profit
+        # Insert a REAL closed trade with 20 pts profit ($100 for MES1)
         await db.execute(
             """
             INSERT INTO trades (
                 ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars
+                status, opened_at, closed_at, pnl_points
             )
             VALUES ('MES1', 'Test', 'long',
                     5975.00, 6010.00,
-                    'closed', $1, $2, 50.0, 100.0)
+                    'closed', $1, $2, 20.0)
             """,
             today_start + timedelta(hours=8),
             today_start + timedelta(hours=10),
         )
 
-        # Insert a BACKTEST closed trade with $500 profit (should be ignored)
+        # Insert a BACKTEST closed trade with 100 pts profit (should be ignored)
         await db.execute(
             """
             INSERT INTO trades (
                 ticker, trading_account, direction,
                 entry_price, exit_price,
-                status, opened_at, closed_at, pnl_pct, pnl_dollars,
+                status, opened_at, closed_at, pnl_points,
                 backtest_run_id
             )
             VALUES ('MES1', 'Backtest', 'long',
                     5975.00, 6010.00,
-                    'closed', $1, $2, 100.0, 500.0, $3)
+                    'closed', $1, $2, 100.0, $3)
             """,
             today_start + timedelta(hours=8),
             today_start + timedelta(hours=10),
@@ -1354,10 +1361,15 @@ class TestGetTodayClosedPnl:
 
         pnl_records = await repo.get_today_closed_pnl(today_start)
 
-        # Should only include the REAL trade's P&L ($100), not the backtest ($500)
+        # Should only include the REAL trade's P&L (20 pts), not the backtest (100 pts)
         assert len(pnl_records) == 1
-        total_pnl = sum(float(r["pnl_dollars"]) for r in pnl_records if r["pnl_dollars"])
-        assert total_pnl == 100.0  # Only real trade P&L, not $600 (100 + 500)
+        multiplier = 5  # MES1
+        total_pnl_dollars = sum(
+            float(r["pnl_points"]) * multiplier * r["initial_quantity"]
+            for r in pnl_records
+            if r["pnl_points"]
+        )
+        assert total_pnl_dollars == 100.0  # 20 pts * 5 * 1 = $100
 
 
 class TestCancelTrade:
@@ -2091,8 +2103,7 @@ class TestCloseTrade:
 
         exit_data = {
             "exit_price": Decimal("6025.00"),
-            "pnl_pct": Decimal("50.0"),
-            "pnl_dollars": Decimal("175.00"),
+            "pnl_points": Decimal("35.0"),  # was pnl_dollars=175 / (5 * 1) = 35.0
             "max_drawdown_pts": Decimal("-10.0"),
         }
 
@@ -2103,8 +2114,7 @@ class TestCloseTrade:
         assert trade["closed_at"] is not None
         assert float(trade["exit_price"]) == 6025.00
         # exit_reason is no longer written to trades table; it lives in trade_exits
-        assert float(trade["pnl_pct"]) == 50.0
-        assert float(trade["pnl_dollars"]) == 175.00
+        assert float(trade["pnl_points"]) == 35.0
 
     @pytest.mark.asyncio
     async def test_close_trade_with_stop_loss(self, db):
@@ -2124,8 +2134,7 @@ class TestCloseTrade:
 
         exit_data = {
             "exit_price": Decimal("6070.00"),
-            "pnl_pct": Decimal("-50.0"),
-            "pnl_dollars": Decimal("-140.00"),
+            "pnl_points": Decimal("-28.0"),  # was pnl_dollars=-140 / (5 * 1) = -28.0
         }
 
         trade = await repo.close_trade(trade_id, exit_data)
@@ -2133,7 +2142,7 @@ class TestCloseTrade:
         assert trade is not None
         assert trade["status"] == "closed"
         # exit_reason is no longer written to trades table; it lives in trade_exits
-        assert float(trade["pnl_pct"]) == -50.0
+        assert float(trade["pnl_points"]) == -28.0
 
     @pytest.mark.asyncio
     async def test_close_trade_returns_none_for_missing(self, db):

@@ -94,8 +94,7 @@ class TradeRow(TypedDict, total=False):
     # Optional/nullable fields
     closed_at: Optional[datetime]
     exit_price: Optional[Decimal]
-    pnl_pct: Optional[Decimal]
-    pnl_dollars: Optional[Decimal]
+    pnl_points: Optional[Decimal]
     status: str  # "open", "closed", "pending"
     breakeven_triggered: bool
     max_drawdown_pts: Decimal
@@ -136,9 +135,11 @@ class TradeRowWithContext(TradeRow):
 
 
 class TradePnlRow(TypedDict):
-    """Partial trade row with only pnl_dollars (for aggregation queries)."""
+    """Partial trade row for P&L aggregation queries."""
 
-    pnl_dollars: Optional[Decimal]
+    pnl_points: Optional[Decimal]
+    ticker: str
+    initial_quantity: int
 
 
 class PendingOrderSummaryDict(TypedDict):
@@ -223,8 +224,7 @@ class TradeCloseInput(TypedDict, total=False):
     """Input data for closing a trade."""
 
     exit_price: Decimal
-    pnl_pct: Decimal
-    pnl_dollars: Decimal
+    pnl_points: Decimal
     closed_at: Optional[datetime]  # For backtests
     max_drawdown_pts: Decimal  # Optional - updated on close
     peak_pnl_pts: Decimal  # Optional - updated on close

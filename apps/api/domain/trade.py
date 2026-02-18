@@ -51,8 +51,7 @@ class Trade:
     # Exit fields (None if still open)
     closed_at: Optional[datetime] = None
     exit_price: Optional[Decimal] = None
-    pnl_pct: Optional[Decimal] = None
-    pnl_dollars: Optional[Decimal] = None
+    pnl_points: Optional[Decimal] = None
 
     # Execution tracking
     entry_order_id: Optional[str] = None
@@ -111,24 +110,23 @@ class Trade:
     @property
     def is_profitable(self) -> bool:
         """Trade closed with profit (only meaningful for closed trades)."""
-        if self.pnl_pct is None:
+        if self.pnl_points is None:
             return False
-        return self.pnl_pct > 0
+        return self.pnl_points > 0
 
     @property
     def is_loser(self) -> bool:
         """Trade closed with loss (only meaningful for closed trades)."""
-        if self.pnl_pct is None:
+        if self.pnl_points is None:
             return False
-        return self.pnl_pct < 0
+        return self.pnl_points < 0
 
     @property
     def is_breakeven(self) -> bool:
         """Trade closed at breakeven (only meaningful for closed trades)."""
-        if self.pnl_pct is None:
+        if self.pnl_points is None:
             return False
-        # Consider anything within ±1% as breakeven
-        return -1 <= float(self.pnl_pct) <= 1
+        return abs(float(self.pnl_points)) <= 0.25
 
     # =========================================================================
     # Instrument Type Properties (derived from ticker)
@@ -249,8 +247,7 @@ class Trade:
             # Exit fields
             closed_at=data.get("closed_at"),
             exit_price=Decimal(str(data["exit_price"])) if data.get("exit_price") else None,
-            pnl_pct=Decimal(str(data["pnl_pct"])) if data.get("pnl_pct") else None,
-            pnl_dollars=Decimal(str(data["pnl_dollars"])) if data.get("pnl_dollars") else None,
+            pnl_points=Decimal(str(data["pnl_points"])) if data.get("pnl_points") else None,
             # Execution tracking
             entry_order_id=data.get("entry_order_id"),
             live=data.get("live", False),
@@ -297,8 +294,7 @@ class Trade:
             # Exit fields
             "closed_at": self.closed_at.isoformat() if self.closed_at else None,
             "exit_price": float(self.exit_price) if self.exit_price else None,
-            "pnl_pct": float(self.pnl_pct) if self.pnl_pct else None,
-            "pnl_dollars": float(self.pnl_dollars) if self.pnl_dollars else None,
+            "pnl_points": float(self.pnl_points) if self.pnl_points else None,
             # Execution tracking
             "live": self.live,
             "manual": self.manual,
