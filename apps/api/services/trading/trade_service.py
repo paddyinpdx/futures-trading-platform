@@ -1522,25 +1522,25 @@ class TradeService:
     async def get_open_trades(
         self,
         ticker: Optional[str] = None,
-        include_live: bool = True,
         backtest_run_id: Optional[UUID] = None,
         today_start: Optional[datetime] = None,
     ) -> list[TradeRowWithContext]:
         """
-        Get all open trades, optionally filtered.
+        Get open trades using EFFECTIVE STATE.
+
+        Backtest mode: strict scoping via cache-aware repo method.
+        SIM/live mode: latest backtest's open trades + post-backtest SIM trades.
 
         Args:
             ticker: Filter by ticker (optional)
-            include_live: Include live trades
-            backtest_run_id: If None, returns only live trades. If set, returns
-                             only trades matching that backtest run.
+            backtest_run_id: If None, uses effective state. If set, strict backtest scoping.
             today_start: Only return trades opened on or after this time
 
         Returns:
             List of open trade dicts
         """
-        return await self.trade_repo.get_open_trades_by_ticker(
-            ticker, include_live, backtest_run_id=backtest_run_id, today_start=today_start
+        return await self.repos.get_effective_open_trades(
+            backtest_run_id=backtest_run_id, ticker=ticker, today_start=today_start
         )
 
     async def get_trade(self, trade_id: UUID) -> Optional[Trade]:
@@ -1894,8 +1894,8 @@ class TradeService:
                     opened_after=today_start,
                 )
 
-                remaining_open = await self.trade_repo.get_open_trades_by_ticker(
-                    ticker=ticker, backtest_run_id=backtest_run_uuid, today_start=today_start
+                remaining_open = await self.repos.get_effective_open_trades(
+                    backtest_run_id=backtest_run_uuid, ticker=ticker, today_start=today_start
                 )
                 combined_pnl = await self.trade_repo.get_daily_combined_pnl(
                     today_start=today_start,
@@ -1950,6 +1950,11 @@ class TradeService:
         )
         if use_alert_stop:
             alert_metadata = alert.get("metadata")
+            # Defensive: metadata may be a JSON string if JSONB wasn't auto-deserialized
+            if isinstance(alert_metadata, str):
+                import json as _json
+
+                alert_metadata = _json.loads(alert_metadata)
             cancel_price = alert_metadata.get("cancel_pending_price") if alert_metadata else None
             if cancel_price is not None:
                 extreme_delta = abs(float(entry_price) - float(cancel_price))

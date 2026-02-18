@@ -37,7 +37,6 @@ from domain.types import (
     QualificationHandlerResultDict,
     SystemConfigDict,
     TradeOpeningHandlerResultDict,
-    TradeRowWithContext,
 )
 
 if TYPE_CHECKING:
@@ -302,8 +301,8 @@ class AlertQualifierSubscriber:
             # Get open trades opened today for unrealized P&L calculation.
             # Carryover trades are excluded to match the realized P&L baseline.
             alert_price = event.price or 0.0
-            open_trades = await trade_repo.get_open_trades_by_ticker(
-                ticker=position_ticker, today_start=today_start
+            open_trades = await repos.get_effective_open_trades(
+                backtest_run_id=backtest_run_uuid, ticker=position_ticker, today_start=today_start
             )
             combined_pnl = await trade_repo.get_daily_combined_pnl(
                 today_start=today_start,
@@ -585,6 +584,31 @@ class AlertQualifierSubscriber:
                     else None,
                 }
             else:
+                # Before qualifying, verify authoritative price is available.
+                # Qualification uses alert price (from TradingView), but trade
+                # creation uses time_context price. If that's unavailable (e.g.,
+                # ON session with no price data), disqualify now instead of
+                # letting _create_trade raise ValueError later.
+                if event.time_context and event.time_context.current_time:
+                    authoritative_price = event.time_context.get_price_at(
+                        event.time_context.current_time
+                    )
+                    if authoritative_price is None:
+                        skip_reason = "no_price_available"
+                        log_info(
+                            f"TradeAlertDisqualifiedEvent: {skip_reason} | {event.message}",
+                            "🚫",
+                        )
+                        await self._publish_disqualified(event, skip_reason, result)
+                        return {
+                            "action": "disqualified",
+                            "reason": skip_reason,
+                            "qualification_tags": qualification_tags,
+                            "trade_alert_qualification_id": str(trade_alert_qualification_id)
+                            if trade_alert_qualification_id
+                            else None,
+                        }
+
                 log_info(
                     f"TradeAlertQualifiedEvent: {event.message} | action={result.action}", "✅"
                 )
@@ -691,7 +715,7 @@ class AlertQualifierSubscriber:
         Fetches external state (open trade count, system settings, current price)
         and packages it with profile/system config for the qualifier.
         """
-        from repositories.trades import TradeRepository
+        from repositories import Repositories
         from services.trading._qualification import TradeGatingContext
 
         is_backtest = bool(event.backtest_run_id)
@@ -705,35 +729,19 @@ class AlertQualifierSubscriber:
             current_time = datetime.now(tz)
 
         # Fetch open trade count and compute opposing trades
-        # Backtest: only this run's trades. Live: Effective State (latest backtest + live).
+        # Uses effective state: backtest trades + post-backtest SIM trades.
         open_trade_count = 0
         opposing_trade_count = 0
         has_same_direction_rev_trade = False
         has_nearby_opposing_fvgrev_trade = False
         if db_pool:
-            from repositories.trades import OPEN_STATUSES
-
-            trade_repo = TradeRepository(db_pool)
-            if is_backtest and event.backtest_run_id:
-                open_trades = await trade_repo.get_trades_by_run(
-                    OPEN_STATUSES, UUID(event.backtest_run_id)
-                )
-            else:
-                from repositories.backtest_runs import BacktestRunRepository
-
-                bt_repo = BacktestRunRepository(db_pool)
-                target_date = current_time.date()
-                latest_run = await bt_repo.get_latest_for_date(target_date)
-                if not latest_run:
-                    latest_run = await bt_repo.get_latest_completed_before(target_date)
-
-                backtest_trades: list[TradeRowWithContext] = []
-                if latest_run:
-                    backtest_trades = await trade_repo.get_trades_by_run(
-                        OPEN_STATUSES, latest_run["id"]
-                    )
-                live_trades = await trade_repo.get_non_backtest_trades(OPEN_STATUSES)
-                open_trades = backtest_trades + live_trades
+            repos = Repositories(db_pool)
+            backtest_run_uuid = (
+                UUID(event.backtest_run_id) if is_backtest and event.backtest_run_id else None
+            )
+            open_trades = await repos.get_effective_open_trades(
+                backtest_run_id=backtest_run_uuid,
+            )
             open_trade_count = len(open_trades)
 
             # Count trades opposing the alert direction (they'll be closed by
@@ -969,6 +977,11 @@ class TradeOpeningSubscriber:
                 log_debug(
                     f"Pending order created from alert {event.alert_id}: {result.get('trade_id')}"
                 )
+            elif result_action == "no_price_available":
+                log_debug(f"Trade skipped for alert {event.alert_id}: no price data available")
+                await self._set_skip_reason(
+                    alert_id, "no_price_available", effective_backtest_run_id
+                )
             else:
                 log_debug(f"Trade not opened for alert {event.alert_id}: {result.get('reason')}")
                 reason = result.get("reason") or result_action
@@ -983,9 +996,22 @@ class TradeOpeningSubscriber:
             }
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            log_error(f"Error opening trade from alert {event.alert_id}: {e}")
+            import traceback
+
+            log_error(
+                f"Error opening trade from alert {event.alert_id}: {e}\n{traceback.format_exc()}"
+            )
             await self._set_skip_reason(
                 alert_id, f"trade_open_error: {e}", effective_backtest_run_id
+            )
+
+            # Notify user via TTS + UI toast
+            from services.tts_service import notify_trade_error
+
+            await notify_trade_error(
+                source=event.source,
+                error_msg=str(e),
+                alert_id=event.alert_id,
             )
 
             return {

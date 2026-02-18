@@ -171,6 +171,12 @@ def service_with_mocks(
         service.level_repo = mock_level_repo
         service.zone_repo = mock_zone_repo
         service.conditions_repo = mock_conditions_repo
+
+        # Mock the Repositories container used for effective state queries
+        mock_repos_container = MagicMock()
+        mock_repos_container.get_effective_open_trades = AsyncMock(return_value=[])
+        service.repos = mock_repos_container
+
         return service
 
     return _create
@@ -572,15 +578,14 @@ class TestMaxOpenTrades:
         trading_time,
         time_context,
     ):
-        mock_trade_repo.get_open_trades_by_ticker = AsyncMock(
+        service = service_with_mocks(base_config, qualification_config)
+        service.repos.get_effective_open_trades = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
             ]
         )
-
-        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -605,14 +610,13 @@ class TestMaxOpenTrades:
         trading_time,
         time_context,
     ):
-        mock_trade_repo.get_open_trades_by_ticker = AsyncMock(
+        service = service_with_mocks(base_config, qualification_config)
+        service.repos.get_effective_open_trades = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
             ]
         )
-
-        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -771,15 +775,14 @@ class TestSkipReasonPersistence:
         time_context,
     ):
         """When max trades reached, skip reason should be persisted via alert repo."""
-        mock_trade_repo.get_open_trades_by_ticker = AsyncMock(
+        service = service_with_mocks(base_config, qualification_config)
+        service.repos.get_effective_open_trades = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
             ]
         )
-
-        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):

@@ -485,3 +485,183 @@ class TestSourceFamilyDirectionChange:
                 if t["id"] not in trade_ids:
                     trade_ids.append(t["id"])
             await _cleanup(db_pool, trade_ids, alert_ids, qual_ids, bt_run_id)
+
+
+class TestCrossBoundaryDirectionChange:
+    """Tests for direction change across backtest→SIM boundary.
+
+    When a completed backtest leaves open long trades and a SIM short opens,
+    the SIM trade should see and close the backtest's long trades via
+    direction_change — because effective state includes both.
+    """
+
+    @pytest.mark.asyncio
+    async def test_sim_trade_closes_backtest_long_via_direction_change(
+        self, db_pool, system_config
+    ):
+        """SIM REV short closes backtest REV long (cross-boundary)."""
+        bt_run_id = uuid4()
+        trade_ids, alert_ids, qual_ids = [], [], []
+
+        try:
+            settings = _profile_settings(only_close_rev=True)
+            await _insert_backtest_run(db_pool, bt_run_id, settings)
+
+            # Mark the backtest run as completed so effective state includes it
+            await db_pool.execute(
+                """
+                UPDATE backtest_runs
+                SET status = 'completed',
+                    completed_at = $2,
+                    date_range_start = $3,
+                    date_range_end = $3
+                WHERE id = $1
+                """,
+                bt_run_id,
+                datetime(2026, 2, 10, 13, 30, tzinfo=PT),
+                datetime(2026, 2, 10).date(),
+            )
+
+            # Backtest left an open long REV trade
+            tid_bt, aid_bt, qid_bt = await _insert_trade_with_source(
+                db_pool,
+                source="REV",
+                direction="long",
+                backtest_run_id=bt_run_id,
+                opened_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
+            )
+            trade_ids.append(tid_bt)
+            alert_ids.append(aid_bt)
+            qual_ids.append(qid_bt)
+
+            # SIM trade opens short (no backtest_run_id)
+            service = _make_service(db_pool, system_config)
+            tc = TimeContext(
+                ticker="MES1",
+                current_time=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+            )
+
+            pcs = _make_profile_config_service(settings)
+            with patch(
+                "services.trading.trade_service.get_profile_config_service",
+                return_value=pcs,
+            ):
+                trade = await service._create_trade(
+                    alert_id=uuid4(),
+                    alert=_make_alert("REV", "bearish"),
+                    time_context=tc,
+                    backtest_run_id=None,  # SIM mode
+                    account_name="SIM",
+                    ticker="MES1",
+                    position_config=POSITION_CONFIG,
+                    exit_settings_config=EXIT_SETTINGS_CONFIG,
+                )
+
+            trade_ids.append(trade["id"])
+
+            # The backtest REV long should be closed by SIM direction change
+            row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", tid_bt)
+            assert row["status"] == "closed", (
+                "Backtest REV long should be closed by SIM REV short direction change"
+            )
+
+        finally:
+            all_trades = await db_pool.fetch(
+                "SELECT id FROM trades WHERE backtest_run_id = $1 OR backtest_run_id IS NULL",
+                bt_run_id,
+            )
+            extra_ids = [t["id"] for t in all_trades if t["id"] not in trade_ids]
+            trade_ids.extend(extra_ids)
+            await _cleanup(db_pool, trade_ids, alert_ids, qual_ids, bt_run_id)
+
+    @pytest.mark.asyncio
+    async def test_sim_trade_preserves_backtest_fvgrev_with_source_filter(
+        self, db_pool, system_config
+    ):
+        """SIM REV short closes backtest REV long but preserves backtest FVGREV long."""
+        bt_run_id = uuid4()
+        trade_ids, alert_ids, qual_ids = [], [], []
+
+        try:
+            settings = _profile_settings(only_close_rev=True)
+            await _insert_backtest_run(db_pool, bt_run_id, settings)
+
+            await db_pool.execute(
+                """
+                UPDATE backtest_runs
+                SET status = 'completed',
+                    completed_at = $2,
+                    date_range_start = $3,
+                    date_range_end = $3
+                WHERE id = $1
+                """,
+                bt_run_id,
+                datetime(2026, 2, 10, 13, 30, tzinfo=PT),
+                datetime(2026, 2, 10).date(),
+            )
+
+            # Backtest left an open long REV trade
+            tid_rev, aid_rev, qid_rev = await _insert_trade_with_source(
+                db_pool,
+                source="REV",
+                direction="long",
+                backtest_run_id=bt_run_id,
+                opened_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
+            )
+            trade_ids.append(tid_rev)
+            alert_ids.append(aid_rev)
+            qual_ids.append(qid_rev)
+
+            # Backtest also left an open long FVGREV trade
+            tid_fvg, aid_fvg, qid_fvg = await _insert_trade_with_source(
+                db_pool,
+                source="FVGREV",
+                direction="long",
+                backtest_run_id=bt_run_id,
+                opened_at=datetime(2026, 2, 10, 8, 5, tzinfo=PT),
+            )
+            trade_ids.append(tid_fvg)
+            alert_ids.append(aid_fvg)
+            qual_ids.append(qid_fvg)
+
+            service = _make_service(db_pool, system_config)
+            tc = TimeContext(
+                ticker="MES1",
+                current_time=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+            )
+
+            pcs = _make_profile_config_service(settings)
+            with patch(
+                "services.trading.trade_service.get_profile_config_service",
+                return_value=pcs,
+            ):
+                trade = await service._create_trade(
+                    alert_id=uuid4(),
+                    alert=_make_alert("REV", "bearish"),
+                    time_context=tc,
+                    backtest_run_id=None,
+                    account_name="SIM",
+                    ticker="MES1",
+                    position_config=POSITION_CONFIG,
+                    exit_settings_config=EXIT_SETTINGS_CONFIG,
+                )
+
+            trade_ids.append(trade["id"])
+
+            # REV long closed, FVGREV long preserved
+            row_rev = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", tid_rev)
+            assert row_rev["status"] == "closed", "Backtest REV long should be closed"
+
+            row_fvg = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", tid_fvg)
+            assert row_fvg["status"] == "open", (
+                "Backtest FVGREV long should survive REV direction change"
+            )
+
+        finally:
+            all_trades = await db_pool.fetch(
+                "SELECT id FROM trades WHERE backtest_run_id = $1 OR backtest_run_id IS NULL",
+                bt_run_id,
+            )
+            extra_ids = [t["id"] for t in all_trades if t["id"] not in trade_ids]
+            trade_ids.extend(extra_ids)
+            await _cleanup(db_pool, trade_ids, alert_ids, qual_ids, bt_run_id)

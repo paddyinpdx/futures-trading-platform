@@ -471,3 +471,381 @@ class TestGetOpenPositionsCarriedInWithBacktest:
         assert calls[0].kwargs == {"backtest_run_id": run_id}
         # Second call: post-backtest live trades
         assert calls[1].kwargs == {"opened_after": completed_at}
+
+
+# =========================================================================
+# get_effective_open_trades() tests
+# =========================================================================
+
+
+class TestGetEffectiveOpenTradesBacktestMode:
+    """When backtest_run_id is provided, delegates to get_open_trades_by_ticker."""
+
+    @pytest.mark.asyncio
+    async def test_delegates_to_repo_with_backtest_run_id(self, mock_repos):
+        """Backtest mode: strict scoping via cache-aware repo method."""
+        repos, mock_trades, _ = mock_repos
+        run_id = uuid4()
+
+        bt_trade = {"id": uuid4(), "status": "open", "ticker": "MES1", "backtest_run_id": run_id}
+        mock_trades.get_open_trades_by_ticker.return_value = [bt_trade]
+
+        result = await repos.get_effective_open_trades(backtest_run_id=run_id, ticker="MES1")
+
+        assert result == [bt_trade]
+        mock_trades.get_open_trades_by_ticker.assert_called_once_with(
+            ticker="MES1", backtest_run_id=run_id, today_start=None
+        )
+
+    @pytest.mark.asyncio
+    async def test_backtest_mode_with_today_start(self, mock_repos):
+        """Backtest mode passes today_start through to repo."""
+        repos, mock_trades, _ = mock_repos
+        run_id = uuid4()
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        mock_trades.get_open_trades_by_ticker.return_value = []
+
+        await repos.get_effective_open_trades(backtest_run_id=run_id, today_start=today_start)
+
+        mock_trades.get_open_trades_by_ticker.assert_called_once_with(
+            ticker=None, backtest_run_id=run_id, today_start=today_start
+        )
+
+
+class TestGetEffectiveOpenTradesNoBacktest:
+    """SIM/live mode with no backtest run for the date."""
+
+    @pytest.mark.asyncio
+    async def test_returns_non_backtest_trades(self, mock_repos):
+        """No backtest: returns all non-backtest open trades."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        live_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_non_backtest_trades.return_value = [live_trade]
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        assert result == [live_trade]
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_when_no_trades(self, mock_repos):
+        """No backtest, no trades: returns empty list."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        mock_trades.get_non_backtest_trades.return_value = []
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_ticker_filter(self, mock_repos):
+        """No backtest: ticker filter applied in-memory."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        mes_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
+        }
+        spx_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "ticker": "SPX",
+            "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_non_backtest_trades.return_value = [mes_trade, spx_trade]
+
+        result = await repos.get_effective_open_trades(ticker="MES1", today_start=today_start)
+
+        assert len(result) == 1
+        assert result[0]["ticker"] == "MES1"
+
+
+class TestGetEffectiveOpenTradesWithBacktestRun:
+    """SIM/live mode when a backtest run exists for the date."""
+
+    @pytest.mark.asyncio
+    async def test_returns_backtest_trades_only_when_not_completed(self, mock_repos):
+        """Running backtest (no completed_at) returns only backtest trades."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": None,
+        }
+
+        bt_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": run_id,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_trades_by_run.return_value = [bt_trade]
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        assert result == [bt_trade]
+
+    @pytest.mark.asyncio
+    async def test_returns_backtest_plus_post_backtest_sim(self, mock_repos):
+        """Completed backtest returns backtest trades + post-backtest SIM trades."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        completed_at = datetime(2026, 2, 12, 10, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": completed_at,
+        }
+
+        bt_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": run_id,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
+        }
+        sim_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": None,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 11, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_trades_by_run.return_value = [bt_trade]
+        mock_trades.get_non_backtest_trades.return_value = [sim_trade]
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        assert len(result) == 2
+        assert result[0] == bt_trade
+        assert result[1] == sim_trade
+
+    @pytest.mark.asyncio
+    async def test_excludes_sim_trades_before_backtest_completed(self, mock_repos):
+        """SIM trades opened before backtest completed_at are excluded."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        completed_at = datetime(2026, 2, 12, 10, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": completed_at,
+        }
+
+        # SIM trade opened BEFORE backtest completed — should be excluded
+        old_sim_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": None,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_trades_by_run.return_value = []
+        mock_trades.get_non_backtest_trades.return_value = [old_sim_trade]
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_ticker_filter_on_combined_result(self, mock_repos):
+        """Ticker filter applies to combined backtest + SIM result."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        completed_at = datetime(2026, 2, 12, 10, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": completed_at,
+        }
+
+        bt_mes = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": run_id,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
+        }
+        bt_spx = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": run_id,
+            "ticker": "SPX",
+            "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_trades_by_run.return_value = [bt_mes, bt_spx]
+        mock_trades.get_non_backtest_trades.return_value = []
+
+        result = await repos.get_effective_open_trades(ticker="MES1", today_start=today_start)
+
+        assert len(result) == 1
+        assert result[0]["ticker"] == "MES1"
+
+    @pytest.mark.asyncio
+    async def test_today_start_filter_on_combined_result(self, mock_repos):
+        """today_start filter applies to combined result."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, 8, 0, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        completed_at = datetime(2026, 2, 12, 10, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": completed_at,
+        }
+
+        # Backtest trade opened before today_start — filtered out
+        early_bt = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": run_id,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 7, tzinfo=pytz.UTC),
+        }
+        # Backtest trade opened after today_start — included
+        late_bt = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": run_id,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_trades_by_run.return_value = [early_bt, late_bt]
+        mock_trades.get_non_backtest_trades.return_value = []
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        assert len(result) == 1
+        assert result[0]["id"] == late_bt["id"]
+
+
+class TestGetEffectiveOpenTradesCarryForward:
+    """Carry-forward from past backtests."""
+
+    @pytest.mark.asyncio
+    async def test_carry_forward_when_past_backtest_has_open_trades(self, mock_repos):
+        """Open trades from a past backtest appear via carry-forward."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        mock_backtest_runs.get_latest_for_date.return_value = None
+
+        past_run_id = uuid4()
+        past_completed = datetime(2026, 2, 11, 20, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_completed_before.return_value = {
+            "id": past_run_id,
+            "completed_at": past_completed,
+        }
+
+        carry_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": past_run_id,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 11, 10, tzinfo=pytz.UTC),
+        }
+        # First call: carry-forward check, second: actual fetch
+        mock_trades.get_trades_by_run.side_effect = [
+            [carry_trade],  # carry-forward check
+            [carry_trade],  # actual fetch
+        ]
+        live_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": None,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_non_backtest_trades.return_value = [live_trade]
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        # Carry-forward trade NOT included because opened_at < today_start
+        # Live trade IS included
+        assert len(result) == 1
+        assert result[0]["id"] == live_trade["id"]
+
+    @pytest.mark.asyncio
+    async def test_carry_forward_without_today_start(self, mock_repos):
+        """Carry-forward trades included when no today_start filter."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+
+        mock_backtest_runs.get_latest_for_date.return_value = None
+
+        past_run_id = uuid4()
+        past_completed = datetime(2026, 2, 11, 20, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_completed_before.return_value = {
+            "id": past_run_id,
+            "completed_at": past_completed,
+        }
+
+        carry_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": past_run_id,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 11, 10, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_trades_by_run.side_effect = [
+            [carry_trade],
+            [carry_trade],
+        ]
+        live_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "backtest_run_id": None,
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_non_backtest_trades.return_value = [live_trade]
+
+        result = await repos.get_effective_open_trades()
+
+        # Both should be present (no today_start filter)
+        assert len(result) == 2
+
+    @pytest.mark.asyncio
+    async def test_no_carry_forward_when_past_backtest_has_no_open_trades(self, mock_repos):
+        """No carry-forward if past backtest has no remaining open trades."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
+
+        mock_backtest_runs.get_latest_for_date.return_value = None
+        mock_backtest_runs.get_latest_completed_before.return_value = {
+            "id": uuid4(),
+            "completed_at": datetime(2026, 2, 11, 20, 0, 0, tzinfo=pytz.UTC),
+        }
+
+        mock_trades.get_trades_by_run.return_value = []
+
+        live_trades = [
+            {
+                "id": uuid4(),
+                "status": "open",
+                "ticker": "MES1",
+                "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
+            }
+        ]
+        mock_trades.get_non_backtest_trades.return_value = live_trades
+
+        result = await repos.get_effective_open_trades(today_start=today_start)
+
+        assert result == live_trades

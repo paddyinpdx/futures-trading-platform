@@ -185,9 +185,9 @@ class TradeMonitoringService:
 
         result = TradeMonitoringResult()
 
-        # Get all open trades (filtered by backtest_run_id if specified)
-        open_trades = await self.repos.trades.get_open_trades_by_ticker(
-            ticker, include_live=True, backtest_run_id=backtest_run_id
+        # Get all open trades using effective state
+        open_trades = await self.repos.get_effective_open_trades(
+            backtest_run_id=backtest_run_id, ticker=ticker
         )
         log_debug(f"Found {len(open_trades)} open trades for {ticker}")
 
@@ -213,8 +213,8 @@ class TradeMonitoringService:
             )
 
             # Get only today's open trades for P&L calculation
-            todays_open_trades = await self.repos.trades.get_open_trades_by_ticker(
-                ticker, include_live=True, backtest_run_id=backtest_run_id, today_start=today_start
+            todays_open_trades = await self.repos.get_effective_open_trades(
+                backtest_run_id=backtest_run_id, ticker=ticker, today_start=today_start
             )
 
             # Combined P&L: realized + unrealized + partial exits (today's trades only)

@@ -14,6 +14,7 @@ Usage:
 
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
+from uuid import UUID
 
 from domain.types import QualificationStatsDict, TradeRowWithContext
 
@@ -194,6 +195,75 @@ class Repositories:
             return await self.trades.get_non_backtest_trades(
                 statuses, day_start, day_end, date_field=date_field
             )
+
+    async def get_effective_open_trades(
+        self,
+        backtest_run_id: Optional[UUID] = None,
+        ticker: Optional[str] = None,
+        today_start: Optional[datetime] = None,
+    ) -> list[TradeRowWithContext]:
+        """
+        Get open trades using EFFECTIVE STATE.
+
+        Single source of truth for open trade queries. Callers use this instead
+        of TradeRepository.get_open_trades_by_ticker() directly.
+
+        - Backtest mode (backtest_run_id set): delegates to get_open_trades_by_ticker
+          which uses the in-memory cache for performance.
+        - SIM/live mode (backtest_run_id is None): returns latest backtest's open trades
+          + post-backtest SIM trades, with carry-forward fallback.
+
+        Args:
+            backtest_run_id: If set, strict backtest scoping (cache-aware).
+            ticker: Optional ticker filter (applied in-memory on small result set).
+            today_start: Only return trades opened on or after this time.
+        """
+        # Backtest mode: strict scoping, use cache-aware repo method
+        if backtest_run_id is not None:
+            return await self.trades.get_open_trades_by_ticker(
+                ticker=ticker,
+                backtest_run_id=backtest_run_id,
+                today_start=today_start,
+            )
+
+        # SIM/live mode: effective state
+        target_date = (today_start or datetime.now().astimezone()).date()
+        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
+
+        # Carry-forward fallback: check past backtest for still-open trades
+        if not latest_run:
+            fallback_run = await self.backtest_runs.get_latest_completed_before(target_date)
+            if fallback_run:
+                carry_forward = await self.trades.get_trades_by_run(
+                    OPEN_STATUSES, fallback_run["id"]
+                )
+                if carry_forward:
+                    latest_run = fallback_run
+
+        if latest_run:
+            backtest_trades = await self.trades.get_trades_by_run(OPEN_STATUSES, latest_run["id"])
+            completed_at = latest_run.get("completed_at")
+            if completed_at:
+                live_after = await self.trades.get_non_backtest_trades(OPEN_STATUSES)
+                # Filter to trades opened after backtest completed
+                live_after = [
+                    t for t in live_after if t.get("opened_at") and t["opened_at"] > completed_at
+                ]
+                all_trades = backtest_trades + live_after
+            else:
+                all_trades = backtest_trades
+        else:
+            all_trades = await self.trades.get_non_backtest_trades(OPEN_STATUSES)
+
+        # Apply in-memory filters (result set is tiny: max ~5 trades)
+        if ticker:
+            all_trades = [t for t in all_trades if t.get("ticker") == ticker]
+        if today_start:
+            all_trades = [
+                t for t in all_trades if t.get("opened_at") and t["opened_at"] >= today_start
+            ]
+
+        return all_trades
 
     async def get_closed_trades_for_dashboard(
         self, today_date: date, today_start: datetime

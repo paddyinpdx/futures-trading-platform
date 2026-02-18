@@ -420,3 +420,41 @@ def announce(message: str, icons: str | None = None, voice: str | None = None) -
     resolved_voice = voice or select_voice(message)
     resolved_icons = icons or select_icons(message)
     asyncio.create_task(process_and_broadcast_alert(message, resolved_voice, resolved_icons))
+
+
+async def notify_trade_error(
+    source: str,
+    error_msg: str,
+    alert_id: str | None = None,
+) -> None:
+    """
+    Broadcast a trade management error via WebSocket toast + TTS announcement.
+
+    Reusable mechanism for surfacing trade errors to the user. Sends a
+    TradeErrorEvent to the frontend (for toast notification) and announces
+    via TTS so the error is immediately noticeable.
+
+    Args:
+        source: Alert source (e.g., "FVGREV", "REV")
+        error_msg: Human-readable error description
+        alert_id: Optional alert UUID string for context
+    """
+    from datetime import datetime
+
+    import pytz
+
+    from services.broadcaster import send_to_frontend, should_suppress_broadcast
+
+    if not should_suppress_broadcast():
+        await send_to_frontend(
+            "TradeErrorEvent",
+            {
+                "source": source,
+                "error": error_msg,
+                "alert_id": alert_id,
+                "timestamp": datetime.now(pytz.UTC).isoformat(),
+            },
+        )
+    # TTS even during backtests would be noisy — only announce in live/sim mode
+    if not is_backtest_running():
+        announce(f"Trade error for {source}: {error_msg}", icons="🚨")

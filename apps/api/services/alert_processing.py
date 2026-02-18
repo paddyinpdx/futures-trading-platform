@@ -40,6 +40,7 @@ from services.trading._qualification import (
     TradeAlertQualifier,
     TradeAlertQualificationResult,
 )
+from repositories import Repositories
 from repositories.alerts import AlertRepository
 from repositories.conditions import ConditionsRepository
 from repositories.levels import LevelRepository
@@ -118,6 +119,7 @@ class TradeAlertProcessingService:
         self.tz = pytz.timezone(system_config.timezone)
 
         # Initialize repositories
+        self.repos = Repositories(db_pool)
         self.alert_repo = AlertRepository(db_pool)
         self.trade_repo = TradeRepository(db_pool)
         self.level_repo = LevelRepository(db_pool)
@@ -304,7 +306,7 @@ class TradeAlertProcessingService:
         # Live mode: time_context.current_time is None, check max trades
         # Backtest mode: time_context.current_time is set, skip check
         if time_context.current_time is None:
-            open_trades = await self.trade_repo.get_open_trades_by_ticker(None, True)
+            open_trades = await self.repos.get_effective_open_trades()
             max_trades = management.max_open_trades if management else 1
             if len(open_trades) >= max_trades:
                 skip_reason = f"max_trades_{max_trades}_reached"
