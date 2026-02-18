@@ -443,18 +443,17 @@ async def notify_trade_error(
 
     import pytz
 
+    from domain.types import JsonValue
     from services.broadcaster import send_to_frontend, should_suppress_broadcast
 
     if not should_suppress_broadcast():
-        await send_to_frontend(
-            "TradeErrorEvent",
-            {
-                "source": source,
-                "error": error_msg,
-                "alert_id": alert_id,
-                "timestamp": datetime.now(pytz.UTC).isoformat(),
-            },
-        )
+        payload: dict[str, JsonValue] = {
+            "source": source,
+            "error": error_msg,
+            "alert_id": alert_id,
+            "timestamp": datetime.now(pytz.UTC).isoformat(),
+        }
+        await send_to_frontend("TradeErrorEvent", payload)
     # TTS even during backtests would be noisy — only announce in live/sim mode
     if not is_backtest_running():
         announce(f"Trade error for {source}: {error_msg}", icons="🚨")

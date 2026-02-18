@@ -172,6 +172,7 @@ class TestAlertSubscriberUsesPositionTicker:
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True},
+                        "fvgrev": {"enabled": True},
                     },
                 },
                 "management": {
@@ -202,29 +203,17 @@ class TestAlertSubscriberUsesPositionTicker:
         assert "vwap" in mes_levels
         assert "prior_rth_low" in mes_levels
 
-    @pytest.mark.asyncio
-    async def test_subscriber_qualifies_alert_through_full_flow(
-        self, mes1_alert_event, profile_settings
-    ):
-        """
-        Full subscriber handle() with MES1 alert and MES1 position ticker
-        should produce non-zero level alignment adjustments.
-
-        Mocks DB and profile config, but uses real TimeContext and qualifier.
-        """
+    def _make_subscriber_with_mocks(self, profile_settings):
+        """Create AlertQualifierSubscriber with mocked DB pool and profile config."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
-        # Mock DB pool - needs to support repository operations
         mock_pool = MagicMock()
-
-        # Mock backtest_runs lookup to return config_snapshot
         config_snapshot = profile_settings.model_dump()
 
         async def mock_fetch(query, *args):
             return []
 
         async def mock_fetchrow(query, *args):
-            # backtest_runs lookup
             if "backtest_runs" in query or "config_snapshot" in query:
                 return {"config_snapshot": config_snapshot}
             return None
@@ -240,7 +229,6 @@ class TestAlertSubscriberUsesPositionTicker:
         mock_pool.fetchval = AsyncMock(side_effect=mock_fetchval)
         mock_pool.execute = AsyncMock(side_effect=mock_execute)
 
-        # Mock profile config service
         mock_pcs = MagicMock()
         mock_pcs.get_profile_settings = AsyncMock(return_value=profile_settings)
         mock_pcs.validate_snapshot.return_value = profile_settings
@@ -255,6 +243,19 @@ class TestAlertSubscriberUsesPositionTicker:
             get_db_pool=lambda: mock_pool,
             get_profile_config_service=lambda: mock_pcs,
         )
+        return subscriber, config_snapshot
+
+    @pytest.mark.asyncio
+    async def test_subscriber_qualifies_alert_through_full_flow(
+        self, mes1_alert_event, profile_settings
+    ):
+        """
+        Full subscriber handle() with MES1 alert and MES1 position ticker
+        should produce non-zero level alignment adjustments.
+
+        Mocks DB and profile config, but uses real TimeContext and qualifier.
+        """
+        subscriber, config_snapshot = self._make_subscriber_with_mocks(profile_settings)
 
         # Patch repository store methods to avoid DB writes
         with (
@@ -296,3 +297,71 @@ class TestAlertSubscriberUsesPositionTicker:
         assert result["trade_alert_qualification_id"] is not None, (
             "Qualification should persist and return a qualification ID"
         )
+
+    @pytest.mark.asyncio
+    async def test_no_price_available_disqualifies_alert(self, profile_settings):
+        """
+        When TimeContext has no price at the alert time, the alert should be
+        disqualified with reason 'no_price_available' before reaching trade creation.
+
+        Reproduces: FVGREV alert during ON session with no price data caused
+        ValueError in trade creation. Now caught upstream during qualification.
+        """
+        # TimeContext with NO prices at the current time — simulates a gap
+        # in price data (e.g., data feed issue during RTH)
+        tc = TimeContext(ticker="MES1")
+        tc.current_time = datetime(2026, 2, 4, 10, 0, tzinfo=PT)  # During RTH
+        tc.levels = []
+        tc.zones = []
+        tc.market_conditions = []
+        tc.prices = []  # No price data available
+
+        event = TradeAlertStoredEvent(
+            alert_id=str(uuid4()),
+            ticker="MES1",
+            source="FVGREV",
+            message="FVGREV|MES1|bullish|Engulfment|6000.00",
+            direction="bullish",
+            price=6000.0,
+            icons="",
+            timestamp=datetime.now(timezone.utc),
+            time_context=tc,
+            backtest_run_id=str(uuid4()),
+        )
+
+        subscriber, config_snapshot = self._make_subscriber_with_mocks(profile_settings)
+
+        with (
+            patch(
+                "repositories.alerts.AlertRepository.store_qualification",
+                new_callable=AsyncMock,
+                return_value=uuid4(),
+            ),
+            patch(
+                "repositories.alerts.AlertRepository.store_early_disqualification",
+                new_callable=AsyncMock,
+                return_value=uuid4(),
+            ),
+            patch(
+                "repositories.backtest_runs.BacktestRunRepository.get_by_id",
+                new_callable=AsyncMock,
+                return_value={"config_snapshot": config_snapshot},
+            ),
+            patch(
+                "repositories.trades.TradeRepository.get_open_trades_by_ticker",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "repositories.prices.PriceRepository.get_ticker_price",
+                new_callable=AsyncMock,
+                return_value=6000.0,
+            ),
+            patch("subscribers.alert_subscriber.get_event_bus") as mock_bus,
+        ):
+            mock_bus.return_value.publish = AsyncMock()
+
+            result = await subscriber.handle(event)
+
+        assert result["action"] == "disqualified", f"Expected disqualified, got: {result}"
+        assert result["reason"] == "no_price_available"
