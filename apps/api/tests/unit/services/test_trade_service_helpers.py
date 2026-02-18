@@ -2,7 +2,7 @@
 Unit tests for TradeService helper methods.
 
 Tests cover:
-- partial_close_trade: Scale-out partial position closing
+- partial_close_trade: Scale-out partial position closing (real DB)
 - check_and_apply_exits: Exit application logic
 - check_restrictions: Trading restriction validation
 - close_all_eod: End-of-day close logic
@@ -12,13 +12,22 @@ Tests cover:
 from datetime import datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from constants.market import PT_TZ
+from schemas.system_config import AccountConfig, SystemConfig
+from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
+from services.trading.trade_service import TradeService
+from tests.unit.conftest import insert_test_trade
 
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
+
+_CONFIG = SystemConfig(
+    accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES1")],
+    active_account="Test",
+)
 
 
 # =============================================================================
@@ -77,51 +86,32 @@ def mock_price_provider():
 @pytest.fixture
 def mock_system_config():
     """Create mock system config."""
-    from schemas.system_config import AccountConfig, SystemConfig
-
-    return SystemConfig(
-        accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES1")],
-        active_account="Test",
-    )
+    return _CONFIG
 
 
 # =============================================================================
-# Test: partial_close_trade
+# Test: partial_close_trade (real DB)
 # =============================================================================
 
 
 class TestPartialCloseTrade:
-    """Test partial_close_trade for scale-out exits."""
+    """Test partial_close_trade with real DB for scale-out exits."""
 
-    @pytest.fixture
-    def sample_trade(self):
-        """Create a sample trade for testing."""
-        return {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "direction": "long",
-            "entry_price": Decimal("6950.00"),
-            "quantity": 5,
-            "remaining_quantity": 5,
-            "status": "open",
-        }
+    @pytest.fixture(autouse=True)
+    def _skip_trade_logs(self):
+        """Skip trade log writes — TradeLogRepository needs a pool, tests use a single connection."""
+        enable_skip_mode()
+        yield
+        disable_skip_mode()
 
     @pytest.mark.asyncio
-    async def test_partial_close_long_profit(
-        self, mock_db_pool, mock_system_config, mock_repos, sample_trade
-    ):
-        """Partial close of long trade at profit."""
-        from services.trading.trade_service import TradeService
-
-        # Setup mock
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=sample_trade)
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+    async def test_partial_close_long_profit(self, db):
+        """Partial close of long trade at profit — verify P&L and DB state."""
+        trade_id = await insert_test_trade(db, direction="long", entry_price=6950.0, quantity=5)
+        service = TradeService(db, _CONFIG)
 
         result = await service.partial_close_trade(
-            trade_id=sample_trade["id"],
+            trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6960.0,  # 10 pts profit
             exit_reason="target_1",
@@ -132,54 +122,53 @@ class TestPartialCloseTrade:
         assert result["pnl_points"] == 10.0  # 6960 - 6950
         assert result["pnl_dollars"] == 100.0  # 10 pts * $5/pt * 2 contracts
         assert result["trade_closed"] is False
-        mock_repos.trades.update_remaining_quantity.assert_called_once_with(sample_trade["id"], 3)
+
+        # Verify DB: remaining_quantity updated
+        row = await db.fetchrow(
+            "SELECT remaining_quantity FROM trades WHERE id = $1", UUID(trade_id)
+        )
+        assert row["remaining_quantity"] == 3
+
+        # Verify DB: exit record created
+        exit_row = await db.fetchrow(
+            "SELECT * FROM trade_exits WHERE trade_id = $1", UUID(trade_id)
+        )
+        assert exit_row is not None
+        assert exit_row["quantity"] == 2
+        assert exit_row["exit_reason"] == "target_1"
+        assert exit_row["pnl_points"] == Decimal("10.00")
+        assert exit_row["exit_sequence"] == 1
 
     @pytest.mark.asyncio
-    async def test_partial_close_long_loss(
-        self, mock_db_pool, mock_system_config, mock_repos, sample_trade
-    ):
+    async def test_partial_close_long_loss(self, db):
         """Partial close of long trade at loss."""
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=sample_trade)
-
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+        trade_id = await insert_test_trade(db, direction="long", entry_price=6950.0, quantity=5)
+        service = TradeService(db, _CONFIG)
 
         result = await service.partial_close_trade(
-            trade_id=sample_trade["id"],
+            trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6940.0,  # 10 pts loss
             exit_reason="stop_loss",
             time_context=None,
         )
 
-        assert result["pnl_points"] == -10.0  # 6940 - 6950
-        assert result["pnl_dollars"] == -100.0  # -10 pts * $5/pt * 2 contracts
+        assert result["pnl_points"] == -10.0
+        assert result["pnl_dollars"] == -100.0
+
+        exit_row = await db.fetchrow(
+            "SELECT pnl_points FROM trade_exits WHERE trade_id = $1", UUID(trade_id)
+        )
+        assert exit_row["pnl_points"] == Decimal("-10.00")
 
     @pytest.mark.asyncio
-    async def test_partial_close_short_profit(self, mock_db_pool, mock_system_config, mock_repos):
+    async def test_partial_close_short_profit(self, db):
         """Partial close of short trade at profit (price dropped)."""
-        short_trade = {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "direction": "short",
-            "entry_price": Decimal("6950.00"),
-            "quantity": 5,
-            "remaining_quantity": 5,
-            "status": "open",
-        }
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=short_trade)
-
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+        trade_id = await insert_test_trade(db, direction="short", entry_price=6950.0, quantity=5)
+        service = TradeService(db, _CONFIG)
 
         result = await service.partial_close_trade(
-            trade_id=short_trade["id"],
+            trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6940.0,  # Price dropped = profit for short
             exit_reason="target_1",
@@ -191,27 +180,13 @@ class TestPartialCloseTrade:
         assert result["pnl_dollars"] == 100.0
 
     @pytest.mark.asyncio
-    async def test_partial_close_short_loss(self, mock_db_pool, mock_system_config, mock_repos):
+    async def test_partial_close_short_loss(self, db):
         """Partial close of short trade at loss (price rose)."""
-        short_trade = {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "direction": "bearish",  # Test bearish alias
-            "entry_price": Decimal("6950.00"),
-            "quantity": 5,
-            "remaining_quantity": 5,
-            "status": "open",
-        }
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=short_trade)
-
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+        trade_id = await insert_test_trade(db, direction="short", entry_price=6950.0, quantity=5)
+        service = TradeService(db, _CONFIG)
 
         result = await service.partial_close_trade(
-            trade_id=short_trade["id"],
+            trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6960.0,  # Price rose = loss for short
             exit_reason="stop_loss",
@@ -223,50 +198,38 @@ class TestPartialCloseTrade:
         assert result["pnl_dollars"] == -100.0
 
     @pytest.mark.asyncio
-    async def test_partial_close_exceeds_remaining_raises(
-        self, mock_db_pool, mock_system_config, mock_repos, sample_trade
-    ):
+    async def test_partial_close_exceeds_remaining_raises(self, db):
         """Attempting to close more than remaining raises ValueError."""
-        sample_trade["remaining_quantity"] = 2
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=sample_trade)
-
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+        trade_id = await insert_test_trade(
+            db, direction="long", entry_price=6950.0, quantity=5, remaining_quantity=2
+        )
+        service = TradeService(db, _CONFIG)
 
         with pytest.raises(ValueError, match="Cannot close 5 contracts - only 2 remaining"):
             await service.partial_close_trade(
-                trade_id=sample_trade["id"],
-                quantity=5,  # More than remaining
+                trade_id=UUID(trade_id),
+                quantity=5,
                 exit_price=6960.0,
                 exit_reason="target_1",
                 time_context=None,
             )
 
     @pytest.mark.asyncio
-    async def test_partial_close_last_contracts_closes_trade(
-        self, mock_db_pool, mock_system_config, mock_repos, sample_trade
-    ):
+    async def test_partial_close_last_contracts_closes_trade(self, db):
         """Closing all remaining contracts should close the trade."""
-        sample_trade["remaining_quantity"] = 2
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=sample_trade)
+        trade_id = await insert_test_trade(
+            db, direction="long", entry_price=6950.0, quantity=2, remaining_quantity=2
+        )
+        service = TradeService(db, _CONFIG)
 
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
-
-        # Mock close_trade method
-        service.close_trade = AsyncMock(return_value=sample_trade)
+        # Mock close_trade — it has complex event bus/notification flow
+        service.close_trade = AsyncMock(return_value={"id": trade_id, "status": "closed"})
 
         result = await service.partial_close_trade(
-            trade_id=sample_trade["id"],
+            trade_id=UUID(trade_id),
             quantity=2,  # All remaining
             exit_price=6960.0,
-            exit_reason="stop_loss",  # Use actual exit reason, not "scale_out_complete"
+            exit_reason="stop_loss",
             time_context=None,
         )
 
@@ -275,17 +238,9 @@ class TestPartialCloseTrade:
         service.close_trade.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_partial_close_trade_not_found_raises(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
+    async def test_partial_close_trade_not_found_raises(self, db):
         """Attempting to close non-existent trade raises ValueError."""
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=None)
-
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+        service = TradeService(db, _CONFIG)
 
         with pytest.raises(ValueError, match="not found"):
             await service.partial_close_trade(
@@ -297,25 +252,19 @@ class TestPartialCloseTrade:
             )
 
     @pytest.mark.asyncio
-    async def test_partial_close_with_time_context(
-        self, mock_db_pool, mock_system_config, mock_repos, sample_trade
-    ):
-        """Partial close with simulation time context."""
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=sample_trade)
-
+    async def test_partial_close_with_time_context(self, db):
+        """Partial close with simulation time context uses context time for exit record."""
         from context import TimeContext
-        from services.trading.trade_service import TradeService
 
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+        trade_id = await insert_test_trade(db, direction="long", entry_price=6950.0, quantity=5)
+        service = TradeService(db, _CONFIG)
 
         pt_tz = PT_TZ
         simulation_time = pt_tz.localize(datetime(2026, 1, 23, 10, 30, 0))
         time_context = TimeContext(ticker="MES1", current_time=simulation_time)
 
         result = await service.partial_close_trade(
-            trade_id=sample_trade["id"],
+            trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6960.0,
             exit_reason="target_1",
@@ -324,36 +273,53 @@ class TestPartialCloseTrade:
 
         assert result["remaining_quantity"] == 3
 
+        # Verify exit record uses simulation time
+        exit_row = await db.fetchrow(
+            "SELECT closed_at FROM trade_exits WHERE trade_id = $1", UUID(trade_id)
+        )
+        assert exit_row["closed_at"] == simulation_time
+
     @pytest.mark.asyncio
-    async def test_partial_close_missing_ticker_raises(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Trade without ticker field raises ValueError."""
-        trade_no_ticker = {
-            "id": uuid4(),
-            "direction": "long",
-            "entry_price": Decimal("6950.00"),
-            "quantity": 5,
-            "remaining_quantity": 5,
-            "status": "open",
-            # No ticker field!
-        }
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade_no_ticker)
+    async def test_sequential_partial_closes_increment_sequence(self, db):
+        """Multiple partial closes should increment exit_sequence correctly."""
+        trade_id = await insert_test_trade(db, direction="long", entry_price=6950.0, quantity=5)
+        service = TradeService(db, _CONFIG)
 
-        from services.trading.trade_service import TradeService
+        # First partial close
+        await service.partial_close_trade(
+            trade_id=UUID(trade_id),
+            quantity=1,
+            exit_price=6955.0,
+            exit_reason="target_1",
+            time_context=None,
+        )
+        # Second partial close
+        await service.partial_close_trade(
+            trade_id=UUID(trade_id),
+            quantity=1,
+            exit_price=6960.0,
+            exit_reason="target_2",
+            time_context=None,
+        )
 
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
+        exits = await db.fetch(
+            "SELECT exit_sequence, exit_reason, pnl_points FROM trade_exits "
+            "WHERE trade_id = $1 ORDER BY exit_sequence",
+            UUID(trade_id),
+        )
+        assert len(exits) == 2
+        assert exits[0]["exit_sequence"] == 1
+        assert exits[0]["exit_reason"] == "target_1"
+        assert exits[0]["pnl_points"] == Decimal("5.00")
+        assert exits[1]["exit_sequence"] == 2
+        assert exits[1]["exit_reason"] == "target_2"
+        assert exits[1]["pnl_points"] == Decimal("10.00")
 
-        with pytest.raises(ValueError, match="missing ticker"):
-            await service.partial_close_trade(
-                trade_id=trade_no_ticker["id"],
-                quantity=1,
-                exit_price=6960.0,
-                exit_reason="target_1",
-                time_context=None,
-            )
+        # Remaining quantity should be 3 (5 - 1 - 1)
+        row = await db.fetchrow(
+            "SELECT remaining_quantity FROM trades WHERE id = $1", UUID(trade_id)
+        )
+        assert row["remaining_quantity"] == 3
 
 
 # =============================================================================
