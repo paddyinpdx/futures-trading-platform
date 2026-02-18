@@ -913,7 +913,6 @@ async def _run_single_day_impl(
                         price=price,
                         timestamp=ts_tz,
                         time_context=time_context,
-                        account_name=BACKTEST_ACCOUNT,
                         backtest_run_id=backtest_run_id,
                     ),
                 )
@@ -1043,7 +1042,6 @@ async def _run_single_day_impl(
                     price=last_price,
                     timestamp=eod_dt,
                     time_context=time_context,
-                    account_name=BACKTEST_ACCOUNT,
                     backtest_run_id=backtest_run_id,
                 ),
             )

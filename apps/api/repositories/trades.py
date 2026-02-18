@@ -636,17 +636,18 @@ class TradeRepository(BaseRepository):
         self,
         ticker: Optional[str] = None,
         include_live: bool = True,
-        account_name: Optional[str] = None,
+        backtest_run_id: Optional[UUID] = None,
         today_start: Optional[datetime] = None,
     ) -> List[TradeRowWithContext]:
         """
-        Get open trades with optional ticker and account filter.
+        Get open trades with optional ticker and backtest run filter.
 
         Args:
             ticker: Optional ticker filter
             include_live: If True (default), returns all open trades.
                           If False, excludes live trades (for price-based monitoring).
-            account_name: Optional account filter (e.g., "Brokerage" for specific account)
+            backtest_run_id: If None, returns only live trades (backtest_run_id IS NULL).
+                             If set, returns only trades matching that backtest run.
             today_start: If provided, only returns trades opened on or after this time.
                         Used by dashboard to show only current day's trades.
 
@@ -660,10 +661,11 @@ class TradeRepository(BaseRepository):
                     continue
                 if not include_live and t.get("live"):
                     continue
-                if not account_name and t.get("backtest_run_id") is not None:
-                    # Live monitoring (account_name=None): exclude backtest trades
+                if backtest_run_id is None and t.get("backtest_run_id") is not None:
+                    # Live monitoring: exclude backtest trades
                     continue
-                if account_name and t.get("trading_account") != account_name:
+                if backtest_run_id is not None and t.get("backtest_run_id") != backtest_run_id:
+                    # Backtest mode: only include trades from this run
                     continue
                 if ticker and t.get("ticker") != ticker:
                     continue
@@ -684,19 +686,18 @@ class TradeRepository(BaseRepository):
             LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id
             WHERE t.status = 'open'
         """
-        params: list[Union[str, datetime]] = []
+        params: list[Union[str, datetime, UUID]] = []
         param_idx = 1
 
         if not include_live:
             base_query += " AND t.live = FALSE"
 
-        if not account_name:
+        if backtest_run_id is None:
             # Live monitoring: exclude backtest trades
             base_query += " AND t.backtest_run_id IS NULL"
-
-        if account_name:
-            base_query += f" AND t.trading_account = ${param_idx}"
-            params.append(account_name)
+        else:
+            base_query += f" AND t.backtest_run_id = ${param_idx}"
+            params.append(backtest_run_id)
             param_idx += 1
 
         if ticker:

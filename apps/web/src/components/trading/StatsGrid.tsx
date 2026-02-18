@@ -69,7 +69,7 @@ export function StatsGrid({
           <CardTitle className='text-sm font-medium'>Win / Loss / BE</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className='text-2xl font-bold'>
+          <div className='text-xl font-bold'>
             <span className='text-green-500'>{wins}</span>
             {' / '}
             <span className='text-red-500'>{losses}</span>
@@ -110,9 +110,15 @@ export function StatsGrid({
             <CardTitle className='text-sm font-medium'>Peak Daily P&L</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className='text-2xl font-bold text-green-500'>
-              {maxProfitPoints != null ? `+${maxProfitPoints.toFixed(1)} / ` : ''}+${maxProfit
-                .toFixed(0)}
+            <div className='flex items-baseline gap-2 text-green-500'>
+              <span className='text-2xl font-bold'>
+                {maxProfitPoints != null
+                  ? `+${maxProfitPoints.toFixed(1)}`
+                  : `+${maxProfit.toFixed(0)}`}
+              </span>
+              {maxProfitPoints != null && (
+                <span className='text-sm font-medium'>+${maxProfit.toFixed(0)}</span>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -124,9 +130,15 @@ export function StatsGrid({
             <CardTitle className='text-sm font-medium'>Max Daily DD</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className='text-2xl font-bold text-red-500'>
-              {maxDrawdownPoints != null ? `${maxDrawdownPoints.toFixed(1)} / ` : ''}${maxDrawdown
-                .toFixed(0)}
+            <div className='flex items-baseline gap-2 text-red-500'>
+              <span className='text-2xl font-bold'>
+                {maxDrawdownPoints != null
+                  ? maxDrawdownPoints.toFixed(1)
+                  : `$${maxDrawdown.toFixed(0)}`}
+              </span>
+              {maxDrawdownPoints != null && (
+                <span className='text-sm font-medium'>${maxDrawdown.toFixed(0)}</span>
+              )}
             </div>
           </CardContent>
         </Card>

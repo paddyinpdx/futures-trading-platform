@@ -198,7 +198,6 @@ class TradeMonitoringSubscriber:
                 event.ticker,
                 event.price,
                 time_context=event.time_context,
-                account_name=event.account_name,
                 close_trades_at_end_of_rth=close_at_eod,
                 daily_loss_limit=daily_loss_limit,
                 backtest_run_id=backtest_run_uuid,

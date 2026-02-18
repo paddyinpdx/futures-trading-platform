@@ -47,8 +47,6 @@ class PriceUpdatedEvent:
     source: Optional[str] = None
     # For backtesting: provides time-aware data lookups at simulated time
     time_context: Optional["TimeContext"] = None
-    # Account filter for trade monitoring (e.g., "Backtest" for backtesting)
-    account_name: Optional[str] = None
     # Backtest run ID: when present, use profile from backtest_runs table
     backtest_run_id: Optional[str] = None
 

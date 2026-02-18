@@ -73,7 +73,7 @@ def _decode_token(token: str, jwks: dict[str, Any], issuer: str, client_id: str)
 
     claims: dict[str, Any] = jwt.decode(
         token,
-        public_key,  # type: ignore[arg-type]  # from_jwk returns RSAPublicKey here (JWKS)
+        public_key,
         algorithms=["RS256"],
         issuer=issuer,
         options={"require": ["exp", "iss", "token_use", "client_id"]},

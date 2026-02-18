@@ -1034,7 +1034,6 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
@@ -1048,10 +1047,9 @@ class TradeService:
             ticker: Ticker symbol to check
             current_price: Current price
             time_context: TimeContext for time-aware operations (None for live trading)
-            account_name: Filter by account (e.g., "Backtest")
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
-            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
+            backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
         Returns:
             TradeMonitoringResult with exit decisions
@@ -1060,7 +1058,6 @@ class TradeService:
             ticker=ticker,
             current_price=current_price,
             time_context=time_context,
-            account_name=account_name,
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
@@ -1071,7 +1068,6 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
@@ -1089,10 +1085,9 @@ class TradeService:
             ticker: Ticker symbol
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
-            account_name: Optional account filter
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
-            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
+            backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
         Returns:
             List of closed trades
@@ -1102,7 +1097,6 @@ class TradeService:
             ticker,
             current_price,
             time_context=time_context,
-            account_name=account_name,
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
@@ -1185,7 +1179,6 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
@@ -1200,10 +1193,9 @@ class TradeService:
             ticker: Ticker symbol
             current_price: Current underlying price
             time_context: TimeContext for time-aware operations (None for live trading)
-            account_name: Optional account filter
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
-            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
+            backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
         Returns:
             List of closed trades
@@ -1212,7 +1204,6 @@ class TradeService:
             ticker,
             current_price,
             time_context=time_context,
-            account_name=account_name,
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
@@ -1371,6 +1362,10 @@ class TradeService:
             exit_config: Optional[ExitSettingsDict] = (
                 cast(ExitSettingsDict, pending_exit_settings) if pending_exit_settings else None
             )
+            # Pass backtest_run_id from pending trade so _create_trade can
+            # correctly filter open trades during direction-change logic
+            pending_run_id = pending_data.get("backtest_run_id")
+            pending_run_id_str = str(pending_run_id) if pending_run_id else None
             trade = await self._create_trade(
                 decision.alert_id,
                 {
@@ -1383,6 +1378,7 @@ class TradeService:
                 ticker=ticker,
                 exit_settings_config=exit_config,
                 time_context=time_context,
+                backtest_run_id=pending_run_id_str,
             )
 
             # Publish trade event for TTS announcement
@@ -1525,7 +1521,7 @@ class TradeService:
         self,
         ticker: Optional[str] = None,
         include_live: bool = True,
-        account_name: Optional[str] = None,
+        backtest_run_id: Optional[UUID] = None,
         today_start: Optional[datetime] = None,
     ) -> list[TradeRowWithContext]:
         """
@@ -1534,14 +1530,15 @@ class TradeService:
         Args:
             ticker: Filter by ticker (optional)
             include_live: Include live trades
-            account_name: Filter by trading account (optional)
+            backtest_run_id: If None, returns only live trades. If set, returns
+                             only trades matching that backtest run.
             today_start: Only return trades opened on or after this time
 
         Returns:
             List of open trade dicts
         """
         return await self.trade_repo.get_open_trades_by_ticker(
-            ticker, include_live, account_name=account_name, today_start=today_start
+            ticker, include_live, backtest_run_id=backtest_run_id, today_start=today_start
         )
 
     async def get_trade(self, trade_id: UUID) -> Optional[Trade]:
@@ -1834,7 +1831,8 @@ class TradeService:
         tags = ",".join(qualification_tags) if qualification_tags else ""
 
         # Close opposite direction trades before opening new one
-        open_trades = await self.get_open_trades(ticker)
+        backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
+        open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
 
         # Source-family filtering: when enabled, only close trades from same source family
         _REV_FAMILY = {"REV", "REVM"}
@@ -1886,7 +1884,6 @@ class TradeService:
                 assert current_time is not None
                 today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
 
-                backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
                 repos = Repositories(self.db)
                 realized_pnl = await repos.get_effective_daily_realized_pnl(
                     target_date=current_time.date(),
@@ -1896,7 +1893,7 @@ class TradeService:
                 )
 
                 remaining_open = await self.trade_repo.get_open_trades_by_ticker(
-                    ticker=ticker, today_start=today_start
+                    ticker=ticker, backtest_run_id=backtest_run_uuid, today_start=today_start
                 )
                 combined_pnl = await self.trade_repo.get_daily_combined_pnl(
                     today_start=today_start,

@@ -1584,8 +1584,8 @@ class TestGetOpenTradesByTicker:
             assert trade["live"] is False
 
     @pytest.mark.asyncio
-    async def test_excludes_backtest_trades_when_no_account(self, db):
-        """Live monitoring (account_name=None) should exclude backtest trades."""
+    async def test_excludes_backtest_trades_when_no_run_id(self, db):
+        """Default (backtest_run_id=None) should exclude backtest trades."""
         repo = TradeRepository(db)
 
         # Create a backtest run to satisfy the FK constraint
@@ -1611,15 +1611,15 @@ class TestGetOpenTradesByTicker:
             backtest_run_id,
         )
 
-        # account_name=None (live monitoring) should only return the live trade
+        # backtest_run_id=None (live monitoring) should only return the live trade
         trades = await repo.get_open_trades_by_ticker()
 
         assert len(trades) == 1
         assert trades[0]["backtest_run_id"] is None
 
     @pytest.mark.asyncio
-    async def test_account_filter_still_returns_backtest_trades(self, db):
-        """Filtering by account_name='Backtest' should still return backtest trades."""
+    async def test_backtest_run_id_filter_returns_matching_trades(self, db):
+        """Filtering by backtest_run_id should return only trades from that run."""
         repo = TradeRepository(db)
 
         backtest_run_id = uuid4()
@@ -1643,10 +1643,9 @@ class TestGetOpenTradesByTicker:
             backtest_run_id,
         )
 
-        trades = await repo.get_open_trades_by_ticker(account_name="Backtest")
+        trades = await repo.get_open_trades_by_ticker(backtest_run_id=backtest_run_id)
 
         assert len(trades) == 1
-        assert trades[0]["trading_account"] == "Backtest"
         assert trades[0]["backtest_run_id"] == backtest_run_id
 
 

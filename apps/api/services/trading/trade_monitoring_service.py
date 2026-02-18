@@ -147,7 +147,6 @@ class TradeMonitoringService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        account_name: Optional[str] = None,
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
@@ -165,10 +164,9 @@ class TradeMonitoringService:
             ticker: Ticker symbol to check
             current_price: Current price
             time_context: TimeContext providing current_time. If None, creates one with current time.
-            account_name: Filter by account (e.g., "Backtest")
             close_trades_at_end_of_rth: If True, auto-close trades 1 min before market close
             daily_loss_limit: If set, close all trades when combined P&L exceeds this limit
-            backtest_run_id: Backtest run UUID (for circuit breaker P&L calculation)
+            backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
 
         Returns:
             TradeMonitoringResult with exit decisions (not applied yet)
@@ -182,14 +180,14 @@ class TradeMonitoringService:
 
         log_debug(
             f"check_exits: ticker={ticker}, price={current_price}, "
-            f"time_context_time={current_timestamp}, account={account_name}"
+            f"time_context_time={current_timestamp}, backtest_run_id={backtest_run_id}"
         )
 
         result = TradeMonitoringResult()
 
-        # Get all open trades (filtered by account if specified)
+        # Get all open trades (filtered by backtest_run_id if specified)
         open_trades = await self.repos.trades.get_open_trades_by_ticker(
-            ticker, include_live=True, account_name=account_name
+            ticker, include_live=True, backtest_run_id=backtest_run_id
         )
         log_debug(f"Found {len(open_trades)} open trades for {ticker}")
 
@@ -216,7 +214,7 @@ class TradeMonitoringService:
 
             # Get only today's open trades for P&L calculation
             todays_open_trades = await self.repos.trades.get_open_trades_by_ticker(
-                ticker, include_live=True, account_name=account_name, today_start=today_start
+                ticker, include_live=True, backtest_run_id=backtest_run_id, today_start=today_start
             )
 
             # Combined P&L: realized + unrealized + partial exits (today's trades only)
