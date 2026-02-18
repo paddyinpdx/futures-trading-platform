@@ -4,14 +4,14 @@ Alert Constants - Shared alert type definitions.
 Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
-    - TRADE: Actionable alerts that may trigger trades (REV, REVM, MAC, ORB, FVGREV)
-    - CONTEXT: Market data used for trade qualification (KDL, MPL, MA, FVGNEW, FVGFILL, etc.)
+    - TRADE: Actionable alerts that may trigger trades (REV, REVM, MAC, ORB, FVGREV, FVGMO)
+    - CONTEXT: Market data used for trade qualification (KDL, MPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
 """
 
 # Trade alert source prefixes - these generate actionable trade alerts
 # Stored in trade_alerts table, may trigger trades
-TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV"}
+TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV", "FVGMO"}
 
 # Context alert source prefixes - these provide market context data
 # Used by TradeAlertQualifier to adjust confidence scores
@@ -21,6 +21,8 @@ CONTEXT_ALERT_SOURCES = {
     "MPL",  # Market Profile Levels
     "FVGNEW",  # FVG new zone confirmed
     "FVGFILL",  # FVG fill notification
+    "SUP",  # S/R consolidation zone (support - breakout up)
+    "RES",  # S/R consolidation zone (resistance - breakout down)
     "MA",  # Moving Averages
     "RVW",  # Rolling VWAP
     "DVW",  # Daily VWAP
@@ -40,8 +42,8 @@ def get_alert_type(message: str) -> str:
         message: Raw alert message from TradingView
 
     Returns:
-        "trade" for trade alerts (REV, REVM, MAC, ORB, FVGREV)
-        "context" for context alerts (KDL, MPL, MA, etc.)
+        "trade" for trade alerts (REV, REVM, MAC, ORB, FVGREV, FVGMO)
+        "context" for context alerts (KDL, MPL, MA, SUP, RES, etc.)
         "proximity" for unknown sources
     """
     if "|" not in message:

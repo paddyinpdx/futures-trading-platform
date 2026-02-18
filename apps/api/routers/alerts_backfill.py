@@ -50,6 +50,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "MAC": "trade_alerts",
     "ORB": "trade_alerts",
     "FVGREV": "trade_alerts",
+    "FVGMO": "trade_alerts",
     # Levels
     "MA": "levels",
     "KDL": "levels",
@@ -59,6 +60,8 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     # Zones
     "FVGNEW": "zones",
     "FVGFILL": "zones",
+    "SUP": "zones",
+    "RES": "zones",
     # Conditions
     "COND": "conditions",
     # Level alerts (proximity alerts)
@@ -383,6 +386,32 @@ def parse_row_by_type(
                     tv_alert_message=tv_alert_message,
                 )
 
+            # SUP/RES: consolidation S/R zones
+            # Format: SUP|ticker|top|bottom or RES|ticker|top|bottom
+            if source in ("SUP", "RES"):
+                if len(zone_parts) < 4:
+                    raise ValueError(f"{source} needs 4 fields: {tv_alert_message}")
+                ticker = zone_parts[1].replace("!", "")
+                zone_name = "support" if source == "SUP" else "resistance"
+                try:
+                    top_price = Decimal(zone_parts[2])
+                    bottom_price = Decimal(zone_parts[3])
+                except InvalidOperation as e:
+                    raise ValueError(f"Invalid price: {e}")
+                return BackfillZoneRow(
+                    created_at=timestamp,
+                    ticker=ticker,
+                    name=zone_name,
+                    top_price=top_price,
+                    bottom_price=bottom_price,
+                    source=source,
+                    tv_alert_message=tv_alert_message,
+                )
+
+            # Skip non-zone sources (e.g., FVGREV trade alerts mixed in zone CSV)
+            if source not in ("FVGNEW", "FVGFILL", "SUP", "RES"):
+                return None
+
             # Other zone formats: source|ticker|zone_name|top_price|bottom_price
             if len(zone_parts) < 5:
                 raise ValueError(
@@ -571,6 +600,7 @@ async def clear_date_range_for_backfill(
     tickers: list[str],
     min_ts: datetime,
     max_ts: datetime,
+    zone_names: Optional[list[str]] = None,
 ) -> int:
     """
     Clear existing records for the given sources, tickers, and date range before backfill.
@@ -623,14 +653,24 @@ async def clear_date_range_for_backfill(
         """
         result = await repos.db.execute(query, sources, tickers, start_of_day, end_of_day)
     else:
-        # Table doesn't have source column (e.g., zones)
-        query = f"""
-            DELETE FROM {table_name}
-            WHERE ticker = ANY($1)
-            AND {date_col} >= $2
-            AND {date_col} <= $3
-        """
-        result = await repos.db.execute(query, tickers, start_of_day, end_of_day)
+        # Table doesn't have source column (e.g., zones) — filter by name instead
+        if zone_names:
+            query = f"""
+                DELETE FROM {table_name}
+                WHERE ticker = ANY($1)
+                AND name = ANY($2)
+                AND {date_col} >= $3
+                AND {date_col} <= $4
+            """
+            result = await repos.db.execute(query, tickers, zone_names, start_of_day, end_of_day)
+        else:
+            query = f"""
+                DELETE FROM {table_name}
+                WHERE ticker = ANY($1)
+                AND {date_col} >= $2
+                AND {date_col} <= $3
+            """
+            result = await repos.db.execute(query, tickers, start_of_day, end_of_day)
 
     # Parse "DELETE N" result to get count
     if result and result.startswith("DELETE"):
@@ -859,9 +899,15 @@ async def commit_csv_upload(
         min_ts = min(timestamps)
         max_ts = max(timestamps)
 
+        # For zones, scope deletion by zone name (demand/supply/support/resistance)
+        # so backfilling S/R zones doesn't wipe FVG zones and vice versa
+        zone_names: Optional[list[str]] = None
+        if row_type == "zones":
+            zone_names = [str(n) for n in set(r.get("name") for r in rows if r.get("name"))]
+
         # Delete existing records for each source+ticker within the date range
         deleted = await clear_date_range_for_backfill(
-            repos, row_type, sources, tickers, min_ts, max_ts
+            repos, row_type, sources, tickers, min_ts, max_ts, zone_names
         )
         total_deleted += deleted
 

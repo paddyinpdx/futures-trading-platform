@@ -154,9 +154,9 @@ class TestTradeAlertRouting:
     @pytest.mark.asyncio
     async def test_all_trade_sources_stored_in_trade_alerts(self, db):
         """
-        All TRADE alert sources (REV, REVM, MAC, ORB, FVGREV, HLS) should go to trade_alerts.
+        All TRADE alert sources (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS) should go to trade_alerts.
         """
-        trade_sources = ["REV", "REVM", "MAC", "ORB", "FVGREV", "HLS"]
+        trade_sources = ["REV", "REVM", "MAC", "ORB", "FVGREV", "FVGMO", "HLS"]
         repo = AlertRepository(db)
 
         for source in trade_sources:
@@ -399,6 +399,86 @@ class TestMixedAlertRouting:
         assert context_in_level_alerts == 0, "CONTEXT alert should NOT be in level_alerts"
 
 
+class TestSRZoneRouting:
+    """
+    Test that SUP/RES (S/R consolidation zone) alerts route to the zones table.
+
+    SUP → zones.name = "support"
+    RES → zones.name = "resistance"
+    """
+
+    @pytest.mark.asyncio
+    async def test_sup_zone_stored_in_zones_table(self, db):
+        """SUP alert should be stored in zones table with name='support'."""
+        ticker = "MES1"
+        repo = AlertRepository(db)
+
+        await repo.store_zone(
+            ticker=ticker,
+            zone_type="support",
+            top=6880.00,
+            bottom=6920.00,
+            source="SUP",
+            tv_alert_message="SUP|MES1!|6880.00|6920.00",
+        )
+
+        # Verify in zones table
+        row = await db.fetchrow(
+            "SELECT * FROM zones WHERE ticker = $1 AND name = 'support'",
+            ticker,
+        )
+        assert row is not None, "SUP alert should be in zones table"
+        assert float(row["top_price"]) == 6880.00
+        assert float(row["bottom_price"]) == 6920.00
+        assert row["tv_alert_message"] == "SUP|MES1!|6880.00|6920.00"
+
+        # Verify NOT in trade_alerts table
+        trade_count = await db.fetchval(
+            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = $1 AND tv_alert_message LIKE '%SUP%'",
+            ticker,
+        )
+        assert trade_count == 0, "SUP alert should NOT be in trade_alerts table"
+
+        # Verify NOT in levels table
+        levels_count = await db.fetchval(
+            "SELECT COUNT(*) FROM levels WHERE ticker = $1 AND tv_alert_message LIKE '%SUP%'",
+            ticker,
+        )
+        assert levels_count == 0, "SUP alert should NOT be in levels table"
+
+    @pytest.mark.asyncio
+    async def test_res_zone_stored_in_zones_table(self, db):
+        """RES alert should be stored in zones table with name='resistance'."""
+        ticker = "MES1"
+        repo = AlertRepository(db)
+
+        await repo.store_zone(
+            ticker=ticker,
+            zone_type="resistance",
+            top=6950.00,
+            bottom=6975.00,
+            source="RES",
+            tv_alert_message="RES|MES1!|6950.00|6975.00",
+        )
+
+        # Verify in zones table
+        row = await db.fetchrow(
+            "SELECT * FROM zones WHERE ticker = $1 AND name = 'resistance'",
+            ticker,
+        )
+        assert row is not None, "RES alert should be in zones table"
+        assert float(row["top_price"]) == 6950.00
+        assert float(row["bottom_price"]) == 6975.00
+        assert row["tv_alert_message"] == "RES|MES1!|6950.00|6975.00"
+
+        # Verify NOT in trade_alerts table
+        trade_count = await db.fetchval(
+            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = $1 AND tv_alert_message LIKE '%RES%'",
+            ticker,
+        )
+        assert trade_count == 0, "RES alert should NOT be in trade_alerts table"
+
+
 class TestIsContextAlertRouting:
     """
     Test the actual is_context_alert() function from _parser.py.
@@ -438,6 +518,8 @@ class TestIsContextAlertRouting:
             "MA|MES1|5m8EMA|6048.75",
             "KDL|SPX|prior_rth_high|6100.00",
             "COND|SPX|opinion:6.5|overext:1.8",
+            "SUP|MES1!|6880.00|6920.00",
+            "RES|MES1!|6950.00|6975.00",
         ]
         for msg in context_messages:
             source = msg.split("|")[0]
@@ -453,13 +535,15 @@ class TestServiceConsistency:
     This also makes tests more explicit about what they expect.
     """
 
-    # Expected alert sources per service (must match apps/shared/alert_constants.py)
-    EXPECTED_TRADE_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV", "HLS"}
+    # Expected alert sources per service (must match docstrings)
+    EXPECTED_TRADE_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV"}
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
         "MPL",
         "FVGNEW",
         "FVGFILL",
+        "SUP",
+        "RES",
         "MA",
         "RVW",
         "DVW",

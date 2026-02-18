@@ -22,8 +22,10 @@ export function Zones() {
   const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(true)
   const [zoneDaysBack, setZoneDaysBack] = useState(() => getStoredValue('zones-days-back', 30))
+  const [resistanceFilter, setResistanceFilter] = useState<'relevant' | 'all'>('relevant')
   const [supplyFilter, setSupplyFilter] = useState<'relevant' | 'all'>('relevant')
   const [demandFilter, setDemandFilter] = useState<'relevant' | 'all'>('relevant')
+  const [supportFilter, setSupportFilter] = useState<'relevant' | 'all'>('relevant')
   const [showUpload, setShowUpload] = useState(false)
 
   // Persist settings to localStorage
@@ -71,7 +73,31 @@ export function Zones() {
 
   const getZoneStyle = (zone: Zone) => {
     const type = zone.zone_type.toLowerCase()
-    // bull/bull_fvg = demand (support), bear/bear_fvg = supply (resistance)
+
+    if (type === 'resistance') {
+      return {
+        badge: {
+          icon: '',
+          label: 'Resistance',
+          color: 'bg-orange-500/20 text-orange-700 dark:text-orange-400 border-orange-500/30',
+        },
+        borderColor: 'border-l-orange-500',
+        bgColor: 'bg-orange-500/5',
+      }
+    }
+    if (type === 'support') {
+      return {
+        badge: {
+          icon: '',
+          label: 'Support',
+          color: 'bg-teal-500/20 text-teal-700 dark:text-teal-400 border-teal-500/30',
+        },
+        borderColor: 'border-l-teal-500',
+        bgColor: 'bg-teal-500/5',
+      }
+    }
+
+    // bull/bull_fvg = demand, bear/bear_fvg = supply
     const isDemand = type === 'demand' || type.includes('bull') || type.includes('demand')
     const isSupply = type === 'supply' || type.includes('bear') || type.includes('supply')
 
@@ -120,6 +146,8 @@ export function Zones() {
       || zoneType.includes('supply')
     const isDemand = zoneType === 'demand' || zoneType.includes('bull')
       || zoneType.includes('demand')
+    const isRes = zoneType === 'resistance'
+    const isSup = zoneType === 'support'
 
     // Show magnet for any zone > 4 points
     if (zoneSize > 4) {
@@ -129,11 +157,11 @@ export function Zones() {
     // Show magnet for zones near current price (within 20 points)
     if (!currentPrice || zone.ticker !== 'SPX') return false
 
-    if (isSupply) {
-      // For supply (resistance), check if bottom is within 20 points
+    if (isSupply || isRes) {
+      // Above price: check if bottom is within 20 points
       return Math.abs(zone.bottom - currentPrice) <= 20
-    } else if (isDemand) {
-      // For demand (support), check if top is within 20 points
+    } else if (isDemand || isSup) {
+      // Below price: check if top is within 20 points
       return Math.abs(zone.top - currentPrice) <= 20
     }
 
@@ -158,6 +186,8 @@ export function Zones() {
     const type = zone.zone_type.toLowerCase()
     return type === 'demand' || type.includes('bull') || type.includes('demand')
   }
+  const isResistanceZone = (zone: Zone) => zone.zone_type.toLowerCase() === 'resistance'
+  const isSupportZone = (zone: Zone) => zone.zone_type.toLowerCase() === 'support'
 
   // Filter supply zones with smart fallback
   const allSupplyZones = filteredZones
@@ -194,6 +224,40 @@ export function Zones() {
     : relevantDemandZones.length > 0
     ? relevantDemandZones
     : allDemandZones
+
+  // Filter resistance zones with smart fallback
+  const allResistanceZones = filteredZones
+    .filter(isResistanceZone)
+    .sort((a, b) => b.top - a.top) // Descending by price (highest first)
+
+  const relevantResistanceZones = allResistanceZones.filter(zone => {
+    if (!currentPrice) return true
+    if (zone.ticker !== 'SPX') return true
+    return zone.bottom > currentPrice && (zone.bottom - currentPrice) <= 50
+  })
+
+  const resistanceZones = resistanceFilter === 'all'
+    ? allResistanceZones
+    : relevantResistanceZones.length > 0
+    ? relevantResistanceZones
+    : allResistanceZones
+
+  // Filter support zones with smart fallback
+  const allSupportZones = filteredZones
+    .filter(isSupportZone)
+    .sort((a, b) => b.bottom - a.bottom) // Descending by price (highest first)
+
+  const relevantSupportZones = allSupportZones.filter(zone => {
+    if (!currentPrice) return true
+    if (zone.ticker !== 'SPX') return true
+    return zone.top < currentPrice && (currentPrice - zone.top) <= 50
+  })
+
+  const supportZones = supportFilter === 'all'
+    ? allSupportZones
+    : relevantSupportZones.length > 0
+    ? relevantSupportZones
+    : allSupportZones
 
   return (
     <div className='space-y-4'>
@@ -249,6 +313,128 @@ export function Zones() {
           </Card>
         )
         : null}
+
+      {/* Resistance Zones Section */}
+      <Card>
+        <CardContent className='pt-6'>
+          <div className='flex items-center justify-between mb-4'>
+            <h3 className='text-lg font-semibold flex items-center gap-2'>
+              <span>Resistance Zones</span>
+              <span className='text-2xl text-orange-500'>&#8595;</span>
+            </h3>
+            <div className='flex items-center gap-2'>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => setResistanceFilter('relevant')}
+                      className={cn(
+                        'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
+                        resistanceFilter === 'relevant'
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground hover:bg-muted/80',
+                      )}
+                    >
+                      Relevant
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent className='bg-blue-600 text-white border-blue-600'>
+                    Zones within 50 points of current SPX price.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+              <button
+                onClick={() => setResistanceFilter('all')}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
+                  resistanceFilter === 'all'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted text-muted-foreground hover:bg-muted/80',
+                )}
+              >
+                All
+              </button>
+            </div>
+          </div>
+          {resistanceZones.length === 0
+            ? (
+              <div className='flex items-center justify-center py-8 text-muted-foreground'>
+                <p>No resistance zones in the last {zoneDaysBack} days</p>
+              </div>
+            )
+            : (
+              <div className='space-y-2'>
+                {resistanceZones.map((zone, idx) => {
+                  const style = getZoneStyle(zone)
+                  const date = new Date(zone.timestamp)
+                  const dateStr = date.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                  })
+                  const timeStr = date.toLocaleTimeString('en-US', {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })
+                  const showMagnet = shouldShowMagnet(zone)
+
+                  return (
+                    <div
+                      key={`resistance-${idx}`}
+                      className={cn(
+                        'flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all',
+                        style.borderColor,
+                        style.bgColor,
+                      )}
+                    >
+                      <span className='text-xs text-muted-foreground font-mono whitespace-nowrap'>
+                        {dateStr} {timeStr}
+                      </span>
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap',
+                          getTickerStyle(zone.ticker || 'SPX'),
+                        )}
+                      >
+                        {zone.ticker || 'SPX'}
+                      </span>
+                      <span
+                        className={cn(
+                          'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border',
+                          style.badge.color,
+                        )}
+                      >
+                        {style.badge.icon} {style.badge.label}
+                      </span>
+                      {showMagnet && (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className='text-lg cursor-pointer'>&#129522;</span>
+                            </TooltipTrigger>
+                            <TooltipContent className='bg-blue-600 text-white border-blue-600'>
+                              All zones can act as a price magnet, but this one is noteworthy
+                              because it is at least 4 points tall or within 20 points of current
+                              price.
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )}
+                      <span className='flex-1 min-w-0'></span>
+                      <div className='flex items-center gap-2'>
+                        <span className='text-xs font-mono font-bold text-blue-500'>
+                          +{(zone.top - zone.bottom).toFixed(2)}
+                        </span>
+                        <span className='px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white'>
+                          ${zone.bottom.toFixed(2)} - ${zone.top.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+        </CardContent>
+      </Card>
 
       {/* Supply Zones Section */}
       <Card>
@@ -506,6 +692,128 @@ export function Zones() {
                         </span>
                         <span className='px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white'>
                           ${zone.top?.toFixed(2) ?? '?'} - ${zone.bottom?.toFixed(2) ?? '?'}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+        </CardContent>
+      </Card>
+
+      {/* Support Zones Section */}
+      <Card>
+        <CardContent className='pt-6'>
+          <div className='flex items-center justify-between mb-4'>
+            <h3 className='text-lg font-semibold flex items-center gap-2'>
+              <span>Support Zones</span>
+              <span className='text-2xl text-teal-500'>&#8593;</span>
+            </h3>
+            <div className='flex items-center gap-2'>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => setSupportFilter('relevant')}
+                      className={cn(
+                        'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
+                        supportFilter === 'relevant'
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted text-muted-foreground hover:bg-muted/80',
+                      )}
+                    >
+                      Relevant
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent className='bg-blue-600 text-white border-blue-600'>
+                    Zones within 50 points of current SPX price.
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+              <button
+                onClick={() => setSupportFilter('all')}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-sm font-medium transition-colors',
+                  supportFilter === 'all'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted text-muted-foreground hover:bg-muted/80',
+                )}
+              >
+                All
+              </button>
+            </div>
+          </div>
+          {supportZones.length === 0
+            ? (
+              <div className='flex items-center justify-center py-8 text-muted-foreground'>
+                <p>No support zones in the last {zoneDaysBack} days</p>
+              </div>
+            )
+            : (
+              <div className='space-y-2'>
+                {supportZones.map((zone, idx) => {
+                  const style = getZoneStyle(zone)
+                  const date = new Date(zone.timestamp)
+                  const dateStr = date.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                  })
+                  const timeStr = date.toLocaleTimeString('en-US', {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })
+                  const showMagnet = shouldShowMagnet(zone)
+
+                  return (
+                    <div
+                      key={`support-${idx}`}
+                      className={cn(
+                        'flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all',
+                        style.borderColor,
+                        style.bgColor,
+                      )}
+                    >
+                      <span className='text-xs text-muted-foreground font-mono whitespace-nowrap'>
+                        {dateStr} {timeStr}
+                      </span>
+                      <span
+                        className={cn(
+                          'px-2 py-0.5 rounded-md border text-xs font-bold whitespace-nowrap',
+                          getTickerStyle(zone.ticker || 'SPX'),
+                        )}
+                      >
+                        {zone.ticker || 'SPX'}
+                      </span>
+                      <span
+                        className={cn(
+                          'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border',
+                          style.badge.color,
+                        )}
+                      >
+                        {style.badge.icon} {style.badge.label}
+                      </span>
+                      {showMagnet && (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className='text-lg cursor-pointer'>&#129522;</span>
+                            </TooltipTrigger>
+                            <TooltipContent className='bg-blue-600 text-white border-blue-600'>
+                              All zones can act as a price magnet, but this one is noteworthy
+                              because it is at least 4 points tall or within 20 points of current
+                              price.
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )}
+                      <span className='flex-1 min-w-0'></span>
+                      <div className='flex items-center gap-2'>
+                        <span className='text-xs font-mono font-bold text-blue-500'>
+                          +{(zone.top - zone.bottom).toFixed(2)}
+                        </span>
+                        <span className='px-2.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/30 text-xs font-mono font-bold whitespace-nowrap text-white'>
+                          ${zone.bottom.toFixed(2)} - ${zone.top.toFixed(2)}
                         </span>
                       </div>
                     </div>

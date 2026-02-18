@@ -1,0 +1,434 @@
+//@version=6
+indicator("PB S/R Zones", overlay=true, max_boxes_count=500)
+
+import paddyinpdx/PBUtilsLib/28 as utils
+
+// ============================================================================
+// SETTINGS
+// ============================================================================
+indicator_version = input.string("v1.0.0", "Indicator Version", group="Settings",
+    tooltip="Version tag for this indicator configuration")
+
+enableLogging = input.bool(false, "Debug Logging", group="Settings")
+rthOnly = input.bool(false, "RTH Only", group="Settings")
+
+// CSV Logging
+group_csv = "CSV Logging"
+use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
+    tooltip="Enable to generate downloadable CSV from Pine Logs")
+
+// Detection Parameters
+group_detect = "Detection"
+minBars = input.int(4, "Min Bars for Consolidation", group=group_detect, minval=2,
+    tooltip="Minimum number of 1H bars that must trade within the range to qualify as consolidation")
+maxRange = input.float(40.0, "Max Range (pts)", group=group_detect, minval=1.0,
+    tooltip="Maximum high-to-low range in points for a cluster of bars to be considered consolidation")
+breakoutBuffer = input.float(2.0, "Breakout Buffer (pts)", group=group_detect, minval=0.0,
+    tooltip="Close must exceed the consolidation boundary by this many points to confirm breakout")
+dedupTolerance = input.float(5.0, "Dedup Tolerance (pts)", group=group_detect, minval=0.0,
+    tooltip="Ignore new zone if a same-type zone already exists within this distance")
+
+// Display
+group_display = "Display"
+maxActiveZones = input.int(20, "Max Active Zones", group=group_display, minval=1, maxval=50)
+showInvalidatedZones = input.bool(false, "Show Invalidated Zones", group=group_display,
+    tooltip="Keep invalidated zones visible (dashed border) instead of removing them.")
+supColor = input.color(color.new(color.teal, 85), "Support Fill", group=group_display)
+supBorder = input.color(color.new(color.teal, 60), "Support Border", group=group_display)
+resColor = input.color(color.new(color.orange, 85), "Resistance Fill", group=group_display)
+resBorder = input.color(color.new(color.orange, 60), "Resistance Border", group=group_display)
+
+// Settings logging
+if barstate.isfirst
+    var string settings_str = na
+    settings_str := "rth_only=" + str.tostring(rthOnly) + ",min_bars=" + str.tostring(minBars) + ",max_range=" + str.tostring(maxRange) + ",breakout_buffer=" + str.tostring(breakoutBuffer)
+    utils.log_settings(indicator_version, settings_str)
+
+// RTH check
+is_rth() =>
+    not na(time(timeframe.period, "0630-1300:23456", "America/Los_Angeles"))
+
+inRTH = is_rth()
+showZones = not rthOnly or inRTH
+
+// New calendar day detection for midnight reset
+isNewDay = utils.is_midnight_reset()
+
+// Pre-compute ta.highest/ta.lowest at top level (must run on every bar for consistency)
+highestN = ta.highest(high, minBars)
+lowestN = ta.lowest(low, minBars)
+
+// ============================================================================
+// STATE MACHINE
+// ============================================================================
+// States: 0=IDLE, 1=CONSOLIDATING
+var int state = 0
+var float consolHigh = na
+var float consolLow = na
+var int consolStartBar = na
+var int consolBarCount = 0
+
+// Zone storage arrays (active zones only)
+var array<float> supTops = array.new<float>()
+var array<float> supBottoms = array.new<float>()
+var array<int> supBars = array.new<int>()
+var array<box> supBoxes = array.new<box>()
+
+var array<float> resTops = array.new<float>()
+var array<float> resBottoms = array.new<float>()
+var array<int> resBars = array.new<int>()
+var array<box> resBoxes = array.new<box>()
+
+// Dedup arrays (all emitted zones for dedup checking)
+var array<float> dedupSupTops = array.new<float>()
+var array<float> dedupSupBottoms = array.new<float>()
+var array<float> dedupResTops = array.new<float>()
+var array<float> dedupResBottoms = array.new<float>()
+
+// Info table
+var table infoTable = table.new(position.bottom_right, 5, 12, bgcolor=color.black, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
+
+// Current session zone data for table
+var array<string> curZoneTypes = array.new<string>()
+var array<float> curZoneTops = array.new<float>()
+var array<float> curZoneBottoms = array.new<float>()
+var array<string> curZoneTimes = array.new<string>()
+
+// Rolling history across prior sessions (newest first, max 20)
+var array<string> histZoneTypes = array.new<string>()
+var array<float> histZoneTops = array.new<float>()
+var array<float> histZoneBottoms = array.new<float>()
+var array<string> histZoneTimes = array.new<string>()
+
+// ============================================================================
+// INFO TABLE
+// ============================================================================
+f_rebuildInfoTable() =>
+    table.clear(infoTable, 0, 0, 4, 11)
+    table.cell(infoTable, 0, 0, "#", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 1, 0, "Type", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 2, 0, "Top", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 3, 0, "Bottom", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 4, 0, "Time", text_color=color.white, text_size=size.normal)
+    row = 0
+    maxRows = 10
+    // Current session zones
+    if array.size(curZoneTypes) > 0
+        for i = 0 to array.size(curZoneTypes) - 1
+            if row >= maxRows
+                break
+            row += 1
+            zType = array.get(curZoneTypes, i)
+            typeClr = zType == "S" ? color.teal : color.orange
+            table.cell(infoTable, 0, row, str.tostring(row), text_color=color.white, text_size=size.normal)
+            table.cell(infoTable, 1, row, zType, text_color=typeClr, text_size=size.normal)
+            table.cell(infoTable, 2, row, str.tostring(array.get(curZoneTops, i), "#.##"), text_color=color.white, text_size=size.normal)
+            table.cell(infoTable, 3, row, str.tostring(array.get(curZoneBottoms, i), "#.##"), text_color=color.white, text_size=size.normal)
+            table.cell(infoTable, 4, row, array.get(curZoneTimes, i), text_color=color.white, text_size=size.normal)
+    // History from prior sessions (dimmed)
+    if array.size(histZoneTypes) > 0 and row < maxRows
+        dimWhite = color.new(color.white, 50)
+        for i = 0 to array.size(histZoneTypes) - 1
+            if row >= maxRows
+                break
+            row += 1
+            zType = array.get(histZoneTypes, i)
+            typeClr = zType == "S" ? color.new(color.teal, 50) : color.new(color.orange, 50)
+            table.cell(infoTable, 0, row, str.tostring(row), text_color=dimWhite, text_size=size.normal)
+            table.cell(infoTable, 1, row, zType, text_color=typeClr, text_size=size.normal)
+            table.cell(infoTable, 2, row, str.tostring(array.get(histZoneTops, i), "#.##"), text_color=dimWhite, text_size=size.normal)
+            table.cell(infoTable, 3, row, str.tostring(array.get(histZoneBottoms, i), "#.##"), text_color=dimWhite, text_size=size.normal)
+            table.cell(infoTable, 4, row, array.get(histZoneTimes, i), text_color=dimWhite, text_size=size.normal)
+
+if barstate.isfirst
+    f_rebuildInfoTable()
+
+// ============================================================================
+// MIDNIGHT RESET
+// ============================================================================
+if isNewDay
+    // Prepend current session zones to history
+    if array.size(curZoneTypes) > 0
+        for i = array.size(curZoneTypes) - 1 to 0
+            array.insert(histZoneTypes, 0, array.get(curZoneTypes, i))
+            array.insert(histZoneTops, 0, array.get(curZoneTops, i))
+            array.insert(histZoneBottoms, 0, array.get(curZoneBottoms, i))
+            array.insert(histZoneTimes, 0, array.get(curZoneTimes, i))
+    // Trim history to max 20
+    while array.size(histZoneTypes) > 20
+        array.pop(histZoneTypes)
+        array.pop(histZoneTops)
+        array.pop(histZoneBottoms)
+        array.pop(histZoneTimes)
+    array.clear(curZoneTypes)
+    array.clear(curZoneTops)
+    array.clear(curZoneBottoms)
+    array.clear(curZoneTimes)
+    // Abandon any in-progress consolidation
+    state := 0
+    consolHigh := na
+    consolLow := na
+    consolStartBar := na
+    consolBarCount := 0
+    f_rebuildInfoTable()
+
+// ============================================================================
+// DEDUP CHECK
+// ============================================================================
+f_is_duplicate(_tops, _bottoms, _top, _bottom) =>
+    dup = false
+    if array.size(_tops) > 0
+        for i = 0 to array.size(_tops) - 1
+            existTop = array.get(_tops, i)
+            existBot = array.get(_bottoms, i)
+            if math.abs(existTop - _top) <= dedupTolerance and math.abs(existBot - _bottom) <= dedupTolerance
+                dup := true
+                break
+    dup
+
+// ============================================================================
+// OVERLAP CHECK — no two active zones may share or nearly-share price space
+// Uses dedupTolerance as proximity buffer to prevent adjacent stacking
+// ============================================================================
+f_overlaps_any_active(_top, _bottom) =>
+    overlap = false
+    buf = dedupTolerance
+    // Check support zones
+    if array.size(supTops) > 0
+        for i = 0 to array.size(supTops) - 1
+            if _bottom < array.get(supTops, i) + buf and _top > array.get(supBottoms, i) - buf
+                overlap := true
+                break
+    // Check resistance zones
+    if not overlap and array.size(resTops) > 0
+        for i = 0 to array.size(resTops) - 1
+            if _bottom < array.get(resTops, i) + buf and _top > array.get(resBottoms, i) - buf
+                overlap := true
+                break
+    overlap
+
+// ============================================================================
+// REMOVE ZONE FROM TABLE — find by top/bottom match and remove from table arrays
+// Searches both current session and history arrays
+// ============================================================================
+f_removeFromTable(_top, _bottom) =>
+    removed = false
+    // Search current session
+    if not removed and array.size(curZoneTops) > 0
+        for i = array.size(curZoneTops) - 1 to 0
+            if math.abs(array.get(curZoneTops, i) - _top) < 0.01 and math.abs(array.get(curZoneBottoms, i) - _bottom) < 0.01
+                array.remove(curZoneTypes, i)
+                array.remove(curZoneTops, i)
+                array.remove(curZoneBottoms, i)
+                array.remove(curZoneTimes, i)
+                removed := true
+                break
+    // Search history
+    if not removed and array.size(histZoneTops) > 0
+        for i = array.size(histZoneTops) - 1 to 0
+            if math.abs(array.get(histZoneTops, i) - _top) < 0.01 and math.abs(array.get(histZoneBottoms, i) - _bottom) < 0.01
+                array.remove(histZoneTypes, i)
+                array.remove(histZoneTops, i)
+                array.remove(histZoneBottoms, i)
+                array.remove(histZoneTimes, i)
+                removed := true
+                break
+    removed
+
+// ============================================================================
+// ZONE EMISSION HELPER
+// ============================================================================
+f_emitZone(_type, _top, _bottom, _startBar) =>
+    if _type == "support"
+        if array.size(supBoxes) >= maxActiveZones
+            box.delete(array.get(supBoxes, 0))
+            array.remove(supTops, 0)
+            array.remove(supBottoms, 0)
+            array.remove(supBars, 0)
+            array.remove(supBoxes, 0)
+        zBox = box.new(_startBar, _top, bar_index, _bottom, border_color=supBorder, bgcolor=supColor, border_width=1, extend=extend.right)
+        array.push(supTops, _top)
+        array.push(supBottoms, _bottom)
+        array.push(supBars, _startBar)
+        array.push(supBoxes, zBox)
+    else
+        if array.size(resBoxes) >= maxActiveZones
+            box.delete(array.get(resBoxes, 0))
+            array.remove(resTops, 0)
+            array.remove(resBottoms, 0)
+            array.remove(resBars, 0)
+            array.remove(resBoxes, 0)
+        zBox = box.new(_startBar, _top, bar_index, _bottom, border_color=resBorder, bgcolor=resColor, border_width=1, extend=extend.right)
+        array.push(resTops, _top)
+        array.push(resBottoms, _bottom)
+        array.push(resBars, _startBar)
+        array.push(resBoxes, zBox)
+
+// ============================================================================
+// ZONE INVALIDATION (runs on confirmed bars)
+// Support: invalidated when close < bottom
+// Resistance: invalidated when close > top
+// ============================================================================
+if barstate.isconfirmed and showZones
+    tableChanged = false
+
+    // Invalidate support zones
+    if array.size(supTops) > 0
+        for i = array.size(supTops) - 1 to 0
+            zoneTop = array.get(supTops, i)
+            zoneBottom = array.get(supBottoms, i)
+            if close < zoneBottom
+                if enableLogging
+                    log.info(">>> SUPPORT INVALIDATED: " + str.tostring(zoneBottom, "#.##") + "-" + str.tostring(zoneTop, "#.##") + " close=" + str.tostring(close, "#.##"))
+                if showInvalidatedZones
+                    theBox = array.get(supBoxes, i)
+                    box.set_border_style(theBox, line.style_dashed)
+                    box.set_bgcolor(theBox, color.new(color.teal, 95))
+                    box.set_extend(theBox, extend.none)
+                    box.set_right(theBox, bar_index)
+                else
+                    box.delete(array.get(supBoxes, i))
+                f_removeFromTable(zoneTop, zoneBottom)
+                tableChanged := true
+                array.remove(supTops, i)
+                array.remove(supBottoms, i)
+                array.remove(supBars, i)
+                array.remove(supBoxes, i)
+
+    // Invalidate resistance zones
+    if array.size(resTops) > 0
+        for i = array.size(resTops) - 1 to 0
+            zoneTop = array.get(resTops, i)
+            zoneBottom = array.get(resBottoms, i)
+            if close > zoneTop
+                if enableLogging
+                    log.info(">>> RESISTANCE INVALIDATED: " + str.tostring(zoneBottom, "#.##") + "-" + str.tostring(zoneTop, "#.##") + " close=" + str.tostring(close, "#.##"))
+                if showInvalidatedZones
+                    theBox = array.get(resBoxes, i)
+                    box.set_border_style(theBox, line.style_dashed)
+                    box.set_bgcolor(theBox, color.new(color.orange, 95))
+                    box.set_extend(theBox, extend.none)
+                    box.set_right(theBox, bar_index)
+                else
+                    box.delete(array.get(resBoxes, i))
+                f_removeFromTable(zoneTop, zoneBottom)
+                tableChanged := true
+                array.remove(resTops, i)
+                array.remove(resBottoms, i)
+                array.remove(resBars, i)
+                array.remove(resBoxes, i)
+
+    if tableChanged
+        f_rebuildInfoTable()
+
+// ============================================================================
+// CONSOLIDATION DETECTION (runs on confirmed bars only)
+// ============================================================================
+if barstate.isconfirmed and showZones
+    if state == 0
+        // IDLE: check if last minBars bars form a consolidation
+        rangeN = highestN - lowestN
+        if rangeN <= maxRange
+            state := 1
+            consolHigh := highestN
+            consolLow := lowestN
+            consolStartBar := bar_index - minBars + 1
+            consolBarCount := minBars
+            if enableLogging
+                log.info(">>> CONSOLIDATING: " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##") + " bars=" + str.tostring(consolBarCount))
+
+    else if state == 1
+        // CONSOLIDATING: check for breakout or expansion
+        // Check breakout first
+        if close > consolHigh + breakoutBuffer
+            // BREAKOUT UP → zone below price = SUPPORT
+            zoneType = "support"
+            alertSource = "SUP"
+            isDup = f_is_duplicate(dedupSupTops, dedupSupBottoms, consolHigh, consolLow)
+            isOverlap = f_overlaps_any_active(consolHigh, consolLow)
+            if not isDup and not isOverlap
+                f_emitZone(zoneType, consolHigh, consolLow, consolStartBar)
+                array.push(dedupSupTops, consolHigh)
+                array.push(dedupSupBottoms, consolLow)
+                alertMsg = alertSource + "|" + syminfo.ticker + "|" + str.tostring(consolHigh, "#.##") + "|" + str.tostring(consolLow, "#.##")
+                alert(alertMsg, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg)
+                // Table update
+                displayTime = str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles")
+                array.push(curZoneTypes, "S")
+                array.push(curZoneTops, consolHigh)
+                array.push(curZoneBottoms, consolLow)
+                array.push(curZoneTimes, displayTime)
+                f_rebuildInfoTable()
+                if enableLogging
+                    log.info(">>> BREAKOUT UP → SUP zone: " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##"))
+            else if enableLogging
+                if isDup
+                    log.info(">>> BREAKOUT UP (dedup): zone at " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##") + " already exists")
+                else
+                    log.info(">>> BREAKOUT UP (overlap): zone at " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##") + " overlaps active zone")
+            state := 0
+            consolHigh := na
+            consolLow := na
+            consolStartBar := na
+            consolBarCount := 0
+
+        else if close < consolLow - breakoutBuffer
+            // BREAKOUT DOWN → zone above price = RESISTANCE
+            zoneType = "resistance"
+            alertSource = "RES"
+            isDup = f_is_duplicate(dedupResTops, dedupResBottoms, consolHigh, consolLow)
+            isOverlap = f_overlaps_any_active(consolHigh, consolLow)
+            if not isDup and not isOverlap
+                f_emitZone(zoneType, consolHigh, consolLow, consolStartBar)
+                array.push(dedupResTops, consolHigh)
+                array.push(dedupResBottoms, consolLow)
+                alertMsg = alertSource + "|" + syminfo.ticker + "|" + str.tostring(consolHigh, "#.##") + "|" + str.tostring(consolLow, "#.##")
+                alert(alertMsg, alert.freq_once_per_bar)
+                utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg)
+                // Table update
+                displayTime = str.format_time(time, "MM/dd HH:mm", "America/Los_Angeles")
+                array.push(curZoneTypes, "R")
+                array.push(curZoneTops, consolHigh)
+                array.push(curZoneBottoms, consolLow)
+                array.push(curZoneTimes, displayTime)
+                f_rebuildInfoTable()
+                if enableLogging
+                    log.info(">>> BREAKOUT DOWN → RES zone: " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##"))
+            else if enableLogging
+                if isDup
+                    log.info(">>> BREAKOUT DOWN (dedup): zone at " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##") + " already exists")
+                else
+                    log.info(">>> BREAKOUT DOWN (overlap): zone at " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##") + " overlaps active zone")
+            state := 0
+            consolHigh := na
+            consolLow := na
+            consolStartBar := na
+            consolBarCount := 0
+
+        else
+            // No breakout — try expanding zone
+            expandedHigh = math.max(consolHigh, high)
+            expandedLow = math.min(consolLow, low)
+            if expandedHigh - expandedLow <= maxRange
+                // Expand boundaries
+                consolHigh := expandedHigh
+                consolLow := expandedLow
+                consolBarCount += 1
+                if enableLogging
+                    log.info(">>> EXPANDED: " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##") + " bars=" + str.tostring(consolBarCount))
+            else
+                // Range blown but close still inside existing zone — keep consolidating
+                if close >= consolLow and close <= consolHigh
+                    consolBarCount += 1
+                    if enableLogging
+                        log.info(">>> RANGE BLOWN but close inside zone, continuing. bars=" + str.tostring(consolBarCount))
+                else
+                    // Close outside zone and range blown — abandon
+                    state := 0
+                    consolHigh := na
+                    consolLow := na
+                    consolStartBar := na
+                    consolBarCount := 0
+                    if enableLogging
+                        log.info(">>> CONSOLIDATION ABANDONED: range blown and close outside zone")

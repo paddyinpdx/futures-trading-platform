@@ -344,63 +344,15 @@ export function PositionCard({
             </div>
           )}
 
-          <div className='grid grid-cols-2 gap-2 text-sm'>
-            {/* Row 1: Trade Alert */}
-            <div>
-              <p className='text-muted-foreground'>Trade Alert</p>
-              {position.manual
-                ? (
-                  <div className='font-medium text-muted-foreground italic'>
-                    Manual
-                  </div>
-                )
-                : (
-                  <div className='font-medium'>
-                    {position.alert_source ?? 'N/A'}
-                  </div>
-                )}
-            </div>
-            <div></div>
-
-            {/* Row 2: Entry and Exit (Exit only shown for closed trades without exits breakdown) */}
+          <div className='grid grid-cols-3 gap-2 text-sm'>
+            {/* Entry, Target, Stop — same row, same format */}
             <div>
               <div className='text-muted-foreground'>Entry</div>
               <p className='font-medium'>${formatPrice(position.entry_price)}</p>
             </div>
-            {isClosed && !hasExitsBreakdown && (
-              <div>
-                <div className='text-muted-foreground'>Exit</div>
-                <p className='font-medium'>
-                  <span className='flex items-center gap-1'>
-                    ${formatPrice(position.exit_price ?? 0)}
-                    <span
-                      className={`text-xs ${
-                        calculatePoints(
-                            position.entry_price,
-                            position.exit_price ?? position.entry_price,
-                            direction,
-                          ) >= 0
-                          ? 'text-green-500'
-                          : 'text-red-500'
-                      }`}
-                    >
-                      ({formatPoints(
-                        calculatePoints(
-                          position.entry_price,
-                          position.exit_price ?? position.entry_price,
-                          direction,
-                        ),
-                      )})
-                    </span>
-                  </span>
-                </p>
-              </div>
-            )}
-
-            {/* Row 3: Target and Stop - tiered or inline for open, 2-column for closed */}
             {!isClosed && position.scale_out_targets && position.scale_out_targets.length > 0
               ? (
-                // Tiered targets display
+                // Scale-out: tiered targets + stop span remaining 2 cols
                 <div className='col-span-2 space-y-2 text-sm'>
                   <div>
                     <div className='flex items-center gap-2 mb-1'>
@@ -420,7 +372,7 @@ export function PositionCard({
                       {position.scale_out_targets.map((target: ScaleOutTarget, idx: number) => (
                         <div key={idx} className='flex items-center gap-2 text-xs'>
                           <span className='text-muted-foreground w-6'>{target.quantity}×</span>
-                          <span className='text-green-500 font-medium'>
+                          <span className='font-medium'>
                             ${target.price.toFixed(2)}
                           </span>
                           <span className='text-muted-foreground'>({target.points} pts)</span>
@@ -429,12 +381,8 @@ export function PositionCard({
                     </div>
                   </div>
                   <div className='flex items-center gap-2'>
-                    <span className='text-muted-foreground'>Stop Loss:</span>
-                    <span
-                      className={`font-medium ${
-                        position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'
-                      }`}
-                    >
+                    <span className='text-muted-foreground'>Stop:</span>
+                    <span className='font-medium'>
                       {position.breakeven_triggered
                         ? `$${(position.price_breakeven ?? position.entry_price).toFixed(2)}`
                         : position.price_stop_loss
@@ -461,145 +409,96 @@ export function PositionCard({
                   </div>
                 </div>
               )
-              : !isClosed && (
-                // Single target inline display
-                <div className='col-span-2 flex items-center gap-4 text-sm'>
-                  <div className='flex items-center gap-2'>
-                    <span className='text-muted-foreground'>Target:</span>
-                    <span className='font-medium text-green-500'>
-                      {position.price_profit_target
-                        ? `$${position.price_profit_target.toFixed(2)}`
-                        : position.profit_target
-                        ? `${position.profit_target}%`
-                        : 'None'}
-                    </span>
-                    <button
-                      onClick={() => {
-                        setPriceEditorMode('target')
-                        setShowPriceEditor(true)
-                      }}
-                      className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                      title='Set profit target'
-                    >
-                      Edit
-                    </button>
-                  </div>
-                  <div className='flex items-center gap-2'>
-                    <span className='text-muted-foreground'>Stop:</span>
-                    <span
-                      className={`font-medium ${
-                        position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'
-                      }`}
-                    >
-                      {position.breakeven_triggered
-                        ? `$${(position.price_breakeven ?? position.entry_price).toFixed(2)}`
-                        : position.price_stop_loss
-                        ? `$${position.price_stop_loss.toFixed(2)}`
-                        : position.stop_loss
-                        ? `${position.stop_loss}%`
-                        : 'None'}
-                    </span>
-                    {position.breakeven_triggered && (
-                      <span className='text-xs px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-500 border border-blue-500/20'>
-                        BE
+              : (
+                // Single target + stop: same layout as Entry (label above, value below)
+                <>
+                  <div>
+                    <div className='text-muted-foreground'>Target</div>
+                    <div className='flex items-center gap-1'>
+                      <span className='font-medium'>
+                        {position.price_profit_target
+                          ? `$${formatPrice(position.price_profit_target)}`
+                          : position.profit_target
+                          ? `${position.profit_target}%`
+                          : 'None'}
                       </span>
-                    )}
-                    <button
-                      onClick={() => {
-                        setPriceEditorMode('stop')
-                        setShowPriceEditor(true)
-                      }}
-                      className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                      title='Set stop loss'
-                    >
-                      Edit
-                    </button>
+                      {!isClosed && (
+                        <button
+                          onClick={() => {
+                            setPriceEditorMode('target')
+                            setShowPriceEditor(true)
+                          }}
+                          className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+                          title='Set profit target'
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
+                  <div>
+                    <div className='text-muted-foreground'>Stop</div>
+                    <div className='flex items-center gap-1'>
+                      <span
+                        className={`font-medium ${
+                          !isClosed && position.breakeven_triggered ? 'text-blue-500' : ''
+                        }`}
+                      >
+                        {position.breakeven_triggered
+                          ? `$${formatPrice(position.price_breakeven ?? position.entry_price)}`
+                          : position.price_stop_loss
+                          ? `$${formatPrice(position.price_stop_loss)}`
+                          : position.stop_loss
+                          ? `${position.stop_loss}%`
+                          : 'None'}
+                      </span>
+                      {!isClosed && position.breakeven_triggered && (
+                        <span className='text-xs px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-500 border border-blue-500/20'>
+                          BE
+                        </span>
+                      )}
+                      {!isClosed && (
+                        <button
+                          onClick={() => {
+                            setPriceEditorMode('stop')
+                            setShowPriceEditor(true)
+                          }}
+                          className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+                          title='Set stop loss'
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </>
               )}
             {isClosed && !hasExitsBreakdown && (
-              <>
-                <div>
-                  <p className='text-muted-foreground'>Target</p>
-                  <p className='font-medium text-green-500'>
-                    {position.price_profit_target
-                      ? (
-                        <>
-                          ${position.price_profit_target.toFixed(2)}
-                          <span
-                            className={`text-xs ml-1 ${
-                              calculatePoints(
-                                  position.entry_price,
-                                  position.price_profit_target,
-                                  position.direction,
-                                ) >= 0
-                                ? 'text-green-500'
-                                : 'text-red-500'
-                            }`}
-                          >
-                            ({formatPoints(
-                              calculatePoints(
-                                position.entry_price,
-                                position.price_profit_target,
-                                position.direction,
-                              ),
-                            )})
-                          </span>
-                        </>
-                      )
-                      : position.profit_target
-                      ? `${position.profit_target}%`
-                      : 'None'}
-                  </p>
-                </div>
-                <div>
-                  <p className='text-muted-foreground'>Stop Loss</p>
-                  <div className='flex items-center gap-2'>
-                    <span
-                      className={`font-medium ${
-                        position.breakeven_triggered ? 'text-blue-500' : 'text-red-500'
-                      }`}
-                    >
-                      {position.price_stop_loss
-                        ? (
-                          <>
-                            ${position.price_stop_loss.toFixed(2)}
-                            <span
-                              className={`text-xs ml-1 ${
-                                calculatePoints(
-                                    position.entry_price,
-                                    position.price_stop_loss,
-                                    position.direction,
-                                  ) >= 0
-                                  ? 'text-green-500'
-                                  : 'text-red-500'
-                              }`}
-                            >
-                              ({formatPoints(
-                                calculatePoints(
-                                  position.entry_price,
-                                  position.price_stop_loss,
-                                  position.direction,
-                                ),
-                              )})
-                            </span>
-                          </>
-                        )
-                        : position.breakeven_triggered
-                        ? 'BE'
-                        : position.stop_loss
-                        ? `${position.stop_loss}%`
-                        : 'None'}
-                    </span>
-                    {(position.exit_reason === 'breakeven'
-                      || position.exit_reason === 'runner_be_exit') && (
-                      <span className='text-xs px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-500 border border-blue-500/20'>
-                        {position.exit_reason === 'runner_be_exit' ? 'Runner BE' : 'BE'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </>
+              <div className='col-span-3'>
+                <div className='text-muted-foreground'>Exit</div>
+                <p className='font-medium'>
+                  ${formatPrice(position.exit_price ?? 0)}
+                  <span
+                    className={`text-xs ml-1 ${
+                      calculatePoints(
+                          position.entry_price,
+                          position.exit_price ?? position.entry_price,
+                          direction,
+                        ) >= 0
+                        ? 'text-green-500'
+                        : 'text-red-500'
+                    }`}
+                  >
+                    ({formatPoints(
+                      calculatePoints(
+                        position.entry_price,
+                        position.exit_price ?? position.entry_price,
+                        direction,
+                      ),
+                    )})
+                  </span>
+                </p>
+              </div>
             )}
           </div>
 

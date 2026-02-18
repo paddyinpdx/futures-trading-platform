@@ -2,12 +2,12 @@
 Alert Parser - Private module for parsing TradingView alerts
 
 Parses incoming TradingView webhook alerts:
-- Context alerts (pipe-delimited): KDL|..., MPL|..., MA|..., etc.
+- Context alerts (pipe-delimited): KDL|..., MPL|..., MA|..., SUP|..., RES|..., etc.
 - Trade alerts (pipe-delimited): REV|..., MAC|..., etc.
 
 Alert Categories:
 - TRADE: REV, REVM, MAC, ORB, FVGREV (actionable, may trigger trades)
-- CONTEXT: KDL, MPL, MA, RVW, DVW, COND, PRICE (market data)
+- CONTEXT: KDL, MPL, MA, RVW, DVW, COND, PRICE, SUP, RES (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
@@ -16,6 +16,8 @@ Context Alert Prefixes:
 - MA:  Moving Averages (EMAs, SMAs at various timeframes)
 - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
 - DVW: Daily VWAP (1-3 day anchored VWAPs)
+- SUP: S/R consolidation zone (support - breakout up)
+- RES: S/R consolidation zone (resistance - breakout down)
 """
 
 import re
@@ -233,6 +235,11 @@ def parse_context_alert(
     elif alert_type == "FVGFILL":
         result = _parse_fvg_fill_alert(ticker, parts[2:], message)
 
+    # S/R consolidation zones (SUP = support, RES = resistance)
+    elif alert_type in ("SUP", "RES"):
+        zone_type = "support" if alert_type == "SUP" else "resistance"
+        result = _parse_sr_zone_alert(ticker, parts[2:], message, zone_type, alert_type)
+
     # Moving Averages (single level format)
     elif alert_type == "MA":
         result = _parse_ma_alert(ticker, parts[2:], message)
@@ -398,6 +405,36 @@ def _parse_fvg_fill_alert(
         )
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid FVGFILL alert values: {e}. Message: {message}")
+        return None
+
+
+def _parse_sr_zone_alert(
+    ticker: str, parts: list[str], message: str, zone_type: str, source: str
+) -> Optional[ParsedZoneNewAlertDict]:
+    """
+    Parse SUP/RES alert (S/R consolidation zone).
+
+    Format: SUP|MES1!|6880.00|6920.00
+            RES|MES1!|6950.00|6975.00
+    """
+    if len(parts) < 2:
+        log_warning(f"Skipping invalid {source} alert: missing parts. Message: {message}")
+        return None
+
+    try:
+        top_price = float(parts[0])
+        bottom_price = float(parts[1])
+
+        return ParsedZoneNewAlertDict(
+            type="zone_new",
+            ticker=ticker,
+            zone_type=zone_type,
+            top_price=top_price,
+            bottom_price=bottom_price,
+            source=source,
+        )
+    except (ValueError, IndexError) as e:
+        log_warning(f"Skipping invalid {source} alert values: {e}. Message: {message}")
         return None
 
 
@@ -767,6 +804,24 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     }
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
+                return result  # Fully parsed, no need for fallback parsing
+
+            elif result["source"] == "FVGMO" and len(parts) >= 6:
+                # FVGMO format: FVGMO|TICKER|DIRECTION|ENTRY|ZONE_HIGH|ZONE_LOW
+                # Example: FVGMO|MES1|bullish|6050.25|6055.00|6045.00
+                result["direction"] = parts[2].lower()
+                result["pattern_type"] = "FVG MO"
+                try:
+                    result["price"] = float(parts[3])  # Entry price
+                except (ValueError, TypeError):
+                    pass
+                try:
+                    result["metadata"] = {
+                        "zone_high": float(parts[4]),
+                        "zone_low": float(parts[5]),
+                    }
+                except (ValueError, TypeError):
+                    log_warning(f"FVGMO parse error: could not parse zone data from {parts}")
                 return result  # Fully parsed, no need for fallback parsing
 
             # Fallback for other pipe-delimited formats

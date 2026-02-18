@@ -417,6 +417,114 @@ class TestBackfillEdgeCases:
         assert result["errors"] >= 1 or result["total_rows"] == 1
 
     @pytest.mark.asyncio
+    async def test_zone_scoped_deletion_preserves_other_zone_types(self, client, db_pool):
+        """Backfilling SUP zones should only delete 'support' zones, not demand/supply.
+
+        The zone_names parameter in clear_date_range_for_backfill scopes deletion
+        so that S/R zone backfills don't wipe FVG zones and vice versa.
+        """
+        base_time = datetime.now() - timedelta(days=130)
+
+        # Step 1: Backfill a demand zone (FVGNEW)
+        fvg_rows = [
+            self._create_csv_row(base_time, "FVGNEW|TESTSCOPE1!|demand|6700.00|6680.00"),
+        ]
+        fvg_csv = self._create_csv_content(fvg_rows)
+        files = {"file": ("fvg.csv", io.BytesIO(fvg_csv.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+        assert response.status_code == 200, f"FVG upload failed: {response.text}"
+
+        # Verify demand zone exists
+        demand_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTSCOPE1' AND name = 'demand'"
+        )
+        assert demand_count == 1, "Demand zone should exist after FVG backfill"
+
+        # Step 2: Backfill a SUP zone at the same timestamp range
+        sup_rows = [
+            self._create_csv_row(base_time, "SUP|TESTSCOPE1!|6880.00|6920.00"),
+        ]
+        sup_csv = self._create_csv_content(sup_rows)
+        files = {"file": ("sup.csv", io.BytesIO(sup_csv.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+        assert response.status_code == 200, f"SUP upload failed: {response.text}"
+
+        # Step 3: Verify demand zone is STILL there (not deleted by SUP backfill)
+        demand_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTSCOPE1' AND name = 'demand'"
+        )
+        assert demand_count == 1, "Demand zone should survive SUP backfill (zone-scoped deletion)"
+
+        # Verify support zone was inserted
+        support_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTSCOPE1' AND name = 'support'"
+        )
+        assert support_count == 1, "Support zone should be inserted"
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM zones WHERE ticker = 'TESTSCOPE1'")
+
+    @pytest.mark.asyncio
+    async def test_fvgrev_skipped_in_explicit_zones_upload(self, client, db_pool):
+        """FVGREV rows mixed into a zones CSV should be skipped, not cause errors.
+
+        When uploading with data_type=zones, FVGREV (a trade alert) falls through
+        to the zone parser. The non-zone source skip guard returns None, counting
+        it as a parse error rather than crashing.
+        """
+        base_time = datetime.now() - timedelta(days=131)
+
+        csv_rows = [
+            # FVGREV is a trade alert source — should be skipped in zones mode
+            self._create_csv_row(
+                base_time,
+                "FVGREV|TESTSKIP1!|bullish|6050|Supply zone reversal|6045|6900|6875|08:24",
+            ),
+            # Valid SUP zone — should be inserted
+            self._create_csv_row(
+                base_time + timedelta(minutes=5),
+                "SUP|TESTSKIP1!|6880.00|6920.00",
+            ),
+        ]
+        csv_content = self._create_csv_content(csv_rows)
+
+        # Upload with explicit data_type=zones (query param, not form data)
+        files = {"file": ("test_mixed.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post(
+            "/alerts/backfill/upload",
+            files=files,
+            params={"data_type": "zones"},
+        )
+
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+        result = response.json()
+
+        # FVGREV should be silently skipped (parse_row_by_type returns None)
+        # Only the SUP row should be inserted
+        assert result["inserted"] == 1, "Only SUP should be inserted, FVGREV silently skipped"
+
+        # SUP should still be inserted successfully
+        support_row = await db_pool.fetchrow(
+            "SELECT * FROM zones WHERE ticker = 'TESTSKIP1' AND name = 'support'"
+        )
+        assert support_row is not None, "SUP zone should be inserted despite FVGREV skip"
+        assert float(support_row["top_price"]) == 6880.00
+
+        # FVGREV should NOT be in any table
+        trade_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSKIP1'"
+        )
+        assert trade_count == 0, "FVGREV should NOT be in trade_alerts when uploaded as zones"
+
+        zone_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTSKIP1' AND name NOT IN ('support', 'resistance')"
+        )
+        assert zone_count == 0, "FVGREV should NOT create a zone record"
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM zones WHERE ticker = 'TESTSKIP1'")
+
+    @pytest.mark.asyncio
     async def test_empty_csv_rejected(self, client):
         """Empty CSV should return error."""
         csv_content = "Date,Message\n"  # Header only
@@ -514,6 +622,109 @@ class TestBackfillAllSourcePrefixes:
 
         # Cleanup
         await db_pool.execute("DELETE FROM levels WHERE ticker = 'TESTALL2'")
+
+    @pytest.mark.asyncio
+    async def test_sup_routes_to_zones(self, client, db_pool):
+        """SUP (support zone) should route to zones table with name='support'."""
+        base_time = datetime.now() - timedelta(days=122)
+
+        csv_rows = [
+            self._create_csv_row(base_time, "SUP|TESTSUP1!|6880.00|6920.00"),
+        ]
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_sup.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+
+        # Verify in zones table with correct name
+        row = await db_pool.fetchrow(
+            "SELECT * FROM zones WHERE ticker = 'TESTSUP1' AND name = 'support'"
+        )
+        assert row is not None, "SUP record should be in zones table"
+        assert float(row["top_price"]) == 6880.00
+        assert float(row["bottom_price"]) == 6920.00
+        assert "SUP" in row["tv_alert_message"], "tv_alert_message should contain SUP"
+
+        # Verify NOT in levels or trade_alerts
+        levels_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM levels WHERE ticker = 'TESTSUP1'"
+        )
+        assert levels_count == 0, "SUP should NOT be in levels table"
+
+        trade_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM trade_alerts WHERE ticker = 'TESTSUP1'"
+        )
+        assert trade_count == 0, "SUP should NOT be in trade_alerts table"
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM zones WHERE ticker = 'TESTSUP1'")
+
+    @pytest.mark.asyncio
+    async def test_res_routes_to_zones(self, client, db_pool):
+        """RES (resistance zone) should route to zones table with name='resistance'."""
+        base_time = datetime.now() - timedelta(days=123)
+
+        csv_rows = [
+            self._create_csv_row(base_time, "RES|TESTRES1!|6950.00|6975.00"),
+        ]
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_res.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+
+        # Verify in zones table with correct name
+        row = await db_pool.fetchrow(
+            "SELECT * FROM zones WHERE ticker = 'TESTRES1' AND name = 'resistance'"
+        )
+        assert row is not None, "RES record should be in zones table"
+        assert float(row["top_price"]) == 6950.00
+        assert float(row["bottom_price"]) == 6975.00
+        assert "RES" in row["tv_alert_message"], "tv_alert_message should contain RES"
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM zones WHERE ticker = 'TESTRES1'")
+
+    @pytest.mark.asyncio
+    async def test_sup_res_mixed_with_fvg(self, client, db_pool):
+        """SUP/RES and FVGNEW should all route to zones without interference."""
+        base_time = datetime.now() - timedelta(days=124)
+
+        csv_rows = [
+            self._create_csv_row(base_time, "SUP|TESTMIX1!|6800.00|6830.00"),
+            self._create_csv_row(base_time + timedelta(minutes=1), "RES|TESTMIX1!|6950.00|6975.00"),
+            self._create_csv_row(
+                base_time + timedelta(minutes=2), "FVGNEW|TESTMIX1!|demand|6700.00|6680.00"
+            ),
+        ]
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_mixed_zones.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+
+        # Verify all three zones stored (zones table has no source column, use name)
+        sup_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTMIX1' AND name = 'support'"
+        )
+        assert sup_count == 1, f"Expected 1 support zone, got {sup_count}"
+
+        res_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTMIX1' AND name = 'resistance'"
+        )
+        assert res_count == 1, f"Expected 1 resistance zone, got {res_count}"
+
+        fvg_count = await db_pool.fetchval(
+            "SELECT COUNT(*) FROM zones WHERE ticker = 'TESTMIX1' AND name = 'demand'"
+        )
+        assert fvg_count == 1, f"Expected 1 demand (FVGNEW) zone, got {fvg_count}"
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM zones WHERE ticker = 'TESTMIX1'")
 
 
 class TestBackfillTimestampPreservation:
