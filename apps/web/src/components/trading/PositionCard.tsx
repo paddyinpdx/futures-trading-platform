@@ -115,7 +115,7 @@ export function PositionCard({
   }
 
   return (
-    <Card>
+    <Card style={{ border: `2px solid ${direction === 'long' ? '#22c55e' : '#ef4444'}` }}>
       <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
         <div className='flex flex-col gap-1'>
           <CardTitle className='text-sm font-medium flex items-center gap-2'>
