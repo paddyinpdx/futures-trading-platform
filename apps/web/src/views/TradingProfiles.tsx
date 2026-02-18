@@ -1160,63 +1160,19 @@ export function TradingProfiles() {
                         <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
                           <p className='font-medium mb-1'>Level Congestion Gate</p>
                           <p>
-                            Blocks when too many opposing key levels cluster near price. Bullish
-                            trades count resistance levels above; bearish count support below. Uses
-                            stored levels from KDL/MPL alerts.
+                            Blocks trades when significant structural levels sit ahead. Uses a
+                            4-tier system: Daily MAs (Tier 1), prior RTH high/low &amp; settlement
+                            (Tier 2), other structural levels &amp; anchored VWAPs (Tier 3), daily
+                            VWAP (Tier 4).
                           </p>
-                          <p className='mt-1 text-blue-200'>
-                            Settings: min_opposing_levels (default 3), scan_distance in pts (default
-                            20).
+                          <p className='mt-1'>
+                            Blocks if any Tier 1/2 level is within 10 pts opposing, or if 2+ Tier
+                            3/4 levels cluster within 5 pts of each other with cluster center within
+                            10 pts.
                           </p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
-
-                    {editedSettings.qualification?.gates?.level_congestion?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Min opposing levels</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.level_congestion
-                            ?.min_opposing_levels ?? 3}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                level_congestion: {
-                                  ...editedSettings.qualification?.gates?.level_congestion,
-                                  enabled: true,
-                                  min_opposing_levels: parseInt(e.target.value) || 3,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          min='1'
-                          max='10'
-                        />
-                        <span className='text-sm text-muted-foreground'>Scan distance</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.level_congestion
-                            ?.scan_distance ?? 30}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                level_congestion: {
-                                  ...editedSettings.qualification?.gates?.level_congestion,
-                                  enabled: true,
-                                  scan_distance: parseFloat(e.target.value) || 30,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='5'
-                          min='0'
-                        />
-                        <span className='text-sm text-muted-foreground'>pts</span>
-                      </>
-                    )}
                   </div>
                 </div>
               </Section>
@@ -1755,6 +1711,133 @@ export function TradingProfiles() {
                           backtest-optimized settings.
                         </div>
                       </>
+                    )}
+                  </div>
+
+                  {/* Key Level Take Profit */}
+                  <div>
+                    <div className='flex items-center gap-3 min-h-[32px]'>
+                      <input
+                        type='checkbox'
+                        checked={editedSettings.management.exit_settings?.key_level_tp?.enabled
+                          ?? false}
+                        onChange={(e) =>
+                          updateManagement({
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              key_level_tp: {
+                                ...editedSettings.management.exit_settings?.key_level_tp,
+                                enabled: e.target.checked,
+                                offset_points: editedSettings.management.exit_settings?.key_level_tp
+                                  ?.offset_points ?? 1.0,
+                                min_profit_points:
+                                  editedSettings.management.exit_settings?.key_level_tp
+                                    ?.min_profit_points ?? 20.0,
+                                quantity_pct: editedSettings.management.exit_settings?.key_level_tp
+                                  ?.quantity_pct ?? 50,
+                              },
+                            },
+                          })}
+                        className='h-4 w-4'
+                      />
+                      <span className='text-sm font-medium text-teal-600 w-24'>Key Level TP</span>
+                      <span className='text-xs text-muted-foreground'>
+                        (partial exit at nearest structural level)
+                      </span>
+                    </div>
+
+                    {editedSettings.management.exit_settings?.key_level_tp?.enabled && (
+                      <div className='flex items-center gap-2 ml-4 mt-1 flex-wrap'>
+                        <input
+                          type='number'
+                          min='1'
+                          max='100'
+                          value={editedSettings.management.exit_settings?.key_level_tp?.quantity_pct
+                            ?? 50}
+                          onChange={(e) => {
+                            const pct = Math.min(100, Math.max(1, parseInt(e.target.value) || 50))
+                            updateManagement({
+                              exit_settings: {
+                                ...editedSettings.management.exit_settings,
+                                key_level_tp: {
+                                  ...editedSettings.management.exit_settings?.key_level_tp,
+                                  enabled: true,
+                                  offset_points:
+                                    editedSettings.management.exit_settings?.key_level_tp
+                                      ?.offset_points ?? 1.0,
+                                  min_profit_points:
+                                    editedSettings.management.exit_settings?.key_level_tp
+                                      ?.min_profit_points ?? 20.0,
+                                  quantity_pct: pct,
+                                },
+                              },
+                            })
+                          }}
+                          className='w-14 h-7 text-sm px-2 rounded border bg-background'
+                        />
+                        <span className='text-xs text-muted-foreground'>%</span>
+
+                        <span className='text-xs text-muted-foreground ml-2'>offset</span>
+                        <input
+                          type='number'
+                          min='0'
+                          step='0.5'
+                          value={editedSettings.management.exit_settings?.key_level_tp
+                            ?.offset_points
+                            ?? 1.0}
+                          onChange={(e) => {
+                            const offset = Math.max(0, parseFloat(e.target.value) || 0)
+                            updateManagement({
+                              exit_settings: {
+                                ...editedSettings.management.exit_settings,
+                                key_level_tp: {
+                                  ...editedSettings.management.exit_settings?.key_level_tp,
+                                  enabled: true,
+                                  offset_points: offset,
+                                  min_profit_points:
+                                    editedSettings.management.exit_settings?.key_level_tp
+                                      ?.min_profit_points ?? 20.0,
+                                  quantity_pct:
+                                    editedSettings.management.exit_settings?.key_level_tp
+                                      ?.quantity_pct ?? 50,
+                                },
+                              },
+                            })
+                          }}
+                          className='w-16 h-7 text-sm px-2 rounded border bg-background'
+                        />
+                        <span className='text-xs text-muted-foreground'>pts</span>
+
+                        <span className='text-xs text-muted-foreground ml-2'>min</span>
+                        <input
+                          type='number'
+                          min='1'
+                          step='1'
+                          value={editedSettings.management.exit_settings?.key_level_tp
+                            ?.min_profit_points ?? 5.0}
+                          onChange={(e) => {
+                            const min = Math.max(1, parseFloat(e.target.value) || 5)
+                            updateManagement({
+                              exit_settings: {
+                                ...editedSettings.management.exit_settings,
+                                key_level_tp: {
+                                  ...editedSettings.management.exit_settings?.key_level_tp,
+                                  enabled: true,
+                                  offset_points:
+                                    editedSettings.management.exit_settings?.key_level_tp
+                                      ?.offset_points ?? 1.0,
+                                  min_profit_points: min,
+                                  quantity_pct:
+                                    editedSettings.management.exit_settings?.key_level_tp
+                                      ?.quantity_pct ?? 50,
+                                },
+                              },
+                            })
+                          }}
+                          className='w-16 h-7 text-sm px-2 rounded border bg-background'
+                        />
+                        <span className='text-xs text-muted-foreground'>pts</span>
+                      </div>
                     )}
                   </div>
 

@@ -102,8 +102,8 @@ class TestNoGatesBaseline:
         assert result.action == "trade"
         assert result.skip_reason is None
 
-    def test_level_congestion_ignored_when_gate_disabled(self):
-        """Many opposing levels present but level_congestion gate is off."""
+    def test_ineligible_levels_dont_trigger_congestion(self):
+        """Ineligible level names are ignored by the tier-aware congestion gate."""
         q = _make_qualifier()
         levels = {
             "r1": {"price": 6005.0, "display_name": "R1"},
@@ -365,115 +365,95 @@ class TestFreightTrainScenarios:
 
 
 class TestLevelCongestionScenarios:
-    """With level_congestion gate enabled, block trades with many opposing levels nearby."""
+    """Tier-aware level congestion gate — toggleable."""
 
-    def test_three_resistance_levels_blocks_bullish(self):
-        """Default min_opposing_levels=3: 3 resistance levels blocks bullish."""
-        q = _make_qualifier({"level_congestion": {"enabled": True}})
-        levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},
-            "r2": {"price": 6010.0, "display_name": "R2"},
-            "r3": {"price": 6015.0, "display_name": "R3"},
-        }
-        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+    def _q(self) -> TradeAlertQualifier:
+        return _make_qualifier({"level_congestion": {"enabled": True}})
+
+    def test_tier1_above_blocks_bullish(self):
+        """Daily MA (Tier 1) within 10 pts above blocks bullish."""
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "level_congestion" in (result.skip_reason or "")
+        assert "D8EMA" in (result.skip_reason or "")
+
+    def test_tier2_above_blocks_bullish(self):
+        """Prior RTH high (Tier 2) within 10 pts blocks bullish."""
+        levels = {"prior_rth_high": {"price": 6005.0, "display_name": "Prior RTH High"}}
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
         assert result.action == "skip"
         assert "level_congestion" in (result.skip_reason or "")
 
-    def test_two_resistance_levels_passes_bullish(self):
-        """2 opposing levels is below default threshold of 3."""
-        q = _make_qualifier({"level_congestion": {"enabled": True}})
-        levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},
-            "r2": {"price": 6010.0, "display_name": "R2"},
-        }
-        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+    def test_tier2_below_blocks_bearish(self):
+        """Settlement (Tier 2) within 10 pts below blocks bearish."""
+        levels = {"settlement": {"price": 5993.0, "display_name": "Settlement"}}
+        result = _qualify(self._q(), direction="bearish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "level_congestion" in (result.skip_reason or "")
+
+    def test_tier1_beyond_10pts_passes(self):
+        """Daily MA beyond 10 pts should not block."""
+        levels = {"D8EMA": {"price": 6015.0, "display_name": "D8EMA"}}
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
         assert result.action == "trade"
 
-    def test_three_support_levels_blocks_bearish(self):
-        """3 support levels below price blocks a bearish trade."""
-        q = _make_qualifier({"level_congestion": {"enabled": True}})
+    def test_single_tier3_does_not_block(self):
+        """Single Tier 3 level (on_high) within 10 pts — not enough for cluster."""
+        levels = {"on_high": {"price": 6005.0, "display_name": "ON High"}}
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_tier3_cluster_blocks(self):
+        """2 Tier 3 levels within 5 pts of each other, center within 10 pts — blocks."""
         levels = {
-            "s1": {"price": 5995.0, "display_name": "S1"},
-            "s2": {"price": 5990.0, "display_name": "S2"},
-            "s3": {"price": 5985.0, "display_name": "S3"},
+            "on_high": {"price": 6006.0, "display_name": "ON High"},
+            "rvw_w": {"price": 6009.0, "display_name": "Weekly VWAP"},
         }
-        result = _qualify(q, direction="bearish", price=6000.0, levels=levels)
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
         assert result.action == "skip"
         assert "level_congestion" in (result.skip_reason or "")
 
-    def test_support_levels_dont_block_bullish(self):
-        """Support levels are aligned for bullish, not opposing."""
-        q = _make_qualifier({"level_congestion": {"enabled": True}})
+    def test_tier3_cluster_center_beyond_10pts_passes(self):
+        """Tier 3 cluster with center beyond 10 pts does not block."""
         levels = {
-            "s1": {"price": 5995.0, "display_name": "S1"},
-            "s2": {"price": 5990.0, "display_name": "S2"},
-            "s3": {"price": 5985.0, "display_name": "S3"},
+            "on_high": {"price": 6012.0, "display_name": "ON High"},
+            "rvw_w": {"price": 6015.0, "display_name": "Weekly VWAP"},
         }
-        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_support_levels_dont_block_bullish(self):
+        """Tier 2 level below entry is not opposing for bullish trades."""
+        levels = {"prior_rth_low": {"price": 5995.0, "display_name": "Prior RTH Low"}}
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
         assert result.action == "trade"
 
     def test_resistance_levels_dont_block_bearish(self):
-        """Resistance levels are aligned for bearish, not opposing."""
-        q = _make_qualifier({"level_congestion": {"enabled": True}})
-        levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},
-            "r2": {"price": 6010.0, "display_name": "R2"},
-            "r3": {"price": 6015.0, "display_name": "R3"},
-        }
-        result = _qualify(q, direction="bearish", price=6000.0, levels=levels)
+        """Tier 2 level above entry is not opposing for bearish trades."""
+        levels = {"prior_rth_high": {"price": 6005.0, "display_name": "Prior RTH High"}}
+        result = _qualify(self._q(), direction="bearish", price=6000.0, levels=levels)
         assert result.action == "trade"
-
-    def test_custom_threshold_three_opposing_passes(self):
-        """With min_opposing_levels=4, 3 opposing levels passes."""
-        q = _make_qualifier(
-            {
-                "level_congestion": {"enabled": True, "min_opposing_levels": 4},
-            }
-        )
-        levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},
-            "r2": {"price": 6010.0, "display_name": "R2"},
-            "r3": {"price": 6015.0, "display_name": "R3"},
-        }
-        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
-        assert result.action == "trade"
-
-    def test_custom_threshold_four_opposing_blocks(self):
-        """With min_opposing_levels=4, 4 opposing levels blocks."""
-        q = _make_qualifier(
-            {
-                "level_congestion": {"enabled": True, "min_opposing_levels": 4},
-            }
-        )
-        levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},
-            "r2": {"price": 6010.0, "display_name": "R2"},
-            "r3": {"price": 6015.0, "display_name": "R3"},
-            "r4": {"price": 6018.0, "display_name": "R4"},
-        }
-        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
-        assert result.action == "skip"
-        assert "level_congestion" in (result.skip_reason or "")
-
-    def test_levels_beyond_scan_distance_not_counted(self):
-        """Levels outside scan_distance are not counted as opposing."""
-        q = _make_qualifier(
-            {
-                "level_congestion": {"enabled": True, "scan_distance": 10.0},
-            }
-        )
-        levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},  # 5 pts away - counted
-            "r2": {"price": 6008.0, "display_name": "R2"},  # 8 pts away - counted
-            "r3": {"price": 6025.0, "display_name": "R3"},  # 25 pts away - too far
-        }
-        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
-        assert result.action == "trade"  # Only 2 opposing within scan_distance
 
     def test_no_levels_passes(self):
         """No levels at all = gate passes."""
-        q = _make_qualifier({"level_congestion": {"enabled": True}})
-        result = _qualify(q, direction="bullish", price=6000.0, levels={})
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels={})
+        assert result.action == "trade"
+
+    def test_ineligible_level_names_ignored(self):
+        """Non-eligible level names (like intraday MAs) don't trigger congestion."""
+        levels = {
+            "5m8EMA": {"price": 6005.0, "display_name": "5m8EMA"},
+            "random": {"price": 6008.0, "display_name": "Random"},
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_disabled_gate_passes_with_tier1_nearby(self):
+        """Disabled congestion gate passes even with Tier 1 level nearby."""
+        q = _make_qualifier()  # No gates enabled
+        levels = {"D8EMA": {"price": 6005.0, "display_name": "D8EMA"}}
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
         assert result.action == "trade"
 
 
@@ -506,11 +486,13 @@ class TestMultipleGatesScenarios:
             {
                 "ranging_market": {"enabled": True},
                 "freight_train": {"enabled": True},
-                "level_congestion": {"enabled": True},
             }
         )
         levels = {
-            "s1": {"price": 5995.0, "display_name": "S1"},  # Support, not opposing for bullish
+            "prior_rth_low": {
+                "price": 5995.0,
+                "display_name": "Prior RTH Low",
+            },  # Support, not opposing for bullish
         }
         result = _qualify(
             q,
@@ -565,7 +547,7 @@ class TestMultipleGatesScenarios:
         assert "freight_train" in (result.skip_reason or "")
 
     def test_congestion_blocks_after_other_gates_pass(self):
-        """Ranging and freight train pass, but level congestion blocks."""
+        """Ranging and freight train pass, but level congestion blocks (Tier 1 within 10 pts)."""
         q = _make_qualifier(
             {
                 "ranging_market": {"enabled": True},
@@ -574,9 +556,7 @@ class TestMultipleGatesScenarios:
             }
         )
         levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},
-            "r2": {"price": 6010.0, "display_name": "R2"},
-            "r3": {"price": 6015.0, "display_name": "R3"},
+            "D8EMA": {"price": 6005.0, "display_name": "D8EMA"},
         }
         result = _qualify(
             q,

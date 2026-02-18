@@ -36,26 +36,6 @@ EXIT_REASON_LABELS: dict[str, str] = {
     "daily_loss_circuit_breaker": "Daily Loss Circuit Breaker",
 }
 
-# Exit reason → emoji (matches frontend color semantics from exitReasons.ts)
-EXIT_REASON_ICONS: dict[str, str] = {
-    "target": "🎯",
-    "stop_loss": "🛑",
-    "breakeven": "⚖️",
-    "breakeven_exit": "⚖️",
-    "trailing_stop": "📐",
-    "ema_exit": "📉",
-    "lost_ema": "📉",
-    "eod_close": "🕐",
-    "direction_change": "🔄",
-    "manual": "✋",
-    "target_1": "🎯",
-    "target_2": "🎯",
-    "target_3": "🎯",
-    "runner_be_exit": "⚖️",
-    "scale_out": "📤",
-    "daily_loss_circuit_breaker": "🚨",
-}
-
 
 def source_icon(source: str | None) -> str:
     """Get icon for alert source, empty string if unknown."""
@@ -64,14 +44,39 @@ def source_icon(source: str | None) -> str:
     return ALERT_SOURCE_ICONS.get(source.upper(), "")
 
 
+_ACRONYMS = {"rth", "ema", "vwap", "fvg", "hls", "ma", "poc", "vah", "val"}
+
+
+def _title_with_acronyms(text: str) -> str:
+    """Title-case with proper acronym uppercasing (RTH, EMA, etc.)."""
+    words = text.replace("_", " ").split()
+    return " ".join(w.upper() if w.lower() in _ACRONYMS else w.title() for w in words)
+
+
+def _format_kl_tp_level(level_name: str) -> str:
+    """Format KL TP level name for display.
+
+    fvg_supply_bottom → Supply Zone Bottom
+    fvg_demand_top → Demand Zone Top
+    prior_rth_high → Prior RTH High
+    """
+    if level_name.startswith("fvg_"):
+        parts = level_name[4:].split("_")  # ["supply", "bottom"]
+        direction = parts[0].title() if parts else "FVG"
+        edge = parts[1].title() if len(parts) > 1 else ""
+        return f"{direction} Zone {edge}".strip()
+    return _title_with_acronyms(level_name)
+
+
 def exit_label(reason: str) -> str:
     """Get human-readable label for exit reason."""
-    return EXIT_REASON_LABELS.get(reason, reason.replace("_", " ").title())
-
-
-def exit_reason_icon(reason: str) -> str:
-    """Get emoji icon for exit reason (leading icon on close/scale-out lines)."""
-    return EXIT_REASON_ICONS.get(reason, "❓")
+    label = EXIT_REASON_LABELS.get(reason)
+    if label:
+        return label
+    if reason.startswith("key_level_tp:"):
+        level_name = reason[len("key_level_tp:") :]
+        return f"KL TP: {_format_kl_tp_level(level_name)}"
+    return reason.replace("_", " ").title()
 
 
 def pnl_icon(profitable: bool) -> str:

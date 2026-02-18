@@ -18,13 +18,13 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, List, Optional, cast
 from uuid import UUID
 
 import pytz
 
 from context import TimeContext
-from domain.types import ScaleOutExitActionDict, TradeRow
+from domain.types import ResolvedKeyLevelTargetDict, ScaleOutExitActionDict, TradeRow
 from repositories import Repositories
 from schemas.trading_profiles import (
     BreakevenSettings,
@@ -41,6 +41,7 @@ from ._exit_rules import (
     check_breakeven,
     check_ema_exit,
     check_stop_loss,
+    check_take_profit,
     check_trailing_stop,
 )
 
@@ -305,11 +306,61 @@ class TradeMonitoringService:
                 continue
 
             # =================================================================
+            # KEY LEVEL TAKE PROFIT (partial exit at nearest structural level)
+            # Fires before scale-out since it's market-structure-aware.
+            # =================================================================
+            remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
+            initial_qty = trade.get("initial_quantity", trade.get("quantity", 1))
+            exit_settings_dict = trade.get("exit_settings")
+            if exit_settings_dict and remaining_qty > 0:
+                if isinstance(exit_settings_dict, str):
+                    exit_settings_dict = json.loads(exit_settings_dict)
+                if isinstance(exit_settings_dict, dict):
+                    kl_tp_raw = exit_settings_dict.get("key_level_tp")
+                    if kl_tp_raw and isinstance(kl_tp_raw, dict) and "target_points" in kl_tp_raw:
+                        # This is a resolved target (has target_points), not raw config
+                        kl_tp = cast(ResolvedKeyLevelTargetDict, kl_tp_raw)
+                        kl_target_points = float(kl_tp["target_points"])
+                        kl_qty_pct = float(kl_tp.get("quantity_pct", 50.0))
+                        kl_qty_to_close = max(1, round(initial_qty * kl_qty_pct / 100))
+                        # Guard: already exited enough contracts for KL TP
+                        closed_so_far = initial_qty - remaining_qty
+                        if closed_so_far < kl_qty_to_close:
+                            tp_result = check_take_profit(
+                                take_profit_points=kl_target_points,
+                                current_price=current_price,
+                                entry_price=entry_price,
+                                direction=direction,
+                            )
+                            if tp_result.triggered:
+                                actual_qty = min(kl_qty_to_close - closed_so_far, remaining_qty)
+                                level_name = kl_tp.get("level_name", "key_level")
+                                # Strip trailing price from FVG names for clean aggregation
+                                # fvg_supply_bottom_6831.0 → fvg_supply_bottom
+                                reason_name = level_name
+                                if level_name.startswith("fvg_"):
+                                    parts = level_name.rsplit("_", 1)
+                                    if len(parts) == 2:
+                                        try:
+                                            float(parts[1])
+                                            reason_name = parts[0]
+                                        except ValueError:
+                                            pass
+                                result.scale_out_exits.append(
+                                    ScaleOutExitDecision(
+                                        trade_id=trade["id"],
+                                        trade=trade,
+                                        quantity=actual_qty,
+                                        exit_price=current_price,
+                                        exit_reason=f"key_level_tp:{reason_name}",
+                                    )
+                                )
+                                remaining_qty -= actual_qty
+
+            # =================================================================
             # SCALE-OUT EXITS (profile-driven partial exits)
             # =================================================================
             # Check if this trade has scale-out settings and remaining quantity
-            remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
-            exit_settings_dict = trade.get("exit_settings")
             if exit_settings_dict and remaining_qty > 0:
                 if isinstance(exit_settings_dict, str):
                     exit_settings_dict = json.loads(exit_settings_dict)

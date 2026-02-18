@@ -15,6 +15,7 @@ Naming conventions:
 - *Input: Data for creating/updating records
 """
 
+from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal, Optional, Protocol, TypedDict, Union
@@ -711,6 +712,15 @@ class LevelLookupDict(TypedDict):
     ticker: str
 
 
+class EnrichedLevelDict(LevelLookupDict, total=False):
+    """Level with optional FVG zone metadata from inject_fvg_boundaries."""
+
+    fvg_zone_health: float
+    fvg_zone_depth: float
+    fvg_zone_dir: str
+    fvg_edge: str
+
+
 # =============================================================================
 # Zone TypedDicts
 # =============================================================================
@@ -1055,14 +1065,6 @@ class FreightTrainGateConfigDict(TypedDict, total=False):
     enabled: bool  # Default: False
 
 
-class LevelCongestionGateConfigDict(TypedDict, total=False):
-    """Level congestion gate configuration."""
-
-    enabled: bool  # Default: False
-    min_opposing_levels: int  # Default: 3 - minimum opposing levels to block
-    scan_distance: float  # Default: 20.0 - distance in points to scan for levels
-
-
 class ChoppinessGateConfigDict(TypedDict, total=False):
     """Choppiness gate configuration."""
 
@@ -1095,18 +1097,24 @@ class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
     max_distance: float  # Default: 20.0
 
 
+class LevelCongestionGateConfigDict(TypedDict, total=False):
+    """Level congestion gate configuration."""
+
+    enabled: bool  # Default: False
+
+
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
     ranging_market: RangingMarketGateConfigDict
     opposing_zone_wall: OpposingZoneWallGateConfigDict
     freight_train: FreightTrainGateConfigDict
-    level_congestion: LevelCongestionGateConfigDict
     choppiness: ChoppinessGateConfigDict
     adx_exhaustion: AdxExhaustionGateConfigDict
     conviction_fading: ConvictionFadingGateConfigDict
     duplicate_rev_direction: DuplicateRevDirectionGateConfigDict
     rev_counter_fvgrev: RevCounterFvgrevGateConfigDict
+    level_congestion: LevelCongestionGateConfigDict
 
 
 class QualificationConfigDict(TypedDict, total=False):
@@ -1174,6 +1182,27 @@ class ScaleOutSettingsDict(TypedDict, total=False):
     runner_breakeven_trigger: Optional[float]
 
 
+class KeyLevelTakeProfitSettingsDict(TypedDict, total=False):
+    """Config from profile (before resolution)."""
+
+    enabled: bool
+    offset_points: float
+    min_profit_points: float
+    quantity_pct: float
+
+
+class ResolvedKeyLevelTargetDict(TypedDict, total=False):
+    """Resolved target stored in trade's exit_settings JSONB."""
+
+    level_name: str  # e.g. "prior_rth_high"
+    level_price: float  # e.g. 6045.50 (raw boundary price)
+    target_price: float  # e.g. 6044.50 (after offset + health adjustment)
+    target_points: float  # e.g. 18.5 (from entry to target)
+    quantity_pct: float  # e.g. 50.0
+    tier: int  # 1, 2, or 3
+    zone_health: float  # 0.0-1.0, present when FVG target was health-adjusted
+
+
 class ExitSettingsDict(TypedDict, total=False):
     """
     Exit settings from profile or trade config.
@@ -1198,6 +1227,9 @@ class ExitSettingsDict(TypedDict, total=False):
 
     # Alert-based stop loss (REV opt-in, FVGREV always on)
     use_alert_stop: Optional[bool]
+
+    # Key level take profit (config before resolution, resolved target after)
+    key_level_tp: Optional[ResolvedKeyLevelTargetDict | KeyLevelTakeProfitSettingsDict]
 
 
 # =============================================================================
@@ -1415,6 +1447,14 @@ class LevelEntryDict(TypedDict, total=False):
     display_name: str
     ticker: str
     created_at: datetime
+
+
+# Level value: covers all forms of level dict entries
+LevelValue = Union[float, LevelEntryDict, LevelLookupDict, EnrichedLevelDict]
+
+# Levels dict: maps level names to typed level values.
+# Used by level tier functions, qualification, and key level TP.
+LevelsDict = Mapping[str, LevelValue]
 
 
 class DataCompletenessDict(TypedDict):
@@ -1698,6 +1738,26 @@ class ActiveZoneDict(TypedDict):
     top: float
     bottom: float
     created_at: datetime
+
+
+class ZoneLikeDict(TypedDict, total=False):
+    """Polymorphic zone dict covering ActiveZoneDict, FVGZoneDict, and DB rows.
+
+    Used by level tier functions that accept zones from multiple sources
+    with different field names (top vs top_price, created_at vs timestamp).
+    All fields optional so any zone format is structurally compatible.
+    """
+
+    direction: str
+    name: str
+    top: float
+    bottom: float
+    top_price: float
+    bottom_price: float
+    created_at: datetime
+    timestamp: datetime
+    ticker: str
+    health: float
 
 
 class TimeContextConditionDict(TypedDict):

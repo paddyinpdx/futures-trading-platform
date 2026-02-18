@@ -9,15 +9,14 @@ No scoring pipeline — just: did the indicator see a pattern? Are any gates blo
 
 from dataclasses import dataclass, field
 from datetime import datetime, time, tzinfo
-from typing import Callable, Mapping, Optional, Union, cast
+from typing import Callable, Optional, cast
 
 from constants.market import PT_TZ
 from utils.instruments import is_market_hours_for_ticker
 
 from domain.types import (
     FVGZoneDict,
-    LevelEntryDict,
-    LevelLookupDict,
+    LevelsDict,
     MarketConditionsDict,
     NearestLevelDict,
     OpposingZoneWallGateConfigDict,
@@ -28,13 +27,11 @@ from domain.types import (
 )
 from utils.trace_builder import QualificationTrace
 
-# Type alias for levels dict (can be simple prices or rich level entries)
-# Uses Mapping for covariance - callers can pass dict[str, LevelLookupDict] etc.
-LevelsDict = Mapping[str, Union[float, LevelEntryDict, LevelLookupDict]]
-
-# Zone Health constants (used by opposing zone wall gate)
-ZONE_HEALTH_DEPTH_BASELINE = 5.0  # Zone depth (pts) that gives 100 HP
-ZONE_HEALTH_BAR_INTERVAL_SECONDS = 300  # 5-minute bars
+from ._level_tiers import (
+    calculate_zone_health,
+    check_congestion,
+    resample_to_5m_closes,
+)
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -51,94 +48,6 @@ def _normalize_zone_direction(direction: str) -> str:
     if d in ("supply", "bearish"):
         return "supply"
     return d
-
-
-def _resample_to_5m_closes(
-    prices: list[tuple[datetime, float]],
-    up_to: datetime,
-) -> list[tuple[datetime, float]]:
-    """
-    Resample 5-second price series to 5-minute bar closes.
-
-    Groups prices by 5-minute floor, takes the last price in each bucket.
-    Only includes bars that complete before up_to.
-
-    Args:
-        prices: Time-ordered price series [(timestamp, price), ...]
-        up_to: Only include bars before this time
-
-    Returns:
-        List of (bar_end_timestamp, close_price) tuples
-    """
-    if not prices:
-        return []
-
-    buckets: dict[datetime, tuple[datetime, float]] = {}
-    interval = ZONE_HEALTH_BAR_INTERVAL_SECONDS
-
-    for ts, price in prices:
-        if ts >= up_to:
-            break
-        # Floor to 5-minute boundary
-        epoch = int(ts.timestamp())
-        bucket_epoch = epoch - (epoch % interval)
-        bucket_key = datetime.fromtimestamp(bucket_epoch, tz=ts.tzinfo)
-        # Always keep the latest price in each bucket
-        buckets[bucket_key] = (ts, price)
-
-    return [(ts, price) for _, (ts, price) in sorted(buckets.items())]
-
-
-def _calculate_zone_health(
-    zone_top: float,
-    zone_bottom: float,
-    zone_created_at: datetime,
-    bar_closes: list[tuple[datetime, float]],
-) -> tuple[float, int]:
-    """
-    Calculate zone health ratio (0.0-1.0) based on 5m bar damage.
-
-    Starting HP is proportional to zone depth. Each 5m bar close inside
-    the zone deals damage proportional to penetration depth.
-
-    Args:
-        zone_top: Zone upper boundary
-        zone_bottom: Zone lower boundary
-        zone_created_at: When zone was created
-        bar_closes: 5-minute bar closes [(timestamp, close_price), ...]
-
-    Returns:
-        Tuple of (health_ratio, damage_bar_count)
-    """
-    zone_depth = zone_top - zone_bottom
-    if zone_depth <= 0:
-        return 1.0, 0
-
-    # Starting HP proportional to zone depth, capped at 200
-    starting_hp = min((zone_depth / ZONE_HEALTH_DEPTH_BASELINE) * 100, 200)
-    hp = starting_hp
-    damage_bars = 0
-
-    for ts, close in bar_closes:
-        # Ensure timezone-aware comparison
-        ts_aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=zone_created_at.tzinfo)
-        if ts_aware <= zone_created_at:
-            continue
-
-        # Check if bar close is inside zone
-        if zone_bottom <= close <= zone_top:
-            # Penetration depth as fraction of zone depth
-            # Use distance from nearest edge
-            dist_from_top = zone_top - close
-            dist_from_bottom = close - zone_bottom
-            penetration = min(dist_from_top, dist_from_bottom)
-            damage = (penetration / zone_depth) * 100
-            hp = max(0, hp - damage)
-            damage_bars += 1
-
-    if starting_hp <= 0:
-        return 1.0, 0
-    return hp / starting_hp, damage_bars
 
 
 @dataclass
@@ -513,28 +422,28 @@ class TradeAlertQualifier:
                     reported_at=conditions_reported_at,
                 )
 
-        # --- Gate 4: Level Congestion ---
+        # --- Gate 4: Level Congestion (tier-aware) ---
         congestion_cfg = gates_config.get("level_congestion") or {}
         if congestion_cfg.get("enabled", False):
-            opposing_count = self._count_opposing_levels(
-                direction=direction,
-                level_price=level_price,
+            congestion_date = alert_time.date() if alert_time else datetime.now(self.tz).date()
+            congestion_reason = check_congestion(
                 levels=levels,
-                scan_distance=congestion_cfg.get("scan_distance", 20.0),
+                direction=direction,
+                reference_price=level_price,
+                current_date=congestion_date,
             )
-            min_opposing = congestion_cfg.get("min_opposing_levels", 3)
-            if opposing_count >= min_opposing:
-                tags.append(f"gate:level_congestion:blocked:{opposing_count}_levels")
+            if congestion_reason:
+                tags.append("gate:level_congestion:blocked")
                 trace.add_blocker(
                     "Level Congestion Gate",
-                    f"{opposing_count} opposing levels within scan distance (min: {min_opposing})",
+                    congestion_reason,
                     against=f"{level_ticker or 'Unknown'}:levels",
                 )
-                return _make_blocked(f"level_congestion:{opposing_count}_opposing_levels")
+                return _make_blocked(f"level_congestion:{congestion_reason}")
             else:
                 trace.add_step(
                     "Level Congestion Gate",
-                    f"Pass ({opposing_count} opposing, need {min_opposing} to block)",
+                    "Pass (no significant opposing structure within range)",
                     against=f"{level_ticker or 'Unknown'}:levels",
                 )
 
@@ -695,7 +604,7 @@ class TradeAlertQualifier:
         # Resample price series for zone health calculation
         bar_closes: list[tuple[datetime, float]] = []
         if price_series and alert_time:
-            bar_closes = _resample_to_5m_closes(price_series, alert_time)
+            bar_closes = resample_to_5m_closes(price_series, alert_time)
 
         zone_ticker = level_ticker or "Unknown"
 
@@ -733,7 +642,7 @@ class TradeAlertQualifier:
             # Calculate zone health
             zone_created = zone.get("created_at")
             if zone_created and bar_closes:
-                health, damage_bars = _calculate_zone_health(
+                health, damage_bars = calculate_zone_health(
                     zone_top, zone_bottom, zone_created, bar_closes
                 )
             else:
@@ -774,43 +683,6 @@ class TradeAlertQualifier:
                 against=f"{zone_ticker}:zones",
             )
         return None
-
-    def _count_opposing_levels(
-        self,
-        direction: str,
-        level_price: float,
-        levels: LevelsDict,
-        scan_distance: float,
-    ) -> int:
-        """
-        Count opposing levels within scan distance.
-
-        For bullish: count resistance levels (above price)
-        For bearish: count support levels (below price)
-
-        Returns:
-            Count of opposing levels within scan_distance
-        """
-        count = 0
-        for _name, level_data in levels.items():
-            if isinstance(level_data, dict):
-                price = level_data.get("price")
-            else:
-                price = level_data
-            if price is None:
-                continue
-
-            distance = abs(level_price - price)
-            if distance > scan_distance:
-                continue
-
-            # Opposing: above price for bullish, below price for bearish
-            if direction == "bullish" and price > level_price:
-                count += 1
-            elif direction == "bearish" and price < level_price:
-                count += 1
-
-        return count
 
     def _find_nearest_level(
         self,

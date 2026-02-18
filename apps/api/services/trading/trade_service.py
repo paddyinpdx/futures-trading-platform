@@ -39,10 +39,12 @@ from domain.types import (
     FVGZoneDict,
     JsonValue,
     HLSExitSettingsDict,
+    KeyLevelTakeProfitSettingsDict,
     MarketConditionsDict,
     ParsedTradeAlertDict,
     PartialCloseResultDict,
     PositionPnlUpdateEntryDict,
+    ResolvedKeyLevelTargetDict,
     PositionsPnlUpdateDict,
     QualificationConfigDict,
     ScaleOutSettingsDict,
@@ -54,6 +56,7 @@ from domain.types import (
     TradeRow,
     TradeRowWithContext,
     TrailingSettingsDict,
+    ZoneLikeDict,
 )
 from repositories import Repositories
 from repositories.alerts import AlertRepository
@@ -77,12 +80,14 @@ from events import (
     TradeTriggeredEvent,
     get_event_bus,
 )
-from utils.log_labels import exec_context_label, exit_label, exit_reason_icon, pnl_icon, source_icon
+from utils.log_labels import exec_context_label, exit_label, pnl_icon, source_icon
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.price_provider import PriceProvider
 from services.trading.trade_logger import TradeLogger
 
 # Import private modules (internal use only)
+from ._key_level_tp import resolve_key_level_target
+from ._level_tiers import calculate_zone_health, resample_to_5m_closes
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 from .trade_monitoring_service import (
     TradeMonitoringService,
@@ -811,7 +816,7 @@ class TradeService:
         log_info(
             f"TradeClosedEvent: [{trade_id_short}] {ctx} {ticker_val} {direction_val}|{label}|"
             f"{pnl_sign}{points:.1f} pts|{pnl_sign}${abs(float(pnl_dollars)):.0f} {pnl_icon(pnl_pct > 0)}",
-            exit_reason_icon(reason),
+            "🏁",
         )
 
         # Log to trade_logs table for debugging
@@ -909,12 +914,13 @@ class TradeService:
             is_backtest=bool(trade.get("backtest_run_id")), live_trading=self.live_trading
         )
         label = exit_label(exit_reason)
+        initial = trade.get("initial_quantity", trade.get("quantity", 1))
         pnl_sign = "+" if pnl_dollars >= 0 else "-"
         log_info(
             f"TradeScaleOutEvent: {ctx} {ticker} {direction} | {label} | "
-            f"{quantity} contracts | {pnl_sign}{abs(pnl_points):.1f} pts | "
-            f"{pnl_sign}${abs(pnl_dollars):.0f} {pnl_icon(pnl_dollars >= 0)} | {new_remaining} remaining",
-            exit_reason_icon(exit_reason),
+            f"{quantity}/{initial} contracts | {pnl_sign}{abs(pnl_points):.1f} pts | "
+            f"{pnl_sign}${abs(pnl_dollars):.0f} {pnl_icon(pnl_dollars >= 0)}",
+            "📤",
         )
 
         # Log to trade_logs
@@ -1978,6 +1984,70 @@ class TradeService:
                     f"(qty={trade_quantity}, targets={len(hls_exit_settings['scale_out'].get('targets', []))})"
                 )
 
+        # Resolve key level take profit target (if enabled in profile)
+        kl_tp_raw = exit_settings_resolved.get("key_level_tp") if exit_settings_resolved else None
+        if isinstance(kl_tp_raw, dict):
+            kl_config = cast(KeyLevelTakeProfitSettingsDict, kl_tp_raw)
+            # Only resolve if it's still a config dict (has 'enabled'), not already resolved
+            if kl_config.get("enabled"):
+                # Get levels and zones: TimeContext for backtest, repository for live
+                if time_context:
+                    kl_levels = time_context.get_levels(ticker)
+                    kl_zones: list[ZoneLikeDict] = [
+                        cast(ZoneLikeDict, z) for z in time_context.get_active_zones(ticker)
+                    ]
+                else:
+                    kl_levels = await self.repos.levels.get_levels_as_dict(ticker)
+                    kl_zones = [
+                        cast(ZoneLikeDict, dict(z))
+                        for z in await self.repos.zones.get_current_zones(ticker)
+                    ]
+
+                # Pre-compute zone health for KL TP health adjustment
+                if time_context and time_context.current_time and time_context.prices:
+                    bar_closes = resample_to_5m_closes(
+                        time_context.prices, time_context.current_time
+                    )
+                    for zone in kl_zones:
+                        zt = float(zone.get("top", zone.get("top_price", 0)))
+                        zb = float(zone.get("bottom", zone.get("bottom_price", 0)))
+                        zc = zone.get("created_at", zone.get("timestamp"))
+                        if zt > 0 and zb > 0 and zc:
+                            health, _ = calculate_zone_health(zt, zb, zc, bar_closes)
+                            zone["health"] = health
+
+                trading_date = (
+                    time_context.current_time.date()
+                    if time_context and time_context.current_time
+                    else datetime.now(self.tz).date()
+                )
+                kl_target = resolve_key_level_target(
+                    levels=kl_levels,
+                    entry_price=float(entry_price),
+                    direction=direction,
+                    offset_points=float(kl_config.get("offset_points", 1.0)),
+                    min_profit_points=float(kl_config.get("min_profit_points", 20.0)),
+                    quantity_pct=float(kl_config.get("quantity_pct", 50.0)),
+                    current_date=trading_date,
+                    zones=kl_zones,
+                )
+                if kl_target and exit_settings_resolved is not None:
+                    exit_settings_resolved["key_level_tp"] = kl_target
+                    health_str = (
+                        f", zone_health={kl_target['zone_health']:.0%}"
+                        if "zone_health" in kl_target
+                        else ""
+                    )
+                    log_info(
+                        f"Key level TP: {kl_target['level_name']} at "
+                        f"{kl_target['target_price']:.2f} "
+                        f"({kl_target['target_points']:.1f}pts{health_str})"
+                    )
+                elif exit_settings_resolved is not None:
+                    # No eligible level found — remove config to keep exit_settings clean
+                    del exit_settings_resolved["key_level_tp"]
+                    log_debug("Key level TP: no eligible level found ahead of trade")
+
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)
@@ -2058,11 +2128,24 @@ class TradeService:
                 if isinstance(static_price, (int, float)):
                     target_price = float(static_price)
 
+        # Key level TP target for logging
+        kl_tp_info = ""
+        if exit_settings_resolved:
+            kl_tp_log = exit_settings_resolved.get("key_level_tp")
+            if kl_tp_log and isinstance(kl_tp_log, dict) and "target_price" in kl_tp_log:
+                resolved_kl = cast(ResolvedKeyLevelTargetDict, kl_tp_log)
+                kl_tp_info = (
+                    f", KL TP: ${resolved_kl['target_price']:.2f} "
+                    f"({resolved_kl['level_name']}, {resolved_kl['target_points']:.1f}pts, "
+                    f"{resolved_kl['quantity_pct']:.0f}%)"
+                )
+
         exit_info = ""
         if stop_price:
             exit_info += f", stop: ${stop_price:.2f}"
         if target_price:
             exit_info += f", target: ${target_price:.2f}"
+        exit_info += kl_tp_info
 
         is_backtest = bool(backtest_run_id)
         ctx = exec_context_label(is_backtest=is_backtest, live_trading=self.live_trading)
@@ -2270,6 +2353,12 @@ class TradeService:
         if exit_settings.scale_out:
             resolved["scale_out"] = cast(ScaleOutSettingsDict, exit_settings.scale_out.model_dump())
 
+        # Copy key_level_tp config (will be resolved to target in _create_trade)
+        if exit_settings.key_level_tp and exit_settings.key_level_tp.enabled:
+            resolved["key_level_tp"] = cast(
+                KeyLevelTakeProfitSettingsDict, exit_settings.key_level_tp.model_dump()
+            )
+
         return resolved if resolved else None
 
     def _resolve_exit_settings_from_config(
@@ -2319,6 +2408,10 @@ class TradeService:
                 resolved["scale_out"] = cast(
                     ScaleOutSettingsDict, exit_settings.scale_out.model_dump()
                 )
+            if exit_settings.key_level_tp and exit_settings.key_level_tp.enabled:
+                resolved["key_level_tp"] = cast(
+                    KeyLevelTakeProfitSettingsDict, exit_settings.key_level_tp.model_dump()
+                )
         else:
             # Raw dict from config_snapshot JSONB
             stop_loss_value = exit_settings.get("stop_loss_points")
@@ -2332,6 +2425,9 @@ class TradeService:
                 resolved["ema_exit"] = exit_settings["ema_exit"]
             if exit_settings.get("scale_out"):
                 resolved["scale_out"] = exit_settings["scale_out"]
+            kl_tp = exit_settings.get("key_level_tp")
+            if kl_tp and isinstance(kl_tp, dict) and kl_tp.get("enabled"):
+                resolved["key_level_tp"] = kl_tp
 
         return resolved if resolved else None
 
@@ -2466,10 +2562,19 @@ class TradeService:
                 quantity: int = remaining if remaining is not None else (trade.get("quantity") or 1)
                 entry_price = float(trade["entry_price"])
 
-                # Get current price
+                # Get current price (match REST endpoint's fallback chain)
                 current_price = entry_price
                 if self.price_provider:
                     current_price = await self.price_provider.get_price(ticker) or entry_price
+                # Fallback: direct DB query if price_provider failed
+                if current_price == entry_price:
+                    db_price = await self.repos.prices.get_ticker_price(ticker)
+                    if db_price is not None:
+                        current_price = db_price
+                    else:
+                        log_debug(
+                            f"[PNL] No price found for {ticker}, using entry_price={entry_price}"
+                        )
 
                 # P&L calculation
                 price_diff = current_price - entry_price

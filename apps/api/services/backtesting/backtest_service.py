@@ -1225,18 +1225,7 @@ async def _run_single_day_impl(
     else:
         emoji = "⚪"
         summary = f"{emoji} {date_str}: 0 trades"
-    # Match the BACKTEST header total width (24 "=" each side + inner text)
-    # Header: "======================== BACKTEST 2026-02-12 Ended (X.Xs) ========================"
-    header_width = 24 + len(f" BACKTEST {date_str} Ended (0.0s) ") + 24
-    # Emojis display as ~2 chars wide but len() counts them as 1
-    emoji_extra = (
-        summary.count("🟢") + summary.count("🔴") + summary.count("💲") + summary.count("⚪")
-    )
-    content_display_width = len(summary) + emoji_extra + 2  # +2 for surrounding spaces
-    pad_total = max(header_width - content_display_width, 0)
-    pad_left = pad_total // 2
-    pad_right = pad_total - pad_left
-    log_info(f"{'=' * pad_left} {summary} {'=' * pad_right}")
+    log_info(summary)
 
     # Log exit breakdown if there were any exits
     if exit_breakdown:

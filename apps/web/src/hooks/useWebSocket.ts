@@ -12,9 +12,6 @@ import { useEffect } from 'react'
 import { toast } from 'sonner'
 
 export function useWebSocket() {
-  const { updatePosition, fetchAll } = usePositionsStore()
-  const { addAlert } = useAlertsStore()
-  const { setConnected, updatePrice } = useSystemStore()
   useEffect(() => {
     // Try to enable audio (may be suspended until user interaction)
     audioService.enable().catch((error) => {
@@ -56,14 +53,14 @@ export function useWebSocket() {
       wsService.connect(wsUrl, {
         onConnect: () => {
           log('Connection successful. Waiting for alerts...')
-          setConnected(true)
+          useSystemStore.getState().setConnected(true)
           // Fetch initial data
-          fetchAll()
+          usePositionsStore.getState().fetchAll()
         },
 
         onDisconnect: () => {
           log('WebSocket disconnected')
-          setConnected(false)
+          useSystemStore.getState().setConnected(false)
         },
 
         onError: (error) => {
@@ -77,7 +74,7 @@ export function useWebSocket() {
 
         // Price Events
         PriceUpdatedEvent: (data) => {
-          updatePrice(data.ticker, data.price)
+          useSystemStore.getState().updatePrice(data.ticker, data.price)
         },
 
         // Position Events - MERGE updates into existing state
@@ -147,7 +144,7 @@ export function useWebSocket() {
 
           // Update system store with prices
           if (data.current_price) {
-            updatePrice('SPX', data.current_price)
+            useSystemStore.getState().updatePrice('SPX', data.current_price)
           }
           if (data.ticker_prices) {
             useSystemStore.getState().updateTickerPrices(data.ticker_prices)
@@ -156,20 +153,20 @@ export function useWebSocket() {
 
         // Trade Lifecycle Events - fetch fresh data from REST API (authoritative source)
         TradePendingEvent: () => {
-          fetchAll()
+          usePositionsStore.getState().fetchAll()
         },
 
         TradeTriggeredEvent: () => {
-          fetchAll()
+          usePositionsStore.getState().fetchAll()
         },
 
         TradeOpenedEvent: (data) => {
-          fetchAll()
+          usePositionsStore.getState().fetchAll()
           // Alert metadata is piggybacked onto TradeOpenedEvent so the alert
           // appears in the alerts store with has_trade=true immediately
           if (data.alert_metadata) {
             const meta = data.alert_metadata
-            addAlert({
+            useAlertsStore.getState().addAlert({
               id: meta.alert_id,
               ticker: meta.ticker,
               source: meta.source,
@@ -186,22 +183,22 @@ export function useWebSocket() {
         },
 
         TradeClosedEvent: () => {
-          fetchAll()
+          usePositionsStore.getState().fetchAll()
         },
 
         TradeScaleOutEvent: () => {
-          fetchAll()
+          usePositionsStore.getState().fetchAll()
         },
 
         TradeSettingsChangedEvent: (data) => {
           if (data.id) {
-            updatePosition(data.id, data)
+            usePositionsStore.getState().updatePosition(data.id, data)
           }
         },
 
         // Alert Events
         TradeAlertDisqualifiedEvent: (data) => {
-          addAlert({
+          useAlertsStore.getState().addAlert({
             id: data.alert_id,
             ticker: data.ticker,
             source: data.source,
@@ -246,13 +243,7 @@ export function useWebSocket() {
       wsService.disconnect()
       schedulerService.stop()
     }
-  }, [
-    updatePosition,
-    fetchAll,
-    setConnected,
-    updatePrice,
-    addAlert,
-  ])
+  }, []) // No store dependencies — actions accessed via getState() are stable refs
 
   return {
     isConnected: wsService.isConnected(),

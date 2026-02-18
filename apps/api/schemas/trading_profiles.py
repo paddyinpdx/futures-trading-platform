@@ -167,16 +167,6 @@ class FreightTrainGateSettings(BaseModel):
     enabled: bool = Field(False, description="Enable freight train gate")
 
 
-class LevelCongestionGateSettings(BaseModel):
-    """Level congestion gate - blocks trades when multiple opposing levels are clustered nearby."""
-
-    enabled: bool = Field(False, description="Enable level congestion gate")
-    min_opposing_levels: int = Field(3, ge=2, description="Minimum opposing levels to block")
-    scan_distance: float = Field(
-        20.0, ge=1.0, description="Distance in points to scan for opposing levels"
-    )
-
-
 class ChoppinessGateSettings(BaseModel):
     """Choppiness gate - blocks trades when choppiness index exceeds threshold (choppy markets = reversals fail)."""
 
@@ -213,6 +203,20 @@ class RevCounterFvgrevGateSettings(BaseModel):
     )
 
 
+class LevelCongestionGateSettings(BaseModel):
+    """Level congestion gate - blocks trades when significant structural levels are nearby.
+
+    Uses a 4-tier system: Tier 1 (Daily MAs), Tier 2 (prior RTH high/low, settlement),
+    Tier 3 (other structural + VWAPs), Tier 4 (daily VWAP). Blocks if any Tier 1/2
+    within 10 pts opposing, or 2+ Tier 3/4 clustered within 5 pts with center within 10 pts.
+    """
+
+    # extra="ignore" allows old profiles with removed fields (min_opposing_levels, etc.) to load
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = Field(False, description="Enable level congestion gate")
+
+
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default."""
 
@@ -229,11 +233,6 @@ class TradeGatesSettings(BaseModel):
     freight_train: FreightTrainGateSettings = Field(
         default_factory=lambda: FreightTrainGateSettings(enabled=False)
     )
-    level_congestion: LevelCongestionGateSettings = Field(
-        default_factory=lambda: LevelCongestionGateSettings(
-            enabled=False, min_opposing_levels=3, scan_distance=20.0
-        )
-    )
     choppiness: ChoppinessGateSettings = Field(
         default_factory=lambda: ChoppinessGateSettings(enabled=False, max_choppiness=61.8)
     )
@@ -248,6 +247,9 @@ class TradeGatesSettings(BaseModel):
     )
     rev_counter_fvgrev: RevCounterFvgrevGateSettings = Field(
         default_factory=lambda: RevCounterFvgrevGateSettings(enabled=False, max_distance=20.0)
+    )
+    level_congestion: LevelCongestionGateSettings = Field(
+        default_factory=lambda: LevelCongestionGateSettings(enabled=False)
     )
 
 
@@ -451,6 +453,24 @@ class RestrictionCriterion(BaseModel):
     )
 
 
+class KeyLevelTakeProfitSettings(BaseModel):
+    """Take profit at nearest key level ahead of trade direction."""
+
+    enabled: bool = Field(default=False, description="Enable key level take profit")
+    offset_points: float = Field(
+        default=1.0, ge=0, description="Exit N pts before the level (buffer)"
+    )
+    min_profit_points: float = Field(
+        default=20.0, ge=1, description="Skip levels closer than this to entry"
+    )
+    quantity_pct: float = Field(
+        default=50.0,
+        ge=1,
+        le=100,
+        description="Percentage of position to close at key level",
+    )
+
+
 class ExitSettings(BaseModel):
     """
     Exit configuration for a trade or profile.
@@ -461,6 +481,7 @@ class ExitSettings(BaseModel):
     - breakeven: BreakevenSettings → check_breakeven()
     - trailing: TrailingSettings → check_trailing_stop()
     - ema_exit: EMAExitSettings → check_ema_exit()
+    - key_level_tp: KeyLevelTakeProfitSettings → key level take profit (partial exit)
 
     Note: take_profit as a separate ExitCondition has been removed. All profit targets
     use scale_out.targets. A "single target" is just [{points: X, quantity: ALL}].
@@ -508,6 +529,13 @@ class ExitSettings(BaseModel):
         "instead of/in addition to profile stop. When true, stop is tightened to "
         "min(profile_stop, alert_stop). Applies to REV alerts. "
         "FVGREV always uses alert stop regardless of this setting.",
+    )
+
+    # Key level take profit (partial exit at nearest structural level)
+    key_level_tp: Optional[KeyLevelTakeProfitSettings] = Field(
+        None,
+        description="Take profit at nearest key level ahead of trade direction. "
+        "Resolves the target at trade entry time and stores it in exit_settings.",
     )
 
 

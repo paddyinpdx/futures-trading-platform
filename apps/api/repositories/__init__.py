@@ -181,9 +181,15 @@ class Repositories:
                     latest_run = fallback_run
 
         if latest_run:
-            backtest_trades = await self.trades.get_trades_by_run(
-                statuses, latest_run["id"], day_start, day_end, date_field=date_field
-            )
+            # Open/pending trades: no date filter — a backtest may have carry-over
+            # trades opened on prior days that are still open/pending.
+            # Closed trades: filter by closed_at date to show only today's closes.
+            if category in ("open", "pending"):
+                backtest_trades = await self.trades.get_trades_by_run(statuses, latest_run["id"])
+            else:
+                backtest_trades = await self.trades.get_trades_by_run(
+                    statuses, latest_run["id"], day_start, day_end, date_field=date_field
+                )
             completed_at = latest_run.get("completed_at")
             if completed_at:
                 live_after = await self.trades.get_non_backtest_trades_after(

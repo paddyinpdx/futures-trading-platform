@@ -42,6 +42,14 @@ export interface ScaleOutSettings {
   runner_breakeven_trigger?: number | null
 }
 
+// Key level take profit - partial exit at nearest structural level
+export interface KeyLevelTakeProfitSettings {
+  enabled: boolean
+  offset_points: number // Exit N pts before the level (buffer)
+  min_profit_points: number // Skip levels closer than this to entry
+  quantity_pct: number // Percentage of position to close (1-100)
+}
+
 // Consolidated exit settings - 1:1 with UI controls
 export interface ExitSettings {
   // Stop loss in points against the trade (always positive)
@@ -53,6 +61,8 @@ export interface ExitSettings {
   ema_exit?: EMAExitSettings
   // Scale-out (tiered profit taking)
   scale_out?: ScaleOutSettings
+  // Key level take profit (partial exit at nearest structural level)
+  key_level_tp?: KeyLevelTakeProfitSettings
 }
 
 export interface RestrictionCriterion {
@@ -91,12 +101,12 @@ export interface TradingProfileSettings {
       ranging_market?: { enabled: boolean; mode?: 'block_all' | 'block_opposing_momentum_only' }
       opposing_zone_wall?: { enabled: boolean; min_health?: number; max_distance?: number }
       freight_train?: { enabled: boolean }
-      level_congestion?: { enabled: boolean; min_opposing_levels?: number; scan_distance?: number }
       choppiness?: { enabled: boolean; max_choppiness?: number }
       adx_exhaustion?: { enabled: boolean }
       conviction_fading?: { enabled: boolean }
       duplicate_rev_direction?: { enabled: boolean }
       rev_counter_fvgrev?: { enabled: boolean; max_distance?: number }
+      level_congestion?: { enabled: boolean }
     }
   }
   management: {

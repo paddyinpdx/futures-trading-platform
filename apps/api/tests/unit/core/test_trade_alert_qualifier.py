@@ -16,12 +16,14 @@ pydantic = pytest.importorskip(
 )
 
 from constants.market import PT_TZ
+from services.trading._level_tiers import (
+    calculate_zone_health,
+    resample_to_5m_closes,
+)
 from services.trading._qualification import (
     TradeAlertQualificationResult,
     TradeAlertQualifier,
-    _calculate_zone_health,
     _normalize_zone_direction,
-    _resample_to_5m_closes,
 )
 
 
@@ -304,26 +306,15 @@ class TestQualificationGates:
 
         assert result.action == "trade"
 
-    # --- Level Congestion Gate ---
+    # --- Level Congestion Gate (tier-aware, toggleable) ---
 
-    def test_level_congestion_blocks_when_enough_opposing(self):
-        """Level congestion: 3+ opposing levels within scan distance should block."""
-        config = {
-            "gates": {
-                "level_congestion": {
-                    "enabled": True,
-                    "min_opposing_levels": 3,
-                    "scan_distance": 20.0,
-                }
-            }
-        }
+    def test_level_congestion_blocks_tier1_within_10pts(self):
+        """Tier 1 level (daily MA) within 10 pts should block when enabled."""
+        config = {"gates": {"level_congestion": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
         alert = {"direction": "bullish"}
-        # For bullish, levels above price are opposing (resistance)
         levels = {
-            "level_a": {"price": 6005.0, "display_name": "A"},
-            "level_b": {"price": 6010.0, "display_name": "B"},
-            "level_c": {"price": 6015.0, "display_name": "C"},
+            "D8EMA": {"price": 6008.0, "display_name": "D8EMA"},
         }
 
         result = qualifier.process(
@@ -336,23 +327,31 @@ class TestQualificationGates:
         assert result.action == "skip"
         assert "level_congestion" in result.skip_reason
 
-    def test_level_congestion_passes_below_threshold(self):
-        """Level congestion: 2 opposing levels when threshold is 3 should pass."""
-        config = {
-            "gates": {
-                "level_congestion": {
-                    "enabled": True,
-                    "min_opposing_levels": 3,
-                    "scan_distance": 20.0,
-                }
-            }
-        }
+    def test_level_congestion_passes_tier3_no_cluster(self):
+        """Single Tier 3 level within 10 pts should NOT block (needs cluster)."""
+        config = {"gates": {"level_congestion": {"enabled": True}}}
         qualifier = self._make_qualifier(config)
         alert = {"direction": "bullish"}
-        # Only 2 opposing levels (above price for bullish)
         levels = {
-            "level_a": {"price": 6005.0, "display_name": "A"},
-            "level_b": {"price": 6010.0, "display_name": "B"},
+            "on_high": {"price": 6005.0, "display_name": "ON High"},
+        }
+
+        result = qualifier.process(
+            alert,
+            levels,
+            6000.0,
+            alert_time=self._make_alert_time(),
+        )
+
+        assert result.action == "trade"
+
+    def test_level_congestion_disabled_passes(self):
+        """Level congestion gate disabled should pass even with Tier 1 nearby."""
+        config: dict = {}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish"}
+        levels = {
+            "D8EMA": {"price": 6005.0, "display_name": "D8EMA"},
         }
 
         result = qualifier.process(
@@ -399,7 +398,11 @@ class TestQualificationGates:
         assert "opposing_zone_wall" in result.skip_reason
 
     def test_opposing_zone_wall_passes_damaged_zone(self):
-        """Supply zone with health below min_health should not block."""
+        """Supply zone with health below min_health should not block.
+
+        Zone placed beyond 10 pts congestion threshold (bottom=6015) but within
+        zone wall's max_distance (30 pts).
+        """
         config = {
             "gates": {
                 "opposing_zone_wall": {
@@ -415,14 +418,14 @@ class TestQualificationGates:
         zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         fvg_zones = [
-            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
+            {"direction": "supply", "top": 6025.0, "bottom": 6015.0, "created_at": zone_created},
         ]
         # Price series with bars inside the zone to cause damage
         prices = []
         base_time = pt_tz.localize(datetime(2026, 1, 6, 7, 5, 0))
         for i in range(120):  # 10 minutes of 5-second bars inside zone
             ts = base_time + timedelta(seconds=i * 5)
-            prices.append((ts, 6015.0))  # Inside zone
+            prices.append((ts, 6020.0))  # Inside zone
 
         result = qualifier.process(
             alert,
@@ -601,14 +604,14 @@ class TestNormalizeZoneDirection:
 
 
 class TestResampleTo5mCloses:
-    """Tests for _resample_to_5m_closes."""
+    """Tests for resample_to_5m_closes."""
 
     def setup_method(self):
         self.tz = PT_TZ
 
     def test_empty_prices_returns_empty(self):
         up_to = self.tz.localize(datetime(2026, 1, 5, 10, 0, 0))
-        assert _resample_to_5m_closes([], up_to) == []
+        assert resample_to_5m_closes([], up_to) == []
 
     def test_prices_spanning_3_bars(self):
         """Prices across 3 five-minute bars should produce 3 closes."""
@@ -627,7 +630,7 @@ class TestResampleTo5mCloses:
         ]
         up_to = base.replace(minute=20, second=0)
 
-        result = _resample_to_5m_closes(prices, up_to)
+        result = resample_to_5m_closes(prices, up_to)
 
         assert len(result) == 3
         # Check closes are the last price in each bar
@@ -646,14 +649,14 @@ class TestResampleTo5mCloses:
         ]
         up_to = base.replace(minute=5, second=0)
 
-        result = _resample_to_5m_closes(prices, up_to)
+        result = resample_to_5m_closes(prices, up_to)
 
         assert len(result) == 1
         assert result[0][1] == 6001.0
 
 
 class TestCalculateZoneHealth:
-    """Tests for _calculate_zone_health."""
+    """Tests for calculate_zone_health."""
 
     def setup_method(self):
         self.tz = PT_TZ
@@ -666,7 +669,7 @@ class TestCalculateZoneHealth:
             (self.tz.localize(datetime(2026, 1, 5, 9, 5, 0)), 6020.0),  # Above zone
             (self.tz.localize(datetime(2026, 1, 5, 9, 10, 0)), 6025.0),  # Above zone
         ]
-        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
+        health, damage_bars = calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
 
         assert health == 1.0
         assert damage_bars == 0
@@ -677,7 +680,7 @@ class TestCalculateZoneHealth:
             (self.tz.localize(datetime(2026, 1, 5, 9, 5, 0)), 6005.0),  # Inside zone
             (self.tz.localize(datetime(2026, 1, 5, 9, 10, 0)), 6005.0),  # Inside zone
         ]
-        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
+        health, damage_bars = calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
 
         # Zone depth=10, baseline=5 → starting HP=200
         # Each bar at 6005: penetration=min(5,5)=5, damage=50
@@ -692,9 +695,9 @@ class TestCalculateZoneHealth:
             (self.tz.localize(datetime(2026, 1, 5, 9, 5, 0)), 6005.0),
         ]
         # Shallow zone: 5 pts depth (6003-6008), bar at 6005 is in the middle
-        shallow_health, _ = _calculate_zone_health(6008.0, 6003.0, self.zone_created, bar_closes)
+        shallow_health, _ = calculate_zone_health(6008.0, 6003.0, self.zone_created, bar_closes)
         # Deep zone: 15 pts depth (6000-6015), bar at 6005 is in the zone
-        deep_health, _ = _calculate_zone_health(6015.0, 6000.0, self.zone_created, bar_closes)
+        deep_health, _ = calculate_zone_health(6015.0, 6000.0, self.zone_created, bar_closes)
 
         # Deep zone should retain more health (more starting HP)
         assert deep_health > shallow_health
@@ -704,14 +707,14 @@ class TestCalculateZoneHealth:
         bar_closes = [
             (self.tz.localize(datetime(2026, 1, 5, 8, 55, 0)), 6005.0),  # Before zone
         ]
-        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
+        health, damage_bars = calculate_zone_health(6010.0, 6000.0, self.zone_created, bar_closes)
 
         assert health == 1.0
         assert damage_bars == 0
 
     def test_empty_bar_closes(self):
         """No bar data should return full health."""
-        health, damage_bars = _calculate_zone_health(6010.0, 6000.0, self.zone_created, [])
+        health, damage_bars = calculate_zone_health(6010.0, 6000.0, self.zone_created, [])
 
         assert health == 1.0
         assert damage_bars == 0
