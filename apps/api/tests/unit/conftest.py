@@ -412,3 +412,25 @@ def make_profile_config_service(settings: ProfileSettings | None = None) -> Magi
     svc.system_config = {"timezone": TIMEZONE_PT, "allowed_tickers": ["MES1"]}
     svc.get_profile_settings = AsyncMock(return_value=settings)
     return svc
+
+
+async def insert_test_level(
+    db,
+    *,
+    ticker: str = "MES1",
+    name: str = "5m8EMA",
+    price: float = 6000.0,
+    source: str = "MA",
+) -> None:
+    """Insert a level row (e.g., EMA level) into the test DB."""
+    await db.execute(
+        """
+        INSERT INTO levels (ticker, name, display_name, price, source, created_at)
+        VALUES ($1, $2, $3, $4, $5, NOW())
+        """,
+        ticker,
+        name,
+        name,
+        Decimal(str(price)),
+        source,
+    )
