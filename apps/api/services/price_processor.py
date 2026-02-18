@@ -5,7 +5,6 @@ Single entry point for processing price updates from any source (TradingView, Sc
 Handles storage, broadcasting, and triggering trade monitoring.
 """
 
-import asyncio
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -16,7 +15,7 @@ from events import PriceUpdatedEvent, get_event_bus
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
-from services.tts_service import process_and_broadcast_alert, select_icons, select_voice
+from services.tts_service import announce
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
 
 if TYPE_CHECKING:
@@ -103,9 +102,7 @@ async def process_price_update(
                         f"Limit order triggered: {direction_label} {trade['ticker']} at {trade['entry_price']}",
                         "⚡",
                     )
-                    msg = format_trade_open_for_tts(trade)
-                    voice = select_voice(msg)
-                    asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚡"))
+                    announce(format_trade_open_for_tts(trade), icons="⚡")
 
             # Check simulation trades (price-based exit conditions)
             closed = await trading_engine.check_open_trades(ticker, price)
@@ -126,9 +123,7 @@ async def process_price_update(
                     # because it only uses data already in trade dict, no DB query needed
                     msg = format_trade_close_for_tts(trade)
                     log_info(f"TTS: {msg}", "🔊")
-                    icons = select_icons(msg)
-                    voice = select_voice(msg)
-                    asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
+                    announce(msg)
 
         except Exception as e:  # noqa: BLE001 - critical trade monitoring
             log_error(f"Error in trade monitoring: {e}")

@@ -2,15 +2,15 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
 export interface AlertSettings {
-  // Alert types
-  ema_crossovers: boolean
-  vwap: boolean
-  momentum: boolean
-  pbr_reversals: boolean
-  breakouts: boolean
-  bounces: boolean
+  // Trade alert sources (matches profile alert_types)
+  rev: boolean
+  mac: boolean
+  orb: boolean
+  fvgrev: boolean
+  fvgmo: boolean
+  hls: boolean
 
-  // Level types
+  // Level alerts (context alerts from TradingView)
   poc: boolean
   vah_val: boolean
   settlement: boolean
@@ -28,15 +28,15 @@ interface SettingsStore {
 }
 
 const defaultSettings: AlertSettings = {
-  // Alert types - all enabled by default
-  ema_crossovers: true,
-  vwap: true,
-  momentum: true,
-  pbr_reversals: true,
-  breakouts: true,
-  bounces: true,
+  // Trade alerts - all enabled by default
+  rev: true,
+  mac: true,
+  orb: true,
+  fvgrev: true,
+  fvgmo: true,
+  hls: true,
 
-  // Level types - all enabled by default
+  // Level alerts - all enabled by default
   poc: true,
   vah_val: true,
   settlement: true,
@@ -61,6 +61,8 @@ export const useSettingsStore = create<SettingsStore>()(
     }),
     {
       name: 'keryx-settings',
+      version: 2,
+      migrate: () => ({ alertSettings: defaultSettings }),
     },
   ),
 )

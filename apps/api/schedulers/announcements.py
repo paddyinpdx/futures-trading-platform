@@ -15,7 +15,7 @@ from typing import Any
 
 from constants.market import PT_TZ
 from utils.logger import log_debug, log_error, log_info
-from services.tts_service import DEFAULT_VOICE, process_and_broadcast_alert
+from services.tts_service import announce
 
 
 async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
@@ -118,10 +118,10 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
 
                     # All conditions met - send announcement
                     message = item["message"]
-                    voice = voice_config.get("voices", {}).get("scheduled", DEFAULT_VOICE)
+                    voice = voice_config.get("voices", {}).get("scheduled")
 
                     log_info(f"Triggering scheduled announcement: {message[:50]}...", "📢")
-                    asyncio.create_task(process_and_broadcast_alert(message, voice, "📢"))
+                    announce(message, voice=voice, icons="📢")
 
                     played_today.add(i)
 

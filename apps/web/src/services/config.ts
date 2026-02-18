@@ -22,7 +22,6 @@ export interface VoiceConfig {
     bearish: string
     default: string
   }
-  alertsStartTime: { hour: number; minute: number } | null
   quietPeriods: QuietPeriod[]
   announcements: Announcement[]
   holidays: Set<string>
@@ -47,7 +46,6 @@ interface RawVoiceConfig {
     bearish?: string
     default?: string
   }
-  alerts_start_time?: string
   quiet_periods?: Array<{
     start: string
     end: string
@@ -90,22 +88,15 @@ class ConfigService {
 
       const config: VoiceConfig = {
         voices: {
-          scheduled: raw.voices?.scheduled || 'bm_daniel',
-          bullish: raw.voices?.bullish || 'af_heart',
-          bearish: raw.voices?.bearish || 'am_onyx',
-          default: raw.voices?.default || 'af_sarah',
+          scheduled: raw.voices?.scheduled || 'Ruth',
+          bullish: raw.voices?.bullish || 'Ruth',
+          bearish: raw.voices?.bearish || 'Matthew',
+          default: raw.voices?.default || 'Ruth',
         },
-        alertsStartTime: null,
         quietPeriods: [],
         announcements: [],
         holidays: new Set<string>(),
         earlyClose: new Set<string>(),
-      }
-
-      // Parse alerts start time
-      if (raw.alerts_start_time) {
-        const [hour, minute] = raw.alerts_start_time.split(':').map(Number)
-        config.alertsStartTime = { hour, minute }
       }
 
       // Parse quiet periods
@@ -236,39 +227,6 @@ class ConfigService {
     if (announcement.earlyCloseOnly && !isEarly) return false
     if (announcement.skipEarlyClose && isEarly) return false
 
-    return true
-  }
-
-  isBeforeAlertsStart(now: Date = new Date()): boolean {
-    if (!this.config?.alertsStartTime) return false
-
-    const currentMinutes = now.getHours() * 60 + now.getMinutes()
-    const startMinutes = this.config.alertsStartTime.hour * 60 + this.config.alertsStartTime.minute
-
-    return currentMinutes < startMinutes
-  }
-
-  shouldSuppressAlert(alertText: string): boolean {
-    if (!this.isBeforeAlertsStart()) return false
-
-    // Always allow trade notifications
-    if (
-      alertText.toLowerCase().includes('opened')
-      || alertText.toLowerCase().includes('closed')
-      || alertText.toLowerCase().includes('trade')
-    ) {
-      return false
-    }
-
-    // Always allow REV reversals
-    if (
-      alertText.toLowerCase().includes('rev')
-      || alertText.toLowerCase().includes('reversal')
-    ) {
-      return false
-    }
-
-    // Suppress everything else before alerts start time
     return true
   }
 }

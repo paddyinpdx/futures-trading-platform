@@ -13,14 +13,14 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
 
   const settingsGroups = [
     {
-      title: 'Alert Types',
+      title: 'Trade Alerts',
       settings: [
-        { key: 'ema_crossovers', label: 'EMA Crossovers (Golden/Death Cross)' },
-        { key: 'vwap', label: 'VWAP Proximity' },
-        { key: 'momentum', label: 'Momentum Alerts' },
-        { key: 'rev_reversals', label: 'Reversal Alerts' },
-        { key: 'breakouts', label: 'Breakouts' },
-        { key: 'bounces', label: 'Bounces' },
+        { key: 'rev', label: 'Reversals (REV)' },
+        { key: 'mac', label: 'Moving Average Cross (MAC)' },
+        { key: 'orb', label: 'Opening Range Breakout (ORB)' },
+        { key: 'fvgrev', label: 'FVG Reversal (FVGREV)' },
+        { key: 'fvgmo', label: 'FVG Momentum (FVGMO)' },
+        { key: 'hls', label: 'Level Scalp (HLS)' },
       ],
     },
     {

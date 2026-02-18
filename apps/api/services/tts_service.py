@@ -41,11 +41,11 @@ def _should_suppress_tts() -> bool:
 
 
 # Audio configuration
-SAMPLE_RATE = 16000  # Polly neural PCM supports 8000, 16000
+SAMPLE_RATE = 16000  # PCM format supports 8000 or 16000 only
 
-# Voice configuration (AWS Polly Neural voices)
-DEFAULT_VOICE = "Joanna"
-VOICE_BULLISH = "Joanna"
+# Voice configuration (AWS Polly Generative voices)
+DEFAULT_VOICE = "Ruth"
+VOICE_BULLISH = "Ruth"
 VOICE_BEARISH = "Matthew"
 
 # How to speak acronyms
@@ -349,7 +349,7 @@ async def _generate_polly_audio(text: str, voice: str) -> Optional[bytes]:
                 Text=text,
                 OutputFormat="pcm",
                 VoiceId=voice,
-                Engine="neural",
+                Engine="generative",
                 SampleRate=str(SAMPLE_RATE),
             ),
         )
@@ -413,3 +413,10 @@ async def process_and_broadcast_alert(
 
     broadcast_tasks = [ws.send(final_payload_to_send) for ws in active_ws]
     await asyncio.gather(*broadcast_tasks, return_exceptions=True)
+
+
+def announce(message: str, icons: str | None = None, voice: str | None = None) -> None:
+    """Fire-and-forget TTS announcement. Auto-selects voice/icons if not provided."""
+    resolved_voice = voice or select_voice(message)
+    resolved_icons = icons or select_icons(message)
+    asyncio.create_task(process_and_broadcast_alert(message, resolved_voice, resolved_icons))

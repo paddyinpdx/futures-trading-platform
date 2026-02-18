@@ -38,7 +38,7 @@ from utils.logger import log_debug, log_error, log_info, log_warning
 from services.notification_service import notify
 
 from services.price_provider import DbPriceProvider
-from services.tts_service import DEFAULT_VOICE, ICON_INFO, process_and_broadcast_alert
+from services.tts_service import announce as tts_announce
 
 DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
@@ -315,13 +315,10 @@ async def announce(body: TTSAnnounceRequest):
     TTS announcement endpoint for internal notifications.
     Does NOT store to database - use for scheduled announcements, status updates, etc.
     """
-    voice = body.voice or DEFAULT_VOICE
-    icons = body.icon or ICON_INFO
-
-    log_info(f"Announcement: {body.message}", icons)
+    log_info(f"Announcement: {body.message}", body.icon or "📢")
 
     # Broadcast TTS without storing to database
-    asyncio.create_task(process_and_broadcast_alert(body.message, voice, icons))
+    tts_announce(body.message, voice=body.voice, icons=body.icon)
 
     return {"status": "ok", "action": "announced"}
 

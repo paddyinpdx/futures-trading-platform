@@ -8,6 +8,98 @@ This module is a pure formatter - no database access.
 from domain.types import TradeRow
 from utils.instruments import get_trade_pnl_dollars
 
+# Source code → human-readable name for trade alert TTS
+_SOURCE_NAMES: dict[str, str | None] = {
+    "REV": "reversal",
+    "REVM": "manual reversal",
+    "MAC": "moving average cross",
+    "ORB": "opening range breakout",
+    "FVGREV": "FVG reversal",
+    "FVGMO": "FVG momentum",
+    "HLS": None,  # special handling: "previous RTH high scalp" / "previous RTH low scalp"
+}
+
+# Skip reason code → spoken phrase
+_SKIP_REASON_SPEECH: dict[str, str] = {
+    "outside_allowed_window": "outside its allowed trading window",
+    "max_trades": "maximum open trades reached",
+    "duplicate_rev_direction": "duplicate reversal in same direction",
+    "rev_counter_fvgrev": "countered by opposing FVG reversal",
+    "ranging_market": "ranging market",
+    "opposing_zone_wall": "opposing zone wall",
+    "freight_train": "freight train momentum against it",
+    "level_congestion": "level congestion",
+    "choppiness": "choppy market",
+    "adx_exhaustion": "ADX not exhausted",
+    "conviction_fading": "conviction not fading",
+    "alert_type_disabled": "alert type disabled",
+    "alert_ticker_mismatch": "ticker mismatch",
+    "daily_loss_limit_reached": "daily loss limit reached",
+}
+
+
+def format_trade_alert_for_tts(
+    source: str,
+    ticker: str,
+    direction: str | None,
+    price: float | None,
+    message: str,
+) -> str:
+    """Format a trade alert for TTS. Converts structured fields to natural speech.
+
+    Args:
+        source: Alert source code (REV, MAC, etc.)
+        ticker: Instrument ticker
+        direction: bullish/bearish or None
+        price: Alert price or None
+        message: Raw pipe-delimited message (used for HLS level extraction)
+    """
+    # Build source name
+    if source == "HLS":
+        # Extract level from message: "HLS|MES1|bullish|PrevHigh|6950.25"
+        parts = message.split("|")
+        level = parts[3] if len(parts) > 3 else "level"
+        level_spoken = level.replace("Prev", "previous RTH ")
+        name = f"{level_spoken} scalp"
+    else:
+        # HLS handled above; remaining sources always have str values in _SOURCE_NAMES
+        name = _SOURCE_NAMES.get(source) or source
+
+    # Build the sentence
+    dir_str = f" {direction}" if direction else ""
+    price_str = f" at {int(price)}" if price is not None else ""
+    return f"{ticker}{dir_str} {name}{price_str}"
+
+
+def format_qualification_result_for_tts(
+    source: str,
+    direction: str | None,
+    reason: str,
+    qualified: bool,
+) -> str:
+    """Format qualification result for TTS announcement.
+
+    Args:
+        source: Alert source code (REV, MAC, etc.)
+        direction: bullish/bearish or None
+        reason: Skip reason code (e.g. "outside_allowed_window:09:15") or empty
+        qualified: True if alert qualified, False if blocked
+    """
+    dir_str = f" {direction}" if direction else ""
+
+    if qualified:
+        return f"{source}{dir_str} trade alert qualified."
+
+    # Extract base reason (strip any colon-separated details)
+    base_reason = reason.split(":")[0] if reason else "unknown"
+    spoken = _SKIP_REASON_SPEECH.get(base_reason, base_reason.replace("_", " "))
+    return f"{source}{dir_str} trade alert blocked. {spoken.capitalize()}."
+
+
+def format_pending_trade_for_tts(ticker: str, direction: str, limit_price: float) -> str:
+    """Format pending (limit order) trade for TTS announcement."""
+    return f"Pending {ticker} {direction} order at {int(limit_price)}"
+
 
 def format_trade_open_for_tts(trade: TradeRow) -> str:
     """

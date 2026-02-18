@@ -16,7 +16,7 @@ import pytz
 from constants.market import PT_TZ
 from services.broadcaster import send_to_frontend
 from utils.logger import log_error, log_info, log_warning
-from services.tts_service import process_and_broadcast_alert, select_voice
+from services.tts_service import announce
 
 if TYPE_CHECKING:
     from services.trading import TradeService
@@ -93,9 +93,10 @@ async def schwab_auth_monitor(
                             last_schwab_error_time is None
                             or (current_time - last_schwab_error_time).total_seconds() > 55
                         ):
-                            msg = "Warning: Schwab authentication token is missing. Please re-authenticate to continue trading."
-                            voice = select_voice(msg)
-                            asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚠️"))
+                            announce(
+                                "Warning: Schwab authentication token is missing. Please re-authenticate to continue trading.",
+                                icons="⚠️",
+                            )
                             last_schwab_error_time = current_time
                             log_warning("Schwab auth missing - voice alert sent")
                 else:
@@ -123,10 +124,9 @@ async def schwab_auth_monitor(
                                     last_schwab_error_time is None
                                     or (current_time - last_schwab_error_time).total_seconds() > 55
                                 ):
-                                    msg = "Warning: Schwab authentication token has expired. Please re-authenticate to continue trading."
-                                    voice = select_voice(msg)
-                                    asyncio.create_task(
-                                        process_and_broadcast_alert(msg, voice, "⚠️")
+                                    announce(
+                                        "Warning: Schwab authentication token has expired. Please re-authenticate to continue trading.",
+                                        icons="⚠️",
                                     )
                                     last_schwab_error_time = current_time
                                     log_warning("Schwab token expired - voice alert sent")
@@ -151,9 +151,10 @@ async def schwab_auth_monitor(
                         last_schwab_error_time is None
                         or (current_time - last_schwab_error_time).total_seconds() > 55
                     ):
-                        msg = "Warning: Schwab authentication has failed. Please re-authenticate to continue trading."
-                        voice = select_voice(msg)
-                        asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚠️"))
+                        announce(
+                            "Warning: Schwab authentication has failed. Please re-authenticate to continue trading.",
+                            icons="⚠️",
+                        )
                         last_schwab_error_time = current_time
                 log_warning(f"Schwab auth check failed: {e}")
 

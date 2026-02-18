@@ -24,7 +24,6 @@ Usage:
 
 from __future__ import annotations
 
-import asyncio
 import time
 from typing import TYPE_CHECKING, Callable, Optional, cast
 
@@ -50,10 +49,13 @@ from events import (
 )
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
-from services.tts_service import process_and_broadcast_alert, select_icons, select_voice
+from services.tts_service import announce
 from utils.transformers import serialize_for_json
 from utils.tts_formatters import (
+    format_pending_trade_for_tts,
+    format_qualification_result_for_tts,
     format_scale_out_for_tts,
+    format_trade_alert_for_tts,
     format_trade_close_for_tts,
     format_trade_open_for_tts,
 )
@@ -213,10 +215,7 @@ class TradeMonitoringSubscriber:
             # Log is handled by trade_service.py close_trade (canonical log point)
             if closed_trades and not is_backtest:
                 for trade in closed_trades:
-                    msg = format_trade_close_for_tts(trade)
-                    icons = select_icons(msg)
-                    voice = select_voice(msg)
-                    asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
+                    announce(format_trade_close_for_tts(trade))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in trade monitoring: {e}")
@@ -287,10 +286,8 @@ class TradePendingSubscriber:
             trade = event.trade
             ticker = trade.get("ticker", "unknown")
             direction = trade.get("direction", "unknown")
-            limit_price = trade.get("limit_price") or trade.get("entry_price", 0)
-            msg = f"Pending {ticker} {direction} order at {float(limit_price):.2f}"
-            voice = select_voice(msg)
-            asyncio.create_task(process_and_broadcast_alert(msg, voice, "⏳"))
+            limit_price = float(trade.get("limit_price") or trade.get("entry_price", 0))
+            announce(format_pending_trade_for_tts(ticker, direction, limit_price), icons="⏳")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradePendingSubscriber: {e}")
@@ -315,9 +312,7 @@ class TradeTriggeredSubscriber:
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
             # Log is handled by trade_service.py (canonical log point)
-            msg = format_trade_open_for_tts(event.trade)
-            voice = select_voice(msg)
-            asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚡"))
+            announce(format_trade_open_for_tts(event.trade), icons="⚡")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeTriggeredSubscriber: {e}")
@@ -345,9 +340,7 @@ class TradeOpenedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             # Log is handled by trade_service.py (canonical log point)
-            msg = format_trade_open_for_tts(event.trade)
-            voice = select_voice(msg)
-            asyncio.create_task(process_and_broadcast_alert(msg, voice, "🎯"))
+            announce(format_trade_open_for_tts(event.trade), icons="🎯")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeOpenedSubscriber: {e}")
@@ -375,10 +368,7 @@ class TradeClosedSubscriber:
                 # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
             # Log is handled by trade_service.py close_trade (canonical log point)
-            msg = format_trade_close_for_tts(event.trade)
-            voice = select_voice(msg)
-            icons = select_icons(msg)
-            asyncio.create_task(process_and_broadcast_alert(msg, voice, icons))
+            announce(format_trade_close_for_tts(event.trade))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeClosedSubscriber: {e}")
@@ -417,17 +407,18 @@ class TradeScaleOutSubscriber:
                 )
 
             # Log is handled by trade_service.py partial_close_trade (canonical log point)
-            msg = format_scale_out_for_tts(
-                ticker=event.ticker,
-                direction=event.direction,
-                quantity=event.quantity,
-                remaining_quantity=event.remaining_quantity,
-                exit_reason=event.exit_reason,
-                pnl_points=event.pnl_points,
-                pnl_dollars=event.pnl_dollars,
+            announce(
+                format_scale_out_for_tts(
+                    ticker=event.ticker,
+                    direction=event.direction,
+                    quantity=event.quantity,
+                    remaining_quantity=event.remaining_quantity,
+                    exit_reason=event.exit_reason,
+                    pnl_points=event.pnl_points,
+                    pnl_dollars=event.pnl_dollars,
+                ),
+                icons="📤",
             )
-            voice = select_voice(msg)
-            asyncio.create_task(process_and_broadcast_alert(msg, voice, "📤"))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeScaleOutSubscriber: {e}")
@@ -451,59 +442,71 @@ class TradeSettingsChangedSubscriber:
 
 
 class TradeAlertQualifiedSubscriber:
-    """Forwards qualified trade alert events to frontend."""
+    """Forwards qualified trade alert events to frontend and TTS."""
 
     async def handle(self, event: TradeAlertQualifiedEvent) -> None:
-        """Send qualified alert notification to frontend."""
-        if should_suppress_broadcast():
+        """Send qualified alert notification to frontend and announce via TTS."""
+        if event.time_context is not None:
             return
 
         try:
-            await send_to_frontend(
-                "TradeAlertQualifiedEvent",
-                {
-                    "alert_id": event.alert_id,
-                    "ticker": event.ticker,
-                    "source": event.source,
-                    "message": event.message,
-                    "direction": event.direction,
-                    "price": event.price,
-                    "icons": event.icons,
-                    "timestamp": event.timestamp.isoformat(),
-                    "qualification_details": event.qualification_details,
-                    "qualification_tags": cast(list[JsonValue], event.qualification_tags),
-                    "trade_opened": event.trade_opened,
-                    "trade_id": event.trade_id,
-                },
-            )
+            if not should_suppress_broadcast():
+                await send_to_frontend(
+                    "TradeAlertQualifiedEvent",
+                    {
+                        "alert_id": event.alert_id,
+                        "ticker": event.ticker,
+                        "source": event.source,
+                        "message": event.message,
+                        "direction": event.direction,
+                        "price": event.price,
+                        "icons": event.icons,
+                        "timestamp": event.timestamp.isoformat(),
+                        "qualification_details": event.qualification_details,
+                        "qualification_tags": cast(list[JsonValue], event.qualification_tags),
+                        "trade_opened": event.trade_opened,
+                        "trade_id": event.trade_id,
+                    },
+                )
+
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting qualified alert: {e}")
 
 
 class TradeAlertDisqualifiedSubscriber:
-    """Forwards disqualified trade alert events to frontend."""
+    """Forwards disqualified trade alert events to frontend and TTS."""
 
     async def handle(self, event: TradeAlertDisqualifiedEvent) -> None:
-        """Send disqualified alert notification to frontend."""
-        if should_suppress_broadcast():
+        """Send disqualified alert notification to frontend and announce via TTS."""
+        if event.time_context is not None:
             return
 
         try:
-            await send_to_frontend(
-                "TradeAlertDisqualifiedEvent",
-                {
-                    "alert_id": event.alert_id,
-                    "ticker": event.ticker,
-                    "source": event.source,
-                    "message": event.message,
-                    "direction": event.direction,
-                    "price": event.price,
-                    "icons": event.icons,
-                    "timestamp": event.timestamp.isoformat(),
-                    "disqualification_reason": event.disqualification_reason,
-                    "qualification_details": event.qualification_details,
-                },
+            if not should_suppress_broadcast():
+                await send_to_frontend(
+                    "TradeAlertDisqualifiedEvent",
+                    {
+                        "alert_id": event.alert_id,
+                        "ticker": event.ticker,
+                        "source": event.source,
+                        "message": event.message,
+                        "direction": event.direction,
+                        "price": event.price,
+                        "icons": event.icons,
+                        "timestamp": event.timestamp.isoformat(),
+                        "disqualification_reason": event.disqualification_reason,
+                        "qualification_details": event.qualification_details,
+                    },
+                )
+
+            msg = format_qualification_result_for_tts(
+                source=event.source,
+                direction=event.direction,
+                reason=event.disqualification_reason,
+                qualified=False,
             )
+            announce(msg, icons="🚫")
+
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting disqualified alert: {e}")
 
@@ -511,19 +514,48 @@ class TradeAlertDisqualifiedSubscriber:
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS when they are stored."""
 
+    def __init__(
+        self,
+        get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
+    ):
+        self.get_profile_config_service = get_profile_config_service
+
     async def handle(self, event: TradeAlertStoredEvent) -> None:
         """Announce trade alert via TTS (skip during backtest)."""
-        # Skip TTS during backtesting
         if event.time_context is not None:
             return
 
         try:
-            message = event.message
-            icons = event.icons or select_icons(message)
-            voice = select_voice(message)
+            # Check if this alert source is enabled in the active profile
+            if self.get_profile_config_service:
+                pcs = self.get_profile_config_service()
+                if pcs:
+                    try:
+                        settings = await pcs.get_profile_settings()
+                        from services.data_availability import ALERT_TYPE_TO_SOURCES
 
-            log_info(f"Alert received: {message}")
-            asyncio.create_task(process_and_broadcast_alert(message, voice, icons))
+                        source_to_type = {
+                            s: t for t, codes in ALERT_TYPE_TO_SOURCES.items() for s in codes
+                        }
+                        alert_type_key = source_to_type.get(event.source)
+                        if alert_type_key:
+                            config = getattr(
+                                settings.qualification.alert_types, alert_type_key, None
+                            )
+                            if config and not config.enabled:
+                                return
+                    except Exception:  # noqa: BLE001 - graceful fallback
+                        pass
+
+            msg = format_trade_alert_for_tts(
+                source=event.source,
+                ticker=event.ticker,
+                direction=event.direction,
+                price=event.price,
+                message=event.message,
+            )
+            log_info(f"Alert received: {msg}")
+            announce(msg, icons=event.icons)
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeAlertTTSSubscriber: {e}")
@@ -559,8 +591,7 @@ class ProfileConfigChangedSubscriber:
 
             if event.reason == "activated":
                 msg = f"Trading profile changed to {event.profile_name}"
-                voice = select_voice(msg)
-                asyncio.create_task(process_and_broadcast_alert(msg, voice, "⚙️"))
+                announce(msg, icons="⚙️")
                 log_info(f"Profile activated: {msg}")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
@@ -813,7 +844,9 @@ def register_subscribers(
     event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle)
 
     # Alert event subscribers - TTS announcement
-    alert_tts = TradeAlertTTSSubscriber()
+    alert_tts = TradeAlertTTSSubscriber(
+        get_profile_config_service=get_profile_config_service,
+    )
     event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle)
 
     # Alert event subscribers - WebSocket broadcast
