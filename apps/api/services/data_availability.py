@@ -610,6 +610,7 @@ ALERT_TYPE_TO_SOURCES = {
     "mac": ["MAC"],
     "orb": ["ORB"],
     "fvgrev": ["FVGREV"],
+    "fvgmo": ["FVGMO"],
     "hls": ["HLS"],
 }
 

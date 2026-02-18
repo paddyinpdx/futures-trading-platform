@@ -302,7 +302,7 @@ class PriceUpdateResultDict(TypedDict):
 
 
 class TradeAlertMetadataDict(TypedDict, total=False):
-    """Metadata for trade alerts (REV, FVGREV).
+    """Metadata for trade alerts (REV, FVGREV, FVGMO).
 
     REV fields (new format):
     - confidence: confidence score from indicator
@@ -312,7 +312,7 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     - cancel_pending_price: price that invalidates setup (alert candle extreme)
     - confirm_time: HH:MM in PT when bar confirms (FVGREV), ISO datetime (REV legacy)
 
-    FVGREV-only fields:
+    FVGREV/FVGMO fields:
     - zone_low, zone_high: FVG zone boundaries
     """
 
@@ -443,17 +443,17 @@ class ParsedZoneAlertDict(TypedDict):
 
 class ParsedZoneNewAlertDict(TypedDict):
     """
-    Output of _parse_fvg_new_alert() for FVGNEW alerts.
+    Output of _parse_fvg_new_alert() and _parse_sr_zone_alert().
 
-    Notification that a new FVG zone was confirmed. type is always "zone_new".
+    Notification that a new zone was confirmed. type is always "zone_new".
     """
 
     type: str  # "zone_new"
     ticker: str
-    zone_type: str  # "demand" or "supply"
+    zone_type: str  # "demand", "supply", "support", or "resistance"
     top_price: float
     bottom_price: float
-    source: str  # "FVGNEW"
+    source: str  # "FVGNEW", "SUP", or "RES"
 
 
 class ParsedZoneFillAlertDict(TypedDict):

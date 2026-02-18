@@ -113,3 +113,39 @@ class TestRevmVariant:
         )
         assert result["source"] == "REVM"
         assert result["metadata"]["cancel_pending_price"] == pytest.approx(6045.5)
+
+
+class TestFVGMOFormat:
+    """Test FVGMO format: FVGMO|TICKER|DIRECTION|ENTRY|ZONE_HIGH|ZONE_LOW."""
+
+    def test_bullish_fvgmo(self):
+        result = parse_trade_alert("FVGMO|MES1|bullish|6050.25|6055.00|6045.00")
+        assert result["source"] == "FVGMO"
+        assert result["ticker"] == "MES1"
+        assert result["direction"] == "bullish"
+        assert result["pattern_type"] == "FVG MO"
+        assert result["price"] == pytest.approx(6050.25)
+        assert result["metadata"]["zone_high"] == pytest.approx(6055.0)
+        assert result["metadata"]["zone_low"] == pytest.approx(6045.0)
+
+    def test_bearish_fvgmo(self):
+        result = parse_trade_alert("FVGMO|MES1|bearish|6045.00|6055.00|6045.00")
+        assert result["source"] == "FVGMO"
+        assert result["ticker"] == "MES1"
+        assert result["direction"] == "bearish"
+        assert result["pattern_type"] == "FVG MO"
+        assert result["price"] == pytest.approx(6045.0)
+        assert result["metadata"]["zone_high"] == pytest.approx(6055.0)
+        assert result["metadata"]["zone_low"] == pytest.approx(6045.0)
+
+    def test_fvgmo_ticker_with_bang(self):
+        """Trailing ! on ticker should be stripped."""
+        result = parse_trade_alert("FVGMO|MES1!|bullish|6050.25|6055.00|6045.00")
+        assert result["ticker"] == "MES1"
+
+    def test_fvgmo_too_few_parts(self):
+        """FVGMO with < 6 parts falls through to generic parsing."""
+        result = parse_trade_alert("FVGMO|MES1|bullish|6050.25")
+        assert result["source"] == "FVGMO"
+        # No zone metadata since we didn't have enough parts for FVGMO-specific parsing
+        assert result.get("metadata") is None or "zone_high" not in result.get("metadata", {})

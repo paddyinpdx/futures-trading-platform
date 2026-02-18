@@ -256,13 +256,13 @@ def _validate_backtest_request(
     alert_types = run_config.qualification.alert_types
     enabled_alert_types = [
         name
-        for name in ("rev", "mac", "orb", "fvgrev", "hls")
+        for name in ("rev", "mac", "orb", "fvgrev", "fvgmo", "hls")
         if getattr(alert_types, name, None) and getattr(alert_types, name).enabled
     ]
     if not enabled_alert_types:
         errors.append(
             "Profile must have at least one alert type enabled in qualification.alert_types "
-            "(rev, mac, orb, fvgrev, hls)"
+            "(rev, mac, orb, fvgrev, fvgmo, hls)"
         )
 
     if errors:

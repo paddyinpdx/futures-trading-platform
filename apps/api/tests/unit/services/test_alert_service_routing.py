@@ -536,7 +536,7 @@ class TestServiceConsistency:
     """
 
     # Expected alert sources per service (must match docstrings)
-    EXPECTED_TRADE_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV"}
+    EXPECTED_TRADE_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV", "FVGMO", "HLS"}
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
         "MPL",

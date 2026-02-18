@@ -52,7 +52,7 @@ class AlertResult:
 
 class TradeAlertService:
     """
-    Handles TRADE alerts (REV, REVM, MAC, ORB, FVGREV, HLS).
+    Handles TRADE alerts (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS).
 
     Stores actionable trade alerts to trade_alerts table and publishes
     TradeAlertStoredEvent for downstream processing.

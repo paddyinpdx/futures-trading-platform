@@ -9,7 +9,7 @@ interface AlertCardProps {
   alert: Alert
 }
 
-const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'MAC', 'ORB', 'HLS', 'FVGREV'])
+const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'MAC', 'ORB', 'HLS', 'FVGREV', 'FVGMO'])
 
 interface AlertStyle {
   badge?: { icon: string; label: string; color: string }

@@ -85,6 +85,7 @@ export interface TradingProfileSettings {
       orb?: AlertTypeConfig | boolean
       hls?: AlertTypeConfig | boolean // Prior RTH High/Low Scalp
       fvgrev?: AlertTypeConfig | boolean // FVG zone reversal alerts
+      fvgmo?: AlertTypeConfig | boolean // FVG momentum alerts (15m continuation)
     }
     gates?: {
       ranging_market?: { enabled: boolean; mode?: 'block_all' | 'block_opposing_momentum_only' }

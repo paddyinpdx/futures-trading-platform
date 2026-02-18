@@ -284,8 +284,8 @@ async def handle_trade_alert(
             log_debug(f"Skipping alert with unknown source: {message}")
             result = {"action": "skipped", "reason": "unknown source"}
 
-        elif source.upper() in ("REV", "REVM", "ORB", "FVGREV"):
-            # Reversal/ORB/FVGREV alerts - store as trade alerts (event-driven flow)
+        elif source.upper() in ("REV", "REVM", "ORB", "FVGREV", "FVGMO"):
+            # Reversal/ORB/FVGREV/FVGMO alerts - store as trade alerts (event-driven flow)
             direction = parsed.get("direction")
             price = parsed.get("price")
             if direction and direction in ("bullish", "bearish") and price is not None:

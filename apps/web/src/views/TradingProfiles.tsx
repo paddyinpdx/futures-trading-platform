@@ -1242,6 +1242,7 @@ export function TradingProfiles() {
                       ['orb', 'Opening Range Breakout (ORB)'],
                       ['hls', 'Prior RTH High/Low Scalp (HLS)'],
                       ['fvgrev', 'FVG Reversal (FVGREV)'],
+                      ['fvgmo', 'FVG Momentum (FVGMO)'],
                     ] as const).map(([key, label]) => {
                       const windows = getWindows(key)
                       return (
