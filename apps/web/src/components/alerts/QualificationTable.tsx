@@ -16,7 +16,7 @@ interface QualificationStep {
 }
 
 export interface QualificationTrace {
-  signal: {
+  alert: {
     direction: string
     original_confidence: number
   }
@@ -54,7 +54,7 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
   const isOldFormat = trace && 'nodes' in trace && !('steps' in trace)
 
   // Guard against malformed trace data
-  if (!trace?.signal || !trace?.result || !trace?.steps) {
+  if (!trace?.alert || !trace?.result || !trace?.steps) {
     return (
       <Dialog open={isOpen} onOpenChange={onClose}>
         <DialogContent className='max-w-md'>
@@ -71,7 +71,7 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
     )
   }
 
-  const totalChange = trace.result.final_confidence - trace.signal.original_confidence
+  const totalChange = trace.result.final_confidence - trace.alert.original_confidence
 
   // Helper to format the reported_at timestamp
   const formatReportedAt = (isoString: string | null | undefined): string => {
@@ -97,9 +97,9 @@ export function QualificationTable({ trace, isOpen, onClose, ticker }: Qualifica
           <DialogDescription>
             {ticker && (
               <span>
-                {ticker} - {trace.signal.direction.toUpperCase()} Trade Alert
+                {ticker} - {trace.alert.direction.toUpperCase()} Trade Alert
                 <span className='ml-3'>
-                  {trace.signal.original_confidence} &rarr; {trace.result.final_confidence} (
+                  {trace.alert.original_confidence} &rarr; {trace.result.final_confidence} (
                   <span
                     className={cn(
                       totalChange > 0 ? 'text-green-500' : totalChange < 0 ? 'text-red-500' : '',

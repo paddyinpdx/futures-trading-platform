@@ -76,7 +76,7 @@ ACRONYM_SPEECH = {
 ICON_INFO = "ℹ️"
 ICON_BULLISH = "🟢"
 ICON_BEARISH = "🔴"
-ICON_SIGNAL = "💥"
+ICON_TRADE_ALERT = "💥"
 ICON_OPPOSITE_BODY = "⇅"
 ICON_MOMENTUM_UP = "⬆"
 ICON_MOMENTUM_DOWN = "⬇"
@@ -215,9 +215,9 @@ def select_icons(message: str) -> str:
 
     # 2. Keyword-based icons (order matters for readability)
 
-    # Signal
-    if "signal" in msg_lower:
-        icons.append(ICON_SIGNAL)
+    # Trade alert
+    if "trade alert" in msg_lower:
+        icons.append(ICON_TRADE_ALERT)
 
     if "emerging" in msg_lower:
         icons.append(ICON_EMERGING)

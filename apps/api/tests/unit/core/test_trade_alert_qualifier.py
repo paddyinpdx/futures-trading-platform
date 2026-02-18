@@ -496,13 +496,13 @@ class TestBasicQualification:
         assert result.action == "trade"
 
     def test_qualification_trace_built(self, qualifier, sample_levels):
-        """Qualification trace should be built with signal, steps, and result."""
+        """Qualification trace should be built with alert, steps, and result."""
         alert = {"direction": "bullish"}
 
         result = qualifier.process(alert, sample_levels, 6000.0, alert_time=self._make_alert_time())
 
         assert result.qualification_trace is not None
-        assert "signal" in result.qualification_trace
+        assert "alert" in result.qualification_trace
         assert "steps" in result.qualification_trace
         assert "result" in result.qualification_trace
 

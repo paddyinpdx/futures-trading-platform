@@ -19,7 +19,7 @@ class QualificationTrace:
 
     Example output:
     {
-        "signal": {"direction": "bullish"},
+        "alert": {"direction": "bullish"},
         "steps": [
             {
                 "check": "Ranging Market Gate",
@@ -99,10 +99,10 @@ class QualificationTrace:
             action: "qualified" or "disqualified"
 
         Returns:
-            Complete trace dict with signal, steps, and result
+            Complete trace dict with alert, steps, and result
         """
         return {
-            "signal": {
+            "alert": {
                 "direction": self.direction,
             },
             "steps": self.steps,

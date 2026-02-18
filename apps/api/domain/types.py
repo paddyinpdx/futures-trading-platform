@@ -1437,8 +1437,8 @@ class QualificationStepDict(TypedDict, total=False):
     reported_at: Optional[str]  # ISO format string
 
 
-class QualificationSignalDict(TypedDict):
-    """Signal info at start of qualification."""
+class QualificationAlertInfoDict(TypedDict):
+    """Alert info at start of qualification."""
 
     direction: str
 
@@ -1452,7 +1452,7 @@ class QualificationResultInfoDict(TypedDict):
 class QualificationTraceDict(TypedDict):
     """Complete qualification trace structure."""
 
-    signal: QualificationSignalDict
+    alert: QualificationAlertInfoDict
     steps: list[QualificationStepDict]
     result: QualificationResultInfoDict
 
