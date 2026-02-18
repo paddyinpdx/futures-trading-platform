@@ -371,3 +371,103 @@ class TestGetCarriedOverTradesForDateWithBacktest:
         assert calls[0].kwargs == {"backtest_run_id": run_id}
         # Second call: post-backtest live trades
         assert calls[1].kwargs == {"opened_after": completed_at}
+
+
+class TestGetOpenPositionsCarriedInNoBacktest:
+    """When no backtest exists, carried-in should query non-backtest trades."""
+
+    @pytest.mark.asyncio
+    async def test_returns_non_backtest_carried_in(self, mock_repos):
+        """Should call get_open_trades_carried_in without backtest_run_id."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 17)
+        day_start = datetime(2026, 2, 17, tzinfo=pytz.UTC)
+
+        carried_in = [
+            {
+                "id": uuid4(),
+                "status": "open",
+                "opened_at": datetime(2026, 2, 16, 10, tzinfo=pytz.UTC),
+            }
+        ]
+        mock_trades.get_open_trades_carried_in.return_value = carried_in
+
+        result = await repos.get_open_positions_carried_in_for_date(today, day_start)
+
+        assert result == carried_in
+        mock_trades.get_open_trades_carried_in.assert_called_once_with(day_start)
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_when_no_carried_in(self, mock_repos):
+        """Should return empty list when no carried-in trades."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 17)
+        day_start = datetime(2026, 2, 17, tzinfo=pytz.UTC)
+
+        mock_trades.get_open_trades_carried_in.return_value = []
+
+        result = await repos.get_open_positions_carried_in_for_date(today, day_start)
+
+        assert result == []
+
+
+class TestGetOpenPositionsCarriedInWithBacktest:
+    """When a backtest exists, carried-in should use backtest effective state."""
+
+    @pytest.mark.asyncio
+    async def test_returns_backtest_carried_in_only_when_not_completed(self, mock_repos):
+        """Running backtest (no completed_at) should return only backtest carried-in."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 17)
+        day_start = datetime(2026, 2, 17, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": None,
+        }
+
+        bt_trade = {"id": uuid4(), "status": "open", "backtest_run_id": run_id}
+        mock_trades.get_open_trades_carried_in.return_value = [bt_trade]
+
+        result = await repos.get_open_positions_carried_in_for_date(today, day_start)
+
+        assert result == [bt_trade]
+        mock_trades.get_open_trades_carried_in.assert_called_once_with(
+            day_start, backtest_run_id=run_id
+        )
+
+    @pytest.mark.asyncio
+    async def test_returns_backtest_plus_live_when_completed(self, mock_repos):
+        """Completed backtest should return backtest + post-backtest live carried-in."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 17)
+        day_start = datetime(2026, 2, 17, tzinfo=pytz.UTC)
+
+        run_id = uuid4()
+        completed_at = datetime(2026, 2, 17, 10, 0, 0, tzinfo=pytz.UTC)
+        mock_backtest_runs.get_latest_for_date.return_value = {
+            "id": run_id,
+            "completed_at": completed_at,
+        }
+
+        bt_trade = {"id": uuid4(), "status": "open", "backtest_run_id": run_id}
+        live_trade = {"id": uuid4(), "status": "open", "backtest_run_id": None}
+        mock_trades.get_open_trades_carried_in.side_effect = [
+            [bt_trade],  # backtest call
+            [live_trade],  # post-backtest live call
+        ]
+
+        result = await repos.get_open_positions_carried_in_for_date(today, day_start)
+
+        assert len(result) == 2
+        assert result[0] == bt_trade
+        assert result[1] == live_trade
+
+        # Verify the two calls
+        calls = mock_trades.get_open_trades_carried_in.call_args_list
+        assert len(calls) == 2
+        # First call: backtest trades
+        assert calls[0].kwargs == {"backtest_run_id": run_id}
+        # Second call: post-backtest live trades
+        assert calls[1].kwargs == {"opened_after": completed_at}

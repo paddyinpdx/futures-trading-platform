@@ -533,9 +533,9 @@ async def _run_backtest_impl(
             async with db_pool.acquire() as conn:
                 for t in open_trades:
                     await conn.execute(
-                        "UPDATE trades SET peak_pnl_pct = $1, max_drawdown_pct = $2 WHERE id = $3",
-                        t.get("peak_pnl_pct", 0),
-                        t.get("max_drawdown_pct", 0),
+                        "UPDATE trades SET peak_pnl_pts = $1, max_drawdown_pts = $2 WHERE id = $3",
+                        t.get("peak_pnl_pts", 0),
+                        t.get("max_drawdown_pts", 0),
                         t["id"],
                     )
         disable_backtest_trade_cache()
@@ -941,7 +941,11 @@ async def _run_single_day_impl(
                                 _eq_realized += float(t.get("pnl_dollars") or 0)
                             else:
                                 for ex in (_bt_exits or {}).get(str(t["id"]), []):
-                                    _eq_realized += float(ex.get("pnl_dollars") or 0)
+                                    _eq_realized += (
+                                        float(ex.get("pnl_points") or 0)
+                                        * contract_multiplier
+                                        * ex.get("quantity", 1)
+                                    )
                                 if t["status"] == "open":
                                     _eq_open_trades.append(t)
 
@@ -1101,7 +1105,11 @@ async def _run_single_day_impl(
                                 _eq_realized += float(t.get("pnl_dollars") or 0)
                             else:
                                 for ex in (_bt_exits or {}).get(str(t["id"]), []):
-                                    _eq_realized += float(ex.get("pnl_dollars") or 0)
+                                    _eq_realized += (
+                                        float(ex.get("pnl_points") or 0)
+                                        * contract_multiplier
+                                        * ex.get("quantity", 1)
+                                    )
                                 if t["status"] == "open":
                                     _eq_open_trades.append(t)
                     equity = compute_equity_snapshot(

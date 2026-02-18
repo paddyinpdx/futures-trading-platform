@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ytxMjkdSovNiJ6N4fSmsd4r1o4jikIlWqe2vOubtde4qXgScfHDL6v8Djd1aXm0
+\restrict wVe8JKJUgv3jnJJfponH2Np7LEkheyR8MtEtpFVpeEfyX6Ku4h7ULBZawB3dCEG
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -521,7 +521,6 @@ CREATE TABLE public.trade_exits (
     exit_price numeric(10,2) NOT NULL,
     exit_reason character varying(50) NOT NULL,
     pnl_points numeric(10,2) NOT NULL,
-    pnl_dollars numeric(10,2) NOT NULL,
     closed_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now()
 );
@@ -555,13 +554,6 @@ COMMENT ON COLUMN public.trade_exits.exit_reason IS 'Why this exit triggered: ta
 --
 
 COMMENT ON COLUMN public.trade_exits.pnl_points IS 'P&L in points for this partial exit';
-
-
---
--- Name: COLUMN trade_exits.pnl_dollars; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trade_exits.pnl_dollars IS 'P&L in dollars for this partial exit (quantity * multiplier * points)';
 
 
 --
@@ -616,9 +608,9 @@ CREATE TABLE public.trades (
     pnl_dollars numeric(10,2),
     status character varying(15) DEFAULT 'open'::character varying,
     breakeven_triggered boolean DEFAULT false,
-    max_drawdown_pct numeric(10,2) DEFAULT 0,
+    max_drawdown_pts numeric(10,2) DEFAULT 0,
     tags text DEFAULT ''::text,
-    peak_pnl_pct numeric(10,2) DEFAULT 0,
+    peak_pnl_pts numeric(10,2) DEFAULT 0,
     entry_order_id character varying(50),
     live boolean DEFAULT false,
     price_source character varying(20) DEFAULT 'live'::character varying,
@@ -725,10 +717,10 @@ COMMENT ON COLUMN public.trades.breakeven_triggered IS '[Performance] Whether br
 
 
 --
--- Name: COLUMN trades.max_drawdown_pct; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.max_drawdown_pts; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.max_drawdown_pct IS '[Performance] Largest drawdown % during trade';
+COMMENT ON COLUMN public.trades.max_drawdown_pts IS '[Performance] Largest drawdown in points during trade';
 
 
 --
@@ -739,10 +731,10 @@ COMMENT ON COLUMN public.trades.tags IS '[Identity] Comma-separated tags from si
 
 
 --
--- Name: COLUMN trades.peak_pnl_pct; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.peak_pnl_pts; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.peak_pnl_pct IS '[Performance] Highest P&L % reached during trade';
+COMMENT ON COLUMN public.trades.peak_pnl_pts IS '[Performance] Highest P&L in points reached during trade';
 
 
 --
@@ -1522,5 +1514,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ytxMjkdSovNiJ6N4fSmsd4r1o4jikIlWqe2vOubtde4qXgScfHDL6v8Djd1aXm0
+\unrestrict wVe8JKJUgv3jnJJfponH2Np7LEkheyR8MtEtpFVpeEfyX6Ku4h7ULBZawB3dCEG
 

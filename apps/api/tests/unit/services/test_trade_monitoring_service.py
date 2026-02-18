@@ -117,8 +117,8 @@ class TestEmaExitWithEma:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {
                 "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
@@ -232,8 +232,8 @@ class TestEmaExitNeedsReclaim:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {
                 "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
@@ -357,8 +357,8 @@ class TestBreakevenStopAndEmaInteraction:
             "breakeven_triggered": True,  # Breakeven already triggered
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0.17"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0.17"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {
                 "stop_loss_points": 0,  # Stop moved to entry (breakeven)
                 "breakeven": {
@@ -461,8 +461,8 @@ class TestShortEmaExitWithEma:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {
                 "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
@@ -576,8 +576,8 @@ class TestShortEmaExitNeedsReclaim:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {
                 "stop_loss_points": 15.0,  # 15 points against the trade
                 "ema_exit": {
@@ -708,8 +708,8 @@ class TestEodCloseExtendedHours:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {"stop_loss_points": 15.0},
         }
 
@@ -748,8 +748,8 @@ class TestEodCloseExtendedHours:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {"stop_loss_points": 15.0},
         }
         mock_repos.trades.get_open_trades_by_ticker.return_value = [ext_hours_trade]
@@ -786,8 +786,8 @@ class TestEodCloseExtendedHours:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {"stop_loss_points": 15.0},
         }
         ext_trade = {
@@ -800,8 +800,8 @@ class TestEodCloseExtendedHours:
             "breakeven_triggered": False,
             "ema_reclaimed": False,
             "ema_reclaim_start": None,
-            "peak_pnl_pct": Decimal("0"),
-            "max_drawdown_pct": Decimal("0"),
+            "peak_pnl_pts": Decimal("0"),
+            "max_drawdown_pts": Decimal("0"),
             "exit_settings": {"stop_loss_points": 15.0},
         }
         mock_repos.trades.get_open_trades_by_ticker.return_value = [rth_trade, ext_trade]

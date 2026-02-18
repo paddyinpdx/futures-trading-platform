@@ -252,6 +252,8 @@ def is_market_hours_for_ticker(
         Only blocked during maintenance (1415-1500 PT) and after Friday close (1700 PT).
         The overnight session (0000-0630 PT) is included since Globex reopens
         at 1500 PT the previous day and runs continuously.
+        No NYSE holiday gating — CME futures trade on most NYSE holidays
+        (e.g., Presidents' Day, MLK Day) with shortened sessions.
         Stocks remain RTH-only even with extended hours enabled.
 
     Args:
@@ -277,25 +279,6 @@ def is_market_hours_for_ticker(
     weekday = now_pt.weekday()  # Monday=0, Sunday=6
     current_time = now_pt.time()
 
-    # Holiday check — only on weekdays (weekends are handled by existing logic
-    # below, including the Sunday Globex open for extended-hours futures).
-    # Use NYSE calendar for all tickers: our futures (MES1, MNQ1) track equity
-    # indices, so NYSE holidays are the reference. The CME_Equity calendar in
-    # pandas_market_calendars doesn't include all equity holidays (e.g., MLK Day,
-    # Presidents' Day) even though CME equity futures are effectively closed.
-    if weekday < 5:
-        today = now_pt.date()
-        cache_key = (today, "NYSE")
-        if cache_key not in _holiday_cache:
-            is_closed, _ = is_market_closed(today, "SPX")
-            _holiday_cache[cache_key] = is_closed
-            # Evict stale entries from previous dates
-            stale = [k for k in _holiday_cache if k[0] != today]
-            for k in stale:
-                del _holiday_cache[k]
-        if _holiday_cache[cache_key]:
-            return False
-
     if instrument_type == "future" and allow_extended_hours:
         # CME Globex: reopens Sun 1500 PT, runs through overnight to Fri 1700 PT.
         # Only blocked: Saturday, Sunday before 1500 PT, maintenance (1415-1500 PT),
@@ -318,6 +301,20 @@ def is_market_hours_for_ticker(
     # Weekends: always closed (stocks and default futures)
     if weekday >= 5:
         return False
+
+    # NYSE holiday check — applies to stocks and futures in RTH-only mode.
+    # Futures with extended hours are handled above (Globex schedule).
+    if weekday < 5:
+        today = now_pt.date()
+        cache_key = (today, "NYSE")
+        if cache_key not in _holiday_cache:
+            is_closed, _ = is_market_closed(today, "SPX")
+            _holiday_cache[cache_key] = is_closed
+            stale = [k for k in _holiday_cache if k[0] != today]
+            for k in stale:
+                del _holiday_cache[k]
+        if _holiday_cache[cache_key]:
+            return False
 
     # Default: RTH for all tickers (including futures)
     hours = MARKET_HOURS["stock"]

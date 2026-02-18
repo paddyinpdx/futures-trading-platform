@@ -90,8 +90,8 @@ def sample_trade():
         },
         "status": "open",
         "opened_at": datetime.now(),
-        "peak_pnl_pct": Decimal("0"),
-        "max_drawdown_pct": Decimal("0"),
+        "peak_pnl_pts": Decimal("0"),
+        "max_drawdown_pts": Decimal("0"),
         "breakeven_triggered": False,
         "price_source": "simulated",
     }
@@ -315,7 +315,7 @@ class TestDataHelper:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status,
-                peak_pnl_pct, max_drawdown_pct, breakeven_triggered, price_source
+                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8,

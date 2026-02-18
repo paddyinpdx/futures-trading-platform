@@ -139,7 +139,7 @@ export function PositionCard({
           </CardTitle>
           <div className='text-xs text-muted-foreground'>
             {isClosed
-              ? `${entryTime} - ${exitTime} • ${duration}`
+              ? `${entryTime}${exitTime ? ` - ${exitTime}` : ''} • ${duration}`
               : `${entryTime} • ${formatDuration(position.opened_at)}`}
           </div>
           <div className='flex items-center gap-2'>
@@ -241,14 +241,14 @@ export function PositionCard({
               <span className='text-muted-foreground'>Peak:</span>
               <span className='font-medium text-green-500'>
                 {/* Show points */}
-                {`${((position.peak_pnl_pct / 100) * position.entry_price).toFixed(1)} pts`}
+                {`${position.peak_pnl_pts.toFixed(1)} pts`}
               </span>
             </div>
             <div className='flex items-center gap-1'>
               <span className='text-muted-foreground'>Drawdown:</span>
               <span className='font-medium text-red-500'>
                 {/* Show points */}
-                {`${((position.max_drawdown_pct / 100) * position.entry_price).toFixed(1)} pts`}
+                {`${position.max_drawdown_pts.toFixed(1)} pts`}
               </span>
             </div>
           </div>
@@ -612,7 +612,7 @@ export function PositionCard({
                 </p>
               </div>
             )
-            : !isClosed
+            : !isClosed && onClose
             ? (
               <>
                 <Button

@@ -352,21 +352,23 @@ async def get_open_trades(
 
         # Get partial exits and calculate realized P&L
         partial_exits = exits_by_trade.get(trade["id"], [])
-        realized_pnl_dollars = sum(float(e["pnl_dollars"]) for e in partial_exits)
+        realized_pnl_dollars = sum(
+            float(e["pnl_points"]) * contract_multiplier * e["quantity"] for e in partial_exits
+        )
 
         # Total P&L = realized + unrealized
         total_trade_pnl = realized_pnl_dollars + unrealized_pnl_dollars
         total_pnl_pct += pnl_pct
         total_pnl_dollars += total_trade_pnl
 
-        # Peak/drawdown
-        peak_pnl_pct = float(trade.get("peak_pnl_pct", 0) or 0)
-        max_drawdown_pct = float(trade.get("max_drawdown_pct", 0) or 0)
-        if pnl_pct > peak_pnl_pct:
-            peak_pnl_pct = pnl_pct
+        # Peak/drawdown (already stored in points)
+        peak_pnl_pts = float(trade.get("peak_pnl_pts", 0) or 0)
+        max_drawdown_pts = float(trade.get("max_drawdown_pts", 0) or 0)
+        if price_diff > peak_pnl_pts:
+            peak_pnl_pts = price_diff
 
-        peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
-        max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
+        peak_pnl_dollars = peak_pnl_pts * contract_multiplier * remaining_qty
+        max_drawdown_dollars = max_drawdown_pts * contract_multiplier * remaining_qty
 
         # Build trade dict
         position = transform_base_trade_fields(trade)
@@ -375,9 +377,9 @@ async def get_open_trades(
         position["points"] = round(price_diff, 2)
         position["pnl_pct"] = round(pnl_pct)
         position["pnl_dollars"] = round(unrealized_pnl_dollars, 2)
-        position["peak_pnl_pct"] = round(peak_pnl_pct)
+        position["peak_pnl_pts"] = round(peak_pnl_pts, 2)
         position["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
-        position["max_drawdown_pct"] = round(max_drawdown_pct)
+        position["max_drawdown_pts"] = round(max_drawdown_pts, 2)
         position["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
         position.update(transform_target_fields(trade))
 
@@ -425,7 +427,13 @@ async def get_closed_trades(
     shows only trades from that run.
     Includes scale-out exit breakdown when applicable.
     """
-    from utils.transformers import transform_closed_position, transform_partial_exit
+    from utils.transformers import (
+        transform_base_trade_fields,
+        transform_closed_position,
+        transform_partial_exit,
+        transform_scale_out_fields,
+        transform_target_fields,
+    )
 
     if date:
         try:
@@ -462,21 +470,74 @@ async def get_closed_trades(
         # Add exits breakdown to response if this was a scale-out trade
         if exits:
             result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
-            result["exits"] = [transform_partial_exit(e) for e in exits]
+            ticker = trade.get("ticker", "")
+            mult = get_contract_multiplier(ticker) if ticker else 1
+            result["exits"] = [transform_partial_exit(e, mult) for e in exits]
 
         trades.append(result)
 
-    # Transform carried-over trades the same way
+    # Transform carried-over trades (opened this date, closed on a later date)
+    # Still-open trades go to open_positions instead
     carried_over = []
+    still_open_from_today = []
     for trade in carried_over_raw:
+        if trade.get("status") != "closed":
+            still_open_from_today.append(trade)
+            continue
         exits = exits_by_trade.get(trade["id"], [])
         result = transform_closed_position(trade, exits)
         if exits:
             result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
-            result["exits"] = [transform_partial_exit(e) for e in exits]
+            ticker = trade.get("ticker", "")
+            mult = get_contract_multiplier(ticker) if ticker else 1
+            result["exits"] = [transform_partial_exit(e, mult) for e in exits]
         carried_over.append(result)
 
-    return ClosedTradesResponse(trades=trades, count=len(trades), carried_over=carried_over)  # type: ignore[arg-type]  # Pydantic converts dicts
+    # Get open trades that carried in from prior days
+    carried_in_from_prior = await repos.get_open_positions_carried_in_for_date(
+        target_date.date(), date_start
+    )
+
+    # Combine: trades opened today that are still open + trades carried in from prior days
+    all_open = still_open_from_today + carried_in_from_prior
+
+    # Batch fetch exits for open positions
+    open_ids = [t["id"] for t in all_open]
+    open_exits_by_trade = await repos.trades.get_exits_for_trades(open_ids)
+
+    # Transform open positions (historical — no live price, use DB-stored P&L tracking)
+    open_positions = []
+    for trade in all_open:
+        position = transform_base_trade_fields(trade)
+        position.update(transform_target_fields(trade))
+        partial_exits = open_exits_by_trade.get(trade["id"], [])
+        position.update(transform_scale_out_fields(trade, partial_exits))
+
+        # P&L tracking from DB (already stored in points)
+        ticker = trade.get("ticker", "")
+        multiplier = get_contract_multiplier(ticker) if ticker else 1
+        remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
+
+        # peak/drawdown already stored in points
+        peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)
+        dd_pts = float(trade.get("max_drawdown_pts", 0) or 0)
+
+        position["points"] = None  # No current price for historical
+        position["pnl_pct"] = None
+        position["pnl_dollars"] = None
+        position["peak_pnl_pts"] = round(peak_pts, 2)
+        position["peak_pnl_dollars"] = round(peak_pts * multiplier * remaining_qty, 2)
+        position["max_drawdown_pts"] = round(dd_pts, 2)
+        position["max_drawdown_dollars"] = round(dd_pts * multiplier * remaining_qty, 2)
+
+        open_positions.append(position)
+
+    return ClosedTradesResponse(
+        trades=trades,  # type: ignore[arg-type]  # Pydantic converts dicts
+        count=len(trades),
+        carried_over=carried_over,  # type: ignore[arg-type]
+        open_positions=open_positions,  # type: ignore[arg-type]
+    )
 
 
 @router.get("/pending", response_model=PendingTradesResponse, summary="List Pending Trades")

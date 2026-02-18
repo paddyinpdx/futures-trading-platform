@@ -107,7 +107,6 @@ class PartialExitInput:
     exit_price: float
     exit_reason: str
     pnl_points: float
-    pnl_dollars: float
     closed_at: datetime
 
 
@@ -521,7 +520,7 @@ class TradeRepository(BaseRepository):
             total += unrealized_dollars
 
             # Add partial exit P&L (already realized from scale-outs on this trade)
-            partial_pnl = await self.get_partial_exits_pnl(trade["id"])
+            partial_pnl = await self.get_partial_exits_pnl(trade["id"], multiplier)
             total += partial_pnl
 
         return total
@@ -773,46 +772,46 @@ class TradeRepository(BaseRepository):
         result = await self.fetchval(query, since)
         return result or 0
 
-    async def update_peak_pnl(self, trade_id: UUID, peak_pnl_pct: Decimal) -> None:
+    async def update_peak_pnl(self, trade_id: UUID, peak_pnl_pts: Decimal) -> None:
         """
-        Update trade's peak P&L percentage.
+        Update trade's peak P&L in points.
 
         In backtest mode, only updates cache (final state written at trade close,
         or flushed for still-open trades when the backtest completes).
 
         Args:
             trade_id: The trade UUID
-            peak_pnl_pct: New peak P&L percentage
+            peak_pnl_pts: New peak P&L in points
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
             if cached:
-                cached["peak_pnl_pct"] = peak_pnl_pct
+                cached["peak_pnl_pts"] = peak_pnl_pts
             return
 
         await self.execute(
-            "UPDATE trades SET peak_pnl_pct = $1 WHERE id = $2", peak_pnl_pct, trade_id
+            "UPDATE trades SET peak_pnl_pts = $1 WHERE id = $2", peak_pnl_pts, trade_id
         )
 
-    async def update_max_drawdown(self, trade_id: UUID, max_drawdown_pct: Decimal) -> None:
+    async def update_max_drawdown(self, trade_id: UUID, max_drawdown_pts: Decimal) -> None:
         """
-        Update trade's maximum drawdown percentage.
+        Update trade's maximum drawdown in points.
 
         In backtest mode, only updates cache (final state written at trade close,
         or flushed for still-open trades when the backtest completes).
 
         Args:
             trade_id: The trade UUID
-            max_drawdown_pct: New max drawdown percentage
+            max_drawdown_pts: New max drawdown in points
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
             if cached:
-                cached["max_drawdown_pct"] = max_drawdown_pct
+                cached["max_drawdown_pts"] = max_drawdown_pts
             return
 
         await self.execute(
-            "UPDATE trades SET max_drawdown_pct = $1 WHERE id = $2", max_drawdown_pct, trade_id
+            "UPDATE trades SET max_drawdown_pts = $1 WHERE id = $2", max_drawdown_pts, trade_id
         )
 
     async def move_stop_to_breakeven(self, trade_id: UUID) -> None:
@@ -1093,7 +1092,7 @@ class TradeRepository(BaseRepository):
                 - exit_price: Price at exit
                 - pnl_pct: P&L percentage
                 - pnl_dollars: P&L in dollars
-                - And optional: max_drawdown_pct, peak_pnl_pct, closed_at
+                - And optional: max_drawdown_pts, peak_pnl_pts, closed_at
 
         Returns:
             Updated trade or None if trade not found
@@ -1108,8 +1107,8 @@ class TradeRepository(BaseRepository):
                 exit_price = $1,
                 pnl_pct = $2,
                 pnl_dollars = $3,
-                max_drawdown_pct = $4,
-                peak_pnl_pct = COALESCE($5, peak_pnl_pct),
+                max_drawdown_pts = $4,
+                peak_pnl_pts = COALESCE($5, peak_pnl_pts),
                 status = 'closed'
             WHERE id = $7
             RETURNING *
@@ -1117,8 +1116,8 @@ class TradeRepository(BaseRepository):
             exit_data.get("exit_price"),
             exit_data.get("pnl_pct"),
             exit_data.get("pnl_dollars"),
-            exit_data.get("max_drawdown_pct"),
-            exit_data.get("peak_pnl_pct"),
+            exit_data.get("max_drawdown_pts"),
+            exit_data.get("peak_pnl_pts"),
             closed_at,
             trade_id,
         )
@@ -1286,8 +1285,8 @@ class TradeRepository(BaseRepository):
         query = """
             INSERT INTO trade_exits (
                 trade_id, exit_sequence, quantity, exit_price,
-                exit_reason, pnl_points, pnl_dollars, closed_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                exit_reason, pnl_points, closed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
             RETURNING *
         """
         row = await self.fetchrow(
@@ -1298,7 +1297,6 @@ class TradeRepository(BaseRepository):
             Decimal(str(exit_data.exit_price)),
             exit_data.exit_reason,
             Decimal(str(exit_data.pnl_points)),
-            Decimal(str(exit_data.pnl_dollars)),
             exit_data.closed_at,
         )
         assert row is not None, "INSERT RETURNING always returns a row"
@@ -1385,23 +1383,30 @@ class TradeRepository(BaseRepository):
         )
         return [cast(TradeExitRow, dict(row)) for row in rows]
 
-    async def get_partial_exits_pnl(self, trade_id: UUID) -> float:
+    async def get_partial_exits_pnl(self, trade_id: UUID, contract_multiplier: int) -> float:
         """
-        Get total P&L from all partial exits for a trade.
+        Get total P&L (in dollars) from all partial exits for a trade.
+
+        Computed from pnl_points * contract_multiplier * quantity per exit.
 
         Args:
             trade_id: The trade UUID
+            contract_multiplier: Contract multiplier for the ticker
 
         Returns:
-            Sum of pnl_dollars from all partial exits, or 0 if none
+            Sum of computed pnl_dollars from all partial exits, or 0 if none
         """
         if _bt_exits is not None:
             exits = _bt_exits.get(str(trade_id), [])
-            return sum(float(e.get("pnl_dollars", 0)) for e in exits)
+            return sum(
+                float(e.get("pnl_points", 0)) * contract_multiplier * e.get("quantity", 0)
+                for e in exits
+            )
 
         result = await self.fetchval(
-            "SELECT COALESCE(SUM(pnl_dollars), 0) FROM trade_exits WHERE trade_id = $1",
+            "SELECT COALESCE(SUM(pnl_points * $2 * quantity), 0) FROM trade_exits WHERE trade_id = $1",
             trade_id,
+            contract_multiplier,
         )
         return float(result or 0)
 
@@ -1499,6 +1504,59 @@ class TradeRepository(BaseRepository):
         ]
         params: list[object] = [day_start, day_end]
         param_idx = 3
+
+        if backtest_run_id is not None:
+            conditions.append(f"t.backtest_run_id = ${param_idx}")
+            params.append(backtest_run_id)
+            param_idx += 1
+        else:
+            conditions.append("t.backtest_run_id IS NULL")
+
+        if opened_after is not None:
+            conditions.append(f"t.opened_at > ${param_idx}")
+            params.append(opened_after)
+            param_idx += 1
+
+        where_clause = " AND ".join(conditions)
+        query = f"""
+            {self._TRADE_SELECT}
+            WHERE {where_clause}
+            ORDER BY t.opened_at ASC
+        """
+        return cast(
+            List[TradeRowWithContext],
+            await self.fetch(query, *params),
+        )
+
+    async def get_open_trades_carried_in(
+        self,
+        day_start: datetime,
+        backtest_run_id: Optional[UUID] = None,
+        opened_after: Optional[datetime] = None,
+    ) -> List[TradeRowWithContext]:
+        """
+        Get trades that were open at the start of this day, opened on a prior day.
+
+        These are trades that "carried in" from a previous day — opened before
+        day_start and either still open or closed on/after day_start.
+
+        Args:
+            day_start: Start of the day being viewed
+            backtest_run_id: If provided, filter to this backtest run.
+                             If None, filter to non-backtest trades.
+            opened_after: If provided, only include trades opened after this time
+                          (for post-backtest effective state)
+
+        Returns:
+            List of carried-in trade rows with context
+        """
+        conditions = [
+            "t.opened_at < $1",
+            "(t.closed_at IS NULL OR t.closed_at >= $1)",
+            "t.status IN ('open', 'closed')",
+        ]
+        params: list[object] = [day_start]
+        param_idx = 2
 
         if backtest_run_id is not None:
             conditions.append(f"t.backtest_run_id = ${param_idx}")

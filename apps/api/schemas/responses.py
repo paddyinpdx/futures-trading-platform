@@ -433,8 +433,8 @@ class TradeItem(BaseModel):
     # P&L
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
     pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
-    peak_pnl_pct: Optional[float] = Field(default=None, description="Peak P&L percentage")
-    max_drawdown_pct: Optional[float] = Field(default=None, description="Max drawdown percentage")
+    peak_pnl_pts: Optional[float] = Field(default=None, description="Peak P&L in points")
+    max_drawdown_pts: Optional[float] = Field(default=None, description="Max drawdown in points")
 
     # Target/stop fields
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
@@ -700,6 +700,10 @@ class ClosedTradesResponse(BaseModel):
         default_factory=list,
         description="Trades opened on this date but closed on a later date",
     )
+    open_positions: list["OpenPosition"] = Field(
+        default_factory=list,
+        description="Trades that were open during this date (includes carried-in from prior days)",
+    )
 
     class Config:
         json_schema_extra = {
@@ -956,9 +960,9 @@ class OpenPosition(BaseModel):
     )
     pnl_pct: Optional[float] = Field(default=None, description="Unrealized P&L percentage")
     pnl_dollars: Optional[float] = Field(default=None, description="Unrealized P&L in dollars")
-    peak_pnl_pct: Optional[float] = Field(default=None, description="Peak P&L percentage")
+    peak_pnl_pts: Optional[float] = Field(default=None, description="Peak P&L in points")
     peak_pnl_dollars: Optional[float] = Field(default=None, description="Peak P&L in dollars")
-    max_drawdown_pct: Optional[float] = Field(default=None, description="Max drawdown percentage")
+    max_drawdown_pts: Optional[float] = Field(default=None, description="Max drawdown in points")
     max_drawdown_dollars: Optional[float] = Field(
         default=None, description="Max drawdown in dollars"
     )
@@ -1048,10 +1052,10 @@ class ClosedPosition(BaseModel):
     )
     pnl_pct: Optional[float] = Field(default=None, description="P&L percentage")
     pnl_dollars: Optional[float] = Field(default=None, description="P&L in dollars")
-    peak_pnl_pct: Optional[float] = Field(
-        default=None, description="Peak P&L percentage during trade"
+    peak_pnl_pts: Optional[float] = Field(
+        default=None, description="Peak P&L in points during trade"
     )
-    max_drawdown_pct: Optional[float] = Field(default=None, description="Max drawdown percentage")
+    max_drawdown_pts: Optional[float] = Field(default=None, description="Max drawdown in points")
     peak_pnl_dollars: Optional[float] = Field(
         default=None, description="Peak P&L in dollars during trade"
     )

@@ -153,10 +153,18 @@ class KeryxAPI {
 
   async getHistoricalPositions(
     date?: string,
-  ): Promise<{ trades: Position[]; carried_over: Position[] }> {
+  ): Promise<{ trades: Position[]; carried_over: Position[]; open_positions: Position[] }> {
     const path = date ? `/trades/closed?date=${date}` : '/trades/closed'
-    const response = await this.request<{ trades: Position[]; carried_over?: Position[] }>(path)
-    return { trades: response.trades, carried_over: response.carried_over ?? [] }
+    const response = await this.request<{
+      trades: Position[]
+      carried_over?: Position[]
+      open_positions?: Position[]
+    }>(path)
+    return {
+      trades: response.trades,
+      carried_over: response.carried_over ?? [],
+      open_positions: response.open_positions ?? [],
+    }
   }
 
   async getPositionsSummary(): Promise<PositionsPnL> {

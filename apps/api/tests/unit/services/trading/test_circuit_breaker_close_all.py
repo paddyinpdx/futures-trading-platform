@@ -49,8 +49,8 @@ def _make_trade(
         opened_at=datetime(2026, 2, 10, 7, 30, tzinfo=PT),
         exit_settings=None,
         breakeven_triggered=False,
-        peak_pnl_pct=Decimal("0"),
-        max_drawdown_pct=Decimal("0"),
+        peak_pnl_pts=Decimal("0"),
+        max_drawdown_pts=Decimal("0"),
         live=False,
         runner_breakeven_triggered=False,
     )

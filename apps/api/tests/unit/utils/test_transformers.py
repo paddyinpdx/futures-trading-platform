@@ -411,7 +411,6 @@ class TestTransformPartialExit:
             "exit_price": Decimal("6010.25"),
             "exit_reason": "target_1",
             "pnl_points": Decimal("10.25"),
-            "pnl_dollars": Decimal("256.25"),
             "closed_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
             "created_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
         }
@@ -425,8 +424,18 @@ class TestTransformPartialExit:
         assert result["exit_price"] == 6010.25
         assert result["exit_reason"] == "target_1"
         assert result["points"] == 10.25
-        assert result["pnl_dollars"] == 256.25
+        # pnl_dollars computed: pnl_points * contract_multiplier * quantity = 10.25 * 1 * 5
+        assert result["pnl_dollars"] == 51.25
         assert "2026-01-29" in result["closed_at"]
+
+    def test_transforms_with_contract_multiplier(self, sample_exit_row):
+        """Should compute pnl_dollars using contract_multiplier."""
+        # MES1 multiplier = 5
+        result = transform_partial_exit(sample_exit_row, contract_multiplier=5)
+
+        assert result["points"] == 10.25
+        # pnl_dollars = 10.25 * 5 * 5 = 256.25
+        assert result["pnl_dollars"] == 256.25
 
     def test_converts_decimal_to_float(self, sample_exit_row):
         """Should convert Decimal fields to float."""
@@ -434,7 +443,7 @@ class TestTransformPartialExit:
 
         assert isinstance(result["exit_price"], float)
         assert isinstance(result["points"], float)
-        assert isinstance(result["pnl_dollars"], float)
+        assert isinstance(result["pnl_dollars"], (int, float))
 
     def test_converts_datetime_to_iso(self, sample_exit_row):
         """Should convert closed_at to ISO string."""
@@ -490,7 +499,6 @@ class TestTransformScaleOutFields:
                 "exit_price": Decimal("6010.25"),
                 "exit_reason": "target_1",
                 "pnl_points": Decimal("10.25"),
-                "pnl_dollars": Decimal("256.25"),
                 "closed_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
                 "created_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
             }
@@ -506,12 +514,14 @@ class TestTransformScaleOutFields:
 
     def test_includes_partial_exits_when_provided(self, sample_trade, sample_exits):
         """Should include partial_exits and realized_pnl_dollars when exits provided."""
+        # sample_trade has no ticker, so multiplier defaults to 1
+        # pnl_dollars = pnl_points(10.25) * multiplier(1) * quantity(5) = 51.25
         result = transform_scale_out_fields(sample_trade, sample_exits)
 
         assert "partial_exits" in result
         assert len(result["partial_exits"]) == 1
         assert result["partial_exits"][0]["sequence"] == 1
-        assert result["realized_pnl_dollars"] == 256.25
+        assert result["realized_pnl_dollars"] == 51.25
 
     def test_no_partial_exits_when_none(self, sample_trade):
         """Should not include partial_exits when None provided."""
@@ -521,7 +531,7 @@ class TestTransformScaleOutFields:
         assert "realized_pnl_dollars" not in result
 
     def test_calculates_realized_pnl_sum(self, sample_trade):
-        """Should sum pnl_dollars from all exits."""
+        """Should sum computed pnl_dollars from all exits."""
         from uuid import uuid4
 
         trade_id = uuid4()
@@ -534,7 +544,6 @@ class TestTransformScaleOutFields:
                 "exit_price": Decimal("6010.00"),
                 "exit_reason": "target_1",
                 "pnl_points": Decimal("10.00"),
-                "pnl_dollars": Decimal("150.00"),
                 "closed_at": datetime.now(pytz.UTC),
                 "created_at": datetime.now(pytz.UTC),
             },
@@ -546,15 +555,16 @@ class TestTransformScaleOutFields:
                 "exit_price": Decimal("6020.00"),
                 "exit_reason": "target_2",
                 "pnl_points": Decimal("20.00"),
-                "pnl_dollars": Decimal("300.00"),
                 "closed_at": datetime.now(pytz.UTC),
                 "created_at": datetime.now(pytz.UTC),
             },
         ]
 
+        # No ticker on sample_trade -> multiplier defaults to 1
+        # exit1: 10.0 * 1 * 3 = 30.0, exit2: 20.0 * 1 * 3 = 60.0, total = 90.0
         result = transform_scale_out_fields(sample_trade, exits)
 
-        assert result["realized_pnl_dollars"] == 450.00
+        assert result["realized_pnl_dollars"] == 90.0
 
     def test_falls_back_to_quantity_when_missing(self):
         """Should use quantity if initial/remaining not set."""

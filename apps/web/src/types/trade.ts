@@ -13,8 +13,8 @@ export interface Trade {
   breakeven_triggered: boolean
   profit_target_pct: number | null
   stop_loss_pct: number
-  max_drawdown_pct: number
-  peak_pnl_pct: number
+  max_drawdown_pts: number
+  peak_pnl_pts: number
   entry_order_id: string | null
   is_live: boolean
   tags: string

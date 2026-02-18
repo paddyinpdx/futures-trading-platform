@@ -98,9 +98,9 @@ class TradeRow(TypedDict, total=False):
     pnl_dollars: Optional[Decimal]
     status: str  # "open", "closed", "pending"
     breakeven_triggered: bool
-    max_drawdown_pct: Decimal
+    max_drawdown_pts: Decimal
     tags: str
-    peak_pnl_pct: Decimal
+    peak_pnl_pts: Decimal
     entry_order_id: Optional[str]
     live: bool
     price_source: str
@@ -159,7 +159,6 @@ class TradeExitRow(TypedDict):
     exit_price: Decimal
     exit_reason: str
     pnl_points: Decimal
-    pnl_dollars: Decimal
     closed_at: datetime
     created_at: datetime
 
@@ -227,16 +226,16 @@ class TradeCloseInput(TypedDict, total=False):
     pnl_pct: Decimal
     pnl_dollars: Decimal
     closed_at: Optional[datetime]  # For backtests
-    max_drawdown_pct: Decimal  # Optional - updated on close
-    peak_pnl_pct: Decimal  # Optional - updated on close
+    max_drawdown_pts: Decimal  # Optional - updated on close
+    peak_pnl_pts: Decimal  # Optional - updated on close
 
 
 class TradeUpdateInput(TypedDict, total=False):
     """Input data for updating trade fields."""
 
     breakeven_triggered: bool
-    max_drawdown_pct: Decimal
-    peak_pnl_pct: Decimal
+    max_drawdown_pts: Decimal
+    peak_pnl_pts: Decimal
     ema_reclaimed: bool
     ema_reclaim_start: Optional[datetime]
     approval_required: bool
@@ -1627,9 +1626,9 @@ class PositionPnlUpdateEntryDict(TypedDict):
     points: float
     pnl_pct: float
     pnl_dollars: float
-    peak_pnl_pct: float
+    peak_pnl_pts: float
     peak_pnl_dollars: float
-    max_drawdown_pct: float
+    max_drawdown_pts: float
     max_drawdown_dollars: float
     price_updated_at: str
 

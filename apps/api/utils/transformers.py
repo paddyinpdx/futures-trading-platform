@@ -155,18 +155,21 @@ def get_direction(trade: TradeRow) -> str:
     return direction
 
 
-def transform_partial_exit(exit_row: TradeExitRow) -> PartialExitDict:
+def transform_partial_exit(exit_row: TradeExitRow, contract_multiplier: int = 1) -> PartialExitDict:
     """Transform a trade_exits row to API response format.
 
     Pure function: TradeExitRow -> PartialExitDict
+    pnl_dollars is computed from pnl_points * contract_multiplier * quantity.
     """
+    pnl_points = float(exit_row["pnl_points"])
+    quantity = exit_row["quantity"]
     return {
         "sequence": exit_row["exit_sequence"],
-        "quantity": exit_row["quantity"],
+        "quantity": quantity,
         "exit_price": float(exit_row["exit_price"]),
         "exit_reason": exit_row["exit_reason"],
-        "points": float(exit_row["pnl_points"]),
-        "pnl_dollars": float(exit_row["pnl_dollars"]),
+        "points": pnl_points,
+        "pnl_dollars": pnl_points * contract_multiplier * quantity,
         "closed_at": exit_row["closed_at"].isoformat(),
     }
 
@@ -180,6 +183,8 @@ def transform_scale_out_fields(
     Pure function: (TradeRow, list[TradeExitRow]) -> ScaleOutFieldsDict
     Works for both open and closed trades.
     """
+    from utils.instruments import get_contract_multiplier
+
     initial_qty = trade.get("initial_quantity") or trade.get("quantity", 1)
     remaining_qty = trade.get("remaining_quantity") or initial_qty
 
@@ -190,7 +195,9 @@ def transform_scale_out_fields(
     }
 
     if partial_exits:
-        transformed = [transform_partial_exit(e) for e in partial_exits]
+        ticker = trade.get("ticker", "")
+        multiplier = get_contract_multiplier(ticker) if ticker else 1
+        transformed = [transform_partial_exit(e, multiplier) for e in partial_exits]
         result["partial_exits"] = transformed
         result["realized_pnl_dollars"] = sum(e["pnl_dollars"] for e in transformed)
 
@@ -412,8 +419,8 @@ def transform_pnl_from_trade(
         "points": points,
         "pnl_pct": safe_round(trade.get("pnl_pct"), 2) or 0,
         "pnl_dollars": safe_round(trade.get("pnl_dollars"), 2) or 0,
-        "peak_pnl_pct": safe_round(trade.get("peak_pnl_pct"), 2) or 0,
-        "max_drawdown_pct": safe_round(trade.get("max_drawdown_pct"), 2) or 0,
+        "peak_pnl_pts": safe_round(trade.get("peak_pnl_pts"), 2) or 0,
+        "max_drawdown_pts": safe_round(trade.get("max_drawdown_pts"), 2) or 0,
     }
 
 
@@ -439,9 +446,9 @@ def transform_closed_position(
 
 def transform_history_position(
     trade: TradeRowWithContext,
-    peak_pnl_pct: float,
+    peak_pnl_pts: float,
     peak_pnl_dollars: float,
-    max_drawdown_pct: float,
+    max_drawdown_pts: float,
     max_drawdown_dollars: float,
 ) -> dict[str, Any]:
     """
@@ -451,10 +458,10 @@ def transform_history_position(
 
     Args:
         trade: Trade record from database
-        peak_pnl_pct: Calculated peak P&L percentage
-        peak_pnl_dollars: Calculated peak P&L in dollars
-        max_drawdown_pct: Calculated max drawdown percentage
-        max_drawdown_dollars: Calculated max drawdown in dollars
+        peak_pnl_pts: Peak P&L in points
+        peak_pnl_dollars: Peak P&L in dollars
+        max_drawdown_pts: Max drawdown in points
+        max_drawdown_dollars: Max drawdown in dollars
     """
     result = transform_base_trade_fields(trade)
     result.update(transform_exit_fields(trade))
@@ -462,9 +469,9 @@ def transform_history_position(
     # Use calculated P&L values (2 decimal places for accuracy)
     result["pnl_pct"] = safe_round(trade.get("pnl_pct"), 2) or 0
     result["pnl_dollars"] = safe_round(trade.get("pnl_dollars"), 2) or 0
-    result["peak_pnl_pct"] = round(peak_pnl_pct, 2)
+    result["peak_pnl_pts"] = round(peak_pnl_pts, 2)
     result["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
-    result["max_drawdown_pct"] = round(max_drawdown_pct, 2)
+    result["max_drawdown_pts"] = round(max_drawdown_pts, 2)
     result["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
 
     return result

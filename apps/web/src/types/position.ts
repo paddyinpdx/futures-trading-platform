@@ -34,9 +34,9 @@ export interface Position {
   points: number
   pnl_pct: number
   pnl_dollars: number
-  peak_pnl_pct: number
+  peak_pnl_pts: number
   peak_pnl_dollars: number
-  max_drawdown_pct: number
+  max_drawdown_pts: number
   max_drawdown_dollars: number
   profit_target?: number | null
   stop_loss?: number

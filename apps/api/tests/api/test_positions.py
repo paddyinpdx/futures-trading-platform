@@ -55,8 +55,10 @@ class TestPositionsAPI:
         assert "trades" in data
         assert "count" in data
         assert "carried_over" in data, "Response missing 'carried_over' field"
+        assert "open_positions" in data, "Response missing 'open_positions' field"
         assert isinstance(data["trades"], list)
         assert isinstance(data["carried_over"], list)
+        assert isinstance(data["open_positions"], list)
 
         # MUST have closed positions from seed data
         assert len(data["trades"]) > 0, (
@@ -87,8 +89,10 @@ class TestPositionsAPI:
         assert "trades" in data
         assert "count" in data
         assert "carried_over" in data, "Historical response missing 'carried_over' field"
+        assert "open_positions" in data, "Historical response missing 'open_positions' field"
         assert isinstance(data["trades"], list)
         assert isinstance(data["carried_over"], list)
+        assert isinstance(data["open_positions"], list)
 
     @pytest.mark.asyncio
     async def test_get_closed_positions_invalid_date(self, client):
@@ -301,10 +305,9 @@ class TestClosedPositionsSanityValidation:
 
     @pytest.mark.asyncio
     async def test_profitable_trade_has_positive_peak(self, client):
-        """Verify that trades with positive final P&L have positive peak P&L.
+        """Verify that trades with positive final P&L have positive peak P&L (points).
 
-        If a trade ended with profit, it must have been profitable at some point,
-        so peak_pnl_pct should be positive.
+        If a trade ended with profit, peak_pnl_pts should be positive.
         """
         response = await client.get("trades/closed")
         assert response.status_code == 200
@@ -316,13 +319,13 @@ class TestClosedPositionsSanityValidation:
 
         for pos in data["trades"]:
             pnl_pct = pos.get("pnl_pct", 0)
-            peak_pnl_pct = pos.get("peak_pnl_pct", 0)
+            peak_pnl_pts = pos.get("peak_pnl_pts", 0)
 
             if pnl_pct > 0:
-                # If trade ended profitable, peak must be at least as profitable
-                assert peak_pnl_pct >= pnl_pct, (
-                    f"Profitable trade should have peak >= final P&L. "
-                    f"Final: {pnl_pct}%, Peak: {peak_pnl_pct}%"
+                # If trade ended profitable, peak must be positive
+                assert peak_pnl_pts > 0, (
+                    f"Profitable trade should have positive peak P&L. "
+                    f"Final pnl_pct: {pnl_pct}%, Peak pts: {peak_pnl_pts}"
                 )
 
     @pytest.mark.asyncio

@@ -54,6 +54,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   // Carried-over trades (opened on viewed date but closed on a later date)
   const [carriedOverPositions, setCarriedOverPositions] = useState<Position[]>([])
 
+  // Historical open positions (still open during the viewed date)
+  const [historicalOpenPositions, setHistoricalOpenPositions] = useState<Position[]>([])
+
   // Track the current request to prevent race conditions when switching dates quickly
   const abortControllerRef = useRef<AbortController | null>(null)
 
@@ -80,6 +83,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setStats(statsData)
         setHistoricalPositions([])
         setCarriedOverPositions([])
+        setHistoricalOpenPositions([])
       } else {
         // For historical: fetch both positions and stats from API
         const [positionData, statsData] = await Promise.all([
@@ -91,6 +95,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
         setHistoricalPositions(positionData.trades)
         setCarriedOverPositions(positionData.carried_over)
+        setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
       }
     } catch (error) {
@@ -98,6 +103,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       console.error('Failed to fetch data:', error)
       setHistoricalPositions([])
       setCarriedOverPositions([])
+      setHistoricalOpenPositions([])
       setStats(null)
     } finally {
       if (!abortController.signal.aborted) {
@@ -231,42 +237,47 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </div>
       )}
 
-      {/* Open Positions Grid - only show for today */}
-      {isToday && (
-        <div>
-          <div className='flex items-center justify-between mb-4'>
-            <h2 className='text-2xl font-bold'>Open Positions</h2>
-            {openPositions.length > 0 && (
-              <Button
-                variant='destructive'
-                onClick={() => setShowCloseAllConfirm(true)}
-              >
-                Close All
-              </Button>
-            )}
-          </div>
+      {/* Open Positions Grid */}
+      {(() => {
+        const displayedOpenPositions = isToday ? openPositions : historicalOpenPositions
+        if (!isToday && displayedOpenPositions.length === 0) return null
+        return (
+          <div>
+            <div className='flex items-center justify-between mb-4'>
+              <h2 className='text-2xl font-bold'>Open Positions</h2>
+              {isToday && openPositions.length > 0 && (
+                <Button
+                  variant='destructive'
+                  onClick={() => setShowCloseAllConfirm(true)}
+                >
+                  Close All
+                </Button>
+              )}
+            </div>
 
-          {openPositions.length === 0
-            ? (
-              <Card>
-                <CardContent className='flex items-center justify-center !p-3'>
-                  <p className='text-muted-foreground'>No open positions</p>
-                </CardContent>
-              </Card>
-            )
-            : (
-              <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
-                {openPositions.map((position) => (
-                  <PositionCard
-                    key={position.id}
-                    position={position}
-                    onClose={fetchAll}
-                  />
-                ))}
-              </div>
-            )}
-        </div>
-      )}
+            {displayedOpenPositions.length === 0
+              ? (
+                <Card>
+                  <CardContent className='flex items-center justify-center !p-3'>
+                    <p className='text-muted-foreground'>No open positions</p>
+                  </CardContent>
+                </Card>
+              )
+              : (
+                <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
+                  {displayedOpenPositions.map((position) => (
+                    <PositionCard
+                      key={position.id}
+                      position={position}
+                      onClose={isToday ? fetchAll : undefined}
+                      isCarriedOver={!isToday}
+                    />
+                  ))}
+                </div>
+              )}
+          </div>
+        )
+      })()}
 
       {/* Closed/Historical Positions Grid */}
       {displayedClosedPositions.length > 0

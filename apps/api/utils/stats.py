@@ -203,6 +203,8 @@ def compute_equity_curve_from_trades(
     """
     events: list[tuple[float, float]] = []  # (timestamp_ms, pnl_dollars)
 
+    from utils.instruments import get_contract_multiplier
+
     for trade in trades:
         trade_id = trade.get("id")
         closed_at = trade.get("closed_at")
@@ -213,9 +215,15 @@ def compute_equity_curve_from_trades(
 
         if exits:
             # Use individual partial exits for finer granularity
+            ticker = trade.get("ticker", "")
+            multiplier = get_contract_multiplier(ticker) if ticker else 1
             for exit_rec in exits:
                 exit_ts = exit_rec.get("closed_at")
-                exit_pnl = float(exit_rec.get("pnl_dollars") or 0)
+                exit_pnl = (
+                    float(exit_rec.get("pnl_points") or 0)
+                    * multiplier
+                    * exit_rec.get("quantity", 1)
+                )
                 if exit_ts is not None:
                     ts_ms = exit_ts.timestamp() * 1000
                     events.append((ts_ms, exit_pnl))

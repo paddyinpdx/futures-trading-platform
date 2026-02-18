@@ -69,8 +69,8 @@ async def sample_trade_with_partial_exits(db, sample_trade):
         """
         INSERT INTO trade_exits (
             trade_id, exit_sequence, quantity, exit_price,
-            exit_reason, pnl_points, pnl_dollars, closed_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            exit_reason, pnl_points, closed_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
         """,
         sample_trade,
         1,
@@ -78,15 +78,14 @@ async def sample_trade_with_partial_exits(db, sample_trade):
         Decimal("6010.00"),
         "target_1",
         Decimal("10.00"),
-        Decimal("150.00"),
         datetime.now(pytz.UTC),
     )
     await db.execute(
         """
         INSERT INTO trade_exits (
             trade_id, exit_sequence, quantity, exit_price,
-            exit_reason, pnl_points, pnl_dollars, closed_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            exit_reason, pnl_points, closed_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
         """,
         sample_trade,
         2,
@@ -94,7 +93,6 @@ async def sample_trade_with_partial_exits(db, sample_trade):
         Decimal("6020.00"),
         "target_2",
         Decimal("20.00"),
-        Decimal("300.00"),
         datetime.now(pytz.UTC),
     )
     # Update remaining quantity
@@ -123,7 +121,6 @@ class TestCreatePartialExit:
             exit_price=6010.0,
             exit_reason="target_1",
             pnl_points=10.0,
-            pnl_dollars=250.0,
             closed_at=datetime.now(pytz.UTC),
         )
 
@@ -134,7 +131,6 @@ class TestCreatePartialExit:
         assert result["quantity"] == 5
         assert result["exit_reason"] == "target_1"
         assert float(result["pnl_points"]) == 10.0
-        assert float(result["pnl_dollars"]) == 250.0
 
     @pytest.mark.asyncio
     async def test_create_multiple_partial_exits(self, trade_repo, sample_trade):
@@ -146,7 +142,6 @@ class TestCreatePartialExit:
             exit_price=6010.0,
             exit_reason="target_1",
             pnl_points=10.0,
-            pnl_dollars=150.0,
             closed_at=datetime.now(pytz.UTC),
         )
         exit2 = PartialExitInput(
@@ -156,7 +151,6 @@ class TestCreatePartialExit:
             exit_price=6020.0,
             exit_reason="target_2",
             pnl_points=20.0,
-            pnl_dollars=300.0,
             closed_at=datetime.now(pytz.UTC),
         )
 

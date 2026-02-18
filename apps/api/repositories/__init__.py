@@ -340,6 +340,39 @@ class Repositories:
         else:
             return await self.trades.get_carried_over_trades(day_start, day_end)
 
+    async def get_open_positions_carried_in_for_date(
+        self, target_date: date, day_start: datetime
+    ) -> list[TradeRowWithContext]:
+        """
+        Get trades that carried into this date as open positions, using EFFECTIVE STATE.
+
+        These are trades opened BEFORE this date that were still active (open or
+        closed on/after this date). Follows the same backtest effective state pattern
+        as get_trades_for_date().
+
+        Args:
+            target_date: The date to check for backtest runs (date object)
+            day_start: Start of the day as datetime
+
+        Returns:
+            List of carried-in trade rows with context
+        """
+        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
+
+        if latest_run:
+            backtest_trades = await self.trades.get_open_trades_carried_in(
+                day_start, backtest_run_id=latest_run["id"]
+            )
+            completed_at = latest_run.get("completed_at")
+            if completed_at:
+                live_after = await self.trades.get_open_trades_carried_in(
+                    day_start, opened_after=completed_at
+                )
+                return backtest_trades + live_after
+            return backtest_trades
+        else:
+            return await self.trades.get_open_trades_carried_in(day_start)
+
     @classmethod
     def create(cls, db) -> "Repositories":
         """Factory method to create a Repositories container."""

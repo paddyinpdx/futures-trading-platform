@@ -740,7 +740,9 @@ class TradeService:
         final_exit_pnl_dollars = Decimal(str(raw_pnl * contract_multiplier * quantity))
 
         # Get P&L from any partial exits and add to total
-        partial_exits_pnl = await self.trade_repo.get_partial_exits_pnl(trade_id)
+        partial_exits_pnl = await self.trade_repo.get_partial_exits_pnl(
+            trade_id, contract_multiplier
+        )
         pnl_dollars = final_exit_pnl_dollars + Decimal(str(partial_exits_pnl))
 
         # Record the final exit in trade_exits table (if there are contracts to close)
@@ -755,7 +757,6 @@ class TradeService:
                 exit_price=exit_price_float,
                 exit_reason=reason,
                 pnl_points=raw_pnl,
-                pnl_dollars=float(final_exit_pnl_dollars),
                 closed_at=context_time,
             )
             await self.trade_repo.create_partial_exit(exit_data)
@@ -768,21 +769,19 @@ class TradeService:
             Decimal(str((float(pnl_dollars) / total_value) * 100)) if total_value else Decimal("0")
         )
 
-        # Update max drawdown if final P&L is worse than previous drawdown
-        current_drawdown = float(trade.get("max_drawdown_pct") or 0)
-        final_pnl_pct = float(pnl_pct)
-
-        if final_pnl_pct < current_drawdown:
-            max_drawdown_pct = final_pnl_pct
+        # Update max drawdown if final P&L (in points) is worse than previous drawdown
+        current_drawdown = float(trade.get("max_drawdown_pts") or 0)
+        if raw_pnl < current_drawdown:
+            max_drawdown_pts = raw_pnl
         else:
-            max_drawdown_pct = current_drawdown
+            max_drawdown_pts = current_drawdown
 
-        # Ensure peak P&L is at least equal to final P&L for profitable trades
-        current_peak = float(trade.get("peak_pnl_pct") or 0)
-        if final_pnl_pct > current_peak:
-            peak_pnl_pct = final_pnl_pct
+        # Ensure peak P&L (in points) is at least equal to final P&L for profitable trades
+        current_peak = float(trade.get("peak_pnl_pts") or 0)
+        if raw_pnl > current_peak:
+            peak_pnl_pts = raw_pnl
         else:
-            peak_pnl_pct = current_peak
+            peak_pnl_pts = current_peak
 
         # Close trade via repository
         # Note: exit_reason is NOT written to trades table; it's in trade_exits.
@@ -793,8 +792,8 @@ class TradeService:
                 "exit_price": exit_price_decimal,
                 "pnl_pct": pnl_pct,
                 "pnl_dollars": pnl_dollars,
-                "max_drawdown_pct": Decimal(str(max_drawdown_pct)),
-                "peak_pnl_pct": Decimal(str(peak_pnl_pct)),
+                "max_drawdown_pts": Decimal(str(max_drawdown_pts)),
+                "peak_pnl_pts": Decimal(str(peak_pnl_pts)),
                 "closed_at": simulation_timestamp,
             },
         )
@@ -894,7 +893,6 @@ class TradeService:
             exit_price=exit_price,
             exit_reason=exit_reason,
             pnl_points=pnl_points,
-            pnl_dollars=pnl_dollars,
             closed_at=context_time,
         )
         exit_record = await self.trade_repo.create_partial_exit(exit_data)
@@ -2461,11 +2459,11 @@ class TradeService:
                 pnl_pct = (price_diff / entry_price) * 100 if entry_price else 0
                 pnl_dollars = price_diff * contract_multiplier * quantity
 
-                # Peak P&L and max drawdown from DB (updated by monitoring service)
-                peak_pnl_pct = float(trade.get("peak_pnl_pct") or 0)
-                max_drawdown_pct = float(trade.get("max_drawdown_pct") or 0)
-                peak_pnl_dollars = (peak_pnl_pct / 100) * entry_price * contract_multiplier
-                max_drawdown_dollars = (max_drawdown_pct / 100) * entry_price * contract_multiplier
+                # Peak P&L and max drawdown from DB (already in points)
+                peak_pnl_pts = float(trade.get("peak_pnl_pts") or 0)
+                max_drawdown_pts = float(trade.get("max_drawdown_pts") or 0)
+                peak_pnl_dollars = peak_pnl_pts * contract_multiplier * quantity
+                max_drawdown_dollars = max_drawdown_pts * contract_multiplier * quantity
 
                 # Only send frequently-changing fields
                 open_pnl_updates.append(
@@ -2475,9 +2473,9 @@ class TradeService:
                         "points": round(price_diff, 2),
                         "pnl_pct": round(pnl_pct, 2),
                         "pnl_dollars": round(pnl_dollars, 2),
-                        "peak_pnl_pct": round(peak_pnl_pct, 2),
+                        "peak_pnl_pts": round(peak_pnl_pts, 2),
                         "peak_pnl_dollars": round(peak_pnl_dollars, 2),
-                        "max_drawdown_pct": round(max_drawdown_pct, 2),
+                        "max_drawdown_pts": round(max_drawdown_pts, 2),
                         "max_drawdown_dollars": round(max_drawdown_dollars, 2),
                         "price_updated_at": datetime.now(pytz.UTC).isoformat(),
                     }

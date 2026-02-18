@@ -45,8 +45,8 @@ class Trade:
     # Trade state
     status: str = "open"  # "open", "closed", "pending"
     breakeven_triggered: bool = False
-    max_drawdown_pct: Decimal = field(default_factory=lambda: Decimal("0"))
-    peak_pnl_pct: Decimal = field(default_factory=lambda: Decimal("0"))
+    max_drawdown_pts: Decimal = field(default_factory=lambda: Decimal("0"))
+    peak_pnl_pts: Decimal = field(default_factory=lambda: Decimal("0"))
 
     # Exit fields (None if still open)
     closed_at: Optional[datetime] = None
@@ -244,8 +244,8 @@ class Trade:
             # Trade state
             status=data.get("status", "open"),
             breakeven_triggered=data.get("breakeven_triggered", False),
-            max_drawdown_pct=Decimal(str(data.get("max_drawdown_pct", 0) or 0)),
-            peak_pnl_pct=Decimal(str(data.get("peak_pnl_pct", 0) or 0)),
+            max_drawdown_pts=Decimal(str(data.get("max_drawdown_pts", 0) or 0)),
+            peak_pnl_pts=Decimal(str(data.get("peak_pnl_pts", 0) or 0)),
             # Exit fields
             closed_at=data.get("closed_at"),
             exit_price=Decimal(str(data["exit_price"])) if data.get("exit_price") else None,
@@ -292,8 +292,8 @@ class Trade:
             # Trade state
             "status": self.status,
             "breakeven_triggered": self.breakeven_triggered,
-            "max_drawdown_pct": float(self.max_drawdown_pct),
-            "peak_pnl_pct": float(self.peak_pnl_pct),
+            "max_drawdown_pts": float(self.max_drawdown_pts),
+            "peak_pnl_pts": float(self.peak_pnl_pts),
             # Exit fields
             "closed_at": self.closed_at.isoformat() if self.closed_at else None,
             "exit_price": float(self.exit_price) if self.exit_price else None,

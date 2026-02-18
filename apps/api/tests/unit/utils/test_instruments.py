@@ -362,10 +362,10 @@ class TestIsMarketHoursHolidays:
         dt = self._make_datetime(2026, 2, 16, 10, 0)  # Monday 10:00 AM PT
         assert is_market_hours_for_ticker("MES1", dt) is False
 
-    def test_futures_extended_closed_on_holiday(self):
-        """Futures with extended hours should also be closed on holidays."""
-        dt = self._make_datetime(2026, 2, 16, 10, 0)  # Presidents' Day
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+    def test_futures_extended_open_on_presidents_day(self):
+        """Futures with extended hours trade on Presidents' Day (CME shortened session)."""
+        dt = self._make_datetime(2026, 2, 16, 8, 0)  # Presidents' Day, 8:00 AM PT
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
 
     def test_stocks_open_on_regular_weekday(self):
         """Control: stocks open on a regular Tuesday during RTH."""
@@ -377,7 +377,7 @@ class TestIsMarketHoursHolidays:
         dt = self._make_datetime(2026, 1, 19, 10, 0)  # Monday 10:00 AM PT
         assert is_market_hours_for_ticker("SPX", dt) is False
 
-    def test_futures_extended_closed_on_mlk_day(self):
-        """Futures extended hours should be closed on MLK Day."""
+    def test_futures_extended_open_on_mlk_day(self):
+        """Futures with extended hours trade on MLK Day (CME shortened session)."""
         dt = self._make_datetime(2026, 1, 19, 5, 0)  # Monday 5:00 AM PT (overnight)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True

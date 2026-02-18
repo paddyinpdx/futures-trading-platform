@@ -4,13 +4,13 @@ Alerts Router
 Handles alert queries and manual alert submission.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Literal, Optional
 
 import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from constants.market import MAINTENANCE_END, MARKET_CLOSE, MARKET_OPEN, PT_TZ
+from constants.market import MARKET_CLOSE, MARKET_OPEN, PT_TZ
 from handlers.alerts import handle_trade_alert
 from repositories import Repositories
 from schemas.alerts import ManualAlertRequest
@@ -61,49 +61,6 @@ def _validate_rth(ticker: str, timestamp_str: Optional[str]) -> None:
             detail=f"Alerts are only valid during RTH ({MARKET_OPEN} - {MARKET_CLOSE} PT). "
             f"Selected time: {time_str} for {ticker}",
         )
-
-
-def _cme_session_bounds(
-    start_date: Optional[date], end_date: Optional[date]
-) -> tuple[Optional[datetime], Optional[datetime]]:
-    """Convert calendar dates to CME session timestamp bounds.
-
-    CME futures sessions run from 15:00 PT (previous day) to 15:00 PT (current day).
-    For a selected date D, the session window is [D-1 15:00 PT, D 15:00 PT).
-
-    Args:
-        start_date: Calendar start date (PT)
-        end_date: Calendar end date (PT)
-
-    Returns:
-        Tuple of (session_start, session_end) as timezone-aware datetimes, or (None, None)
-        if no dates are provided.
-    """
-    if not start_date and not end_date:
-        return None, None
-
-    # Parse the session boundary hour from MAINTENANCE_END ("15:00")
-    parts = MAINTENANCE_END.split(":")
-    boundary_hour = int(parts[0])
-    boundary_minute = int(parts[1])
-
-    session_start: Optional[datetime] = None
-    session_end: Optional[datetime] = None
-
-    if start_date:
-        # Session starts at 15:00 PT on the day BEFORE start_date
-        prev_day = start_date - timedelta(days=1)
-        session_start = PT_TZ.localize(
-            datetime(prev_day.year, prev_day.month, prev_day.day, boundary_hour, boundary_minute)
-        )
-
-    if end_date:
-        # Session ends at 15:00 PT on end_date
-        session_end = PT_TZ.localize(
-            datetime(end_date.year, end_date.month, end_date.day, boundary_hour, boundary_minute)
-        )
-
-    return session_start, session_end
 
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
@@ -280,9 +237,6 @@ async def get_alerts(
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
-    # Compute CME session bounds for session-aware filtering
-    session_start, session_end = _cme_session_bounds(parsed_start, parsed_end)
-
     source_filter: Optional[SourceFilterInfo] = None
 
     if alert_type == "level":
@@ -291,8 +245,6 @@ async def get_alerts(
             end_date=parsed_end,
             limit=limit,
             offset=offset,
-            session_start=session_start,
-            session_end=session_end,
         )
         items = [_format_level_alert(dict(a)) for a in level_alerts]
     else:
@@ -308,8 +260,6 @@ async def get_alerts(
             offset=offset,
             source_ticker_pairs=pairs,
             hours_filter=hours_filter,
-            session_start=session_start,
-            session_end=session_end,
         )
         items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 

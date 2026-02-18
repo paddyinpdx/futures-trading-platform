@@ -260,7 +260,7 @@ class TradeMonitoringService:
 
         for trade in open_trades:
             breakeven_triggered = trade.get("breakeven_triggered", False)
-            peak_pnl = float(trade.get("peak_pnl_pct", 0) or 0)
+            peak_pnl = float(trade.get("peak_pnl_pts", 0) or 0)
 
             # Get trade direction
             direction = trade.get("direction", "long")
@@ -279,15 +279,15 @@ class TradeMonitoringService:
                 pnl_pct = (entry_price - current_price) / entry_price * 100
                 pnl_points = entry_price - current_price
 
-            # Track peak P&L
-            if pnl_pct > peak_pnl:
-                peak_pnl = pnl_pct
+            # Track peak P&L (stored as points)
+            if pnl_points > peak_pnl:
+                peak_pnl = pnl_points
                 result.peak_pnl_updates.append((trade["id"], Decimal(str(peak_pnl))))
 
-            # Track max drawdown
-            current_drawdown = float(trade.get("max_drawdown_pct", 0) or 0)
-            if pnl_pct < current_drawdown:
-                result.max_drawdown_updates.append((trade["id"], Decimal(str(pnl_pct))))
+            # Track max drawdown (stored as points, negative when losing)
+            current_drawdown = float(trade.get("max_drawdown_pts", 0) or 0)
+            if pnl_points < current_drawdown:
+                result.max_drawdown_updates.append((trade["id"], Decimal(str(pnl_points))))
 
             # =================================================================
             # EOD CLOSE: Highest priority — force close before market close
@@ -468,8 +468,8 @@ class TradeMonitoringService:
                                 if isinstance(exit_settings.trailing, TrailingSettings)
                                 else TrailingSettings(**exit_settings.trailing)
                             )
-                            # Derive peak P&L in points from stored peak_pnl (pct)
-                            peak_pnl_points = peak_pnl / 100 * entry_price
+                            # peak_pnl is already stored in points
+                            peak_pnl_points = peak_pnl
 
                             # Log when trailing mode activates (peak reaches trigger)
                             # Track in result to avoid repeat logging in same monitoring cycle
@@ -517,11 +517,11 @@ class TradeMonitoringService:
                             )
                             # PROTECTIVE EXIT: If trailing was already activated, exit protectively
                             # Check if peak_pnl reached trigger (meaning trailing was activated)
-                            protective_peak_points = peak_pnl / 100 * entry_price
+                            # peak_pnl is already in points
                             trailing_was_activated = (
                                 exit_settings.trailing
                                 and exit_settings.trailing.enabled
-                                and protective_peak_points >= exit_settings.trailing.trigger_points
+                                and peak_pnl >= exit_settings.trailing.trigger_points
                             )
                             if trailing_was_activated:
                                 log_warning(
