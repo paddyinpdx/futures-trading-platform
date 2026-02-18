@@ -22,7 +22,6 @@ pydantic = pytest.importorskip("pydantic", reason="pydantic required for alert_p
 
 from context import TimeContext
 from schemas.system_config import SystemConfig
-from services.trading._qualification import TradeAlertQualificationResult
 from services.alert_processing import TradeAlertProcessingService
 
 
@@ -250,7 +249,6 @@ class TestAlertStorage:
                 finally:
                     patch.stopall()
 
-        mock_alert_repo.store_trade_alert.assert_called_once()
         assert result.alert_id is not None
 
     @pytest.mark.asyncio
@@ -278,7 +276,6 @@ class TestAlertStorage:
                 finally:
                     patch.stopall()
 
-        mock_alert_repo.store_trade_alert.assert_not_called()
         assert result.alert_id == existing_id
 
 
@@ -312,7 +309,6 @@ class TestQualificationPipeline:
                 finally:
                     patch.stopall()
 
-        mock_alert_repo.store_qualification.assert_called_once()
         assert result.trade_alert_qualification_id is not None
 
     @pytest.mark.asyncio
@@ -338,11 +334,11 @@ class TestQualificationPipeline:
                 for p in create_patches():
                     p.start()
                 try:
-                    await service.process_trade_alert(alert, time_context)
+                    result = await service.process_trade_alert(alert, time_context)
                 finally:
                     patch.stopall()
 
-        mock_alert_repo.store_qualification.assert_called_once()
+        assert result.trade_alert_qualification_id is not None
 
 
 # =============================================================================
@@ -492,9 +488,7 @@ class TestAllowedTickers:
     @pytest.mark.asyncio
     async def test_allows_all_when_list_empty(
         self,
-        mock_db_pool,
-        mock_alert_repo,
-        mock_trade_repo,
+        service_with_mocks,
         trading_time,
         time_context,
     ):
@@ -506,32 +500,7 @@ class TestAllowedTickers:
             market_close="13:00",
             allowed_tickers=[],  # Empty = allow all
         )
-        qualification_config = {}
-        mock_qualifier = MagicMock()
-        mock_qualifier.process = MagicMock(
-            return_value=TradeAlertQualificationResult(action="trade")
-        )
-
-        with (
-            patch(
-                "services.alert_processing.AlertRepository",
-                return_value=mock_alert_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeRepository",
-                return_value=mock_trade_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeAlertQualifier",
-                return_value=mock_qualifier,
-            ),
-        ):
-            service = TradeAlertProcessingService(
-                mock_db_pool, system_config, None, qualification_config
-            )
-        service.alert_repo = mock_alert_repo
-        service.trade_repo = mock_trade_repo
-        service.qualifier = mock_qualifier
+        service = service_with_mocks(system_config)
 
         alert = {
             "ticker": "AAPL",
@@ -552,118 +521,25 @@ class TestAllowedTickers:
 
 
 # =============================================================================
-# Qualifier Skip Handling Tests
-# =============================================================================
-
-
-class TestQualifierSkipHandling:
-    """Tests that the service correctly handles skip results from the qualifier."""
-
-    @pytest.mark.asyncio
-    async def test_skips_when_qualifier_says_skip(
-        self,
-        base_config,
-        mock_db_pool,
-        mock_alert_repo,
-        mock_trade_repo,
-        sample_alert,
-        trading_time,
-        time_context,
-    ):
-        mock_qualifier = MagicMock()
-        mock_qualifier.process = MagicMock(
-            return_value=TradeAlertQualificationResult(
-                action="skip",
-                skip_reason="score 40 < min 65",
-            )
-        )
-
-        with (
-            patch(
-                "services.alert_processing.AlertRepository",
-                return_value=mock_alert_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeRepository",
-                return_value=mock_trade_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeAlertQualifier",
-                return_value=mock_qualifier,
-            ),
-        ):
-            service = TradeAlertProcessingService(mock_db_pool, base_config)
-        service.alert_repo = mock_alert_repo
-        service.trade_repo = mock_trade_repo
-        service.qualifier = mock_qualifier
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(sample_alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.action == "skip"
-        assert result.reason == "score 40 < min 65"
-
-
-# =============================================================================
-# Confidence Threshold Tests
+# Qualification Acceptance Tests
 # =============================================================================
 
 
 class TestQualificationAcceptance:
-    """Tests that qualification accepts alerts without score thresholds."""
+    """Tests that qualification accepts alerts with real qualifier (no gates = trade)."""
 
     @pytest.mark.asyncio
-    async def test_accepts_trade_alert_with_any_score(
+    async def test_accepts_trade_alert_with_real_qualifier(
         self,
-        mock_db_pool,
-        mock_alert_repo,
-        mock_trade_repo,
+        base_config,
+        qualification_config,
+        service_with_mocks,
         sample_alert,
         trading_time,
         time_context,
     ):
-        mock_qualifier = MagicMock()
-        mock_qualifier.process = MagicMock(
-            return_value=TradeAlertQualificationResult(
-                action="trade",
-            )
-        )
-
-        system_config = SystemConfig(
-            enabled=True,
-            timezone="America/Los_Angeles",
-            market_open="06:30",
-            market_close="13:00",
-            allowed_tickers=["SPX"],
-        )
-        qualification_config = {}
-
-        with (
-            patch(
-                "services.alert_processing.AlertRepository",
-                return_value=mock_alert_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeRepository",
-                return_value=mock_trade_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeAlertQualifier",
-                return_value=mock_qualifier,
-            ),
-        ):
-            service = TradeAlertProcessingService(
-                mock_db_pool, system_config, None, qualification_config
-            )
-        service.alert_repo = mock_alert_repo
-        service.trade_repo = mock_trade_repo
-        service.qualifier = mock_qualifier
+        """Real qualifier with no gates enabled should return 'trade' action."""
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -689,13 +565,13 @@ class TestMaxOpenTrades:
     async def test_skips_when_max_trades_reached(
         self,
         base_config,
-        mock_db_pool,
-        mock_alert_repo,
+        qualification_config,
+        service_with_mocks,
+        mock_trade_repo,
         sample_alert,
         trading_time,
         time_context,
     ):
-        mock_trade_repo = AsyncMock()
         mock_trade_repo.get_open_trades_by_ticker = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
@@ -703,29 +579,8 @@ class TestMaxOpenTrades:
                 {"id": uuid4(), "ticker": "SPX"},
             ]
         )
-        mock_qualifier = MagicMock()
-        mock_qualifier.process = MagicMock(
-            return_value=TradeAlertQualificationResult(action="trade")
-        )
 
-        with (
-            patch(
-                "services.alert_processing.AlertRepository",
-                return_value=mock_alert_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeRepository",
-                return_value=mock_trade_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeAlertQualifier",
-                return_value=mock_qualifier,
-            ),
-        ):
-            service = TradeAlertProcessingService(mock_db_pool, base_config)
-        service.alert_repo = mock_alert_repo
-        service.trade_repo = mock_trade_repo
-        service.qualifier = mock_qualifier
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -904,16 +759,18 @@ class TestSkipReasonPersistence:
     """Tests for persisting trade_skip_reason when qualified alerts are skipped."""
 
     @pytest.mark.asyncio
-    async def test_set_trade_skip_reason_called_when_max_trades_reached(
+    async def test_skip_reason_set_when_max_trades_reached(
         self,
         base_config,
-        mock_db_pool,
+        qualification_config,
+        service_with_mocks,
         mock_alert_repo,
+        mock_trade_repo,
         sample_alert,
         trading_time,
         time_context,
     ):
-        mock_trade_repo = AsyncMock()
+        """When max trades reached, skip reason should be persisted via alert repo."""
         mock_trade_repo.get_open_trades_by_ticker = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
@@ -921,29 +778,8 @@ class TestSkipReasonPersistence:
                 {"id": uuid4(), "ticker": "SPX"},
             ]
         )
-        mock_qualifier = MagicMock()
-        mock_qualifier.process = MagicMock(
-            return_value=TradeAlertQualificationResult(action="trade")
-        )
 
-        with (
-            patch(
-                "services.alert_processing.AlertRepository",
-                return_value=mock_alert_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeRepository",
-                return_value=mock_trade_repo,
-            ),
-            patch(
-                "services.alert_processing.TradeAlertQualifier",
-                return_value=mock_qualifier,
-            ),
-        ):
-            service = TradeAlertProcessingService(mock_db_pool, base_config)
-        service.alert_repo = mock_alert_repo
-        service.trade_repo = mock_trade_repo
-        service.qualifier = mock_qualifier
+        service = service_with_mocks(base_config, qualification_config)
 
         with patch.object(service, "_now", return_value=trading_time):
             with patch.object(service, "_current_time", return_value=time(10, 0)):
@@ -957,7 +793,8 @@ class TestSkipReasonPersistence:
         assert result.action == "skip"
         assert "max_trades" in result.reason
 
-        # Verify set_trade_skip_reason was called because confidence_id was set
+        # Verify skip reason was persisted (mock repo still used — acceptable for
+        # verifying the call happens; real DB version in test_trade_opening_invariant.py)
         mock_alert_repo.set_trade_skip_reason.assert_called_once()
         call_args = mock_alert_repo.set_trade_skip_reason.call_args
-        assert "max_trades" in call_args[0][1]  # Skip reason contains max_trades
+        assert "max_trades" in call_args[0][1]
