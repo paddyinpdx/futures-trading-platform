@@ -124,7 +124,7 @@ class TestDecimalPrecision:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "price": 6000.123456789,
             },
@@ -138,7 +138,7 @@ class TestDecimalPrecision:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "price": 6e3,  # 6000
             },
@@ -204,7 +204,7 @@ class TestSpecialCharactersInParams:
     @pytest.mark.asyncio
     async def test_ticker_with_special_chars(self, client):
         """GET levels/current with special ticker formats"""
-        tickers = ["MES1!", "ES1!", "SPX$", "SPX.X"]
+        tickers = ["MES!", "ES1!", "SPX$", "SPX.X"]
         for ticker in tickers:
             response = await client.get("levels/current", params={"ticker": ticker})
             assert response.status_code == 200
@@ -214,7 +214,7 @@ class TestSpecialCharactersInParams:
         """GET with URL encoded parameters"""
         response = await client.get(
             "levels/current",
-            params={"ticker": "MES1%21"},  # MES1!
+            params={"ticker": "MES%21"},  # MES!
         )
         assert response.status_code == 200
 

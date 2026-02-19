@@ -31,9 +31,9 @@ class TestDynamicSupportResistanceClassification:
     def test_find_nearest_support_level_below_price(self, qualifier: TradeAlertQualifier):
         """Support levels are those BELOW current price."""
         levels: LevelsDict = {
-            "settlement": {"price": 6100.0, "ticker": "MES1"},  # Below price - support
-            "prior_rth_high": {"price": 6150.0, "ticker": "MES1"},  # Above price - resistance
-            "val": {"price": 6090.0, "ticker": "MES1"},  # Below price - support
+            "settlement": {"price": 6100.0, "ticker": "MES"},  # Below price - support
+            "prior_rth_high": {"price": 6150.0, "ticker": "MES"},  # Above price - resistance
+            "val": {"price": 6090.0, "ticker": "MES"},  # Below price - support
         }
         current_price = 6120.0
 
@@ -48,9 +48,9 @@ class TestDynamicSupportResistanceClassification:
     def test_find_nearest_resistance_level_above_price(self, qualifier: TradeAlertQualifier):
         """Resistance levels are those ABOVE current price."""
         levels: LevelsDict = {
-            "settlement": {"price": 6100.0, "ticker": "MES1"},  # Below price - support
-            "prior_rth_high": {"price": 6150.0, "ticker": "MES1"},  # Above price - resistance
-            "vah": {"price": 6160.0, "ticker": "MES1"},  # Above price - resistance
+            "settlement": {"price": 6100.0, "ticker": "MES"},  # Below price - support
+            "prior_rth_high": {"price": 6150.0, "ticker": "MES"},  # Above price - resistance
+            "vah": {"price": 6160.0, "ticker": "MES"},  # Above price - resistance
         }
         current_price = 6120.0
 
@@ -65,8 +65,8 @@ class TestDynamicSupportResistanceClassification:
     def test_no_support_when_all_levels_above_price(self, qualifier: TradeAlertQualifier):
         """Returns None when no levels are below price (no support)."""
         levels: LevelsDict = {
-            "prior_rth_high": {"price": 6150.0, "ticker": "MES1"},
-            "vah": {"price": 6160.0, "ticker": "MES1"},
+            "prior_rth_high": {"price": 6150.0, "ticker": "MES"},
+            "vah": {"price": 6160.0, "ticker": "MES"},
         }
         current_price = 6100.0  # All levels are above
 
@@ -77,8 +77,8 @@ class TestDynamicSupportResistanceClassification:
     def test_no_resistance_when_all_levels_below_price(self, qualifier: TradeAlertQualifier):
         """Returns None when no levels are above price (no resistance)."""
         levels: LevelsDict = {
-            "settlement": {"price": 6050.0, "ticker": "MES1"},
-            "val": {"price": 6040.0, "ticker": "MES1"},
+            "settlement": {"price": 6050.0, "ticker": "MES"},
+            "val": {"price": 6040.0, "ticker": "MES"},
         }
         current_price = 6100.0  # All levels are below
 
@@ -89,7 +89,7 @@ class TestDynamicSupportResistanceClassification:
     def test_direction_parameter_is_ignored(self, qualifier: TradeAlertQualifier):
         """Direction parameter doesn't affect classification (kept for API compat)."""
         levels: LevelsDict = {
-            "settlement": {"price": 6100.0, "ticker": "MES1"},
+            "settlement": {"price": 6100.0, "ticker": "MES"},
         }
         current_price = 6120.0
 
@@ -128,7 +128,7 @@ class TestDataCompletenessAssessment:
     ) -> str:
         """Run _trace_data_completeness and return the effect string from the trace step."""
         trace = QualificationTrace(direction="bullish")
-        qualifier._trace_data_completeness(levels, conditions, zones, "MES1", trace)
+        qualifier._trace_data_completeness(levels, conditions, zones, "MES", trace)
         assert len(trace.steps) == 1
         return trace.steps[0]["effect"]
 
@@ -187,20 +187,20 @@ class TestPositionTickerValidation:
     """Test position ticker validation."""
 
     def test_valid_mes1_ticker(self):
-        """MES1 is a valid position ticker."""
+        """MES is a valid position ticker."""
         from utils.instruments import validate_position_ticker
 
         # Should not raise
-        validate_position_ticker("MES1")
-        validate_position_ticker("MES1!")  # With trailing !
+        validate_position_ticker("MES")
+        validate_position_ticker("MES!")  # With trailing !
 
     def test_valid_mnq1_ticker(self):
-        """MNQ1 is a valid position ticker."""
+        """MNQ is a valid position ticker."""
         from utils.instruments import validate_position_ticker
 
         # Should not raise
-        validate_position_ticker("MNQ1")
-        validate_position_ticker("MNQ1!")  # With trailing !
+        validate_position_ticker("MNQ")
+        validate_position_ticker("MNQ!")  # With trailing !
 
     def test_invalid_ticker_raises(self):
         """Invalid tickers raise ValueError."""
@@ -219,8 +219,8 @@ class TestPositionTickerValidation:
         """is_allowed_position_ticker returns correct boolean."""
         from utils.instruments import is_allowed_position_ticker
 
-        assert is_allowed_position_ticker("MES1") is True
-        assert is_allowed_position_ticker("MNQ1") is True
-        assert is_allowed_position_ticker("MES1!") is True
+        assert is_allowed_position_ticker("MES") is True
+        assert is_allowed_position_ticker("MNQ") is True
+        assert is_allowed_position_ticker("MES!") is True
         assert is_allowed_position_ticker("SPX") is False
         assert is_allowed_position_ticker("SPY") is False

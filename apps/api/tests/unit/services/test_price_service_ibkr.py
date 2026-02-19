@@ -48,17 +48,17 @@ class TestPriceServiceIBKRPrice:
         """Connected client returns 6050.25 → returns 6050.25."""
         svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
 
-        result = svc._get_ibkr_price("MES1")
+        result = svc._get_ibkr_price("MES")
 
         assert result == 6050.25
-        mock_ibkr_client.get_price.assert_called_once_with("MES1")
+        mock_ibkr_client.get_price.assert_called_once_with("MES")
 
     def test_get_ibkr_price_returns_none_when_disconnected(self, mock_ibkr_client):
         """Client is_connected()=False → returns None without calling get_price."""
         mock_ibkr_client.is_connected.return_value = False
         svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
 
-        result = svc._get_ibkr_price("MES1")
+        result = svc._get_ibkr_price("MES")
 
         assert result is None
         mock_ibkr_client.get_price.assert_not_called()
@@ -67,7 +67,7 @@ class TestPriceServiceIBKRPrice:
         """get_ibkr_client returns None → returns None."""
         svc = PriceService(get_ibkr_client=lambda: None)
 
-        result = svc._get_ibkr_price("MES1")
+        result = svc._get_ibkr_price("MES")
 
         assert result is None
 

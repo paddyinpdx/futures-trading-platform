@@ -129,7 +129,7 @@ class TestTransformPendingTrade:
         return {
             "id": "f5f853ea-86d3-400a-baec-92c4ad22759a",
             "opened_at": datetime(2026, 1, 8, 18, 40, 51, tzinfo=pytz.UTC),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "short",  # New schema uses long/short
             "trading_account": "Brokerage",
             "status": "pending",
@@ -210,7 +210,7 @@ class TestTransformPendingTrade:
         minimal_trade = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
         }
@@ -227,7 +227,7 @@ class TestTransformPendingTrade:
         trade = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
             "direction": "bullish",
@@ -428,7 +428,7 @@ class TestTransformPartialExit:
 
     def test_transforms_with_contract_multiplier(self, sample_exit_row):
         """Should compute pnl_dollars using contract_multiplier."""
-        # MES1 multiplier = 5
+        # MES multiplier = 5
         result = transform_partial_exit(sample_exit_row, contract_multiplier=5)
 
         assert result["points"] == 10.25
@@ -580,7 +580,7 @@ class TestTransformPendingTradeScaleOut:
         trade = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
             "quantity": 10,
@@ -596,7 +596,7 @@ class TestTransformPendingTradeScaleOut:
         trade = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
             "quantity": 5,

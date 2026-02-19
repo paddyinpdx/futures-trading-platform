@@ -106,16 +106,16 @@ class TestAlertsSourceTickerFiltering:
     """Tests for trade alert filtering by source+ticker pairs from the active profile.
 
     The active DEFAULT profile in seed data has:
-      - position.ticker: MES1
+      - position.ticker: MES
       - reversals: enabled=True
       - mac: enabled=True
       - orb: enabled=True
 
     All alert types use the position ticker, so enabled (source, ticker) pairs are:
-      ("REV", "MES1"), ("REVM", "MES1"), ("MAC", "MES1"), ("ORB", "MES1")
+      ("REV", "MES"), ("REVM", "MES"), ("MAC", "MES"), ("ORB", "MES")
 
     Seed data on 2025-01-15 includes:
-      - MES1 REV alerts (should pass through)
+      - MES REV alerts (should pass through)
       - SPX REV alerts (should be filtered OUT)
     """
 
@@ -150,7 +150,7 @@ class TestAlertsSourceTickerFiltering:
     async def test_only_configured_source_ticker_pairs_shown(self, client):
         """Trade alerts should only include (source, ticker) pairs from the active profile.
 
-        DEFAULT profile uses position ticker MES1 for all types, so SPX REV alerts
+        DEFAULT profile uses position ticker MES for all types, so SPX REV alerts
         (present in seed data on 2025-01-15) should be excluded.
         """
         response = await client.get(
@@ -161,21 +161,21 @@ class TestAlertsSourceTickerFiltering:
         assert response.status_code == 200
         data = response.json()
 
-        # All returned alerts should be from MES1 (position ticker)
+        # All returned alerts should be from MES (position ticker)
         for alert in data["items"]:
-            assert alert["ticker"] == "MES1", (
+            assert alert["ticker"] == "MES", (
                 f"Alert from {alert['ticker']} ({alert['source']}) should be filtered out — "
-                f"only MES1 is configured in the DEFAULT profile"
+                f"only MES is configured in the DEFAULT profile"
             )
 
     @pytest.mark.asyncio
     async def test_non_configured_ticker_alerts_excluded(self, client, test_data):
         """Alerts created with a non-configured (source, ticker) pair should not appear.
 
-        DEFAULT profile uses position ticker MES1 for all types.
+        DEFAULT profile uses position ticker MES for all types.
         Creating a SPX MAC alert should not show up in results.
         """
-        # Create a MAC alert for SPX (not configured — profile position ticker is MES1)
+        # Create a MAC alert for SPX (not configured — profile position ticker is MES)
         alert_id = await test_data.create_alert(
             source="MAC", ticker="SPX", direction="bearish", price=5990.0
         )
@@ -188,7 +188,7 @@ class TestAlertsSourceTickerFiltering:
         # The SPX MAC alert should NOT appear in filtered results
         returned_ids = [a["id"] for a in data["items"]]
         assert alert_id not in returned_ids, (
-            "SPX MAC alert should be filtered out — profile position ticker is MES1"
+            "SPX MAC alert should be filtered out — profile position ticker is MES"
         )
 
 
@@ -228,15 +228,15 @@ class TestAlertsHealthAPI:
 
     @pytest.mark.asyncio
     async def test_get_alerts_health_position_ticker_is_allowed(self, client):
-        """GET /alerts/check-qual-data returns an allowed position ticker (MES1 or MNQ1)."""
+        """GET /alerts/check-qual-data returns an allowed position ticker (MES or MNQ)."""
         response = await client.get("alerts/check-qual-data")
 
         assert response.status_code == 200
         data = response.json()
 
-        # Position ticker should be MES1 or MNQ1
-        assert data["position_ticker"] in ["MES1", "MNQ1"], (
-            f"Position ticker should be MES1 or MNQ1, got: {data['position_ticker']}"
+        # Position ticker should be MES or MNQ
+        assert data["position_ticker"] in ["MES", "MNQ"], (
+            f"Position ticker should be MES or MNQ, got: {data['position_ticker']}"
         )
 
     @pytest.mark.asyncio

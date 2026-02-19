@@ -1,7 +1,7 @@
 // Trading Profile Types
 
 export interface PositionSettings {
-  ticker: string // 'SPY', 'QQQ', 'MES1', 'MNQ1'
+  ticker: string // 'SPY', 'QQQ', 'MES', 'MNQ'
   quantity: number // Number of contracts/shares
 }
 
@@ -66,7 +66,7 @@ export interface RestrictionCriterion {
   id: string // UUID for UI key
   type: 'price' | 'time'
   operator: 'above' | 'below' | 'after' | 'before'
-  ticker?: string // For price type: 'SPX', 'MES1', 'MNQ1'
+  ticker?: string // For price type: 'SPX', 'MES', 'MNQ'
   value: number | string // Price number or time string "HH:MM" in PT
 }
 

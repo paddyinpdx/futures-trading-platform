@@ -70,7 +70,7 @@ def mock_system_config():
     from schemas.system_config import AccountConfig, SystemConfig
 
     return SystemConfig(
-        accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES1")],
+        accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES")],
         active_account="Test",
     )
 
@@ -87,7 +87,7 @@ class TestBuildTickerPrices:
     async def test_builds_prices_for_all_tickers(
         self, mock_db_pool, mock_system_config, mock_repos, mock_price_provider
     ):
-        """Should build prices dict for SPX, MES1, MNQ1."""
+        """Should build prices dict for SPX, MES, MNQ."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
@@ -96,14 +96,14 @@ class TestBuildTickerPrices:
 
         # Mock different prices for different tickers
         async def get_price_by_ticker(ticker):
-            prices = {"SPX": 6950.0, "MES1": 6987.0, "MNQ1": 20550.0}
+            prices = {"SPX": 6950.0, "MES": 6987.0, "MNQ": 20550.0}
             return prices.get(ticker)
 
         mock_price_provider.get_price = AsyncMock(side_effect=get_price_by_ticker)
 
         # Mock previous close
         async def get_prev_close(ticker, today_date):
-            closes = {"SPX": 6940.0, "MES1": 6970.0, "MNQ1": 20500.0}
+            closes = {"SPX": 6940.0, "MES": 6970.0, "MNQ": 20500.0}
             return closes.get(ticker)
 
         mock_repos.prices.get_previous_close = AsyncMock(side_effect=get_prev_close)
@@ -112,8 +112,8 @@ class TestBuildTickerPrices:
         result = await service._build_ticker_prices(today)
 
         assert "SPX" in result
-        assert "MES1" in result
-        assert "MNQ1" in result
+        assert "MES" in result
+        assert "MNQ" in result
 
         assert result["SPX"]["current"] == 6950.0
         assert result["SPX"]["reference"] == 6940.0
@@ -296,8 +296,8 @@ class TestGetOpenTradesFiltered:
         service.trade_repo = mock_repos.trades
 
         trades = [
-            {"id": uuid4(), "ticker": "MES1", "status": "open"},
-            {"id": uuid4(), "ticker": "MES1", "status": "open"},
+            {"id": uuid4(), "ticker": "MES", "status": "open"},
+            {"id": uuid4(), "ticker": "MES", "status": "open"},
         ]
         mock_repos.get_trades_for_date = AsyncMock(return_value=trades)
 
@@ -333,7 +333,7 @@ class TestCheckLiveOrders:
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
 
-        result = await service.check_live_orders(ticker="MES1")
+        result = await service.check_live_orders(ticker="MES")
 
         assert result == []
 

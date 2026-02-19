@@ -23,7 +23,7 @@ class TestCheckBacktestRequirements:
     async def test_checks_price_availability(self, db_with_sample_data):
         """Should check price data availability for position ticker."""
         profile_settings = {
-            "position": {"ticker": "MES1"},
+            "position": {"ticker": "MES"},
             "management": {},
         }
 
@@ -34,11 +34,11 @@ class TestCheckBacktestRequirements:
             date_range=(date(2025, 1, 15), date(2025, 1, 15)),
         )
 
-        # Should have at least one result for MES1 prices
+        # Should have at least one result for MES prices
         price_results = [r for r in report.results if r.requirement.data_type == DataType.PRICES]
         assert len(price_results) >= 1
 
-        mes1_result = next(r for r in price_results if r.requirement.ticker == "MES1")
+        mes1_result = next(r for r in price_results if r.requirement.ticker == "MES")
         # Seed data has sparse 5-min interval data, so should be PARTIAL
         assert mes1_result.status == AvailabilityStatus.PARTIAL
         assert mes1_result.available > 0
@@ -120,7 +120,7 @@ class TestCheckBacktestRequirements:
     async def test_multi_day_range(self, db_with_sample_data):
         """Should aggregate availability across multiple days."""
         profile_settings = {
-            "position": {"ticker": "MES1"},
+            "position": {"ticker": "MES"},
             "management": {},
         }
 
@@ -132,7 +132,7 @@ class TestCheckBacktestRequirements:
             date_range=(date(2025, 1, 13), date(2025, 1, 17)),  # Mon-Fri
         )
 
-        price_result = next(r for r in report.results if r.requirement.ticker == "MES1")
+        price_result = next(r for r in report.results if r.requirement.ticker == "MES")
 
         # Should aggregate across trading days
         # 5 weekdays × 4680 points = 23400 expected (if all trading days)
@@ -142,7 +142,7 @@ class TestCheckBacktestRequirements:
     async def test_summary_output(self, db_with_sample_data):
         """Summary should be human-readable."""
         profile_settings = {
-            "position": {"ticker": "MES1"},
+            "position": {"ticker": "MES"},
             "management": {
                 "restrictions": [
                     {"type": "price", "ticker": "SPX", "operator": "above", "value": 6000}
@@ -185,7 +185,7 @@ class TestProgressCallback:
             progress_calls.append((msg, pct))
 
         profile_settings = {
-            "position": {"ticker": "MES1"},
+            "position": {"ticker": "MES"},
             "management": {},
         }
 
@@ -218,7 +218,7 @@ class TestProgressCallback:
             progress_calls.append((msg, pct))
 
         profile_settings = {
-            "position": {"ticker": "MES1"},
+            "position": {"ticker": "MES"},
             "management": {},
         }
 
@@ -231,7 +231,7 @@ class TestProgressCallback:
         )
 
         # Should have a message mentioning the ticker
-        ticker_messages = [msg for msg, _ in progress_calls if "MES1" in msg]
+        ticker_messages = [msg for msg, _ in progress_calls if "MES" in msg]
         assert len(ticker_messages) > 0
 
 
@@ -241,7 +241,7 @@ class TestExtractRequirementsIntegration:
     def test_complex_profile_extraction(self):
         """Should handle a complex profile with all requirement types."""
         profile_settings = {
-            "position": {"ticker": "MES1", "quantity": 2},
+            "position": {"ticker": "MES", "quantity": 2},
             "qualification": {},
             "management": {
                 "restrictions": [
@@ -266,9 +266,9 @@ class TestExtractRequirementsIntegration:
         data_types = {r.data_type for r in requirements}
         assert DataType.PRICES in data_types
 
-        # Should have MES1 (position ticker) and SPX (restriction ticker)
+        # Should have MES (position ticker) and SPX (restriction ticker)
         tickers = {r.ticker for r in requirements}
-        assert "MES1" in tickers
+        assert "MES" in tickers
         assert "SPX" in tickers
 
         # Should have level names

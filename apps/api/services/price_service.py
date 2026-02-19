@@ -40,8 +40,8 @@ PRICE_POLLING_INTERVAL_SECONDS = 1
 # How often to flush buffered prices to the database (seconds)
 PRICE_DB_FLUSH_INTERVAL_SECONDS = 60
 
-# Tickers to poll for prices (IBKR supports MES1/MNQ1)
-PRICE_POLLING_TICKERS = ["MES1", "MNQ1"]
+# Tickers to poll for prices (IBKR supports MES/MNQ)
+PRICE_POLLING_TICKERS = ["MES", "MNQ"]
 
 
 class PriceService:

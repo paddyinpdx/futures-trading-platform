@@ -2,7 +2,7 @@
 Trade Domain Model
 
 Represents a trade (open, closed, or pending) with type safety and helper methods.
-Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
+Supports futures (MES, MNQ) and stocks/ETFs (SPY, QQQ).
 """
 
 from dataclasses import dataclass, field
@@ -19,7 +19,7 @@ class Trade:
     """
     Domain model for a trade.
 
-    Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
+    Supports futures (MES, MNQ) and stocks/ETFs (SPY, QQQ).
     Provides type safety and helper properties for trade state and P&L.
     """
 
@@ -132,7 +132,7 @@ class Trade:
 
     @property
     def is_future(self) -> bool:
-        """Trade is a futures contract (MES1, MNQ1)."""
+        """Trade is a futures contract (MES, MNQ)."""
         from utils.instruments import is_futures_ticker
 
         return is_futures_ticker(self.ticker)

@@ -11,7 +11,7 @@ trading:
   accounts:
     - name: "Demo"
       type: "demo"
-      default_ticker: "MES1"
+      default_ticker: "MES"
       enabled: true
 
   # Active account for auto-trading (webhook alerts use this account)

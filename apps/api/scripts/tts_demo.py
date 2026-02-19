@@ -79,15 +79,15 @@ def main() -> None:
     print("\n--- Trade Alerts ---\n")
 
     alerts = [
-        ("REV", "MES1", "bullish", 6935.25, "REV|MES1|bullish|Pin Bar|78|6935.25"),
-        ("REV", "MES1", "bearish", 6935.75, "REV|MES1|bearish|Engulfing|82|6935.75"),
-        ("REVM", "MES1", "bullish", 6950.0, "REVM|MES1|bullish"),
-        ("MAC", "MES1", "bullish", 6911.0, "MAC|MES1|bullish|6911"),
-        ("ORB", "MES1", "bullish", 6060.0, "ORB|MES1|bullish|6060"),
-        ("FVGREV", "MES1", "bullish", 6911.0, "FVGREV|MES1|bullish|6911"),
-        ("FVGMO", "MES1", "bullish", 6050.0, "FVGMO|MES1|bullish|6050"),
-        ("HLS", "MES1", "bullish", 6950.25, "HLS|MES1|bullish|PrevHigh|6950.25"),
-        ("HLS", "MES1", "bearish", 6040.0, "HLS|MES1|bearish|PrevLow|6040"),
+        ("REV", "MES", "bullish", 6935.25, "REV|MES|bullish|Pin Bar|78|6935.25"),
+        ("REV", "MES", "bearish", 6935.75, "REV|MES|bearish|Engulfing|82|6935.75"),
+        ("REVM", "MES", "bullish", 6950.0, "REVM|MES|bullish"),
+        ("MAC", "MES", "bullish", 6911.0, "MAC|MES|bullish|6911"),
+        ("ORB", "MES", "bullish", 6060.0, "ORB|MES|bullish|6060"),
+        ("FVGREV", "MES", "bullish", 6911.0, "FVGREV|MES|bullish|6911"),
+        ("FVGMO", "MES", "bullish", 6050.0, "FVGMO|MES|bullish|6050"),
+        ("HLS", "MES", "bullish", 6950.25, "HLS|MES|bullish|PrevHigh|6950.25"),
+        ("HLS", "MES", "bearish", 6040.0, "HLS|MES|bearish|PrevLow|6040"),
     ]
 
     for source, ticker, direction, price, raw_msg in alerts:
@@ -113,12 +113,12 @@ def main() -> None:
     # --- Trade Lifecycle ---
     print("\n--- Trade Lifecycle ---\n")
 
-    demo_message("Opened MES1 bullish at 6935.", pause, icon="🎯")
-    demo_message(format_pending_trade_for_tts("MES1", "bullish", 6935.25), pause, icon="⏳")
-    demo_message("Closed MES1 bullish. target hit. 7.0 points. 35 dollar profit.", pause)
-    demo_message("Closed MES1 bearish. stop loss. 3.5 points. 18 dollar loss.", pause)
+    demo_message("Opened MES bullish at 6935.", pause, icon="🎯")
+    demo_message(format_pending_trade_for_tts("MES", "bullish", 6935.25), pause, icon="⏳")
+    demo_message("Closed MES bullish. target hit. 7.0 points. 35 dollar profit.", pause)
+    demo_message("Closed MES bearish. stop loss. 3.5 points. 18 dollar loss.", pause)
     demo_message(
-        format_scale_out_for_tts("MES1", "long", 2, 3, "remainder_tp", 7.0, 70.0),
+        format_scale_out_for_tts("MES", "long", 2, 3, "remainder_tp", 7.0, 70.0),
         pause,
         icon="📤",
     )

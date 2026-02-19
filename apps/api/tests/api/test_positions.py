@@ -332,10 +332,10 @@ class TestClosedPositionsSanityValidation:
     async def test_pnl_magnitude_is_reasonable(self, client):
         """Verify P&L magnitude is reasonable given price movement.
 
-        For futures (MES1/MNQ1), P&L should roughly equal:
+        For futures (MES/MNQ), P&L should roughly equal:
         points * multiplier * quantity
 
-        MES1: $5/point, MNQ1: $2/point
+        MES: $5/point, MNQ: $2/point
         """
         response = await client.get("trades/closed")
         assert response.status_code == 200
@@ -345,10 +345,10 @@ class TestClosedPositionsSanityValidation:
             "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
         )
 
-        multipliers = {"MES1": 5, "MNQ1": 2, "SPY": 1, "QQQ": 1, "SPX": 1}
+        multipliers = {"MES": 5, "MNQ": 2, "SPY": 1, "QQQ": 1, "SPX": 1}
 
         for pos in data["trades"]:
-            ticker = pos.get("ticker", "MES1")
+            ticker = pos.get("ticker", "MES")
             multiplier = multipliers.get(ticker, 1)
             quantity = pos.get("quantity", 1)
 

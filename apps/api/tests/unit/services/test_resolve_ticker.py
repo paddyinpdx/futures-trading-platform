@@ -56,8 +56,8 @@ class TestResolveTicker:
 
     def test_explicit_ticker_takes_priority_over_all(self, resolver):
         """Explicit ticker should override profile, account, and alert."""
-        position_config = MockPositionSettings(ticker="MES1")
-        account = MockAccount(default_ticker="MNQ1")
+        position_config = MockPositionSettings(ticker="MES")
+        account = MockAccount(default_ticker="MNQ")
         alert = {"ticker": "ES1"}
 
         result = resolver(
@@ -88,8 +88,8 @@ class TestResolveTicker:
 
     def test_profile_ticker_used_when_no_explicit(self, resolver):
         """Profile ticker is used when no explicit ticker provided."""
-        position_config = MockPositionSettings(ticker="MES1")
-        account = MockAccount(default_ticker="MNQ1")
+        position_config = MockPositionSettings(ticker="MES")
+        account = MockAccount(default_ticker="MNQ")
         alert = {"ticker": "ES1"}
 
         result = resolver(
@@ -99,12 +99,12 @@ class TestResolveTicker:
             alert=alert,
         )
 
-        assert result == "MES1"
+        assert result == "MES"
 
     def test_profile_ticker_empty_string_skipped(self, resolver):
         """Empty string profile ticker is treated as falsy, falls through."""
         position_config = MockPositionSettings(ticker="")
-        account = MockAccount(default_ticker="MNQ1")
+        account = MockAccount(default_ticker="MNQ")
         alert = {"ticker": "ES1"}
 
         result = resolver(
@@ -115,7 +115,7 @@ class TestResolveTicker:
         )
 
         # Empty string is falsy, so falls through to account default
-        assert result == "MNQ1"
+        assert result == "MNQ"
 
     # =========================================================================
     # PRIORITY 3: Account default ticker
@@ -124,7 +124,7 @@ class TestResolveTicker:
     def test_account_default_used_when_no_profile(self, resolver):
         """Account default is used when profile ticker is not set."""
         position_config = MockPositionSettings(ticker=None)
-        account = MockAccount(default_ticker="MNQ1")
+        account = MockAccount(default_ticker="MNQ")
         alert = {"ticker": "ES1"}
 
         result = resolver(
@@ -134,7 +134,7 @@ class TestResolveTicker:
             alert=alert,
         )
 
-        assert result == "MNQ1"
+        assert result == "MNQ"
 
     def test_account_none_falls_through(self, resolver):
         """When account is None, falls through to alert ticker."""
@@ -251,12 +251,12 @@ class TestResolveTicker:
 
     def test_alert_from_spx_trade_on_mes1(self, resolver):
         """
-        Common scenario: Alert from SPX indicator, but profile says trade MES1.
+        Common scenario: Alert from SPX indicator, but profile says trade MES.
 
         This is the typical cross-ticker setup where TradingView sends SPX alerts
-        but we execute on MES1 futures.
+        but we execute on MES futures.
         """
-        position_config = MockPositionSettings(ticker="MES1")
+        position_config = MockPositionSettings(ticker="MES")
         account = None
         alert = {"ticker": "SPX", "direction": "bullish", "price": 6950.0}
 
@@ -267,7 +267,7 @@ class TestResolveTicker:
             alert=alert,
         )
 
-        assert result == "MES1"  # Profile ticker takes precedence
+        assert result == "MES"  # Profile ticker takes precedence
 
     def test_backtest_with_explicit_ticker_override(self, resolver):
         """
@@ -275,8 +275,8 @@ class TestResolveTicker:
 
         Useful when running backtests on different instruments.
         """
-        position_config = MockPositionSettings(ticker="MES1")
-        account = MockAccount(default_ticker="MNQ1")
+        position_config = MockPositionSettings(ticker="MES")
+        account = MockAccount(default_ticker="MNQ")
         alert = {"ticker": "SPX"}
 
         result = resolver(
@@ -295,7 +295,7 @@ class TestResolveTicker:
         Simulates a setup where the account is configured for a specific instrument.
         """
         position_config = MockPositionSettings(ticker=None)  # Not set in profile
-        account = MockAccount(default_ticker="MNQ1", name="IBKR-Futures")
+        account = MockAccount(default_ticker="MNQ", name="IBKR-Futures")
         alert = {"ticker": "SPX"}
 
         result = resolver(
@@ -305,7 +305,7 @@ class TestResolveTicker:
             alert=alert,
         )
 
-        assert result == "MNQ1"
+        assert result == "MNQ"
 
     def test_minimal_setup_just_alert(self, resolver):
         """

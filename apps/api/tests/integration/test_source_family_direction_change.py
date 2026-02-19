@@ -31,7 +31,7 @@ PT = PT_TZ
 
 def _profile_settings(only_close_rev: bool = True) -> dict:
     return {
-        "position": {"ticker": "MES1", "quantity": 1},
+        "position": {"ticker": "MES", "quantity": 1},
         "qualification": {
             "gates": {},
             "alert_types": {"rev": {"enabled": True}, "fvgrev": {"enabled": True}},
@@ -45,7 +45,7 @@ def _profile_settings(only_close_rev: bool = True) -> dict:
     }
 
 
-POSITION_CONFIG = PositionSettings(ticker="MES1", quantity=1)
+POSITION_CONFIG = PositionSettings(ticker="MES", quantity=1)
 EXIT_SETTINGS_CONFIG = {"stop_loss_points": 10.0}
 
 
@@ -88,7 +88,7 @@ async def _insert_trade_with_source(
     await db_pool.execute(
         """
         INSERT INTO trade_alerts (id, ticker, source, direction, price, message, created_at)
-        VALUES ($1, 'MES1', $2, $3, $4, $5, $6)
+        VALUES ($1, 'MES', $2, $3, $4, $5, $6)
         """,
         alert_id,
         source,
@@ -115,7 +115,7 @@ async def _insert_trade_with_source(
             id, ticker, direction, entry_price, trading_account,
             status, opened_at, backtest_run_id,
             trade_alert_qualification_id, exit_settings
-        ) VALUES ($1, 'MES1', $2, $3, 'Backtest', 'open', $4, $5, $6, $7)
+        ) VALUES ($1, 'MES', $2, $3, 'Backtest', 'open', $4, $5, $6, $7)
         """,
         trade_id,
         "short" if direction in ("short", "bearish") else "long",
@@ -152,7 +152,7 @@ def _make_service(db_pool, system_config, entry_price: float = 6000.0):
 
 def _make_alert(source: str, direction: str = "bullish") -> dict:
     return {
-        "ticker": "MES1",
+        "ticker": "MES",
         "source": source,
         "message": f"{source} {direction}",
         "direction": direction,
@@ -192,7 +192,7 @@ class TestSourceFamilyDirectionChange:
 
             service = _make_service(db_pool, system_config)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             )
 
@@ -207,7 +207,7 @@ class TestSourceFamilyDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -249,7 +249,7 @@ class TestSourceFamilyDirectionChange:
 
             service = _make_service(db_pool, system_config)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             )
 
@@ -264,7 +264,7 @@ class TestSourceFamilyDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -318,7 +318,7 @@ class TestSourceFamilyDirectionChange:
 
             service = _make_service(db_pool, system_config)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             )
 
@@ -333,7 +333,7 @@ class TestSourceFamilyDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -379,7 +379,7 @@ class TestSourceFamilyDirectionChange:
 
             service = _make_service(db_pool, system_config)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             )
 
@@ -394,7 +394,7 @@ class TestSourceFamilyDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -448,7 +448,7 @@ class TestSourceFamilyDirectionChange:
 
             service = _make_service(db_pool, system_config)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
             )
 
@@ -463,7 +463,7 @@ class TestSourceFamilyDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -537,7 +537,7 @@ class TestCrossBoundaryDirectionChange:
             # SIM trade opens short (no backtest_run_id)
             service = _make_service(db_pool, system_config)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
             )
 
@@ -552,7 +552,7 @@ class TestCrossBoundaryDirectionChange:
                     time_context=tc,
                     backtest_run_id=None,  # SIM mode
                     account_name="SIM",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -626,7 +626,7 @@ class TestCrossBoundaryDirectionChange:
 
             service = _make_service(db_pool, system_config)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
             )
 
@@ -641,7 +641,7 @@ class TestCrossBoundaryDirectionChange:
                     time_context=tc,
                     backtest_run_id=None,
                     account_name="SIM",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )

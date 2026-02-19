@@ -1017,7 +1017,7 @@ class TradeRepository(BaseRepository):
         """
         Create a new open trade.
 
-        Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
+        Supports futures (MES, MNQ) and stocks/ETFs (SPY, QQQ).
 
         Args:
             trade_data: Dict with trade fields:
@@ -1094,7 +1094,7 @@ class TradeRepository(BaseRepository):
         """
         Create a pending (limit order) trade.
 
-        Supports futures (MES1, MNQ1) and stocks/ETFs (SPY, QQQ).
+        Supports futures (MES, MNQ) and stocks/ETFs (SPY, QQQ).
 
         Args:
             trade_data: Dict with trade fields:

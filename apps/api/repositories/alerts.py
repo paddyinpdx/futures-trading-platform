@@ -515,7 +515,7 @@ class AlertRepository(BaseRepository):
         Store level proximity alert.
 
         Args:
-            ticker: Ticker symbol (SPX, MES1, etc.)
+            ticker: Ticker symbol (SPX, MES, etc.)
             source: Source indicator (levels.pine, price.pine, etc.)
             level_name: Level name (vwap, poc, settlement, etc.)
             level_price: Price of the level
@@ -1170,14 +1170,14 @@ class AlertRepository(BaseRepository):
         Delete trade alerts for the given sources AND tickers within the date range.
         Handles foreign key constraints by deleting related trades and qualifications first.
 
-        IMPORTANT: Both source AND ticker must match. This allows MES1 and MNQ1 data
+        IMPORTANT: Both source AND ticker must match. This allows MES and MNQ data
         to coexist for the same source (e.g., REV alerts for both tickers).
 
         Caller is responsible for normalizing timestamps (e.g., full-day boundaries).
 
         Args:
             sources: List of source prefixes (e.g., ['REV', 'MAC'])
-            tickers: List of tickers (e.g., ['MES1', 'MNQ1'])
+            tickers: List of tickers (e.g., ['MES', 'MNQ'])
             min_ts: Start of date range (pre-normalized by caller)
             max_ts: End of date range (pre-normalized by caller)
 

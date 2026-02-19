@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './popover'
 interface TradingDatePickerProps {
   value: string // YYYY-MM-DD format
   onChange: (date: string) => void
-  ticker?: string // Ticker for market closure checks (defaults to MES1)
+  ticker?: string // Ticker for market closure checks (defaults to MES)
   maxDate?: Date
   minDate?: Date
   className?: string
@@ -66,7 +66,7 @@ const holidayCache = getHolidayCache()
 export function TradingDatePicker({
   value,
   onChange,
-  ticker = 'MES1',
+  ticker = 'MES',
   maxDate,
   minDate,
   className,

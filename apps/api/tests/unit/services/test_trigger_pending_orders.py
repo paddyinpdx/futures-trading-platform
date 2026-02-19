@@ -23,7 +23,7 @@ from services.trading.trade_service import TradeService
 from tests.unit.conftest import insert_test_trade
 
 _CONFIG = SystemConfig(
-    accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES1")],
+    accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES")],
     active_account="Test",
 )
 
@@ -55,7 +55,7 @@ class TestBullishLimitOrders:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6945.0, time_context=None
+                ticker="MES", current_price=6945.0, time_context=None
             )
 
         service._create_trade.assert_called_once()
@@ -83,7 +83,7 @@ class TestBullishLimitOrders:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6940.0, time_context=None
+                ticker="MES", current_price=6940.0, time_context=None
             )
 
         service._create_trade.assert_called_once()
@@ -104,7 +104,7 @@ class TestBullishLimitOrders:
 
         service._create_trade = AsyncMock()
 
-        await service.trigger_pending_orders(ticker="MES1", current_price=6950.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=6950.0, time_context=None)
 
         service._create_trade.assert_not_called()
 
@@ -140,7 +140,7 @@ class TestBearishLimitOrders:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6955.0, time_context=None
+                ticker="MES", current_price=6955.0, time_context=None
             )
 
         service._create_trade.assert_called_once()
@@ -164,7 +164,7 @@ class TestBearishLimitOrders:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6960.0, time_context=None
+                ticker="MES", current_price=6960.0, time_context=None
             )
 
         service._create_trade.assert_called_once()
@@ -185,7 +185,7 @@ class TestBearishLimitOrders:
 
         service._create_trade = AsyncMock()
 
-        await service.trigger_pending_orders(ticker="MES1", current_price=6950.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=6950.0, time_context=None)
 
         service._create_trade.assert_not_called()
 
@@ -217,7 +217,7 @@ class TestDirectionValues:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6945.0, time_context=None
+                ticker="MES", current_price=6945.0, time_context=None
             )
 
         service._create_trade.assert_called_once()
@@ -241,7 +241,7 @@ class TestDirectionValues:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6955.0, time_context=None
+                ticker="MES", current_price=6955.0, time_context=None
             )
 
         service._create_trade.assert_called_once()
@@ -261,7 +261,7 @@ class TestPendingOrderEdgeCases:
         service = TradeService(db, _CONFIG)
         service._create_trade = AsyncMock()
 
-        await service.trigger_pending_orders(ticker="MES1", current_price=6950.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=6950.0, time_context=None)
 
         service._create_trade.assert_not_called()
 
@@ -294,7 +294,7 @@ class TestPendingOrderEdgeCases:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6940.0, time_context=None
+                ticker="MES", current_price=6940.0, time_context=None
             )
 
         # Only bullish should trigger
@@ -322,7 +322,7 @@ class TestPendingOrderEdgeCases:
         service._create_trade = AsyncMock(return_value={"id": "new"})
 
         # Price at 6940 — below entry but above limit (6930)
-        await service.trigger_pending_orders(ticker="MES1", current_price=6940.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=6940.0, time_context=None)
 
         # Should NOT trigger because limit is 6930, not 6950
         service._create_trade.assert_not_called()
@@ -346,7 +346,7 @@ class TestPendingOrderEdgeCases:
         with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
-                ticker="MES1", current_price=6945.0, time_context=None
+                ticker="MES", current_price=6945.0, time_context=None
             )
 
         service._create_trade.assert_called_once()
@@ -377,7 +377,7 @@ class TestFVGREVInvalidation:
 
         service._create_trade = AsyncMock()
 
-        await service.trigger_pending_orders(ticker="MES1", current_price=5999.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=5999.0, time_context=None)
 
         # Should invalidate, NOT trigger
         service._create_trade.assert_not_called()
@@ -403,7 +403,7 @@ class TestFVGREVInvalidation:
         service._create_trade = AsyncMock()
 
         # Price well above both cancel and limit — no trigger, no invalidation
-        await service.trigger_pending_orders(ticker="MES1", current_price=6100.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=6100.0, time_context=None)
 
         service._create_trade.assert_not_called()
 
@@ -427,7 +427,7 @@ class TestFVGREVInvalidation:
 
         service._create_trade = AsyncMock()
 
-        await service.trigger_pending_orders(ticker="MES1", current_price=6001.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=6001.0, time_context=None)
 
         service._create_trade.assert_not_called()
 
@@ -451,7 +451,7 @@ class TestFVGREVInvalidation:
 
         service._create_trade = AsyncMock()
 
-        await service.trigger_pending_orders(ticker="MES1", current_price=5900.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=5900.0, time_context=None)
 
         service._create_trade.assert_not_called()
 
@@ -475,7 +475,7 @@ class TestFVGREVInvalidation:
         service._create_trade = AsyncMock()
 
         # Price well above limit — won't trigger, and no cancel_pending_price
-        await service.trigger_pending_orders(ticker="MES1", current_price=7000.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=7000.0, time_context=None)
 
         service._create_trade.assert_not_called()
 
@@ -500,7 +500,7 @@ class TestFVGREVInvalidation:
         service._create_trade = AsyncMock()
 
         # Price at 5998 — below both limit (6005) AND cancel (6000)
-        await service.trigger_pending_orders(ticker="MES1", current_price=5998.0, time_context=None)
+        await service.trigger_pending_orders(ticker="MES", current_price=5998.0, time_context=None)
 
         # Should invalidate, NOT trigger
         service._create_trade.assert_not_called()

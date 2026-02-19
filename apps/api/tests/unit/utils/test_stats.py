@@ -285,7 +285,7 @@ class TestRealisticTradingScenarios:
             "initial_quantity": qty,
             "status": status,
             "pnl_points": Decimal(str(pnl_points)),
-            "ticker": "MES1",
+            "ticker": "MES",
             "backtest_run_id": "run-1",
             "opened_at": opened_at or datetime(2026, 1, 29, 14, 0, tzinfo=timezone.utc),
         }

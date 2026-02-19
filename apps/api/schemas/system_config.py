@@ -76,7 +76,7 @@ class SystemConfig(BaseModel):
     active_account: str = Field(default="Demo", description="Active account name for auto-trading")
 
     allowed_tickers: list[str] = Field(
-        default_factory=lambda: ["SPX", "MES1"], description="Tickers allowed for trading"
+        default_factory=lambda: ["SPX", "MES"], description="Tickers allowed for trading"
     )
 
     def get_account(self, name: str) -> AccountConfig | None:

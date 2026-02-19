@@ -45,7 +45,7 @@ class TestEODPendingCancellation:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 pending_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),
@@ -93,7 +93,7 @@ class TestEODPendingCancellation:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 pending_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),
@@ -140,7 +140,7 @@ class TestEODPendingCancellation:
                     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     """,
                     pid,
-                    "MES1",
+                    "MES",
                     "long" if i % 2 == 0 else "short",
                     Decimal(str(6000 + i * 10)),
                     Decimal(str(6000 + i * 10)),
@@ -192,7 +192,7 @@ class TestFVGREVInvalidation:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 """,
                 pending_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6010.00"),
                 Decimal("6010.00"),
@@ -210,7 +210,7 @@ class TestFVGREVInvalidation:
 
             # Price drops below cancel_pending_price
             await service.trigger_pending_orders(
-                ticker="MES1",
+                ticker="MES",
                 current_price=5999.0,
                 time_context=None,
             )
@@ -245,7 +245,7 @@ class TestFVGREVInvalidation:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 """,
                 pending_id,
-                "MES1",
+                "MES",
                 "short",
                 Decimal("5990.00"),
                 Decimal("5990.00"),
@@ -263,7 +263,7 @@ class TestFVGREVInvalidation:
 
             # Price rises above cancel_pending_price
             await service.trigger_pending_orders(
-                ticker="MES1",
+                ticker="MES",
                 current_price=6001.0,
                 time_context=None,
             )
@@ -297,7 +297,7 @@ class TestFVGREVInvalidation:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 """,
                 pending_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),  # No cancel_pending_price
@@ -315,7 +315,7 @@ class TestFVGREVInvalidation:
             # Price ABOVE limit - won't trigger (bullish triggers when price <= limit)
             # And no cancel_pending_price means it can't be invalidated
             await service.trigger_pending_orders(
-                ticker="MES1",
+                ticker="MES",
                 current_price=7000.0,  # Above limit, won't trigger
                 time_context=None,
             )
@@ -352,7 +352,7 @@ class TestManualCancellation:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 pending_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),
@@ -392,7 +392,7 @@ class TestManualCancellation:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 pending_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),
@@ -440,7 +440,7 @@ class TestGetPendingTradesIncludesCancelled:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 active_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),
@@ -458,7 +458,7 @@ class TestGetPendingTradesIncludesCancelled:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 cancelled_id,
-                "MES1",
+                "MES",
                 "short",
                 Decimal("6100.00"),
                 Decimal("6100.00"),
@@ -476,7 +476,7 @@ class TestGetPendingTradesIncludesCancelled:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7)
                 """,
                 regular_closed_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6000.00"),
                 "closed",
@@ -522,7 +522,7 @@ class TestGetPendingTradesIncludesCancelled:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 """,
                 trade_id,
-                "MES1",
+                "MES",
                 "long",
                 Decimal("6050.00"),
                 Decimal("6050.00"),  # Has limit_price
@@ -574,7 +574,7 @@ class TestCancellationStatusValues:
                     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                     """,
                     trade_id,
-                    "MES1",
+                    "MES",
                     "long",
                     Decimal("6050.00"),
                     Decimal("6050.00"),

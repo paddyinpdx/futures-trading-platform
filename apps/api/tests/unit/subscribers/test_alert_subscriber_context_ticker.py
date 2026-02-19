@@ -2,11 +2,11 @@
 Tests for AlertQualifierSubscriber context ticker resolution.
 
 Verifies that qualification lookups (levels, zones, conditions) use the
-POSITION ticker (e.g. MES1) not the alert source ticker (e.g. SPX).
+POSITION ticker (e.g. MES) not the alert source ticker (e.g. SPX).
 
 Bug context: TimeContext stores data for the position ticker. When
-the alert comes from SPX but we trade MES1, passing "SPX" to
-get_levels() returned empty dicts because TimeContext.ticker == "MES1".
+the alert comes from SPX but we trade MES, passing "SPX" to
+get_levels() returned empty dicts because TimeContext.ticker == "MES".
 This caused zero qualification adjustments for all cross-ticker backtests.
 """
 
@@ -28,9 +28,9 @@ class TestTimeContextCrossTickerLookup:
     """Verify TimeContext returns empty for mismatched tickers."""
 
     def _make_time_context(self) -> TimeContext:
-        """Create a TimeContext loaded with MES1 data."""
+        """Create a TimeContext loaded with MES data."""
         now = datetime(2026, 2, 4, 10, 0, tzinfo=PT)
-        tc = TimeContext(ticker="MES1")
+        tc = TimeContext(ticker="MES")
         tc.current_time = now
         tc.levels = [
             {
@@ -58,7 +58,7 @@ class TestTimeContextCrossTickerLookup:
         tc.market_conditions = [
             {
                 "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-                "ticker": "MES1",
+                "ticker": "MES",
                 "volatility_percentile": 50,
                 "opinion_score": 0.8,
                 "momentum_state": "BullAccel",
@@ -69,40 +69,40 @@ class TestTimeContextCrossTickerLookup:
         return tc
 
     def test_get_levels_with_matching_ticker_returns_data(self):
-        """get_levels('MES1') should return levels when TimeContext has MES1."""
+        """get_levels('MES') should return levels when TimeContext has MES."""
         tc = self._make_time_context()
-        levels = tc.get_levels("MES1")
+        levels = tc.get_levels("MES")
         assert len(levels) == 2
         assert "prior_rth_high" in levels
         assert "vwap" in levels
 
     def test_get_levels_with_wrong_ticker_returns_empty(self):
-        """get_levels('SPX') should return empty when TimeContext has MES1."""
+        """get_levels('SPX') should return empty when TimeContext has MES."""
         tc = self._make_time_context()
         levels = tc.get_levels("SPX")
         assert levels == {}
 
     def test_get_active_zones_with_matching_ticker_returns_data(self):
-        """get_active_zones('MES1') should return zones when TimeContext has MES1."""
+        """get_active_zones('MES') should return zones when TimeContext has MES."""
         tc = self._make_time_context()
-        zones = tc.get_active_zones("MES1")
+        zones = tc.get_active_zones("MES")
         assert len(zones) == 1
 
     def test_get_active_zones_with_wrong_ticker_returns_empty(self):
-        """get_active_zones('SPX') should return empty when TimeContext has MES1."""
+        """get_active_zones('SPX') should return empty when TimeContext has MES."""
         tc = self._make_time_context()
         zones = tc.get_active_zones("SPX")
         assert zones == []
 
     def test_get_market_conditions_with_matching_ticker_returns_data(self):
-        """get_market_conditions('MES1') should return conditions."""
+        """get_market_conditions('MES') should return conditions."""
         tc = self._make_time_context()
-        conditions = tc.get_market_conditions("MES1")
+        conditions = tc.get_market_conditions("MES")
         assert conditions is not None
         assert conditions["opinion_score"] == 0.8
 
     def test_get_market_conditions_with_wrong_ticker_returns_none(self):
-        """get_market_conditions('SPX') should return None when TimeContext has MES1."""
+        """get_market_conditions('SPX') should return None when TimeContext has MES."""
         tc = self._make_time_context()
         conditions = tc.get_market_conditions("SPX")
         assert conditions is None
@@ -113,14 +113,14 @@ class TestAlertSubscriberUsesPositionTicker:
     Verify AlertQualifierSubscriber uses position ticker for context lookups.
 
     The subscriber receives alerts with ticker=SPX but the profile's position
-    ticker is MES1. Context lookups must use MES1 to find levels/zones/conditions.
+    ticker is MES. Context lookups must use MES to find levels/zones/conditions.
     """
 
     @pytest.fixture
     def time_context(self):
-        """TimeContext loaded with MES1 data including levels near alert price."""
+        """TimeContext loaded with MES data including levels near alert price."""
         now = datetime(2026, 2, 4, 10, 0, tzinfo=PT)
-        tc = TimeContext(ticker="MES1")
+        tc = TimeContext(ticker="MES")
         tc.current_time = now
         # Level near the alert price (6000) — should produce alignment adjustment
         tc.levels = [
@@ -147,12 +147,12 @@ class TestAlertSubscriberUsesPositionTicker:
 
     @pytest.fixture
     def mes1_alert_event(self, time_context):
-        """TradeAlertStoredEvent from MES1 with backtest context."""
+        """TradeAlertStoredEvent from MES with backtest context."""
         return TradeAlertStoredEvent(
             alert_id=str(uuid4()),
-            ticker="MES1",
+            ticker="MES",
             source="REV",
-            message="REV|MES1|bullish|Engulfment|6000.00",
+            message="REV|MES|bullish|Engulfment|6000.00",
             direction="bullish",
             price=6000.0,
             icons="",
@@ -163,12 +163,12 @@ class TestAlertSubscriberUsesPositionTicker:
 
     @pytest.fixture
     def profile_settings(self):
-        """Profile settings with position ticker MES1."""
+        """Profile settings with position ticker MES."""
         from schemas.trading_profiles import ProfileSettings
 
         return ProfileSettings.model_validate(
             {
-                "position": {"ticker": "MES1", "quantity": 5},
+                "position": {"ticker": "MES", "quantity": 5},
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True},
@@ -189,16 +189,16 @@ class TestAlertSubscriberUsesPositionTicker:
         self, mes1_alert_event, profile_settings, time_context
     ):
         """
-        Context lookups should use the position ticker (MES1).
+        Context lookups should use the position ticker (MES).
 
         This test calls get_levels directly on the TimeContext to verify
         the subscriber uses the correct ticker for context data.
         """
-        # SPX lookup returns nothing (TimeContext is loaded with MES1)
+        # SPX lookup returns nothing (TimeContext is loaded with MES)
         assert time_context.get_levels("SPX") == {}
 
-        # MES1 lookup returns our levels
-        mes_levels = time_context.get_levels("MES1")
+        # MES lookup returns our levels
+        mes_levels = time_context.get_levels("MES")
         assert len(mes_levels) == 2
         assert "vwap" in mes_levels
         assert "prior_rth_low" in mes_levels
@@ -236,7 +236,7 @@ class TestAlertSubscriberUsesPositionTicker:
             "timezone": TIMEZONE_PT,
             "market_open": "06:30",
             "market_close": "13:00",
-            "allowed_tickers": ["MES1", "SPX"],
+            "allowed_tickers": ["MES", "SPX"],
         }
 
         subscriber = AlertQualifierSubscriber(
@@ -250,7 +250,7 @@ class TestAlertSubscriberUsesPositionTicker:
         self, mes1_alert_event, profile_settings
     ):
         """
-        Full subscriber handle() with MES1 alert and MES1 position ticker
+        Full subscriber handle() with MES alert and MES position ticker
         should produce non-zero level alignment adjustments.
 
         Mocks DB and profile config, but uses real TimeContext and qualifier.
@@ -309,7 +309,7 @@ class TestAlertSubscriberUsesPositionTicker:
         """
         # TimeContext with NO prices at the current time — simulates a gap
         # in price data (e.g., data feed issue during RTH)
-        tc = TimeContext(ticker="MES1")
+        tc = TimeContext(ticker="MES")
         tc.current_time = datetime(2026, 2, 4, 10, 0, tzinfo=PT)  # During RTH
         tc.levels = []
         tc.zones = []
@@ -318,9 +318,9 @@ class TestAlertSubscriberUsesPositionTicker:
 
         event = TradeAlertStoredEvent(
             alert_id=str(uuid4()),
-            ticker="MES1",
+            ticker="MES",
             source="FVGREV",
-            message="FVGREV|MES1|bullish|Engulfment|6000.00",
+            message="FVGREV|MES|bullish|Engulfment|6000.00",
             direction="bullish",
             price=6000.0,
             icons="",

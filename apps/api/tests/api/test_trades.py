@@ -229,7 +229,7 @@ class TestManualTradeLimitOrders:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "short",
                 "price": 6950.0,
                 "price_profit_target": 6920.0,

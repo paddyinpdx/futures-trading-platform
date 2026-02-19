@@ -74,7 +74,7 @@ async def handle_context_alert(
     source = parsed.get("source", "unknown")
     ticker = parsed.get("ticker", "unknown")
 
-    # Strip "!" from ticker symbols (e.g., "MES1!" -> "MES1")
+    # Strip "!" from ticker symbols (e.g., "MES!" -> "MES")
     ticker = ticker.replace("!", "")
 
     alert_type = parsed["type"]

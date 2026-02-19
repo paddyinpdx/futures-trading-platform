@@ -82,7 +82,7 @@ router = APIRouter(prefix="/trades", tags=["Trades"])
     summary="Check Market Status",
 )
 async def check_market_status(
-    ticker: str = Query(..., description="Ticker symbol (e.g., MES1, MNQ1)"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., MES, MNQ)"),
     date: Optional[str] = Query(default=None, description="Date in YYYY-MM-DD format"),
 ) -> MarketStatusResponse | MarketDateCheckResponse:
     """
@@ -925,7 +925,7 @@ async def open_manual_trade(
                 details={"account": body.account},
             )
 
-    # Validate ticker (normalize to handle MES1 vs MES1! variants)
+    # Validate ticker (normalize to handle MES vs MES! variants)
     allowed_tickers = engine.system_config.allowed_tickers
     normalized_allowed = [normalize_ticker(t) for t in allowed_tickers]
     normalized_ticker = normalize_ticker(body.ticker)

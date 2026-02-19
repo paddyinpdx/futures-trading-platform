@@ -54,7 +54,7 @@ class TestConditionsCurrentAPI:
     @pytest.mark.asyncio
     async def test_get_current_conditions_normalizes_ticker(self, client):
         """GET conditions/current - ticker with ! is normalized"""
-        response = await client.get("conditions/current", params={"ticker": "MES1!"})
+        response = await client.get("conditions/current", params={"ticker": "MES!"})
 
         assert response.status_code == 200
         data = response.json()
@@ -65,11 +65,11 @@ class TestConditionsCurrentAPI:
     async def test_get_current_conditions_structure(self, client):
         """GET conditions/current - verify response structure
 
-        REQUIRES: Seed data with market conditions for MES1.
-        Note: Conditions come from futures (MES1), not SPX directly.
+        REQUIRES: Seed data with market conditions for MES.
+        Note: Conditions come from futures (MES), not SPX directly.
         """
-        # Use MES1 - conditions are reported from futures charts
-        response = await client.get("conditions/current", params={"ticker": "MES1", "limit": 1})
+        # Use MES - conditions are reported from futures charts
+        response = await client.get("conditions/current", params={"ticker": "MES", "limit": 1})
 
         assert response.status_code == 200
         data = response.json()
@@ -77,7 +77,7 @@ class TestConditionsCurrentAPI:
 
         # MUST have conditions from seed data
         assert len(data["items"]) > 0, (
-            "No market conditions found for MES1. Seed data must include conditions. "
+            "No market conditions found for MES. Seed data must include conditions. "
             "See tests/fixtures/seed_data.sql"
         )
 
@@ -85,7 +85,7 @@ class TestConditionsCurrentAPI:
         condition = data["items"][0]
         assert isinstance(condition, dict)
         assert "ticker" in condition, "Condition missing 'ticker'"
-        assert condition["ticker"] == "MES1"
+        assert condition["ticker"] == "MES"
 
 
 class TestConditionsCriteriaAPI:

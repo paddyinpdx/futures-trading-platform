@@ -28,7 +28,7 @@ class TradeAlertRequest(BaseModel):
     Trades/positions use long/short (position direction).
     """
 
-    ticker: str = Field(description="Ticker symbol (e.g., SPX, MES1)")
+    ticker: str = Field(description="Ticker symbol (e.g., SPX, MES)")
     source: str = Field(description="Alert source indicator (e.g., REV, MAC)")
     direction: Literal["bullish", "bearish"] = Field(
         description="Alert direction: bullish or bearish (NOT long/short)"

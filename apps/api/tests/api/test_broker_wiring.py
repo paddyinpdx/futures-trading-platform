@@ -19,7 +19,7 @@ def _live_config() -> SystemConfig:
     """SystemConfig with live_trading=True for broker tests."""
     return SystemConfig(
         live_trading=True,
-        accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES1")],
+        accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES")],
         active_account="Test",
     )
 
@@ -70,7 +70,7 @@ class TestCloseTradeDBState:
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         assert float(row["exit_price"]) == 6060.0
-        # Long: (6060 - 6050) = 10 pts; MES1 multiplier=5, qty=1 → $50 / (5*1) = 10.0
+        # Long: (6060 - 6050) = 10 pts; MES multiplier=5, qty=1 → $50 / (5*1) = 10.0
         assert float(row["pnl_points"]) == 10.0
 
         # Verify trade_exits record exists with correct values
@@ -85,7 +85,7 @@ class TestCloseTradeDBState:
 
         # Verify broker: stop cancelled + exit order placed
         ibkr.cancel_order.assert_called_once_with(101)
-        ibkr.place_market_order.assert_called_once_with("MES1", "SELL", 1)
+        ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
 
     @pytest.mark.asyncio
     async def test_close_short_trade_pnl(self, db_pool, test_data):
@@ -186,7 +186,7 @@ class TestCheckLiveOrdersDB:
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
         svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
 
-        result = await svc.check_live_orders("MES1")
+        result = await svc.check_live_orders("MES")
 
         assert len(result) == 1
 
@@ -218,7 +218,7 @@ class TestCheckLiveOrdersDB:
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
         svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
 
-        await svc.check_live_orders("MES1")
+        await svc.check_live_orders("MES")
 
         # exit_settings has stop_loss_points=15.0; new stop = 6050.50 - 15 = 6035.50
         ibkr.modify_stop_order.assert_called_once_with(501, 6035.50)
@@ -249,7 +249,7 @@ class TestCheckLiveOrdersDB:
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
         svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
 
-        result = await svc.check_live_orders("MES1")
+        result = await svc.check_live_orders("MES")
 
         assert len(result) == 1
 
@@ -290,11 +290,11 @@ class TestReconcilePositionsDB:
 
         ibkr = _mock_ibkr()
         ibkr.get_positions = AsyncMock(
-            return_value=[{"ticker": "MES1", "quantity": 1, "avg_cost": 6050.0}]
+            return_value=[{"ticker": "MES", "quantity": 1, "avg_cost": 6050.0}]
         )
         svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
 
-        result = await svc.reconcile_positions("MES1")
+        result = await svc.reconcile_positions("MES")
 
         assert result == 0
         mock_notify.assert_not_called()
@@ -312,11 +312,11 @@ class TestReconcilePositionsDB:
 
         ibkr = _mock_ibkr()
         ibkr.get_positions = AsyncMock(
-            return_value=[{"ticker": "MES1", "quantity": 2, "avg_cost": 6050.0}]
+            return_value=[{"ticker": "MES", "quantity": 2, "avg_cost": 6050.0}]
         )
         svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
 
-        result = await svc.reconcile_positions("MES1")
+        result = await svc.reconcile_positions("MES")
 
         assert result == 1
         mock_notify.assert_called_once()
@@ -333,7 +333,7 @@ class TestReconcilePositionsDB:
         ibkr.get_positions = AsyncMock(return_value=[])
         svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
 
-        result = await svc.reconcile_positions("MES1")
+        result = await svc.reconcile_positions("MES")
 
         # IBKR=0, DB=0 (paper trade not counted) → no discrepancy
         assert result == 0

@@ -54,14 +54,14 @@ class TestGetEmaLevel:
 
         result = await real_method(
             mock_monitoring_service,
-            ticker="MES1",
+            ticker="MES",
             timeframe="5m",
             period=8,
             time_context=None,  # Live mode
         )
 
         assert result == 6950.0
-        mock_repos.levels.get_level_by_name.assert_called_with("MES1", "5m8EMA")
+        mock_repos.levels.get_level_by_name.assert_called_with("MES", "5m8EMA")
 
     @pytest.mark.asyncio
     async def test_live_mode_returns_none_when_no_ema(self, mock_repos, mock_monitoring_service):
@@ -76,7 +76,7 @@ class TestGetEmaLevel:
 
         result = await real_method(
             mock_monitoring_service,
-            ticker="MES1",
+            ticker="MES",
             timeframe="5m",
             period=8,
             time_context=None,
@@ -93,21 +93,21 @@ class TestGetEmaLevel:
         pt_tz = PT_TZ
         time_context = MagicMock()
         time_context.current_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-        time_context.levels = {"MES1": {"5m8EMA": 6955.0}}  # Has levels = backtest mode
+        time_context.levels = {"MES": {"5m8EMA": 6955.0}}  # Has levels = backtest mode
         time_context.get_level = MagicMock(return_value=6955.0)
 
         real_method = TradeMonitoringService._get_ema_level
 
         result = await real_method(
             mock_monitoring_service,
-            ticker="MES1",
+            ticker="MES",
             timeframe="5m",
             period=8,
             time_context=time_context,
         )
 
         assert result == 6955.0
-        time_context.get_level.assert_called_with("MES1", "5m8EMA")
+        time_context.get_level.assert_called_with("MES", "5m8EMA")
 
     @pytest.mark.asyncio
     async def test_different_timeframe_and_period(self, mock_repos, mock_monitoring_service):
@@ -120,13 +120,13 @@ class TestGetEmaLevel:
 
         await real_method(
             mock_monitoring_service,
-            ticker="MES1",
+            ticker="MES",
             timeframe="1h",
             period=21,
             time_context=None,
         )
 
-        mock_repos.levels.get_level_by_name.assert_called_with("MES1", "1h21EMA")
+        mock_repos.levels.get_level_by_name.assert_called_with("MES", "1h21EMA")
 
     @pytest.mark.asyncio
     async def test_backtest_compute_from_prices_fallback(self, mock_repos, mock_monitoring_service):
@@ -144,14 +144,14 @@ class TestGetEmaLevel:
 
         result = await real_method(
             mock_monitoring_service,
-            ticker="MES1",
+            ticker="MES",
             timeframe="5m",
             period=5,
             time_context=time_context,
         )
 
         assert result == 6042.5
-        time_context.get_computed_ema.assert_called_with("MES1", "5m", 5)
+        time_context.get_computed_ema.assert_called_with("MES", "5m", 5)
 
     @pytest.mark.asyncio
     async def test_live_mode_compute_from_prices_fallback(
@@ -167,14 +167,14 @@ class TestGetEmaLevel:
 
         result = await real_method(
             mock_monitoring_service,
-            ticker="MES1",
+            ticker="MES",
             timeframe="5m",
             period=5,
             time_context=None,
         )
 
         assert result == 6038.75
-        mock_monitoring_service._compute_ema_from_db_prices.assert_called_with("MES1", "5m", 5)
+        mock_monitoring_service._compute_ema_from_db_prices.assert_called_with("MES", "5m", 5)
 
     @pytest.mark.asyncio
     async def test_backtest_compute_returns_none_when_insufficient_data(
@@ -194,7 +194,7 @@ class TestGetEmaLevel:
 
         result = await real_method(
             mock_monitoring_service,
-            ticker="MES1",
+            ticker="MES",
             timeframe="5m",
             period=5,
             time_context=time_context,

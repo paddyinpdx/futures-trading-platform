@@ -7,10 +7,10 @@ This is a pure service that fetches prices:
 
 Usage:
     # Historical price
-    price, source = await price_service.get_price("MES1", at=some_datetime)
+    price, source = await price_service.get_price("MES", at=some_datetime)
 
     # All prices for a date (backtesting)
-    prices = await price_service.get_historical_prices("MES1", date(2025, 1, 15))
+    prices = await price_service.get_historical_prices("MES", date(2025, 1, 15))
 """
 
 from datetime import date, datetime, tzinfo
@@ -54,7 +54,7 @@ class PriceFetcher:
         Get price for ticker.
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1")
+            ticker: Ticker symbol (e.g., "MES")
             at: None = no live price available from this service
                 datetime = historical price (DB)
 
@@ -79,7 +79,7 @@ class PriceFetcher:
         Loads from database (primary source for historical data).
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1")
+            ticker: Ticker symbol (e.g., "MES")
             target_date: Date to fetch prices for
 
         Returns:

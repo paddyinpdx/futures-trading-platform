@@ -287,7 +287,7 @@ async def submit_manual_alert(
 
     The message should be in TradingView format, e.g.:
     - "REV|SPX|bullish|Pin Bar|6050.25"
-    - "REVM|MES1|bearish|Engulfing|5950.00"
+    - "REVM|MES|bearish|Engulfing|5950.00"
 
     Format: SOURCE|TICKER|DIRECTION|PATTERN|PRICE
 

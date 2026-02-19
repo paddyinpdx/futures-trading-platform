@@ -53,7 +53,7 @@ class TestGetTradesForDateNoBacktest:
         today = date(2026, 2, 12)
         day_start = datetime(2026, 2, 12, tzinfo=pytz.UTC)
 
-        live_trades = [{"id": uuid4(), "status": "open", "ticker": "MES1"}]
+        live_trades = [{"id": uuid4(), "status": "open", "ticker": "MES"}]
         mock_trades.get_non_backtest_trades.return_value = live_trades
 
         result = await repos.get_trades_for_date("open", today, day_start)
@@ -109,7 +109,7 @@ class TestGetTradesForDateNoBacktest:
         yesterday_trade = {
             "id": uuid4(),
             "status": "open",
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 18, 19, 40, tzinfo=pytz.UTC),
         }
         mock_trades.get_non_backtest_trades.return_value = [yesterday_trade]
@@ -501,14 +501,14 @@ class TestGetEffectiveOpenTradesBacktestMode:
         repos, mock_trades, _ = mock_repos
         run_id = uuid4()
 
-        bt_trade = {"id": uuid4(), "status": "open", "ticker": "MES1", "backtest_run_id": run_id}
+        bt_trade = {"id": uuid4(), "status": "open", "ticker": "MES", "backtest_run_id": run_id}
         mock_trades.get_open_trades_by_ticker.return_value = [bt_trade]
 
-        result = await repos.get_effective_open_trades(backtest_run_id=run_id, ticker="MES1")
+        result = await repos.get_effective_open_trades(backtest_run_id=run_id, ticker="MES")
 
         assert result == [bt_trade]
         mock_trades.get_open_trades_by_ticker.assert_called_once_with(
-            ticker="MES1", backtest_run_id=run_id, today_start=None
+            ticker="MES", backtest_run_id=run_id, today_start=None
         )
 
     @pytest.mark.asyncio
@@ -539,7 +539,7 @@ class TestGetEffectiveOpenTradesNoBacktest:
         live_trade = {
             "id": uuid4(),
             "status": "open",
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
         }
         mock_trades.get_non_backtest_trades.return_value = [live_trade]
@@ -569,7 +569,7 @@ class TestGetEffectiveOpenTradesNoBacktest:
         mes_trade = {
             "id": uuid4(),
             "status": "open",
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
         }
         spx_trade = {
@@ -580,10 +580,10 @@ class TestGetEffectiveOpenTradesNoBacktest:
         }
         mock_trades.get_non_backtest_trades.return_value = [mes_trade, spx_trade]
 
-        result = await repos.get_effective_open_trades(ticker="MES1", today_start=today_start)
+        result = await repos.get_effective_open_trades(ticker="MES", today_start=today_start)
 
         assert len(result) == 1
-        assert result[0]["ticker"] == "MES1"
+        assert result[0]["ticker"] == "MES"
 
 
 class TestGetEffectiveOpenTradesWithBacktestRun:
@@ -605,7 +605,7 @@ class TestGetEffectiveOpenTradesWithBacktestRun:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": run_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
         }
         mock_trades.get_trades_by_run.return_value = [bt_trade]
@@ -631,14 +631,14 @@ class TestGetEffectiveOpenTradesWithBacktestRun:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": run_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
         }
         sim_trade = {
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": None,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 11, tzinfo=pytz.UTC),
         }
         mock_trades.get_trades_by_run.return_value = [bt_trade]
@@ -668,7 +668,7 @@ class TestGetEffectiveOpenTradesWithBacktestRun:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": None,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
         }
         mock_trades.get_trades_by_run.return_value = []
@@ -695,7 +695,7 @@ class TestGetEffectiveOpenTradesWithBacktestRun:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": run_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
         }
         bt_spx = {
@@ -708,10 +708,10 @@ class TestGetEffectiveOpenTradesWithBacktestRun:
         mock_trades.get_trades_by_run.return_value = [bt_mes, bt_spx]
         mock_trades.get_non_backtest_trades.return_value = []
 
-        result = await repos.get_effective_open_trades(ticker="MES1", today_start=today_start)
+        result = await repos.get_effective_open_trades(ticker="MES", today_start=today_start)
 
         assert len(result) == 1
-        assert result[0]["ticker"] == "MES1"
+        assert result[0]["ticker"] == "MES"
 
     @pytest.mark.asyncio
     async def test_today_start_filter_on_combined_result(self, mock_repos):
@@ -731,7 +731,7 @@ class TestGetEffectiveOpenTradesWithBacktestRun:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": run_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 7, tzinfo=pytz.UTC),
         }
         # Backtest trade opened after today_start — included
@@ -739,7 +739,7 @@ class TestGetEffectiveOpenTradesWithBacktestRun:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": run_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 9, tzinfo=pytz.UTC),
         }
         mock_trades.get_trades_by_run.return_value = [early_bt, late_bt]
@@ -773,7 +773,7 @@ class TestGetEffectiveOpenTradesCarryForward:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": past_run_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 11, 10, tzinfo=pytz.UTC),
         }
         # First call: carry-forward check, second: actual fetch
@@ -785,7 +785,7 @@ class TestGetEffectiveOpenTradesCarryForward:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": None,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
         }
         mock_trades.get_non_backtest_trades.return_value = [live_trade]
@@ -815,7 +815,7 @@ class TestGetEffectiveOpenTradesCarryForward:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": past_run_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 11, 10, tzinfo=pytz.UTC),
         }
         mock_trades.get_trades_by_run.side_effect = [
@@ -826,7 +826,7 @@ class TestGetEffectiveOpenTradesCarryForward:
             "id": uuid4(),
             "status": "open",
             "backtest_run_id": None,
-            "ticker": "MES1",
+            "ticker": "MES",
             "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
         }
         mock_trades.get_non_backtest_trades.return_value = [live_trade]
@@ -854,7 +854,7 @@ class TestGetEffectiveOpenTradesCarryForward:
             {
                 "id": uuid4(),
                 "status": "open",
-                "ticker": "MES1",
+                "ticker": "MES",
                 "opened_at": datetime(2026, 2, 12, 10, tzinfo=pytz.UTC),
             }
         ]

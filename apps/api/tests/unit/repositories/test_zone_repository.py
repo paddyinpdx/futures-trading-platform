@@ -75,10 +75,10 @@ class TestGetCurrentZones:
         # Insert a zone with normalized ticker
         await db_with_sample_data.execute("""
             INSERT INTO zones (ticker, name, top_price, bottom_price, created_at)
-            VALUES ('MES1', 'TestZone', 6000.00, 5995.00, NOW())
+            VALUES ('MES', 'TestZone', 6000.00, 5995.00, NOW())
         """)
 
-        zones = await repo.get_current_zones("MES1!")
+        zones = await repo.get_current_zones("MES!")
 
         assert len(zones) == 1
         assert zones[0]["zone_type"] == "TestZone"

@@ -586,11 +586,11 @@ async def load_time_context(
     ]
 
     # Load market conditions
-    # SPX has no volume data, so conditions are reported under MES1 (ES futures proxy)
-    # Try SPX first, fall back to MES1
+    # SPX has no volume data, so conditions are reported under MES (ES futures proxy)
+    # Try SPX first, fall back to MES
     conditions_tickers = [ticker]
     if ticker == "SPX":
-        conditions_tickers = ["SPX", "MES1"]
+        conditions_tickers = ["SPX", "MES"]
 
     conditions_raw = []
     conditions_ticker = ticker

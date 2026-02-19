@@ -13,8 +13,8 @@ BEGIN;
 -- Trading Profiles (required for API startup)
 -- NOTE: stop_loss_points is always positive (points against the trade)
 INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
-  ('DEFAULT', '{"position":{"ticker":"MES1","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0},"tighter_stop":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"stop_loss_points":10.0},"max_open_trades":5},"qualification":{"alert_types":{"orb":{"enabled":true},"rev":{"enabled":true},"mac":{"enabled":true}}}}', TRUE, TRUE, 'Test profile'),
-  ('BACKTEST', '{"position":{"ticker":"MES1","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0},"tighter_stop":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"stop_loss_points":10.0},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', FALSE, FALSE, 'Backtest profile for testing');
+  ('DEFAULT', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0},"tighter_stop":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"stop_loss_points":10.0},"max_open_trades":5},"qualification":{"alert_types":{"orb":{"enabled":true},"rev":{"enabled":true},"mac":{"enabled":true}}}}', TRUE, TRUE, 'Test profile'),
+  ('BACKTEST', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0},"tighter_stop":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"stop_loss_points":10.0},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', FALSE, FALSE, 'Backtest profile for testing');
 
 -- Trade Alerts
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
@@ -26,7 +26,7 @@ INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_a
 
 -- Trade Alert Qualifications
 INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details, qualification_trace, created_at) VALUES
-  ('44e24ad8-b72b-4544-8157-1f358ff98843', '0ce494d2-8e9a-404a-9f82-9d571af6bf94', '{"tags": [], "action": "skip", "skip_reason": "freight_train:BearAccel", "nearest_support": null, "nearest_resistance": null}', '{"steps": [{"check": "Data Requirements", "effect": "✓ levels, conditions", "against": "SPX:levels,conditions"}, {"check": "Freight Train Gate", "effect": "Bullish into BearAccel", "against": "MES1:BearAccel"}], "result": {"action": "disqualified"}, "alert": {"direction": "bullish"}}', '2026-01-28T18:00:10.755880+00:00'),
+  ('44e24ad8-b72b-4544-8157-1f358ff98843', '0ce494d2-8e9a-404a-9f82-9d571af6bf94', '{"tags": [], "action": "skip", "skip_reason": "freight_train:BearAccel", "nearest_support": null, "nearest_resistance": null}', '{"steps": [{"check": "Data Requirements", "effect": "✓ levels, conditions", "against": "SPX:levels,conditions"}, {"check": "Freight Train Gate", "effect": "Bullish into BearAccel", "against": "MES:BearAccel"}], "result": {"action": "disqualified"}, "alert": {"direction": "bullish"}}', '2026-01-28T18:00:10.755880+00:00'),
   ('1518d2d9-8564-4a50-a8a7-ce161eb89039', 'd90b5907-d832-41b0-ac36-f774e357c5d9', '{"tags": [], "action": "trade", "skip_reason": null, "nearest_support": null, "nearest_resistance": null}', '{"steps": [{"check": "Data Requirements", "effect": "✓ levels, conditions", "against": "SPX:levels,conditions"}], "result": {"action": "qualified"}, "alert": {"direction": "bullish"}}', '2026-01-28T18:10:03.307264+00:00'),
   ('12fb5ccb-b3df-41bc-a6db-898dbc9c98c7', 'e0d86c80-0101-4903-9503-2da6311954bb', '{"tags": [], "action": "trade", "skip_reason": null, "nearest_support": null, "nearest_resistance": null}', '{"steps": [{"check": "Data Requirements", "effect": "✓ levels, conditions", "against": "SPX:levels,conditions"}], "result": {"action": "qualified"}, "alert": {"direction": "bearish"}}', '2026-01-28T16:24:51.690570+00:00');
 
@@ -41,9 +41,9 @@ INSERT INTO trades (id, opened_at, ticker, direction, entry_price, closed_at, ex
 
 -- Conditions
 INSERT INTO conditions (id, ticker, created_at, opinion_score, overextension, momentum_state, volatility_percentile, price_deviation, volume_surge, price_structure, time_multiplier, session_progress, source) VALUES
-  ('5ef3c772-dc46-4577-ba13-1fddeb92e964', 'MES1', '2026-01-28T19:30:00.413380+00:00', 1.50, 0.24, 'BearAccel', 99, 1.06, FALSE, 'TrendingUp', 1.00, 75, 'conditions-0dte'),
-  ('68ab3d35-2a98-4ccd-bb81-fd4c458225e2', 'MES1', '2026-01-28T19:25:00.476246+00:00', 1.00, 0.07, 'BullAccel', 96, 0.27, FALSE, 'TrendingDn', 1.00, 74, 'conditions-0dte'),
-  ('5875629e-9af5-4df0-b7d0-352c385c3297', 'MES1', '2026-01-28T19:20:08.490458+00:00', 1.00, 0.13, 'BullAccel', 88, 0.09, FALSE, 'TrendingDn', 1.00, 73, 'conditions-0dte');
+  ('5ef3c772-dc46-4577-ba13-1fddeb92e964', 'MES', '2026-01-28T19:30:00.413380+00:00', 1.50, 0.24, 'BearAccel', 99, 1.06, FALSE, 'TrendingUp', 1.00, 75, 'conditions-0dte'),
+  ('68ab3d35-2a98-4ccd-bb81-fd4c458225e2', 'MES', '2026-01-28T19:25:00.476246+00:00', 1.00, 0.07, 'BullAccel', 96, 0.27, FALSE, 'TrendingDn', 1.00, 74, 'conditions-0dte'),
+  ('5875629e-9af5-4df0-b7d0-352c385c3297', 'MES', '2026-01-28T19:20:08.490458+00:00', 1.00, 0.13, 'BullAccel', 88, 0.09, FALSE, 'TrendingDn', 1.00, 73, 'conditions-0dte');
 
 -- Levels
 INSERT INTO levels (id, ticker, name, display_name, price, source, tv_alert_message, created_at) VALUES
@@ -56,7 +56,7 @@ INSERT INTO levels (id, ticker, name, display_name, price, source, tv_alert_mess
   (232910, 'SPX', '5m21EMA', '5m 21 EMA', 6973.76, 'MA', 'MA|SPX|5m21EMA|6973.7639250856', '2026-01-28T19:30:29.170980+00:00'),
   (232909, 'SPX', 'D50EMA', 'Daily 50 EMA', 6859.52, 'MA', 'MA|SPX|D50EMA|6859.5154147141', '2026-01-28T19:30:29.164836+00:00'),
   (232908, 'SPX', '15m150SMA', '15m 150 SMA', 6934.34, 'MA', 'MA|SPX|15m150SMA|6934.3386', '2026-01-28T19:30:29.154203+00:00'),
-  (232907, 'MES1', 'rvw_d', 'Daily VWAP', 7015.06, 'RVW', 'RVW|MES1!|D|7015.0611328824', '2026-01-28T19:30:28.878098+00:00');
+  (232907, 'MES', 'rvw_d', 'Daily VWAP', 7015.06, 'RVW', 'RVW|MES!|D|7015.0611328824', '2026-01-28T19:30:28.878098+00:00');
 
 -- Zones
 INSERT INTO zones (id, ticker, name, top_price, bottom_price, tv_alert_message, invalidated_at, created_at) VALUES
@@ -67,22 +67,22 @@ INSERT INTO zones (id, ticker, name, top_price, bottom_price, tv_alert_message, 
   (542, 'SPX', 'demand', 6959.15, 6950.30, 'FVGNEW|SPX|demand|6959.15|6950.3', NULL, '2026-01-27T14:40:01.707959+00:00');
 
 
--- Synthetic SPX zones for testing (production only has MES1 zones)
+-- Synthetic SPX zones for testing (production only has MES zones)
 INSERT INTO zones (ticker, name, top_price, bottom_price, tv_alert_message, created_at) VALUES
   ('SPX', 'demand', 6950.00, 6945.00, 'SYNTHETIC|SPX|demand zone for testing', NOW() - INTERVAL '1 hour'),
   ('SPX', 'supply', 7000.00, 6995.00, 'SYNTHETIC|SPX|supply zone for testing', NOW() - INTERVAL '2 hours'),
   ('SPX', 'demand', 6900.00, 6895.00, 'SYNTHETIC|SPX|demand zone for testing', NOW() - INTERVAL '3 hours');
 -- Gaps
 INSERT INTO gaps (id, ticker, distance, direction, fill_price, tv_alert_message, filled_at, created_at) VALUES
-  ('4ffe43f7-5462-4953-9c9c-b280567f3a98', 'MES1', 13.46, 'up', 6988.82, 'KDL|MES1!|prior_rth_close:6978.57|gap:13.46|gapfill:6988.82|gapdir:up', NULL, '2026-01-28T15:09:18.313468+00:00'),
-  ('27b875e1-b4e1-4fba-9020-11f2a7718465', 'MES1', 9.72, 'up', 6988.81, 'KDL|MES1!|prior_rth_close:6978.57|gap:9.72|gapfill:6988.81|gapdir:up', '2026-01-28T15:09:18.310476+00:00', '2026-01-28T15:09:18.291659+00:00'),
-  ('46a1bbaa-63b8-4f30-8062-079efc3e8bb9', 'MES1', 1.12, 'up', 688.73, 'KDL|MES1!|prior_rth_close:685.31|gap:1.12|gapfill:688.73|gapdir:up', NULL, '2026-01-22T14:35:00.869432+00:00');
+  ('4ffe43f7-5462-4953-9c9c-b280567f3a98', 'MES', 13.46, 'up', 6988.82, 'KDL|MES!|prior_rth_close:6978.57|gap:13.46|gapfill:6988.82|gapdir:up', NULL, '2026-01-28T15:09:18.313468+00:00'),
+  ('27b875e1-b4e1-4fba-9020-11f2a7718465', 'MES', 9.72, 'up', 6988.81, 'KDL|MES!|prior_rth_close:6978.57|gap:9.72|gapfill:6988.81|gapdir:up', '2026-01-28T15:09:18.310476+00:00', '2026-01-28T15:09:18.291659+00:00'),
+  ('46a1bbaa-63b8-4f30-8062-079efc3e8bb9', 'MES', 1.12, 'up', 688.73, 'KDL|MES!|prior_rth_close:685.31|gap:1.12|gapfill:688.73|gapdir:up', NULL, '2026-01-22T14:35:00.869432+00:00');
 
 -- Level Alerts
 INSERT INTO level_alerts (id, created_at, ticker, source, level_name, level_price, current_price, distance, proximity_type, tv_alert_message, icons) VALUES
-  ('cf1f216f-9eae-45a1-9d01-4e00297104c5', '2026-01-28T19:31:19.737092+00:00', 'MES1', 'KDL', 'halfback', 0.00, 0.00, 0.00, 'near', 'MES1! approaching Developing Halfback', '📍'),
-  ('0a870230-0412-4d67-a711-6e0545fa17a0', '2026-01-28T19:31:19.718337+00:00', 'MES1', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MES1! approaching Settlement', '📍📏'),
-  ('9947c741-588b-4012-96fb-9a2313655c8c', '2026-01-28T19:26:28.893060+00:00', 'MES1', 'KDL', 'halfback', 0.00, 0.00, 0.00, 'cross', 'MES1! crossed below Prior Halfback', 'ℹ️');
+  ('cf1f216f-9eae-45a1-9d01-4e00297104c5', '2026-01-28T19:31:19.737092+00:00', 'MES', 'KDL', 'halfback', 0.00, 0.00, 0.00, 'near', 'MES! approaching Developing Halfback', '📍'),
+  ('0a870230-0412-4d67-a711-6e0545fa17a0', '2026-01-28T19:31:19.718337+00:00', 'MES', 'KDL', 'settlement', 0.00, 0.00, 0.00, 'near', 'MES! approaching Settlement', '📍📏'),
+  ('9947c741-588b-4012-96fb-9a2313655c8c', '2026-01-28T19:26:28.893060+00:00', 'MES', 'KDL', 'halfback', 0.00, 0.00, 0.00, 'cross', 'MES! crossed below Prior Halfback', 'ℹ️');
 
 
 -- Dynamic date adjustments for time-sensitive tests
@@ -92,94 +92,94 @@ WHERE status = 'closed' AND closed_at IS NOT NULL;
 -- Note: conditions timestamps are kept as-is to avoid unique constraint violations
 -- The original timestamps should be preserved for test reproducibility
 
--- MES1 prices for 2025-01-15 (sampled every 5 minutes during market hours)
+-- MES prices for 2025-01-15 (sampled every 5 minutes during market hours)
 -- Added for futures backtest tests (TestBacktestFuturesInstrumentType)
 INSERT INTO prices (created_at, ticker, price, source) VALUES
-  ('2025-01-15 14:30:00+00', 'MES1', 5967.00, 'DATABENTO'),
-  ('2025-01-15 14:35:00+00', 'MES1', 5968.50, 'DATABENTO'),
-  ('2025-01-15 14:40:00+00', 'MES1', 5963.25, 'DATABENTO'),
-  ('2025-01-15 14:45:00+00', 'MES1', 5974.00, 'DATABENTO'),
-  ('2025-01-15 14:50:00+00', 'MES1', 5982.50, 'DATABENTO'),
-  ('2025-01-15 14:55:00+00', 'MES1', 5975.75, 'DATABENTO'),
-  ('2025-01-15 15:00:00+00', 'MES1', 5980.75, 'DATABENTO'),
-  ('2025-01-15 15:05:00+00', 'MES1', 5983.75, 'DATABENTO'),
-  ('2025-01-15 15:10:00+00', 'MES1', 5982.75, 'DATABENTO'),
-  ('2025-01-15 15:15:00+00', 'MES1', 5984.25, 'DATABENTO'),
-  ('2025-01-15 15:20:00+00', 'MES1', 5990.50, 'DATABENTO'),
-  ('2025-01-15 15:25:00+00', 'MES1', 5987.25, 'DATABENTO'),
-  ('2025-01-15 15:30:00+00', 'MES1', 5985.50, 'DATABENTO'),
-  ('2025-01-15 15:35:00+00', 'MES1', 5983.25, 'DATABENTO'),
-  ('2025-01-15 15:40:00+00', 'MES1', 5978.50, 'DATABENTO'),
-  ('2025-01-15 15:45:00+00', 'MES1', 5979.00, 'DATABENTO'),
-  ('2025-01-15 15:50:00+00', 'MES1', 5975.25, 'DATABENTO'),
-  ('2025-01-15 15:55:00+00', 'MES1', 5978.50, 'DATABENTO'),
-  ('2025-01-15 16:00:00+00', 'MES1', 5974.25, 'DATABENTO'),
-  ('2025-01-15 16:05:00+00', 'MES1', 5978.75, 'DATABENTO'),
-  ('2025-01-15 16:10:00+00', 'MES1', 5975.75, 'DATABENTO'),
-  ('2025-01-15 16:15:00+00', 'MES1', 5977.00, 'DATABENTO'),
-  ('2025-01-15 16:20:00+00', 'MES1', 5973.25, 'DATABENTO'),
-  ('2025-01-15 16:25:00+00', 'MES1', 5974.25, 'DATABENTO'),
-  ('2025-01-15 16:30:00+00', 'MES1', 5971.25, 'DATABENTO'),
-  ('2025-01-15 16:35:00+00', 'MES1', 5959.50, 'DATABENTO'),
-  ('2025-01-15 16:40:00+00', 'MES1', 5964.25, 'DATABENTO'),
-  ('2025-01-15 16:45:00+00', 'MES1', 5959.50, 'DATABENTO'),
-  ('2025-01-15 16:50:00+00', 'MES1', 5961.25, 'DATABENTO'),
-  ('2025-01-15 16:55:00+00', 'MES1', 5959.50, 'DATABENTO'),
-  ('2025-01-15 17:00:00+00', 'MES1', 5961.25, 'DATABENTO'),
-  ('2025-01-15 17:05:00+00', 'MES1', 5965.00, 'DATABENTO'),
-  ('2025-01-15 17:10:00+00', 'MES1', 5970.00, 'DATABENTO'),
-  ('2025-01-15 17:15:00+00', 'MES1', 5970.50, 'DATABENTO'),
-  ('2025-01-15 17:20:00+00', 'MES1', 5968.25, 'DATABENTO'),
-  ('2025-01-15 17:25:00+00', 'MES1', 5967.75, 'DATABENTO'),
-  ('2025-01-15 17:30:00+00', 'MES1', 5972.00, 'DATABENTO'),
-  ('2025-01-15 17:35:00+00', 'MES1', 5975.50, 'DATABENTO'),
-  ('2025-01-15 17:40:00+00', 'MES1', 5978.75, 'DATABENTO'),
-  ('2025-01-15 17:45:00+00', 'MES1', 5979.50, 'DATABENTO'),
-  ('2025-01-15 17:50:00+00', 'MES1', 5979.00, 'DATABENTO'),
-  ('2025-01-15 17:55:00+00', 'MES1', 5976.75, 'DATABENTO'),
-  ('2025-01-15 18:00:00+00', 'MES1', 5971.25, 'DATABENTO'),
-  ('2025-01-15 18:05:00+00', 'MES1', 5977.75, 'DATABENTO'),
-  ('2025-01-15 18:10:00+00', 'MES1', 5975.50, 'DATABENTO'),
-  ('2025-01-15 18:15:00+00', 'MES1', 5977.75, 'DATABENTO'),
-  ('2025-01-15 18:20:00+00', 'MES1', 5981.25, 'DATABENTO'),
-  ('2025-01-15 18:25:00+00', 'MES1', 5981.25, 'DATABENTO'),
-  ('2025-01-15 18:30:00+00', 'MES1', 5984.00, 'DATABENTO'),
-  ('2025-01-15 18:35:00+00', 'MES1', 5984.25, 'DATABENTO'),
-  ('2025-01-15 18:40:00+00', 'MES1', 5983.50, 'DATABENTO'),
-  ('2025-01-15 18:45:00+00', 'MES1', 5985.50, 'DATABENTO'),
-  ('2025-01-15 18:50:00+00', 'MES1', 5985.50, 'DATABENTO'),
-  ('2025-01-15 18:55:00+00', 'MES1', 5988.00, 'DATABENTO'),
-  ('2025-01-15 19:00:00+00', 'MES1', 5986.75, 'DATABENTO'),
-  ('2025-01-15 19:05:00+00', 'MES1', 5988.50, 'DATABENTO'),
-  ('2025-01-15 19:10:00+00', 'MES1', 5987.75, 'DATABENTO'),
-  ('2025-01-15 19:15:00+00', 'MES1', 5989.00, 'DATABENTO'),
-  ('2025-01-15 19:20:00+00', 'MES1', 5988.25, 'DATABENTO'),
-  ('2025-01-15 19:25:00+00', 'MES1', 5986.50, 'DATABENTO'),
-  ('2025-01-15 19:30:00+00', 'MES1', 5992.75, 'DATABENTO'),
-  ('2025-01-15 19:35:00+00', 'MES1', 5993.50, 'DATABENTO'),
-  ('2025-01-15 19:40:00+00', 'MES1', 5998.00, 'DATABENTO'),
-  ('2025-01-15 19:45:00+00', 'MES1', 5993.25, 'DATABENTO'),
-  ('2025-01-15 19:50:00+00', 'MES1', 5994.50, 'DATABENTO'),
-  ('2025-01-15 19:55:00+00', 'MES1', 5996.75, 'DATABENTO'),
-  ('2025-01-15 20:00:00+00', 'MES1', 5996.25, 'DATABENTO'),
-  ('2025-01-15 20:05:00+00', 'MES1', 5995.50, 'DATABENTO'),
-  ('2025-01-15 20:10:00+00', 'MES1', 5996.75, 'DATABENTO'),
-  ('2025-01-15 20:15:00+00', 'MES1', 5998.75, 'DATABENTO'),
-  ('2025-01-15 20:20:00+00', 'MES1', 5997.75, 'DATABENTO'),
-  ('2025-01-15 20:25:00+00', 'MES1', 5999.25, 'DATABENTO'),
-  ('2025-01-15 20:30:00+00', 'MES1', 5997.75, 'DATABENTO'),
-  ('2025-01-15 20:35:00+00', 'MES1', 5999.25, 'DATABENTO'),
-  ('2025-01-15 20:40:00+00', 'MES1', 5995.25, 'DATABENTO'),
-  ('2025-01-15 20:45:00+00', 'MES1', 5995.00, 'DATABENTO'),
-  ('2025-01-15 20:50:00+00', 'MES1', 5992.75, 'DATABENTO'),
-  ('2025-01-15 20:55:00+00', 'MES1', 5993.25, 'DATABENTO'),
-  ('2025-01-15 21:00:00+00', 'MES1', 5988.50, 'DATABENTO');
+  ('2025-01-15 14:30:00+00', 'MES', 5967.00, 'DATABENTO'),
+  ('2025-01-15 14:35:00+00', 'MES', 5968.50, 'DATABENTO'),
+  ('2025-01-15 14:40:00+00', 'MES', 5963.25, 'DATABENTO'),
+  ('2025-01-15 14:45:00+00', 'MES', 5974.00, 'DATABENTO'),
+  ('2025-01-15 14:50:00+00', 'MES', 5982.50, 'DATABENTO'),
+  ('2025-01-15 14:55:00+00', 'MES', 5975.75, 'DATABENTO'),
+  ('2025-01-15 15:00:00+00', 'MES', 5980.75, 'DATABENTO'),
+  ('2025-01-15 15:05:00+00', 'MES', 5983.75, 'DATABENTO'),
+  ('2025-01-15 15:10:00+00', 'MES', 5982.75, 'DATABENTO'),
+  ('2025-01-15 15:15:00+00', 'MES', 5984.25, 'DATABENTO'),
+  ('2025-01-15 15:20:00+00', 'MES', 5990.50, 'DATABENTO'),
+  ('2025-01-15 15:25:00+00', 'MES', 5987.25, 'DATABENTO'),
+  ('2025-01-15 15:30:00+00', 'MES', 5985.50, 'DATABENTO'),
+  ('2025-01-15 15:35:00+00', 'MES', 5983.25, 'DATABENTO'),
+  ('2025-01-15 15:40:00+00', 'MES', 5978.50, 'DATABENTO'),
+  ('2025-01-15 15:45:00+00', 'MES', 5979.00, 'DATABENTO'),
+  ('2025-01-15 15:50:00+00', 'MES', 5975.25, 'DATABENTO'),
+  ('2025-01-15 15:55:00+00', 'MES', 5978.50, 'DATABENTO'),
+  ('2025-01-15 16:00:00+00', 'MES', 5974.25, 'DATABENTO'),
+  ('2025-01-15 16:05:00+00', 'MES', 5978.75, 'DATABENTO'),
+  ('2025-01-15 16:10:00+00', 'MES', 5975.75, 'DATABENTO'),
+  ('2025-01-15 16:15:00+00', 'MES', 5977.00, 'DATABENTO'),
+  ('2025-01-15 16:20:00+00', 'MES', 5973.25, 'DATABENTO'),
+  ('2025-01-15 16:25:00+00', 'MES', 5974.25, 'DATABENTO'),
+  ('2025-01-15 16:30:00+00', 'MES', 5971.25, 'DATABENTO'),
+  ('2025-01-15 16:35:00+00', 'MES', 5959.50, 'DATABENTO'),
+  ('2025-01-15 16:40:00+00', 'MES', 5964.25, 'DATABENTO'),
+  ('2025-01-15 16:45:00+00', 'MES', 5959.50, 'DATABENTO'),
+  ('2025-01-15 16:50:00+00', 'MES', 5961.25, 'DATABENTO'),
+  ('2025-01-15 16:55:00+00', 'MES', 5959.50, 'DATABENTO'),
+  ('2025-01-15 17:00:00+00', 'MES', 5961.25, 'DATABENTO'),
+  ('2025-01-15 17:05:00+00', 'MES', 5965.00, 'DATABENTO'),
+  ('2025-01-15 17:10:00+00', 'MES', 5970.00, 'DATABENTO'),
+  ('2025-01-15 17:15:00+00', 'MES', 5970.50, 'DATABENTO'),
+  ('2025-01-15 17:20:00+00', 'MES', 5968.25, 'DATABENTO'),
+  ('2025-01-15 17:25:00+00', 'MES', 5967.75, 'DATABENTO'),
+  ('2025-01-15 17:30:00+00', 'MES', 5972.00, 'DATABENTO'),
+  ('2025-01-15 17:35:00+00', 'MES', 5975.50, 'DATABENTO'),
+  ('2025-01-15 17:40:00+00', 'MES', 5978.75, 'DATABENTO'),
+  ('2025-01-15 17:45:00+00', 'MES', 5979.50, 'DATABENTO'),
+  ('2025-01-15 17:50:00+00', 'MES', 5979.00, 'DATABENTO'),
+  ('2025-01-15 17:55:00+00', 'MES', 5976.75, 'DATABENTO'),
+  ('2025-01-15 18:00:00+00', 'MES', 5971.25, 'DATABENTO'),
+  ('2025-01-15 18:05:00+00', 'MES', 5977.75, 'DATABENTO'),
+  ('2025-01-15 18:10:00+00', 'MES', 5975.50, 'DATABENTO'),
+  ('2025-01-15 18:15:00+00', 'MES', 5977.75, 'DATABENTO'),
+  ('2025-01-15 18:20:00+00', 'MES', 5981.25, 'DATABENTO'),
+  ('2025-01-15 18:25:00+00', 'MES', 5981.25, 'DATABENTO'),
+  ('2025-01-15 18:30:00+00', 'MES', 5984.00, 'DATABENTO'),
+  ('2025-01-15 18:35:00+00', 'MES', 5984.25, 'DATABENTO'),
+  ('2025-01-15 18:40:00+00', 'MES', 5983.50, 'DATABENTO'),
+  ('2025-01-15 18:45:00+00', 'MES', 5985.50, 'DATABENTO'),
+  ('2025-01-15 18:50:00+00', 'MES', 5985.50, 'DATABENTO'),
+  ('2025-01-15 18:55:00+00', 'MES', 5988.00, 'DATABENTO'),
+  ('2025-01-15 19:00:00+00', 'MES', 5986.75, 'DATABENTO'),
+  ('2025-01-15 19:05:00+00', 'MES', 5988.50, 'DATABENTO'),
+  ('2025-01-15 19:10:00+00', 'MES', 5987.75, 'DATABENTO'),
+  ('2025-01-15 19:15:00+00', 'MES', 5989.00, 'DATABENTO'),
+  ('2025-01-15 19:20:00+00', 'MES', 5988.25, 'DATABENTO'),
+  ('2025-01-15 19:25:00+00', 'MES', 5986.50, 'DATABENTO'),
+  ('2025-01-15 19:30:00+00', 'MES', 5992.75, 'DATABENTO'),
+  ('2025-01-15 19:35:00+00', 'MES', 5993.50, 'DATABENTO'),
+  ('2025-01-15 19:40:00+00', 'MES', 5998.00, 'DATABENTO'),
+  ('2025-01-15 19:45:00+00', 'MES', 5993.25, 'DATABENTO'),
+  ('2025-01-15 19:50:00+00', 'MES', 5994.50, 'DATABENTO'),
+  ('2025-01-15 19:55:00+00', 'MES', 5996.75, 'DATABENTO'),
+  ('2025-01-15 20:00:00+00', 'MES', 5996.25, 'DATABENTO'),
+  ('2025-01-15 20:05:00+00', 'MES', 5995.50, 'DATABENTO'),
+  ('2025-01-15 20:10:00+00', 'MES', 5996.75, 'DATABENTO'),
+  ('2025-01-15 20:15:00+00', 'MES', 5998.75, 'DATABENTO'),
+  ('2025-01-15 20:20:00+00', 'MES', 5997.75, 'DATABENTO'),
+  ('2025-01-15 20:25:00+00', 'MES', 5999.25, 'DATABENTO'),
+  ('2025-01-15 20:30:00+00', 'MES', 5997.75, 'DATABENTO'),
+  ('2025-01-15 20:35:00+00', 'MES', 5999.25, 'DATABENTO'),
+  ('2025-01-15 20:40:00+00', 'MES', 5995.25, 'DATABENTO'),
+  ('2025-01-15 20:45:00+00', 'MES', 5995.00, 'DATABENTO'),
+  ('2025-01-15 20:50:00+00', 'MES', 5992.75, 'DATABENTO'),
+  ('2025-01-15 20:55:00+00', 'MES', 5993.25, 'DATABENTO'),
+  ('2025-01-15 21:00:00+00', 'MES', 5988.50, 'DATABENTO');
 
--- MES1 trade alerts for 2025-01-15 (synthetic for backtest tests)
+-- MES trade alerts for 2025-01-15 (synthetic for backtest tests)
 -- Bullish alert at session low, Bearish alert at session high
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES
-  ('a1111111-1111-1111-1111-111111111111', '2025-01-15T16:45:00+00:00', 'MES1', 'REV', 'bullish', 5959.50, 'REV|MES1!|bullish|Pinbar|5959.50', '🟢'),
-  ('a2222222-2222-2222-2222-222222222222', '2025-01-15T19:40:00+00:00', 'MES1', 'REV', 'bearish', 5998.00, 'REV|MES1!|bearish|Pinbar|5998.00', '🔴');
+  ('a1111111-1111-1111-1111-111111111111', '2025-01-15T16:45:00+00:00', 'MES', 'REV', 'bullish', 5959.50, 'REV|MES!|bullish|Pinbar|5959.50', '🟢'),
+  ('a2222222-2222-2222-2222-222222222222', '2025-01-15T19:40:00+00:00', 'MES', 'REV', 'bearish', 5998.00, 'REV|MES!|bearish|Pinbar|5998.00', '🔴');
 
 -- SPX trade alerts for 2025-01-15 (for cross_ticker and default profile tests)
 -- Format: REV|ticker|direction|pattern|price
@@ -189,7 +189,7 @@ INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_a
   ('33852ed5-9033-4b74-acd8-16949d5db303', '2025-01-15T20:50:00+00:00', 'SPX', 'REV', 'bearish', 5957.39, 'REV|SPX|bearish|Multi-Candle Reversal|5957.39', '🔴'),
   ('5e7225e3-955a-494c-8a37-66d7ca5ad541', '2025-01-15T20:55:00+00:00', 'SPX', 'REV', 'bearish', 5954.95, 'REV|SPX|bearish|Multi-Candle Reversal|5954.95', '🔴');
 
--- SPX prices for 2025-01-15 (copied from MES1, same underlying index)
+-- SPX prices for 2025-01-15 (copied from MES, same underlying index)
 -- Added for DEFAULT profile tests that use SPX position
 INSERT INTO prices (created_at, ticker, price, source) VALUES
   ('2025-01-15 14:30:00+00', 'SPX', 5967.00, 'DATABENTO'),
@@ -272,85 +272,85 @@ INSERT INTO prices (created_at, ticker, price, source) VALUES
   ('2025-01-15 20:55:00+00', 'SPX', 5993.25, 'DATABENTO'),
   ('2025-01-15 21:00:00+00', 'SPX', 5988.50, 'DATABENTO');
 
--- MES1 prices for 2026-01-12 (sampled every 5 minutes during market hours)
--- Added for backtest tests that require MES1 price data
+-- MES prices for 2026-01-12 (sampled every 5 minutes during market hours)
+-- Added for backtest tests that require MES price data
 INSERT INTO prices (created_at, ticker, price, source) VALUES
-  ('2026-01-12 14:30:00+00', 'MES1', 6970.50, 'DATABENTO'),
-  ('2026-01-12 14:35:00+00', 'MES1', 6981.75, 'DATABENTO'),
-  ('2026-01-12 14:40:00+00', 'MES1', 6991.00, 'DATABENTO'),
-  ('2026-01-12 14:45:00+00', 'MES1', 6991.25, 'DATABENTO'),
-  ('2026-01-12 14:50:00+00', 'MES1', 6993.75, 'DATABENTO'),
-  ('2026-01-12 14:55:00+00', 'MES1', 6997.75, 'DATABENTO'),
-  ('2026-01-12 15:00:00+00', 'MES1', 7000.00, 'DATABENTO'),
-  ('2026-01-12 15:05:00+00', 'MES1', 6996.75, 'DATABENTO'),
-  ('2026-01-12 15:10:00+00', 'MES1', 6995.00, 'DATABENTO'),
-  ('2026-01-12 15:15:00+00', 'MES1', 6996.50, 'DATABENTO'),
-  ('2026-01-12 15:20:00+00', 'MES1', 6998.25, 'DATABENTO'),
-  ('2026-01-12 15:25:00+00', 'MES1', 6999.00, 'DATABENTO'),
-  ('2026-01-12 15:30:00+00', 'MES1', 6999.25, 'DATABENTO'),
-  ('2026-01-12 15:35:00+00', 'MES1', 6995.25, 'DATABENTO'),
-  ('2026-01-12 15:40:00+00', 'MES1', 6997.75, 'DATABENTO'),
-  ('2026-01-12 15:45:00+00', 'MES1', 6997.25, 'DATABENTO'),
-  ('2026-01-12 15:50:00+00', 'MES1', 6997.75, 'DATABENTO'),
-  ('2026-01-12 15:55:00+00', 'MES1', 7001.25, 'DATABENTO'),
-  ('2026-01-12 16:00:00+00', 'MES1', 7003.00, 'DATABENTO'),
-  ('2026-01-12 16:05:00+00', 'MES1', 7002.75, 'DATABENTO'),
-  ('2026-01-12 16:10:00+00', 'MES1', 7004.75, 'DATABENTO'),
-  ('2026-01-12 16:15:00+00', 'MES1', 7008.00, 'DATABENTO'),
-  ('2026-01-12 16:20:00+00', 'MES1', 7009.75, 'DATABENTO'),
-  ('2026-01-12 16:25:00+00', 'MES1', 7008.25, 'DATABENTO'),
-  ('2026-01-12 16:30:00+00', 'MES1', 7006.50, 'DATABENTO'),
-  ('2026-01-12 16:35:00+00', 'MES1', 7007.50, 'DATABENTO'),
-  ('2026-01-12 16:40:00+00', 'MES1', 7008.25, 'DATABENTO'),
-  ('2026-01-12 16:45:00+00', 'MES1', 7007.25, 'DATABENTO'),
-  ('2026-01-12 16:50:00+00', 'MES1', 7010.75, 'DATABENTO'),
-  ('2026-01-12 16:55:00+00', 'MES1', 7011.50, 'DATABENTO'),
-  ('2026-01-12 17:00:00+00', 'MES1', 7009.50, 'DATABENTO'),
-  ('2026-01-12 17:05:00+00', 'MES1', 7011.00, 'DATABENTO'),
-  ('2026-01-12 17:10:00+00', 'MES1', 7008.00, 'DATABENTO'),
-  ('2026-01-12 17:15:00+00', 'MES1', 7010.00, 'DATABENTO'),
-  ('2026-01-12 17:25:00+00', 'MES1', 7007.25, 'DATABENTO'),
-  ('2026-01-12 17:30:00+00', 'MES1', 7009.25, 'DATABENTO'),
-  ('2026-01-12 17:35:00+00', 'MES1', 7007.75, 'DATABENTO'),
-  ('2026-01-12 17:40:00+00', 'MES1', 7005.50, 'DATABENTO'),
-  ('2026-01-12 17:45:00+00', 'MES1', 7008.50, 'DATABENTO'),
-  ('2026-01-12 17:50:00+00', 'MES1', 7009.50, 'DATABENTO'),
-  ('2026-01-12 17:55:00+00', 'MES1', 7011.25, 'DATABENTO'),
-  ('2026-01-12 18:00:00+00', 'MES1', 7010.75, 'DATABENTO'),
-  ('2026-01-12 18:05:00+00', 'MES1', 7013.25, 'DATABENTO'),
-  ('2026-01-12 18:10:00+00', 'MES1', 7014.00, 'DATABENTO'),
-  ('2026-01-12 18:15:00+00', 'MES1', 7013.25, 'DATABENTO'),
-  ('2026-01-12 18:20:00+00', 'MES1', 7013.50, 'DATABENTO'),
-  ('2026-01-12 18:25:00+00', 'MES1', 7015.00, 'DATABENTO'),
-  ('2026-01-12 18:30:00+00', 'MES1', 7015.25, 'DATABENTO'),
-  ('2026-01-12 18:35:00+00', 'MES1', 7014.00, 'DATABENTO'),
-  ('2026-01-12 18:40:00+00', 'MES1', 7014.75, 'DATABENTO'),
-  ('2026-01-12 18:45:00+00', 'MES1', 7014.75, 'DATABENTO'),
-  ('2026-01-12 18:55:00+00', 'MES1', 7015.75, 'DATABENTO'),
-  ('2026-01-12 19:00:00+00', 'MES1', 7016.00, 'DATABENTO'),
-  ('2026-01-12 19:10:00+00', 'MES1', 7016.00, 'DATABENTO'),
-  ('2026-01-12 19:15:00+00', 'MES1', 7016.75, 'DATABENTO'),
-  ('2026-01-12 19:20:00+00', 'MES1', 7017.50, 'DATABENTO'),
-  ('2026-01-12 19:25:00+00', 'MES1', 7017.75, 'DATABENTO'),
-  ('2026-01-12 19:30:00+00', 'MES1', 7017.00, 'DATABENTO'),
-  ('2026-01-12 19:35:00+00', 'MES1', 7021.00, 'DATABENTO'),
-  ('2026-01-12 19:40:00+00', 'MES1', 7020.00, 'DATABENTO'),
-  ('2026-01-12 19:45:00+00', 'MES1', 7020.50, 'DATABENTO'),
-  ('2026-01-12 19:50:00+00', 'MES1', 7022.25, 'DATABENTO'),
-  ('2026-01-12 19:55:00+00', 'MES1', 7023.00, 'DATABENTO'),
-  ('2026-01-12 20:00:00+00', 'MES1', 7023.50, 'DATABENTO'),
-  ('2026-01-12 20:05:00+00', 'MES1', 7022.25, 'DATABENTO'),
-  ('2026-01-12 20:10:00+00', 'MES1', 7022.50, 'DATABENTO'),
-  ('2026-01-12 20:15:00+00', 'MES1', 7020.25, 'DATABENTO'),
-  ('2026-01-12 20:20:00+00', 'MES1', 7019.00, 'DATABENTO'),
-  ('2026-01-12 20:25:00+00', 'MES1', 7016.50, 'DATABENTO'),
-  ('2026-01-12 20:30:00+00', 'MES1', 7017.00, 'DATABENTO'),
-  ('2026-01-12 20:35:00+00', 'MES1', 7017.75, 'DATABENTO'),
-  ('2026-01-12 20:40:00+00', 'MES1', 7017.00, 'DATABENTO'),
-  ('2026-01-12 20:45:00+00', 'MES1', 7017.25, 'DATABENTO'),
-  ('2026-01-12 20:50:00+00', 'MES1', 7017.75, 'DATABENTO'),
-  ('2026-01-12 20:55:00+00', 'MES1', 7019.00, 'DATABENTO'),
-  ('2026-01-12 21:00:00+00', 'MES1', 7015.75, 'DATABENTO');
+  ('2026-01-12 14:30:00+00', 'MES', 6970.50, 'DATABENTO'),
+  ('2026-01-12 14:35:00+00', 'MES', 6981.75, 'DATABENTO'),
+  ('2026-01-12 14:40:00+00', 'MES', 6991.00, 'DATABENTO'),
+  ('2026-01-12 14:45:00+00', 'MES', 6991.25, 'DATABENTO'),
+  ('2026-01-12 14:50:00+00', 'MES', 6993.75, 'DATABENTO'),
+  ('2026-01-12 14:55:00+00', 'MES', 6997.75, 'DATABENTO'),
+  ('2026-01-12 15:00:00+00', 'MES', 7000.00, 'DATABENTO'),
+  ('2026-01-12 15:05:00+00', 'MES', 6996.75, 'DATABENTO'),
+  ('2026-01-12 15:10:00+00', 'MES', 6995.00, 'DATABENTO'),
+  ('2026-01-12 15:15:00+00', 'MES', 6996.50, 'DATABENTO'),
+  ('2026-01-12 15:20:00+00', 'MES', 6998.25, 'DATABENTO'),
+  ('2026-01-12 15:25:00+00', 'MES', 6999.00, 'DATABENTO'),
+  ('2026-01-12 15:30:00+00', 'MES', 6999.25, 'DATABENTO'),
+  ('2026-01-12 15:35:00+00', 'MES', 6995.25, 'DATABENTO'),
+  ('2026-01-12 15:40:00+00', 'MES', 6997.75, 'DATABENTO'),
+  ('2026-01-12 15:45:00+00', 'MES', 6997.25, 'DATABENTO'),
+  ('2026-01-12 15:50:00+00', 'MES', 6997.75, 'DATABENTO'),
+  ('2026-01-12 15:55:00+00', 'MES', 7001.25, 'DATABENTO'),
+  ('2026-01-12 16:00:00+00', 'MES', 7003.00, 'DATABENTO'),
+  ('2026-01-12 16:05:00+00', 'MES', 7002.75, 'DATABENTO'),
+  ('2026-01-12 16:10:00+00', 'MES', 7004.75, 'DATABENTO'),
+  ('2026-01-12 16:15:00+00', 'MES', 7008.00, 'DATABENTO'),
+  ('2026-01-12 16:20:00+00', 'MES', 7009.75, 'DATABENTO'),
+  ('2026-01-12 16:25:00+00', 'MES', 7008.25, 'DATABENTO'),
+  ('2026-01-12 16:30:00+00', 'MES', 7006.50, 'DATABENTO'),
+  ('2026-01-12 16:35:00+00', 'MES', 7007.50, 'DATABENTO'),
+  ('2026-01-12 16:40:00+00', 'MES', 7008.25, 'DATABENTO'),
+  ('2026-01-12 16:45:00+00', 'MES', 7007.25, 'DATABENTO'),
+  ('2026-01-12 16:50:00+00', 'MES', 7010.75, 'DATABENTO'),
+  ('2026-01-12 16:55:00+00', 'MES', 7011.50, 'DATABENTO'),
+  ('2026-01-12 17:00:00+00', 'MES', 7009.50, 'DATABENTO'),
+  ('2026-01-12 17:05:00+00', 'MES', 7011.00, 'DATABENTO'),
+  ('2026-01-12 17:10:00+00', 'MES', 7008.00, 'DATABENTO'),
+  ('2026-01-12 17:15:00+00', 'MES', 7010.00, 'DATABENTO'),
+  ('2026-01-12 17:25:00+00', 'MES', 7007.25, 'DATABENTO'),
+  ('2026-01-12 17:30:00+00', 'MES', 7009.25, 'DATABENTO'),
+  ('2026-01-12 17:35:00+00', 'MES', 7007.75, 'DATABENTO'),
+  ('2026-01-12 17:40:00+00', 'MES', 7005.50, 'DATABENTO'),
+  ('2026-01-12 17:45:00+00', 'MES', 7008.50, 'DATABENTO'),
+  ('2026-01-12 17:50:00+00', 'MES', 7009.50, 'DATABENTO'),
+  ('2026-01-12 17:55:00+00', 'MES', 7011.25, 'DATABENTO'),
+  ('2026-01-12 18:00:00+00', 'MES', 7010.75, 'DATABENTO'),
+  ('2026-01-12 18:05:00+00', 'MES', 7013.25, 'DATABENTO'),
+  ('2026-01-12 18:10:00+00', 'MES', 7014.00, 'DATABENTO'),
+  ('2026-01-12 18:15:00+00', 'MES', 7013.25, 'DATABENTO'),
+  ('2026-01-12 18:20:00+00', 'MES', 7013.50, 'DATABENTO'),
+  ('2026-01-12 18:25:00+00', 'MES', 7015.00, 'DATABENTO'),
+  ('2026-01-12 18:30:00+00', 'MES', 7015.25, 'DATABENTO'),
+  ('2026-01-12 18:35:00+00', 'MES', 7014.00, 'DATABENTO'),
+  ('2026-01-12 18:40:00+00', 'MES', 7014.75, 'DATABENTO'),
+  ('2026-01-12 18:45:00+00', 'MES', 7014.75, 'DATABENTO'),
+  ('2026-01-12 18:55:00+00', 'MES', 7015.75, 'DATABENTO'),
+  ('2026-01-12 19:00:00+00', 'MES', 7016.00, 'DATABENTO'),
+  ('2026-01-12 19:10:00+00', 'MES', 7016.00, 'DATABENTO'),
+  ('2026-01-12 19:15:00+00', 'MES', 7016.75, 'DATABENTO'),
+  ('2026-01-12 19:20:00+00', 'MES', 7017.50, 'DATABENTO'),
+  ('2026-01-12 19:25:00+00', 'MES', 7017.75, 'DATABENTO'),
+  ('2026-01-12 19:30:00+00', 'MES', 7017.00, 'DATABENTO'),
+  ('2026-01-12 19:35:00+00', 'MES', 7021.00, 'DATABENTO'),
+  ('2026-01-12 19:40:00+00', 'MES', 7020.00, 'DATABENTO'),
+  ('2026-01-12 19:45:00+00', 'MES', 7020.50, 'DATABENTO'),
+  ('2026-01-12 19:50:00+00', 'MES', 7022.25, 'DATABENTO'),
+  ('2026-01-12 19:55:00+00', 'MES', 7023.00, 'DATABENTO'),
+  ('2026-01-12 20:00:00+00', 'MES', 7023.50, 'DATABENTO'),
+  ('2026-01-12 20:05:00+00', 'MES', 7022.25, 'DATABENTO'),
+  ('2026-01-12 20:10:00+00', 'MES', 7022.50, 'DATABENTO'),
+  ('2026-01-12 20:15:00+00', 'MES', 7020.25, 'DATABENTO'),
+  ('2026-01-12 20:20:00+00', 'MES', 7019.00, 'DATABENTO'),
+  ('2026-01-12 20:25:00+00', 'MES', 7016.50, 'DATABENTO'),
+  ('2026-01-12 20:30:00+00', 'MES', 7017.00, 'DATABENTO'),
+  ('2026-01-12 20:35:00+00', 'MES', 7017.75, 'DATABENTO'),
+  ('2026-01-12 20:40:00+00', 'MES', 7017.00, 'DATABENTO'),
+  ('2026-01-12 20:45:00+00', 'MES', 7017.25, 'DATABENTO'),
+  ('2026-01-12 20:50:00+00', 'MES', 7017.75, 'DATABENTO'),
+  ('2026-01-12 20:55:00+00', 'MES', 7019.00, 'DATABENTO'),
+  ('2026-01-12 21:00:00+00', 'MES', 7015.75, 'DATABENTO');
 
 -- SPX levels for 2026-01-12 (latest snapshot of each level)
 -- Added for levels tests that require 2026-01-12 data

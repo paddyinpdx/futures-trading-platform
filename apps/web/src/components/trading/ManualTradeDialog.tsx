@@ -28,7 +28,7 @@ interface ManualTradeDialogProps {
   editingOrder?: PendingOrderValues | null
 }
 
-const SUPPORTED_TICKERS = ['MES1', 'MNQ1'] as const
+const SUPPORTED_TICKERS = ['MES', 'MNQ'] as const
 type SupportedTicker = typeof SUPPORTED_TICKERS[number]
 
 interface Account {
@@ -48,7 +48,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   const [showConfirmation, setShowConfirmation] = useState(false)
 
   // Ticker and account
-  const [ticker, setTicker] = useState<SupportedTicker>('MES1')
+  const [ticker, setTicker] = useState<SupportedTicker>('MES')
   const [account, setAccount] = useState<string>('')
   const [accounts, setAccounts] = useState<Account[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(false)
@@ -182,7 +182,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setShowConfirmation(false)
       // Reset form
       setDirection('long')
-      setTicker('MES1')
+      setTicker('MES')
       setPriceProfitTarget('')
       setPriceStopLoss('')
       setLimitPrice('')

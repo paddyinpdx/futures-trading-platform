@@ -340,9 +340,9 @@ class AlertQualifierSubscriber:
             current_price = event.price or 0.0
 
             # Context lookups (levels, zones, conditions) use the POSITION ticker
-            # because context data is stored/loaded for the traded instrument (e.g. MES1),
+            # because context data is stored/loaded for the traded instrument (e.g. MES),
             # not the alert source (e.g. SPX). The alert may come from SPX but we
-            # evaluate proximity against MES1 levels.
+            # evaluate proximity against MES levels.
             context_ticker = position_ticker
 
             # =======================================================================

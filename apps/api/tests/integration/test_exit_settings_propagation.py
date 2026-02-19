@@ -60,7 +60,7 @@ class TestStopLossSimplification:
                 profile_name,
                 json.dumps(
                     {
-                        "position": {"ticker": "MES1", "quantity": 1},
+                        "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
                             "max_open_trades": 3,
@@ -79,11 +79,11 @@ class TestStopLossSimplification:
                 VALUES ($1, $2, $3, $4, $5, $6)
                 """,
                 alert_id,
-                "MES1",
+                "MES",
                 "REV",
                 "bullish",
                 Decimal("6050.00"),
-                "REV|MES1|bullish|Test|6050.00",
+                "REV|MES|bullish|Test|6050.00",
             )
 
             await db_pool.execute(
@@ -125,7 +125,7 @@ class TestStopLossSimplification:
                 """,
                 trade_id,
                 qualification_id,
-                "MES1",
+                "MES",
                 "Test",
                 "long",
                 Decimal("6050.00"),
@@ -270,7 +270,7 @@ class TestAllExitTypesPropagate:
                 profile_name,
                 json.dumps(
                     {
-                        "position": {"ticker": "MES1", "quantity": 10},
+                        "position": {"ticker": "MES", "quantity": 10},
                         "qualification": {},
                         "management": {
                             "max_open_trades": 3,
@@ -287,11 +287,11 @@ class TestAllExitTypesPropagate:
                 VALUES ($1, $2, $3, $4, $5, $6)
                 """,
                 alert_id,
-                "MES1",
+                "MES",
                 "REV",
                 "bullish",
                 Decimal("6050.00"),
-                "REV|MES1|bullish|Test|6050.00",
+                "REV|MES|bullish|Test|6050.00",
             )
 
             await db_pool.execute(
@@ -340,7 +340,7 @@ class TestAllExitTypesPropagate:
                 """,
                 trade_id,
                 qualification_id,
-                "MES1",
+                "MES",
                 "Test",
                 "long",
                 Decimal("6050.00"),
@@ -432,7 +432,7 @@ class TestProfileToTradeFlow:
                 profile_name,
                 json.dumps(
                     {
-                        "position": {"ticker": "MES1", "quantity": 1},
+                        "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
                             "max_open_trades": 3,

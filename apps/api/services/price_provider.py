@@ -22,7 +22,7 @@ class PriceProvider(ABC):
         Get the current price for a ticker from the database.
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            ticker: Ticker symbol (e.g., "MES", "SPX")
 
         Returns:
             Current price or None if not available

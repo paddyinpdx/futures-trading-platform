@@ -99,7 +99,7 @@ async def _insert_ema_trade(
             status, opened_at, exit_settings, ema_at_open,
             ema_reclaim_start, ema_reclaimed, tighter_stop_triggered,
             peak_pnl_pts, max_drawdown_pts
-        ) VALUES ($1, 'MES1', $2, $3, 'Test', 'open', $4, $5, $6, $7, $8, $9, 0, 0)
+        ) VALUES ($1, 'MES', $2, $3, 'Test', 'open', $4, $5, $6, $7, $8, $9, 0, 0)
         """,
         trade_id,
         direction,
@@ -136,10 +136,10 @@ class TestEmaExitWithEma:
         await _insert_ema_trade(db, entry_price=6955.0, ema_at_open=6950.0)
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6960.0,
             time_context=tc,  # Well above EMA
         )
@@ -155,10 +155,10 @@ class TestEmaExitWithEma:
         await _insert_ema_trade(db, entry_price=6955.0, ema_at_open=6950.0)
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6948.0,  # 2 pts below EMA (within 3pt buffer)
             time_context=tc,
         )
@@ -174,10 +174,10 @@ class TestEmaExitWithEma:
         await _insert_ema_trade(db, entry_price=6955.0, ema_at_open=6950.0)
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6946.0,  # 4 pts below EMA (beyond 3pt buffer)
             time_context=tc,
         )
@@ -213,10 +213,10 @@ class TestEmaExitNeedsReclaim:
         trade_id = await _insert_ema_trade(db, entry_price=6945.0, ema_at_open=6950.0)
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6955.0,  # Crossed above EMA
             time_context=tc,
         )
@@ -245,10 +245,10 @@ class TestEmaExitNeedsReclaim:
         )
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6955.0,  # Still above EMA
             time_context=tc,
         )
@@ -278,10 +278,10 @@ class TestEmaExitNeedsReclaim:
         )
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6948.0,  # Dropped back below EMA
             time_context=tc,
         )
@@ -322,10 +322,10 @@ class TestTighterStopAndEmaInteraction:
         )
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6946.0,  # Below entry (6949), stop_loss_points=0 → fires
             time_context=tc,
         )
@@ -348,11 +348,11 @@ class TestTighterStopAndEmaInteraction:
         )
         await insert_test_level(db, name="5m8EMA", price=6945.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         # Price at 6949 = entry, EMA at 6945 (price above EMA = OK)
         # But stop_loss_points=0 means stop at entry → triggers
-        result = await service.check_exits(ticker="MES1", current_price=6949.0, time_context=tc)
+        result = await service.check_exits(ticker="MES", current_price=6949.0, time_context=tc)
 
         assert len(result.exits) == 1
         assert result.exits[0].reason == "tighter_stop"
@@ -380,10 +380,10 @@ class TestShortEmaExitWithEma:
         await _insert_ema_trade(db, direction="short", entry_price=6945.0, ema_at_open=6950.0)
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6940.0,  # Well below EMA (good for short)
             time_context=tc,
         )
@@ -399,10 +399,10 @@ class TestShortEmaExitWithEma:
         await _insert_ema_trade(db, direction="short", entry_price=6945.0, ema_at_open=6950.0)
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6952.0,  # 2 pts above EMA (within 3pt buffer)
             time_context=tc,
         )
@@ -418,10 +418,10 @@ class TestShortEmaExitWithEma:
         await _insert_ema_trade(db, direction="short", entry_price=6945.0, ema_at_open=6950.0)
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6954.0,  # 4 pts above EMA (beyond 3pt buffer)
             time_context=tc,
         )
@@ -456,10 +456,10 @@ class TestShortEmaExitNeedsReclaim:
         )
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6945.0,  # Crossed below EMA (right side for short)
             time_context=tc,
         )
@@ -486,10 +486,10 @@ class TestShortEmaExitNeedsReclaim:
         )
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6945.0,  # Still below EMA (right side for short)
             time_context=tc,
         )
@@ -517,10 +517,10 @@ class TestShortEmaExitNeedsReclaim:
         )
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6952.0,  # Rose back above EMA (wrong side for short)
             time_context=tc,
         )
@@ -559,10 +559,10 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 12, 59, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 12, 59, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6960.0,
             time_context=tc,
             close_trades_at_end_of_rth=True,
@@ -585,10 +585,10 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 13, 5, tzinfo=PT),  # After EOD
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 13, 10, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 13, 10, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6960.0,
             time_context=tc,
             close_trades_at_end_of_rth=True,
@@ -618,10 +618,10 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 13, 5, tzinfo=PT),
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 13, 10, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 13, 10, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6960.0,
             time_context=tc,
             close_trades_at_end_of_rth=True,
@@ -644,10 +644,10 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 12, 59, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 12, 59, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6960.0,
             time_context=tc,
             close_trades_at_end_of_rth=False,
@@ -669,10 +669,10 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 14, 14, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 14, 14, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6960.0,
             time_context=tc,
             close_trades_at_end_of_rth=False,
@@ -694,10 +694,10 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 16, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 16, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6960.0,
             time_context=tc,
             close_trades_at_end_of_rth=False,
@@ -719,11 +719,11 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 14, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 14, 0, 0)))
 
         # Price dropped 15 points below entry (stop_loss_points=15)
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6935.0,  # 6950 - 15 = 6935
             time_context=tc,
             close_trades_at_end_of_rth=False,
@@ -746,10 +746,10 @@ class TestEodCloseExtendedHours:
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
-        tc = TimeContext(ticker="MES1", current_time=PT.localize(datetime(2026, 1, 5, 16, 0, 0)))
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 16, 0, 0)))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6930.0,  # 20 pts below entry
             time_context=tc,
             close_trades_at_end_of_rth=False,

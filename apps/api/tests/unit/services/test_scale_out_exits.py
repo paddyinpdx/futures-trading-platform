@@ -83,7 +83,7 @@ def long_trade_10_contracts():
     """Long trade with 10 contracts, all remaining."""
     return {
         "id": uuid4(),
-        "ticker": "MES1",
+        "ticker": "MES",
         "direction": "long",
         "entry_price": Decimal("6000.00"),
         "quantity": 10,
@@ -157,7 +157,7 @@ class TestScaleOutTargetHitting:
         """After first target closed, second target should still trigger."""
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -192,7 +192,7 @@ class TestScaleOutTighterStop:
         """After tighter stop triggered, price at entry should trigger tighter_stop exit."""
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -241,7 +241,7 @@ class TestTighterStopExit:
         """After tighter stop triggered, stop at entry (0 pts) should exit."""
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -267,7 +267,7 @@ class TestTighterStopExit:
         """After tighter stop triggered, profitable price should not exit."""
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -299,7 +299,7 @@ class TestScaleOutShortTrades:
         """Short trade with 10 contracts."""
         return {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "short",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -352,7 +352,7 @@ class TestScaleOutEdgeCases:
         """Trade with zero remaining should return empty."""
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -379,7 +379,7 @@ class TestScaleOutEdgeCases:
         )
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 3,  # Only 3 contracts total
@@ -412,7 +412,7 @@ class TestScaleOutEdgeCases:
         # Trade already had targets hit, 2 remaining runners
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -447,7 +447,7 @@ class TestScaleOutEdgeCases:
         )
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -483,7 +483,7 @@ class TestScaleOutEdgeCases:
         )
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -525,7 +525,7 @@ class TestScaleOutOverExitGuard:
         # This simulates a stale remaining_quantity scenario
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -557,7 +557,7 @@ class TestScaleOutOverExitGuard:
         # Trade originally had 10 contracts, 6 already closed, 4 remaining
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,
@@ -589,7 +589,7 @@ class TestScaleOutOverExitGuard:
         # plus tighter stop would want to close remaining
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "quantity": 10,

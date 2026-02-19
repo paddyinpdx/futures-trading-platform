@@ -19,18 +19,18 @@ class TestRevOldFormat:
     """Test 5-part (legacy) REV format: REV|TICKER|DIR|PATTERN|PRICE."""
 
     def test_bullish_rev_5_part(self):
-        result = parse_trade_alert("REV|MES1|bullish|Pinbar|6050.00")
+        result = parse_trade_alert("REV|MES|bullish|Pinbar|6050.00")
         assert result["source"] == "REV"
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["direction"] == "bullish"
         assert result["pattern_type"] == "Pinbar"
         assert result["price"] == pytest.approx(6050.0)
         assert result.get("metadata") is None
 
     def test_bearish_rev_5_part(self):
-        result = parse_trade_alert("REV|MES1|bearish|Engulfing|6080.25")
+        result = parse_trade_alert("REV|MES|bearish|Engulfing|6080.25")
         assert result["source"] == "REV"
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["direction"] == "bearish"
         assert result["pattern_type"] == "Engulfing"
         assert result["price"] == pytest.approx(6080.25)
@@ -38,17 +38,17 @@ class TestRevOldFormat:
 
     def test_ticker_with_bang(self):
         """Trailing ! on ticker should be stripped."""
-        result = parse_trade_alert("REV|MES1!|bullish|Pinbar|6050.00")
-        assert result["ticker"] == "MES1"
+        result = parse_trade_alert("REV|MES!|bullish|Pinbar|6050.00")
+        assert result["ticker"] == "MES"
 
 
 class TestRevNewFormat:
     """Test 7-part (new) REV format: REV|TICKER|DIR|PATTERN|PRICE|STOP|CONFIRM_TIME."""
 
     def test_bullish_rev_7_part(self):
-        result = parse_trade_alert("REV|MES1|bullish|Pinbar|6050.00|6045.50|2026-02-10T09:15:00")
+        result = parse_trade_alert("REV|MES|bullish|Pinbar|6050.00|6045.50|2026-02-10T09:15:00")
         assert result["source"] == "REV"
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["direction"] == "bullish"
         assert result["pattern_type"] == "Pinbar"
         assert result["price"] == pytest.approx(6050.0)
@@ -57,7 +57,7 @@ class TestRevNewFormat:
         assert result["metadata"]["confirm_time"] == "2026-02-10T09:15:00"
 
     def test_bearish_rev_7_part(self):
-        result = parse_trade_alert("REV|MES1|bearish|Engulfing|6080.25|6085.75|2026-02-10T10:30:00")
+        result = parse_trade_alert("REV|MES|bearish|Engulfing|6080.25|6085.75|2026-02-10T10:30:00")
         assert result["source"] == "REV"
         assert result["direction"] == "bearish"
         assert result["price"] == pytest.approx(6080.25)
@@ -73,9 +73,9 @@ class TestRevWithConfidence:
     """
 
     def test_8_part_with_confidence(self):
-        result = parse_trade_alert("REV|MES1|bullish|Pinbar|6050.00|6045.50|2026-02-10T09:15:00|82")
+        result = parse_trade_alert("REV|MES|bullish|Pinbar|6050.00|6045.50|2026-02-10T09:15:00|82")
         assert result["source"] == "REV"
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["direction"] == "bullish"
         assert result["price"] == pytest.approx(6050.0)
         # Metadata should still be the same as 7-part
@@ -85,7 +85,7 @@ class TestRevWithConfidence:
 
     def test_confidence_not_in_metadata(self):
         """Confidence is NOT in metadata — only in raw message for analysis."""
-        result = parse_trade_alert("REV|MES1|bullish|Pinbar|6050.00|6045.50|2026-02-10T09:15:00|82")
+        result = parse_trade_alert("REV|MES|bullish|Pinbar|6050.00|6045.50|2026-02-10T09:15:00|82")
         assert "confidence" not in result.get("metadata", {})
 
 
@@ -93,24 +93,22 @@ class TestRevmVariant:
     """REVM (manual reversal) uses same parsing as REV."""
 
     def test_revm_5_part(self):
-        result = parse_trade_alert("REVM|MES1|bullish|Manual|6050.00")
+        result = parse_trade_alert("REVM|MES|bullish|Manual|6050.00")
         assert result["source"] == "REVM"
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["direction"] == "bullish"
         assert result["price"] == pytest.approx(6050.0)
         assert result.get("metadata") is None
 
     def test_revm_7_part(self):
-        result = parse_trade_alert("REVM|MES1|bearish|Manual|6080.00|6085.50|2026-02-10T11:00:00")
+        result = parse_trade_alert("REVM|MES|bearish|Manual|6080.00|6085.50|2026-02-10T11:00:00")
         assert result["source"] == "REVM"
         assert result["metadata"] is not None
         assert result["metadata"]["cancel_pending_price"] == pytest.approx(6085.5)
         assert result["metadata"]["confirm_time"] == "2026-02-10T11:00:00"
 
     def test_revm_8_part(self):
-        result = parse_trade_alert(
-            "REVM|MES1|bullish|Manual|6050.00|6045.50|2026-02-10T09:15:00|75"
-        )
+        result = parse_trade_alert("REVM|MES|bullish|Manual|6050.00|6045.50|2026-02-10T09:15:00|75")
         assert result["source"] == "REVM"
         assert result["metadata"]["cancel_pending_price"] == pytest.approx(6045.5)
 
@@ -119,9 +117,9 @@ class TestFVGMOFormat:
     """Test FVGMO format: FVGMO|TICKER|DIRECTION|ENTRY|ZONE_HIGH|ZONE_LOW."""
 
     def test_bullish_fvgmo(self):
-        result = parse_trade_alert("FVGMO|MES1|bullish|6050.25|6055.00|6045.00")
+        result = parse_trade_alert("FVGMO|MES|bullish|6050.25|6055.00|6045.00")
         assert result["source"] == "FVGMO"
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["direction"] == "bullish"
         assert result["pattern_type"] == "FVG MO"
         assert result["price"] == pytest.approx(6050.25)
@@ -129,9 +127,9 @@ class TestFVGMOFormat:
         assert result["metadata"]["zone_low"] == pytest.approx(6045.0)
 
     def test_bearish_fvgmo(self):
-        result = parse_trade_alert("FVGMO|MES1|bearish|6045.00|6055.00|6045.00")
+        result = parse_trade_alert("FVGMO|MES|bearish|6045.00|6055.00|6045.00")
         assert result["source"] == "FVGMO"
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["direction"] == "bearish"
         assert result["pattern_type"] == "FVG MO"
         assert result["price"] == pytest.approx(6045.0)
@@ -140,12 +138,12 @@ class TestFVGMOFormat:
 
     def test_fvgmo_ticker_with_bang(self):
         """Trailing ! on ticker should be stripped."""
-        result = parse_trade_alert("FVGMO|MES1!|bullish|6050.25|6055.00|6045.00")
-        assert result["ticker"] == "MES1"
+        result = parse_trade_alert("FVGMO|MES!|bullish|6050.25|6055.00|6045.00")
+        assert result["ticker"] == "MES"
 
     def test_fvgmo_too_few_parts(self):
         """FVGMO with < 6 parts falls through to generic parsing."""
-        result = parse_trade_alert("FVGMO|MES1|bullish|6050.25")
+        result = parse_trade_alert("FVGMO|MES|bullish|6050.25")
         assert result["source"] == "FVGMO"
         # No zone metadata since we didn't have enough parts for FVGMO-specific parsing
         assert result.get("metadata") is None or "zone_high" not in result.get("metadata", {})

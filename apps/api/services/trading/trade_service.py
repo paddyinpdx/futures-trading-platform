@@ -594,7 +594,7 @@ class TradeService:
         price parameters rather than profile configuration.
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            ticker: Ticker symbol (e.g., "MES", "SPX")
             direction: Trade direction ("long"/"bullish" or "short"/"bearish")
             price: Entry price (for reference, actual entry uses current market price)
             account_name: Account to use (default: active account)
@@ -2819,10 +2819,10 @@ class TradeService:
         Returns dict like:
         {
             "SPX": {"current": 6957.37, "reference": 6940.25, "reference_type": "prev_close"},
-            "MES1": {"current": 6987.75, "reference": 6970.50, "reference_type": "prev_close"},
+            "MES": {"current": 6987.75, "reference": 6970.50, "reference_type": "prev_close"},
         }
         """
-        tickers = ["SPX", "MES1", "MNQ1"]
+        tickers = ["SPX", "MES", "MNQ"]
         ticker_prices: dict[str, TickerPriceInfoDict] = {}
 
         for ticker in tickers:

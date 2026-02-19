@@ -37,7 +37,7 @@ async def _insert_backtest_run(db, run_id) -> None:
 async def _insert_trade(
     db,
     *,
-    ticker: str = "MES1",
+    ticker: str = "MES",
     direction: str = "long",
     entry_price: float = 6000.0,
     status: str = "open",
@@ -117,10 +117,10 @@ class TestCircuitBreakerIntegration:
             backtest_run_id=bt_run_id,
         )
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6000.0,  # At entry — no unrealized P&L
             time_context=tc,
             daily_loss_limit=500.0,
@@ -160,10 +160,10 @@ class TestCircuitBreakerIntegration:
             backtest_run_id=bt_run_id,
         )
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6000.0,
             time_context=tc,
             daily_loss_limit=500.0,
@@ -197,7 +197,7 @@ class TestCircuitBreakerIntegration:
         )
 
         # Open long trade at 6000 — at current_price=5950, unrealized = -$250
-        # (MES1 multiplier = 5, qty = 1, so 50 points * 5 = $250)
+        # (MES multiplier = 5, qty = 1, so 50 points * 5 = $250)
         await _insert_trade(
             db,
             status="open",
@@ -206,10 +206,10 @@ class TestCircuitBreakerIntegration:
             backtest_run_id=bt_run_id,
         )
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=5950.0,  # 50 pts below entry → -$250 unrealized
             time_context=tc,
             daily_loss_limit=500.0,
@@ -246,10 +246,10 @@ class TestCircuitBreakerIntegration:
             )
             ids.append(tid)
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6000.0,
             time_context=tc,
             daily_loss_limit=500.0,
@@ -294,10 +294,10 @@ class TestCircuitBreakerIntegration:
             backtest_run_id=run_b,
         )
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6000.0,
             time_context=tc,
             daily_loss_limit=500.0,

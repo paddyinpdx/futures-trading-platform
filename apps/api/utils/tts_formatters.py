@@ -52,7 +52,7 @@ def format_trade_alert_for_tts(
     """
     # Build source name
     if source == "HLS":
-        # Extract level from message: "HLS|MES1|bullish|PrevHigh|6950.25"
+        # Extract level from message: "HLS|MES|bullish|PrevHigh|6950.25"
         parts = message.split("|")
         level = parts[3] if len(parts) > 3 else "level"
         level_spoken = level.replace("Prev", "previous RTH ")
@@ -126,7 +126,7 @@ def format_scale_out_for_tts(
     Format scale-out (partial exit) for TTS announcement.
 
     Returns:
-        TTS-friendly string like "Scaled out 2 contracts MES1 long at target 1.
+        TTS-friendly string like "Scaled out 2 contracts MES long at target 1.
         7 points. 70 dollar profit. 3 remaining."
     """
     pnl_word = "profit" if pnl_dollars >= 0 else "loss"

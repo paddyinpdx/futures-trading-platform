@@ -57,10 +57,10 @@ class TestCircuitBreakerCloseAll:
             db, status="open", entry_price=6010.0, backtest_run_id=bt_run_id
         )
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6000.0,  # At entry for trade1, no extra unrealized
             time_context=tc,
             daily_loss_limit=500.0,
@@ -90,10 +90,10 @@ class TestCircuitBreakerCloseAll:
         )
         await insert_test_trade(db, status="open", entry_price=6000.0, backtest_run_id=bt_run_id)
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=5990.0,  # 10pts loss unrealized → -$50
             time_context=tc,
             daily_loss_limit=500.0,
@@ -122,10 +122,10 @@ class TestCircuitBreakerCloseAll:
         )
         await insert_test_trade(db, status="open", entry_price=6000.0, backtest_run_id=bt_run_id)
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=5990.0,
             time_context=tc,
             daily_loss_limit=None,  # Disabled
@@ -141,10 +141,10 @@ class TestCircuitBreakerCloseAll:
         service = TradeMonitoringService(db, config)
 
         # No trades at all
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=5990.0,
             time_context=tc,
             daily_loss_limit=500.0,
@@ -184,10 +184,10 @@ class TestCircuitBreakerCloseAll:
             backtest_run_id=bt_run_id,
         )
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=5980.0,  # Below both stop loss AND circuit breaker
             time_context=tc,
             daily_loss_limit=500.0,
@@ -217,10 +217,10 @@ class TestCircuitBreakerCloseAll:
         )
         await insert_test_trade(db, status="open", entry_price=6000.0, backtest_run_id=bt_run_id)
 
-        tc = TimeContext(ticker="MES1", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
 
         result = await service.check_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=5970.0,
             time_context=tc,
             daily_loss_limit=500.0,

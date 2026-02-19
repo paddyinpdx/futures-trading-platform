@@ -55,11 +55,11 @@ class TestGetCurrentLevels:
         # Insert a level with normalized ticker
         await db_with_sample_data.execute("""
             INSERT INTO levels (ticker, name, price, source, created_at)
-            VALUES ('MES1', 'TestLevel', 6000.00, 'KDL', NOW())
+            VALUES ('MES', 'TestLevel', 6000.00, 'KDL', NOW())
         """)
 
         # Query with '!' should find it
-        levels = await repo.get_current_levels("MES1!")
+        levels = await repo.get_current_levels("MES!")
 
         assert len(levels) == 1
         assert levels[0]["name"] == "TestLevel"

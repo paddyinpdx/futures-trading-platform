@@ -28,7 +28,7 @@ def _make_level(price: float, name: str = "", dt: datetime | None = None) -> Lev
         price=price,
         display_name=name or "Test Level",
         created_at=dt or datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc),
-        ticker="MES1",
+        ticker="MES",
     )
 
 
@@ -643,7 +643,7 @@ class TestLevelFreshness:
     def test_level_without_created_at_passes_through(self):
         """Dict level missing created_at should NOT be filtered out."""
         levels: dict = {
-            "prior_rth_high": {"price": 6050.0, "display_name": "Prior RTH High", "ticker": "MES1"},
+            "prior_rth_high": {"price": 6050.0, "display_name": "Prior RTH High", "ticker": "MES"},
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -1640,7 +1640,7 @@ class TestBuildOpposingCandidates:
     def test_dict_without_created_at_passes(self):
         """Dict levels missing created_at are treated as fresh (permissive)."""
         levels: dict = {
-            "prior_rth_high": {"price": 6050.0, "display_name": "x", "ticker": "MES1"},
+            "prior_rth_high": {"price": 6050.0, "display_name": "x", "ticker": "MES"},
         }
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 1

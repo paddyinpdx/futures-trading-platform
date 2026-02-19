@@ -505,7 +505,7 @@ async def check_live_data_health(
 
     # Get position ticker and profile name from active profile
     profile_config = get_profile_config_service()
-    position_ticker = ALLOWED_POSITION_TICKERS[0]  # Default to MES1
+    position_ticker = ALLOWED_POSITION_TICKERS[0]  # Default to MES
     profile_name = "No active profile"
 
     if profile_config:
@@ -819,7 +819,7 @@ def extract_requirements_from_profile(
     2. Exit conditions (levels/zones only) - trade management
 
     Note: Price data is only checked for the position ticker because trade management
-    currently doesn't support cross-ticker exits (e.g., "exit MES1 when SPX hits VWAP").
+    currently doesn't support cross-ticker exits (e.g., "exit MES when SPX hits VWAP").
 
     Args:
         profile_settings: ProfileSettings model
@@ -889,7 +889,7 @@ def _extract_from_exit_settings(
     exit_settings: ExitSettings,
     requirements: dict[tuple[DataType, str, str | None], DataRequirement],
     source_prefix: str,
-    default_ticker: str = "MES1",
+    default_ticker: str = "MES",
 ) -> None:
     """
     Extract requirements from an ExitSettings object.
@@ -928,7 +928,7 @@ def _count_trading_days(start_date: date, end_date: date, ticker: str) -> int:
     Args:
         start_date: Start of range
         end_date: End of range
-        ticker: Symbol to determine exchange calendar (NYSE for SPX, CME for MES1)
+        ticker: Symbol to determine exchange calendar (NYSE for SPX, CME for MES)
 
     Returns:
         Number of trading days
@@ -1267,7 +1267,7 @@ def get_enabled_source_ticker_pairs(
         profile_settings: ProfileSettings model
 
     Returns:
-        Set of (source, ticker) tuples (e.g., {("REV", "MES1"), ("MAC", "MES1")})
+        Set of (source, ticker) tuples (e.g., {("REV", "MES"), ("MAC", "MES")})
     """
     return _build_usable_alert_pairs(profile_settings, profile_settings.position.ticker)
 

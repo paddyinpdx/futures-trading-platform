@@ -81,7 +81,7 @@ class TestTradeAlertRouting:
         """
         MAC (MA Cross) alert should be stored in trade_alerts table.
         """
-        ticker = "MES1"
+        ticker = "MES"
         source = "MAC"
 
         repo = AlertRepository(db)
@@ -90,7 +90,7 @@ class TestTradeAlertRouting:
             "source": source,
             "direction": "bullish",
             "price": 6048.75,
-            "message": "MAC|MES1|bullish|Golden Cross|6048.75",
+            "message": "MAC|MES|bullish|Golden Cross|6048.75",
             "icons": "✨",
         }
 
@@ -193,7 +193,7 @@ class TestContextAlertRouting:
         """
         MA level alert should be stored in levels table.
         """
-        ticker = "MES1"
+        ticker = "MES"
         source = "MA"
 
         repo = AlertRepository(db)
@@ -203,7 +203,7 @@ class TestContextAlertRouting:
             price=6048.75,
             source=source,
             display_name="5m 8 EMA",
-            tv_alert_message="MA|MES1|5m8EMA|6048.75",
+            tv_alert_message="MA|MES|5m8EMA|6048.75",
         )
 
         # Verify in levels table
@@ -334,7 +334,7 @@ class TestMixedAlertRouting:
         This test is analogous to the CSV upload routing test in CLAUDE-testing.md.
         """
         trade_ticker = "SPX"
-        context_ticker = "MES1"
+        context_ticker = "MES"
 
         # 1. Store TRADE alert (REV)
         alert_repo = AlertRepository(db)
@@ -357,7 +357,7 @@ class TestMixedAlertRouting:
             price=6048.75,
             source="MA",
             display_name="5m 8 EMA",
-            tv_alert_message="MA|MES1|5m8EMA|6048.75",
+            tv_alert_message="MA|MES|5m8EMA|6048.75",
         )
 
         # 3. CRITICAL: Verify TRADE alert is ONLY in trade_alerts
@@ -410,7 +410,7 @@ class TestSRZoneRouting:
     @pytest.mark.asyncio
     async def test_sup_zone_stored_in_zones_table(self, db):
         """SUP alert should be stored in zones table with name='support'."""
-        ticker = "MES1"
+        ticker = "MES"
         repo = AlertRepository(db)
 
         await repo.store_zone(
@@ -419,7 +419,7 @@ class TestSRZoneRouting:
             top=6880.00,
             bottom=6920.00,
             source="SUP",
-            tv_alert_message="SUP|MES1!|6880.00|6920.00",
+            tv_alert_message="SUP|MES!|6880.00|6920.00",
         )
 
         # Verify in zones table
@@ -430,7 +430,7 @@ class TestSRZoneRouting:
         assert row is not None, "SUP alert should be in zones table"
         assert float(row["top_price"]) == 6880.00
         assert float(row["bottom_price"]) == 6920.00
-        assert row["tv_alert_message"] == "SUP|MES1!|6880.00|6920.00"
+        assert row["tv_alert_message"] == "SUP|MES!|6880.00|6920.00"
 
         # Verify NOT in trade_alerts table
         trade_count = await db.fetchval(
@@ -449,7 +449,7 @@ class TestSRZoneRouting:
     @pytest.mark.asyncio
     async def test_res_zone_stored_in_zones_table(self, db):
         """RES alert should be stored in zones table with name='resistance'."""
-        ticker = "MES1"
+        ticker = "MES"
         repo = AlertRepository(db)
 
         await repo.store_zone(
@@ -458,7 +458,7 @@ class TestSRZoneRouting:
             top=6950.00,
             bottom=6975.00,
             source="RES",
-            tv_alert_message="RES|MES1!|6950.00|6975.00",
+            tv_alert_message="RES|MES!|6950.00|6975.00",
         )
 
         # Verify in zones table
@@ -469,7 +469,7 @@ class TestSRZoneRouting:
         assert row is not None, "RES alert should be in zones table"
         assert float(row["top_price"]) == 6950.00
         assert float(row["bottom_price"]) == 6975.00
-        assert row["tv_alert_message"] == "RES|MES1!|6950.00|6975.00"
+        assert row["tv_alert_message"] == "RES|MES!|6950.00|6975.00"
 
         # Verify NOT in trade_alerts table
         trade_count = await db.fetchval(
@@ -501,7 +501,7 @@ class TestIsContextAlertRouting:
         trade_messages = [
             "REV|SPX|bullish|Pin Bar|6050.00",
             "REVM|SPX|bearish|Manual|6040.00",
-            "MAC|MES1|bullish|Golden Cross|6048.75",
+            "MAC|MES|bullish|Golden Cross|6048.75",
             "ORB|SPX|bullish|6060.00",
             "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030|2026-02-07T08:24:00",
             "HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25",
@@ -515,11 +515,11 @@ class TestIsContextAlertRouting:
         from services.alerts._parser import is_context_alert
 
         context_messages = [
-            "MA|MES1|5m8EMA|6048.75",
+            "MA|MES|5m8EMA|6048.75",
             "KDL|SPX|prior_rth_high|6100.00",
             "COND|SPX|opinion:6.5|overext:1.8",
-            "SUP|MES1!|6880.00|6920.00",
-            "RES|MES1!|6950.00|6975.00",
+            "SUP|MES!|6880.00|6920.00",
+            "RES|MES!|6950.00|6975.00",
         ]
         for msg in context_messages:
             source = msg.split("|")[0]

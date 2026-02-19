@@ -23,7 +23,7 @@ export interface Position {
   ticker: string
   trading_account: string
   direction: 'long' | 'short'
-  // Instrument type: 'future' for MES1/MNQ1, 'stock' for SPY/QQQ (derived from ticker)
+  // Instrument type: 'future' for MES/MNQ, 'stock' for SPY/QQQ (derived from ticker)
   instrument_type: 'future' | 'stock'
   quantity: number
   contract_multiplier: number

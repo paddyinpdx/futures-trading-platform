@@ -16,7 +16,7 @@ class TestManualTradeValidation:
         """POST trades/manual - minimal valid request passes validation"""
         response = await client.post(
             "trades/manual",
-            json={"ticker": "MES1", "direction": "long", "price": 6000.0},
+            json={"ticker": "MES", "direction": "long", "price": 6000.0},
         )
         # Valid request should pass validation (200), return 400 if market closed,
         # or 503 if no price data available in test env
@@ -28,7 +28,7 @@ class TestManualTradeValidation:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "price": 6000.0,
                 "price_stop_loss": 5950.0,
@@ -45,7 +45,7 @@ class TestManualTradeValidation:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "price": 6000.0,
                 "price_stop_loss": 6050.0,  # Above price (invalid for long)
@@ -59,7 +59,7 @@ class TestManualTradeValidation:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "short",
                 "price": 6000.0,
                 "price_stop_loss": 5950.0,  # Below price (invalid for short)
@@ -73,7 +73,7 @@ class TestManualTradeValidation:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "price": 6000.0,
                 "price_profit_target": 5980.0,  # Below price (invalid for long)
@@ -87,7 +87,7 @@ class TestManualTradeValidation:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "short",
                 "price": 6000.0,
                 "price_profit_target": 6020.0,  # Above price (invalid for short)
@@ -101,7 +101,7 @@ class TestManualTradeValidation:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "price": 6000.0,
                 "price_stop_loss": 5950.0,  # Below price
@@ -118,7 +118,7 @@ class TestManualTradeValidation:
         response = await client.post(
             "trades/manual",
             json={
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "short",
                 "price": 6000.0,
                 "price_stop_loss": 6050.0,  # Above price
@@ -147,15 +147,15 @@ class TestManualTradeValidation:
             "trades/manual",
             json={"ticker": "AAPL", "direction": "long", "price": 180.0},
         )
-        # AAPL is not a supported ticker (SPX, SPY, MES1, MNQ1, QQQ only)
+        # AAPL is not a supported ticker (SPX, SPY, MES, MNQ, QQQ only)
         assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_mes1_ticker(self, client):
-        """POST trades/manual - MES1 futures ticker is valid"""
+        """POST trades/manual - MES futures ticker is valid"""
         response = await client.post(
             "trades/manual",
-            json={"ticker": "MES1", "direction": "long", "price": 6000.0},
+            json={"ticker": "MES", "direction": "long", "price": 6000.0},
         )
         # Should pass validation - futures supported
         # Returns 200 (success), 400 (market closed), or 503 (no price data)
@@ -163,12 +163,12 @@ class TestManualTradeValidation:
 
     @pytest.mark.asyncio
     async def test_mnq1_ticker(self, client):
-        """POST trades/manual - MNQ1 futures ticker passes schema but not allowed in config"""
+        """POST trades/manual - MNQ futures ticker passes schema but not allowed in config"""
         response = await client.post(
             "trades/manual",
-            json={"ticker": "MNQ1", "direction": "short", "price": 20000.0},
+            json={"ticker": "MNQ", "direction": "short", "price": 20000.0},
         )
-        # MNQ1 is a valid ticker per schema, but may not be in allowed_tickers config
+        # MNQ is a valid ticker per schema, but may not be in allowed_tickers config
         # Returns 200/400 if allowed, 422 if not in config
         assert response.status_code in [200, 400, 422]
 

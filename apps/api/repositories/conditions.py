@@ -137,7 +137,7 @@ class ConditionsRepository(BaseRepository):
         """
         Get market conditions at a specific timestamp with freshness check.
 
-        For SPX (which has no volume data), falls back to MES1 conditions
+        For SPX (which has no volume data), falls back to MES conditions
         if SPX conditions are stale or missing.
 
         Args:
@@ -152,10 +152,10 @@ class ConditionsRepository(BaseRepository):
 
         staleness_cutoff = as_of_time - timedelta(minutes=max_age_minutes)
 
-        # SPX has no volume, so fall back to MES1 (ES futures proxy)
+        # SPX has no volume, so fall back to MES (ES futures proxy)
         tickers_to_check = [ticker]
         if ticker == "SPX":
-            tickers_to_check = ["SPX", "MES1"]
+            tickers_to_check = ["SPX", "MES"]
 
         for check_ticker in tickers_to_check:
             normalized = self.normalize_ticker(check_ticker)
@@ -219,7 +219,7 @@ class ConditionsRepository(BaseRepository):
         """
         Get the most recent market conditions for a ticker.
 
-        For SPX (which has no volume data), falls back to MES1 conditions
+        For SPX (which has no volume data), falls back to MES conditions
         if SPX conditions are stale or missing.
 
         Args:
@@ -236,10 +236,10 @@ class ConditionsRepository(BaseRepository):
         now = datetime.now(pytz.UTC)
         staleness_cutoff = now - timedelta(minutes=max_age_minutes)
 
-        # SPX has no volume, so fall back to MES1 (ES futures proxy)
+        # SPX has no volume, so fall back to MES (ES futures proxy)
         tickers_to_check = [ticker]
         if ticker == "SPX":
-            tickers_to_check = ["SPX", "MES1"]
+            tickers_to_check = ["SPX", "MES"]
 
         for check_ticker in tickers_to_check:
             normalized = self.normalize_ticker(check_ticker)
@@ -370,10 +370,10 @@ class ConditionsRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        # SPX falls back to MES1
+        # SPX falls back to MES
         tickers = f"('{ticker}')"
         if ticker == "SPX":
-            tickers = "('SPX', 'MES1')"
+            tickers = "('SPX', 'MES')"
 
         # Count distinct days with data
         row = await self.fetchrow(
@@ -405,10 +405,10 @@ class ConditionsRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        # SPX falls back to MES1
+        # SPX falls back to MES
         tickers = f"('{ticker}')"
         if ticker == "SPX":
-            tickers = "('SPX', 'MES1')"
+            tickers = "('SPX', 'MES')"
 
         row = await self.fetchrow(
             f"""

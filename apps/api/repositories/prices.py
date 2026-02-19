@@ -27,7 +27,7 @@ class PriceRepository(BaseRepository):
         the calling code in services/prices.py.
 
         Args:
-            ticker: Ticker symbol (e.g., "SPX", "MES1!", "MNQ1!")
+            ticker: Ticker symbol (e.g., "SPX", "MES!", "MNQ!")
 
         Returns:
             Current price or None if no price data available
@@ -59,7 +59,7 @@ class PriceRepository(BaseRepository):
         Supports both current lookups and historical lookups for backtesting.
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1!", "MNQ1!", "SPX")
+            ticker: Ticker symbol (e.g., "MES!", "MNQ!", "SPX")
             as_of_time: For backtesting - get price as of this time
 
         Returns:

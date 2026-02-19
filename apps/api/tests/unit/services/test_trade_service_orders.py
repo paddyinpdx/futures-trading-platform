@@ -22,13 +22,13 @@ from services.trading.trade_service import TradeService
 
 _CONFIG = SystemConfig(
     live_trading=True,
-    accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES1")],
+    accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES")],
     active_account="Test",
 )
 
 _CONFIG_PAPER = SystemConfig(
     live_trading=False,
-    accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES1")],
+    accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES")],
     active_account="Test",
 )
 
@@ -89,7 +89,7 @@ def paper_service(mock_db_pool, mock_repos, mock_ibkr):
 def make_trade(
     *,
     trade_id=None,
-    ticker: str = "MES1",
+    ticker: str = "MES",
     direction="long",
     entry_price=6050.0,
     status="open",
@@ -142,8 +142,8 @@ class TestPlaceBrokerOrdersForTrade:
 
         assert entry_oid == 100
         assert stop_oid == 101
-        mock_ibkr.place_market_order.assert_called_once_with("MES1", "BUY", 1)
-        mock_ibkr.place_stop_order.assert_called_once_with("MES1", "SELL", 1, 6040.0)
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 1)
+        mock_ibkr.place_stop_order.assert_called_once_with("MES", "SELL", 1, 6040.0)
 
     @pytest.mark.asyncio
     async def test_places_entry_and_stop_for_short(self, service, mock_ibkr):
@@ -153,8 +153,8 @@ class TestPlaceBrokerOrdersForTrade:
 
         assert entry_oid == 100
         assert stop_oid == 101
-        mock_ibkr.place_market_order.assert_called_once_with("MES1", "SELL", 1)
-        mock_ibkr.place_stop_order.assert_called_once_with("MES1", "BUY", 1, 6060.0)
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
+        mock_ibkr.place_stop_order.assert_called_once_with("MES", "BUY", 1, 6060.0)
 
     @pytest.mark.asyncio
     async def test_no_stop_when_no_stop_loss_points(self, service, mock_ibkr):
@@ -256,7 +256,7 @@ class TestCancelBrokerOrdersForTrade:
 
         assert result is True
         mock_ibkr.cancel_order.assert_called_once_with(101)
-        mock_ibkr.place_market_order.assert_called_once_with("MES1", "SELL", 1)
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
 
     @pytest.mark.asyncio
     async def test_cancels_stop_and_places_exit_short(self, service, mock_ibkr):
@@ -266,7 +266,7 @@ class TestCancelBrokerOrdersForTrade:
 
         assert result is True
         mock_ibkr.cancel_order.assert_called_once_with(102)
-        mock_ibkr.place_market_order.assert_called_once_with("MES1", "BUY", 1)
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 1)
 
     @pytest.mark.asyncio
     async def test_no_stop_order_only_places_exit(self, service, mock_ibkr):
@@ -390,7 +390,7 @@ class TestCloseTradeExitFailure:
         assert result is not None
 
         # Verify repo received correct P&L values
-        # Long: 6060 - 6050 = 10 pts, MES1 multiplier=5, qty=1 → $50
+        # Long: 6060 - 6050 = 10 pts, MES multiplier=5, qty=1 → $50
         mock_repos.trades.close_trade.assert_called_once()
         close_args = mock_repos.trades.close_trade.call_args[0]
         assert close_args[0] == trade["id"]
@@ -466,7 +466,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
         sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
-        await service.check_and_apply_exits(ticker="MES1", current_price=6055.0)
+        await service.check_and_apply_exits(ticker="MES", current_price=6055.0)
 
         # Should modify stop to entry - 5 = 6045.0
         mock_ibkr.modify_stop_order.assert_called_once_with(200, 6045.0)
@@ -488,7 +488,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
         sample_exit_result.tighter_stop_triggers = [(trade_id, 3.0)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
-        await service.check_and_apply_exits(ticker="MES1", current_price=6045.0)
+        await service.check_and_apply_exits(ticker="MES", current_price=6045.0)
 
         # Short: stop = entry + stop_points = 6053.0
         mock_ibkr.modify_stop_order.assert_called_once_with(201, 6053.0)
@@ -502,7 +502,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
         sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0)]
         paper_service.check_exits = AsyncMock(return_value=sample_exit_result)
 
-        await paper_service.check_and_apply_exits(ticker="MES1", current_price=6055.0)
+        await paper_service.check_and_apply_exits(ticker="MES", current_price=6055.0)
 
         mock_ibkr.modify_stop_order.assert_not_called()
 
@@ -518,7 +518,7 @@ class TestCheckLiveOrders:
     @pytest.mark.asyncio
     async def test_returns_empty_when_paper(self, paper_service, mock_ibkr):
         """Paper mode → returns empty list."""
-        result = await paper_service.check_live_orders("MES1")
+        result = await paper_service.check_live_orders("MES")
 
         assert result == []
         mock_ibkr.get_order_status.assert_not_called()
@@ -530,7 +530,7 @@ class TestCheckLiveOrders:
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
-        result = await svc.check_live_orders("MES1")
+        result = await svc.check_live_orders("MES")
 
         assert result == []
 
@@ -545,7 +545,7 @@ class TestCheckLiveOrders:
             return_value={"status": "Filled", "avgFillPrice": 6050.25, "filled": 1, "remaining": 0}
         )
 
-        result = await service.check_live_orders("MES1")
+        result = await service.check_live_orders("MES")
 
         mock_ibkr.get_order_status.assert_called_once_with(500)
         mock_repos.trades.update_entry_price.assert_called_once_with(trade["id"], 6050.25)
@@ -572,7 +572,7 @@ class TestCheckLiveOrders:
             return_value={"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
         )
 
-        await service.check_live_orders("MES1")
+        await service.check_live_orders("MES")
 
         # Stop should be recalculated: 6050.50 - 10 = 6040.50
         mock_ibkr.modify_stop_order.assert_called_once_with(501, 6040.50)
@@ -587,7 +587,7 @@ class TestCheckLiveOrders:
             return_value={"status": "Filled", "avgFillPrice": 6050.0, "filled": 1, "remaining": 0}
         )
 
-        result = await service.check_live_orders("MES1")
+        result = await service.check_live_orders("MES")
 
         mock_repos.trades.update_entry_price.assert_not_called()
         assert result == []
@@ -598,7 +598,7 @@ class TestCheckLiveOrders:
         trade = make_trade(entry_order_id=None)
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
 
-        result = await service.check_live_orders("MES1")
+        result = await service.check_live_orders("MES")
 
         assert result == []
         mock_ibkr.get_order_status.assert_not_called()
@@ -626,7 +626,7 @@ class TestCheckLiveOrders:
 
         mock_ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
 
-        result = await service.check_live_orders("MES1")
+        result = await service.check_live_orders("MES")
 
         # close_trade ran for real — verify repo received correct exit price
         mock_repos.trades.close_trade.assert_called_once()
@@ -651,7 +651,7 @@ class TestCheckLiveOrders:
 
         mock_ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
 
-        result = await service.check_live_orders("MES1")
+        result = await service.check_live_orders("MES")
 
         mock_repos.trades.close_trade.assert_not_called()
         assert result == []
@@ -672,7 +672,7 @@ class TestReconcilePositions:
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
-        result = await svc.reconcile_positions("MES1")
+        result = await svc.reconcile_positions("MES")
 
         assert result is None
 
@@ -681,7 +681,7 @@ class TestReconcilePositions:
     async def test_no_discrepancy(self, mock_notify, service, mock_repos, mock_ibkr):
         """IBKR=2 long, DB=2 long → discrepancy=0, no notification."""
         mock_ibkr.get_positions = AsyncMock(
-            return_value=[{"ticker": "MES1", "quantity": 2, "avg_cost": 6050.0}]
+            return_value=[{"ticker": "MES", "quantity": 2, "avg_cost": 6050.0}]
         )
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(
             return_value=[
@@ -690,7 +690,7 @@ class TestReconcilePositions:
             ]
         )
 
-        result = await service.reconcile_positions("MES1")
+        result = await service.reconcile_positions("MES")
 
         assert result == 0
         mock_notify.assert_not_called()
@@ -700,13 +700,13 @@ class TestReconcilePositions:
     async def test_discrepancy_notifies(self, mock_notify, service, mock_repos, mock_ibkr):
         """IBKR=2, DB=1 → discrepancy=1, notify."""
         mock_ibkr.get_positions = AsyncMock(
-            return_value=[{"ticker": "MES1", "quantity": 2, "avg_cost": 6050.0}]
+            return_value=[{"ticker": "MES", "quantity": 2, "avg_cost": 6050.0}]
         )
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(
             return_value=[make_trade(entry_order_id="100", direction="long", quantity=1)]
         )
 
-        result = await service.reconcile_positions("MES1")
+        result = await service.reconcile_positions("MES")
 
         assert result == 1
         mock_notify.assert_called_once()
@@ -722,7 +722,7 @@ class TestReconcilePositions:
             ]
         )
 
-        result = await service.reconcile_positions("MES1")
+        result = await service.reconcile_positions("MES")
 
         # IBKR=0, DB=0 (non-broker trade skipped) → no discrepancy
         assert result == 0
@@ -733,13 +733,13 @@ class TestReconcilePositions:
     async def test_short_positions(self, mock_notify, service, mock_repos, mock_ibkr):
         """Short positions → negative quantity on both sides."""
         mock_ibkr.get_positions = AsyncMock(
-            return_value=[{"ticker": "MES1", "quantity": -1, "avg_cost": 6050.0}]
+            return_value=[{"ticker": "MES", "quantity": -1, "avg_cost": 6050.0}]
         )
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(
             return_value=[make_trade(entry_order_id="100", direction="short", quantity=1)]
         )
 
-        result = await service.reconcile_positions("MES1")
+        result = await service.reconcile_positions("MES")
 
         # IBKR=-1, DB=-1 → no discrepancy
         assert result == 0

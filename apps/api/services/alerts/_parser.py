@@ -37,6 +37,7 @@ from domain.types import (
     ParsedZoneNewAlertDict,
 )
 from utils.logger import log_debug, log_warning
+from utils.ticker import normalize_ticker
 
 # Level name mappings (indicators now send full names, but keep "price" mapping)
 DEFAULT_LEVEL_NAMES = {
@@ -212,8 +213,8 @@ def parse_context_alert(
         return None
 
     alert_type = parts[0].upper()
-    # Normalize ticker: strip trailing ! (TradingView continuous contract format)
-    ticker = parts[1].rstrip("!")
+    # Normalize ticker: MES1! → MES, MNQ1! → MNQ, SPX → SPX
+    ticker = normalize_ticker(parts[1])
 
     result: Optional[ParsedContextAlertResult] = None
 
@@ -718,7 +719,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
             result["source"] = parts[0].upper()
 
             # Second segment is the ticker
-            ticker_part = parts[1].replace("!", "")
+            ticker_part = normalize_ticker(parts[1])
             if ticker_part:
                 result["ticker"] = ticker_part
 
@@ -829,12 +830,11 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 remaining_message = " ".join(parts[2:])
                 message = remaining_message
 
-    # Extract ticker (e.g., MES1!, NQ1!, SPX, ES) if not already extracted
+    # Extract ticker (e.g., MES1!, MES, SPX) if not already extracted
     if not result["ticker"]:
         ticker_match = re.search(r"\b([A-Z]{2,4}\d?!?)\b", message)
         if ticker_match:
-            # Normalize: remove exclamation mark for consistency
-            result["ticker"] = ticker_match.group(1).replace("!", "")
+            result["ticker"] = normalize_ticker(ticker_match.group(1))
 
     # Extract direction
     msg_lower = message.lower()

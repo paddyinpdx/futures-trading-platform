@@ -368,7 +368,7 @@ class TestWrongTicker:
         timestamp = pt_tz.localize(datetime(2026, 1, 28, 10, 0, 0))
 
         result = await detector.handle_price_update(
-            ticker="MES1",  # Detector is for SPX
+            ticker="MES",  # Detector is for SPX
             price=6025.0,
             timestamp=timestamp,
         )

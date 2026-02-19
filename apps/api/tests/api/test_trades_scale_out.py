@@ -31,11 +31,11 @@ class TestOpenTradesScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bullish",
             Decimal("6000.00"),
-            "TEST|MES1|bullish|Test Signal|6000.00",
+            "TEST|MES|bullish|Test Signal|6000.00",
         )
 
         await db_pool.execute(
@@ -64,7 +64,7 @@ class TestOpenTradesScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "long",
             Decimal("6000.00"),
@@ -120,11 +120,11 @@ class TestOpenTradesScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bullish",
             Decimal("6000.00"),
-            "TEST|MES1|bullish|Test|6000.00",
+            "TEST|MES|bullish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -154,7 +154,7 @@ class TestOpenTradesScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "long",
             Decimal("6000.00"),
@@ -235,11 +235,11 @@ class TestOpenTradesScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bullish",
             Decimal("6000.00"),
-            "TEST|MES1|bullish|Test|6000.00",
+            "TEST|MES|bullish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -268,7 +268,7 @@ class TestOpenTradesScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "long",
             Decimal("6000.00"),
@@ -326,11 +326,11 @@ class TestClosedTradesScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bullish",
             Decimal("6000.00"),
-            "TEST|MES1|bullish|Test|6000.00",
+            "TEST|MES|bullish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -365,7 +365,7 @@ class TestClosedTradesScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "long",
             Decimal("6000.00"),
@@ -473,11 +473,11 @@ class TestClosedTradesScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bullish",
             Decimal("6000.00"),
-            "TEST|MES1|bullish|Test|6000.00",
+            "TEST|MES|bullish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -512,7 +512,7 @@ class TestClosedTradesScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "long",
             Decimal("6000.00"),
@@ -570,11 +570,11 @@ class TestPendingTradesScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bullish",
             Decimal("6000.00"),
-            "TEST|MES1|bullish|Test|6000.00",
+            "TEST|MES|bullish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -604,7 +604,7 @@ class TestPendingTradesScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "long",
             Decimal("6000.00"),
@@ -656,11 +656,11 @@ class TestScaleOutDataTypes:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bullish",
             Decimal("6000.00"),
-            "TEST|MES1|bullish|Test|6000.00",
+            "TEST|MES|bullish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -689,7 +689,7 @@ class TestScaleOutDataTypes:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "long",
             Decimal("6000.00"),
@@ -788,11 +788,11 @@ class TestShortPositionScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bearish",
             Decimal("6000.00"),
-            "TEST|MES1|bearish|Test Signal|6000.00",
+            "TEST|MES|bearish|Test Signal|6000.00",
         )
 
         await db_pool.execute(
@@ -821,7 +821,7 @@ class TestShortPositionScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
@@ -874,11 +874,11 @@ class TestShortPositionScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bearish",
             Decimal("6000.00"),
-            "TEST|MES1|bearish|Test|6000.00",
+            "TEST|MES|bearish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -907,7 +907,7 @@ class TestShortPositionScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
@@ -986,11 +986,11 @@ class TestShortPositionScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bearish",
             Decimal("6000.00"),
-            "TEST|MES1|bearish|Test|6000.00",
+            "TEST|MES|bearish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -1025,7 +1025,7 @@ class TestShortPositionScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
@@ -1129,11 +1129,11 @@ class TestShortPositionScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bearish",
             Decimal("6000.00"),
-            "TEST|MES1|bearish|Test|6000.00",
+            "TEST|MES|bearish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -1162,7 +1162,7 @@ class TestShortPositionScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
@@ -1213,11 +1213,11 @@ class TestShortPositionScaleOut:
             VALUES ($1, $2, $3, $4, $5, $6)
             """,
             alert_id,
-            "MES1",
+            "MES",
             "TEST",
             "bearish",
             Decimal("6000.00"),
-            "TEST|MES1|bearish|Test|6000.00",
+            "TEST|MES|bearish|Test|6000.00",
         )
 
         await db_pool.execute(
@@ -1246,7 +1246,7 @@ class TestShortPositionScaleOut:
             """,
             trade_id,
             confidence_id,
-            "MES1",
+            "MES",
             "Test",
             "short",
             Decimal("6000.00"),

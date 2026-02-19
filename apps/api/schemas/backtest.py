@@ -91,7 +91,7 @@ class BacktestRequest(BaseModel):
 class PositionConfig(BaseModel):
     """Position configuration from trading profile."""
 
-    ticker: str = Field(description="Ticker to trade (e.g., MES1)")
+    ticker: str = Field(description="Ticker to trade (e.g., MES)")
     quantity: int = Field(default=1, ge=1, description="Contracts per trade")
 
 
@@ -325,7 +325,7 @@ class DataAvailabilityResponse(BaseModel):
                 "requirements": [
                     {
                         "data_type": "trade_alerts",
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "name": None,
                         "status": "ok",
                         "coverage_pct": 100.0,
@@ -336,7 +336,7 @@ class DataAvailabilityResponse(BaseModel):
                     },
                     {
                         "data_type": "levels",
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "name": "KDL",
                         "status": "ok",
                         "coverage_pct": 100.0,
@@ -347,7 +347,7 @@ class DataAvailabilityResponse(BaseModel):
                     },
                     {
                         "data_type": "zones",
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "name": None,
                         "status": "ok",
                         "coverage_pct": 100.0,

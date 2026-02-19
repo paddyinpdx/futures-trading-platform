@@ -59,9 +59,9 @@ export function Conditions() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Fetch MES1 conditions (used for SPX trade alert qualification)
-        const conditionsData = await api.getConditions('MES1', 1000)
-        setConditions(conditionsData.map(c => ({ ...c, ticker: 'MES1' })))
+        // Fetch MES conditions (used for SPX trade alert qualification)
+        const conditionsData = await api.getConditions('MES', 1000)
+        setConditions(conditionsData.map(c => ({ ...c, ticker: 'MES' })))
       } catch (error) {
         console.error('Failed to fetch conditions:', error)
       } finally {
@@ -85,9 +85,9 @@ export function Conditions() {
 
   const getTickerStyle = (ticker: string) => {
     switch (ticker) {
-      case 'MES1':
+      case 'MES':
         return 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40'
-      case 'MNQ1':
+      case 'MNQ':
         return 'bg-violet-500/20 text-violet-300 border-violet-400/40'
       case 'SPX':
         return 'bg-amber-500/20 text-amber-300 border-amber-400/40'
@@ -288,7 +288,7 @@ export function Conditions() {
         <div>
           <h2 className='text-2xl font-bold'>Conditions for {formatDateForTitle(globalDate)}</h2>
           <p className='text-sm text-muted-foreground mt-1'>
-            Market conditions from the 5m MES1 chart
+            Market conditions from the 5m MES chart
           </p>
         </div>
         <Button

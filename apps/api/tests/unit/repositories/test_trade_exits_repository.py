@@ -44,7 +44,7 @@ async def sample_trade(db):
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         """,
         trade_id,
-        "MES1",
+        "MES",
         "long",
         Decimal("6000.00"),
         "Paper",
@@ -319,7 +319,7 @@ class TestGetTradesWithRemainingQuantity:
         self, trade_repo, sample_trade_with_partial_exits
     ):
         """Should return open trades with remaining_quantity > 0."""
-        trades = await trade_repo.get_trades_with_remaining_quantity("MES1")
+        trades = await trade_repo.get_trades_with_remaining_quantity("MES")
 
         assert len(trades) == 1
         assert trades[0]["remaining_quantity"] == 4
@@ -332,7 +332,7 @@ class TestGetTradesWithRemainingQuantity:
             sample_trade,
         )
 
-        trades = await trade_repo.get_trades_with_remaining_quantity("MES1")
+        trades = await trade_repo.get_trades_with_remaining_quantity("MES")
         assert len(trades) == 0
 
     @pytest.mark.asyncio
@@ -343,23 +343,21 @@ class TestGetTradesWithRemainingQuantity:
             sample_trade,
         )
 
-        trades = await trade_repo.get_trades_with_remaining_quantity("MES1")
+        trades = await trade_repo.get_trades_with_remaining_quantity("MES")
         assert len(trades) == 0
 
     @pytest.mark.asyncio
     async def test_filters_by_ticker(self, trade_repo, sample_trade):
         """Should filter by ticker."""
-        # sample_trade is for MES1
+        # sample_trade is for MES
         trades = await trade_repo.get_trades_with_remaining_quantity("SPX")
         assert len(trades) == 0
 
     @pytest.mark.asyncio
     async def test_filters_by_account(self, trade_repo, sample_trade):
         """Should filter by account when specified."""
-        trades = await trade_repo.get_trades_with_remaining_quantity("MES1", account_name="Paper")
+        trades = await trade_repo.get_trades_with_remaining_quantity("MES", account_name="Paper")
         assert len(trades) == 1
 
-        trades = await trade_repo.get_trades_with_remaining_quantity(
-            "MES1", account_name="Backtest"
-        )
+        trades = await trade_repo.get_trades_with_remaining_quantity("MES", account_name="Backtest")
         assert len(trades) == 0

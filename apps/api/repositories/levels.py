@@ -33,7 +33,7 @@ class LevelRepository(BaseRepository):
         Supports both current lookups and historical lookups for backtesting.
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            ticker: Ticker symbol (e.g., "MES", "SPX")
             level_name: Level name (e.g., "2d_vwap", "ONL", "5m21EMA")
             as_of_time: For backtesting - get level as of this time
 
@@ -80,7 +80,7 @@ class LevelRepository(BaseRepository):
         Returns one row per level name with the latest timestamp.
 
         Args:
-            ticker: The ticker symbol (e.g., "SPX", "MES1!")
+            ticker: The ticker symbol (e.g., "SPX", "MES!")
             target_date: Optional date to filter levels. If provided, returns the
                          most recent value for each level on that specific date.
                          If None, returns the overall most recent values.
@@ -246,7 +246,7 @@ class LevelRepository(BaseRepository):
         Used for backtesting to see level state at a point in time.
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            ticker: Ticker symbol (e.g., "MES", "SPX")
             as_of_time: Get levels as of this time
 
         Returns:

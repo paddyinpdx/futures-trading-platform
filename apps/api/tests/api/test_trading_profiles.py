@@ -10,7 +10,7 @@ import pytest
 
 def make_valid_profile_settings(
     max_open_trades: int = 3,
-    ticker: str = "MES1",
+    ticker: str = "MES",
     quantity: int = 1,
 ) -> dict:
     """Create valid profile settings with all required fields."""
@@ -160,7 +160,7 @@ class TestTradingProfilesWithRestrictions:
         profile_data = {
             "name": profile_name,
             "settings": {
-                "position": {"ticker": "MES1", "quantity": 1},
+                "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
                     "max_open_trades": 3,

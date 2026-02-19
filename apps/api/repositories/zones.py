@@ -28,7 +28,7 @@ class ZoneRepository(BaseRepository):
         Supports both current lookups and historical lookups for backtesting.
 
         Args:
-            ticker: Ticker symbol (e.g., "MES1", "SPX")
+            ticker: Ticker symbol (e.g., "MES", "SPX")
             zone_type: Zone type ("demand" or "supply")
             current_price: Current price to find closest zone to
             as_of_time: For backtesting - get zones active as of this time

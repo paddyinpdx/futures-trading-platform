@@ -2,7 +2,7 @@
 Instrument Configuration
 
 Defines configuration for different tradeable instruments:
-- Futures (MES1, MNQ1): Micro E-mini futures, 23-hour trading
+- Futures (MES, MNQ): Micro E-mini futures, 23-hour trading
 - Stocks/ETFs (SPY, QQQ): Regular trading hours
 
 This module provides helpers to determine instrument type and trading parameters,
@@ -18,6 +18,7 @@ import pandas_market_calendars as mcal
 import pytz
 
 from constants.market import ET_TZ, PT_TZ, TIMEZONE_PT
+from utils.ticker import normalize_ticker
 
 # Per-date cache for holiday checks in is_market_hours_for_ticker()
 # Avoids repeated pandas_market_calendars lookups within the same day
@@ -53,13 +54,13 @@ class MarketStatusResult(TypedDict):
 
 # Futures instrument configuration
 FUTURES_CONFIG: dict[str, FuturesConfig] = {
-    "MES1": {
+    "MES": {
         "symbol": "/MES",  # CME symbol
         "name": "Micro E-mini S&P 500",
         "contract_multiplier": 5,  # $5 per point
         "tick_size": 0.25,
     },
-    "MNQ1": {
+    "MNQ": {
         "symbol": "/MNQ",  # CME symbol
         "name": "Micro E-mini Nasdaq-100",
         "contract_multiplier": 2,  # $2 per point
@@ -102,25 +103,25 @@ MARKET_HOURS = {
 
 # Allowed position tickers for trading
 # Only micro futures are supported. Alerts must match the position ticker.
-ALLOWED_POSITION_TICKERS = ["MES1", "MNQ1"]
+ALLOWED_POSITION_TICKERS = ["MES", "MNQ"]
 
 
 def validate_position_ticker(ticker: str) -> None:
     """
     Validate that a ticker is an allowed position ticker.
 
-    Only MES1 and MNQ1 are valid position tickers. This simplifies the system:
+    Only MES and MNQ are valid position tickers. This simplifies the system:
     - Static session levels are always available for these futures
     - Price feeds and conditions data are reliable for micro contracts
     - Profile validation and health checks only need to handle these tickers
 
     Args:
-        ticker: Ticker to validate (e.g., "MES1", "MNQ1")
+        ticker: Ticker to validate (e.g., "MES", "MNQ")
 
     Raises:
         ValueError: If ticker is not in ALLOWED_POSITION_TICKERS
     """
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
     if normalized not in ALLOWED_POSITION_TICKERS:
         raise ValueError(
             f"Invalid position ticker: {ticker}. Must be one of {ALLOWED_POSITION_TICKERS}"
@@ -129,7 +130,7 @@ def validate_position_ticker(ticker: str) -> None:
 
 def is_allowed_position_ticker(ticker: str) -> bool:
     """Check if a ticker is an allowed position ticker."""
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
     return normalized in ALLOWED_POSITION_TICKERS
 
 
@@ -138,13 +139,12 @@ def get_instrument_type(ticker: str) -> str:
     Determine instrument type from ticker.
 
     Args:
-        ticker: Symbol like SPX, SPY, MES1!, MNQ1!, QQQ
+        ticker: Symbol like SPX, SPY, MES, MNQ, QQQ
 
     Returns:
-        'future' for MES1/MNQ1, 'stock' for SPX/SPY/QQQ and others
+        'future' for MES/MNQ, 'stock' for SPX/SPY/QQQ and others
     """
-    # Normalize ticker (remove trailing !)
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
 
     if normalized in FUTURES_CONFIG:
         return "future"
@@ -158,12 +158,12 @@ def get_contract_multiplier(ticker: str) -> int:
     Get contract multiplier for P&L calculation.
 
     Args:
-        ticker: Symbol like SPX, MES1!
+        ticker: Symbol like SPX, MES
 
     Returns:
         Contract multiplier (5 for MES, 2 for MNQ, 1 for stocks/ETFs)
     """
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
 
     if normalized in FUTURES_CONFIG:
         return FUTURES_CONFIG[normalized]["contract_multiplier"]
@@ -179,12 +179,12 @@ def get_instrument_symbol(ticker: str) -> str:
     Get broker symbol for the instrument.
 
     Args:
-        ticker: Internal ticker like MES1!, SPX
+        ticker: Internal ticker like MES, SPX
 
     Returns:
         Broker symbol like /MES, $SPX
     """
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
 
     if normalized in FUTURES_CONFIG:
         return FUTURES_CONFIG[normalized]["symbol"]
@@ -197,7 +197,7 @@ def get_instrument_symbol(ticker: str) -> str:
 
 def is_futures_ticker(ticker: str) -> bool:
     """Check if ticker is a futures contract."""
-    return ticker.rstrip("!") in FUTURES_CONFIG
+    return normalize_ticker(ticker) in FUTURES_CONFIG
 
 
 def get_futures_multiplier(ticker: str) -> int | None:
@@ -205,12 +205,12 @@ def get_futures_multiplier(ticker: str) -> int | None:
     Get contract multiplier for a futures ticker.
 
     Args:
-        ticker: Symbol like MES1!, MNQ1!
+        ticker: Symbol like MES, MNQ
 
     Returns:
         Contract multiplier (5 for MES, 2 for MNQ) or None if not a futures ticker
     """
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
     if normalized in FUTURES_CONFIG:
         return FUTURES_CONFIG[normalized]["contract_multiplier"]
     return None
@@ -218,21 +218,12 @@ def get_futures_multiplier(ticker: str) -> int | None:
 
 def is_stocks_ticker(ticker: str) -> bool:
     """Check if ticker is a stock/ETF."""
-    return ticker.rstrip("!") in STOCKS_CONFIG
+    return normalize_ticker(ticker) in STOCKS_CONFIG
 
 
 def get_valid_tickers() -> list[str]:
     """Get list of all valid tickers for trading."""
     return list(STOCKS_CONFIG.keys()) + list(FUTURES_CONFIG.keys())
-
-
-def normalize_ticker(ticker: str) -> str:
-    """
-    Normalize ticker to standard format.
-
-    TradingView sends 'MES1!' but we store 'MES1'.
-    """
-    return ticker.rstrip("!")
 
 
 def is_market_hours_for_ticker(
@@ -258,7 +249,7 @@ def is_market_hours_for_ticker(
         Stocks remain RTH-only even with extended hours enabled.
 
     Args:
-        ticker: Symbol like SPX, MES1!, etc.
+        ticker: Symbol like SPX, MES, etc.
         check_time: Optional datetime to check. If None, uses current time.
         timezone: Timezone for hours (default: America/Los_Angeles)
         allow_extended_hours: If True, enable extended futures hours
@@ -329,8 +320,8 @@ EXCHANGE_MAP = {
     "SPX": "NYSE",
     "SPY": "NYSE",
     "QQQ": "NYSE",
-    "MES1": "CME_Equity",
-    "MNQ1": "CME_Equity",
+    "MES": "CME_Equity",
+    "MNQ": "CME_Equity",
 }
 
 
@@ -346,7 +337,7 @@ def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
 
     Args:
         check_date: The date to check
-        ticker: Symbol like SPX, SPY, MES1! - determines exchange (NYSE vs CME)
+        ticker: Symbol like SPX, SPY, MES - determines exchange (NYSE vs CME)
 
     Returns:
         Tuple of (is_closed: bool, reason: str | None)
@@ -361,7 +352,7 @@ def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
 
     # CME futures almost always have evening globex sessions on holidays.
     # Don't block these dates in the date picker — overnight alerts are valid.
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
     if is_futures_ticker(normalized):
         return False, None
     exchange = EXCHANGE_MAP.get(normalized, "NYSE")
@@ -420,7 +411,7 @@ def get_trading_days(start_date: date, end_date: date, ticker: str) -> list[date
     Returns:
         List of dates that are trading days
     """
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
     exchange = EXCHANGE_MAP.get(normalized, "NYSE")
 
     try:
@@ -521,7 +512,7 @@ def get_market_status(ticker: str) -> MarketStatusResult:
     is_trading_day = not is_closed
 
     # Get exchange calendar for market hours
-    normalized = ticker.rstrip("!")
+    normalized = normalize_ticker(ticker)
     exchange = EXCHANGE_MAP.get(normalized, "NYSE")
 
     market_open_dt = None

@@ -226,7 +226,7 @@ class TradeAlertProcessingService:
         from utils.instruments import validate_position_ticker
 
         position_ticker = time_context.ticker
-        validate_position_ticker(position_ticker)  # Ensures MES1 or MNQ1
+        validate_position_ticker(position_ticker)  # Ensures MES or MNQ
 
         qualification_result = await self._qualify_alert(alert, position_ticker, time_context)
 
@@ -394,7 +394,7 @@ class TradeAlertProcessingService:
             raise ValueError("Trade alert missing required 'ticker' field")
 
         # All context data comes from position_ticker, not alert ticker
-        # This allows SPX alerts to be qualified against MES1 levels/conditions
+        # This allows SPX alerts to be qualified against MES levels/conditions
         levels: dict[str, LevelLookupDict]
         market_conditions: Optional[ConditionAtTimeRow]
         fvg_zones: list[FVGZoneDict]

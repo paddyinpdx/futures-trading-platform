@@ -60,31 +60,31 @@ class TestIBKRClientGetPrice:
 
     def test_returns_last_price(self, client):
         """Cached Ticker with valid last price → returns that price."""
-        client._tickers["MES1"] = make_ticker(last=6050.25)
+        client._tickers["MES"] = make_ticker(last=6050.25)
 
-        result = client.get_price("MES1")
+        result = client.get_price("MES")
 
         assert result == 6050.25
 
     def test_returns_close_when_last_is_nan(self, client):
         """last=NaN, close=6045.0 → returns close as fallback."""
-        client._tickers["MES1"] = make_ticker(last=math.nan, close=6045.0)
+        client._tickers["MES"] = make_ticker(last=math.nan, close=6045.0)
 
-        result = client.get_price("MES1")
+        result = client.get_price("MES")
 
         assert result == 6045.0
 
     def test_returns_none_when_both_nan(self, client):
         """last=NaN, close=NaN → returns None."""
-        client._tickers["MES1"] = make_ticker(last=math.nan, close=math.nan)
+        client._tickers["MES"] = make_ticker(last=math.nan, close=math.nan)
 
-        result = client.get_price("MES1")
+        result = client.get_price("MES")
 
         assert result is None
 
     def test_returns_none_for_unknown_ticker(self, client):
         """No Ticker cached for ticker → returns None."""
-        client._tickers["MES1"] = make_ticker(last=6050.0)
+        client._tickers["MES"] = make_ticker(last=6050.0)
 
         result = client.get_price("ES1")
 
@@ -94,15 +94,15 @@ class TestIBKRClientGetPrice:
         """Empty _tickers dict → returns None."""
         assert client._tickers == {}
 
-        result = client.get_price("MES1")
+        result = client.get_price("MES")
 
         assert result is None
 
     def test_casts_to_float(self, client):
         """Ticker last is int-like → returns float."""
-        client._tickers["MES1"] = make_ticker(last=6050)
+        client._tickers["MES"] = make_ticker(last=6050)
 
-        result = client.get_price("MES1")
+        result = client.get_price("MES")
 
         assert result == 6050.0
         assert isinstance(result, float)
@@ -135,12 +135,12 @@ class TestIBKRClientConnect:
 
         await client.connect()
 
-        # Should have qualified contracts for MES1 and MNQ1
+        # Should have qualified contracts for MES and MNQ
         assert mock_ib.qualifyContractsAsync.call_count == 2
         assert mock_ib.reqMktData.call_count == 2
         # Both tickers should be subscribed
-        assert "MES1" in client._tickers
-        assert "MNQ1" in client._tickers
+        assert "MES" in client._tickers
+        assert "MNQ" in client._tickers
 
     @pytest.mark.asyncio
     async def test_connect_handles_qualification_failure(self, client, mock_ib):
@@ -263,7 +263,7 @@ class TestIBKRClientDisconnect:
         """After disconnect: is_connected()=False, _tickers empty."""
         # Simulate connected state
         client._connected = True
-        client._tickers["MES1"] = make_ticker(last=6050.0)
+        client._tickers["MES"] = make_ticker(last=6050.0)
 
         await client.disconnect()
 
@@ -327,10 +327,10 @@ def make_ib_trade(order_id=1, status="Submitted"):
 
 @pytest.fixture
 def connected_client(client, mock_ib):
-    """IBKRClient in connected state with qualified MES1 contract."""
+    """IBKRClient in connected state with qualified MES contract."""
     client._connected = True
     qualified = MagicMock()
-    client._qualified_contracts["MES1"] = qualified
+    client._qualified_contracts["MES"] = qualified
     return client
 
 
@@ -348,7 +348,7 @@ class TestIBKRClientPlaceMarketOrder:
         ib_trade = make_ib_trade(order_id=42)
         mock_ib.placeOrder.return_value = ib_trade
 
-        result = await connected_client.place_market_order("MES1", "BUY", 1)
+        result = await connected_client.place_market_order("MES", "BUY", 1)
 
         assert result == 42
         mock_ib.placeOrder.assert_called_once()
@@ -359,7 +359,7 @@ class TestIBKRClientPlaceMarketOrder:
         """placeOrder raises → returns None."""
         mock_ib.placeOrder.side_effect = Exception("Order rejected")
 
-        result = await connected_client.place_market_order("MES1", "BUY", 1)
+        result = await connected_client.place_market_order("MES", "BUY", 1)
 
         assert result is None
 
@@ -368,7 +368,7 @@ class TestIBKRClientPlaceMarketOrder:
         """Not connected → returns None without calling placeOrder."""
         client._connected = False
 
-        result = await client.place_market_order("MES1", "BUY", 1)
+        result = await client.place_market_order("MES", "BUY", 1)
 
         assert result is None
 
@@ -395,7 +395,7 @@ class TestIBKRClientPlaceStopOrder:
         ib_trade = make_ib_trade(order_id=43)
         mock_ib.placeOrder.return_value = ib_trade
 
-        result = await connected_client.place_stop_order("MES1", "SELL", 1, 6000.0)
+        result = await connected_client.place_stop_order("MES", "SELL", 1, 6000.0)
 
         assert result == 43
         assert 43 in connected_client._orders
@@ -405,7 +405,7 @@ class TestIBKRClientPlaceStopOrder:
         """placeOrder raises → returns None."""
         mock_ib.placeOrder.side_effect = Exception("Invalid order")
 
-        result = await connected_client.place_stop_order("MES1", "SELL", 1, 6000.0)
+        result = await connected_client.place_stop_order("MES", "SELL", 1, 6000.0)
 
         assert result is None
 
@@ -414,7 +414,7 @@ class TestIBKRClientPlaceStopOrder:
         """Not connected → returns None."""
         client._connected = False
 
-        result = await client.place_stop_order("MES1", "SELL", 1, 6000.0)
+        result = await client.place_stop_order("MES", "SELL", 1, 6000.0)
 
         assert result is None
 
@@ -630,7 +630,7 @@ class TestIBKRClientGetPositions:
         result = await connected_client.get_positions()
 
         assert len(result) == 1
-        assert result[0]["ticker"] == "MES1"
+        assert result[0]["ticker"] == "MES"
         assert result[0]["quantity"] == 2
         assert result[0]["avg_cost"] == 6050.0
 

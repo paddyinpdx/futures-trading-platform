@@ -21,7 +21,7 @@ async def db_with_conditions(db):
 
     now = datetime.now(pytz.UTC)
 
-    # Insert fresh MES1 conditions (2 minutes ago)
+    # Insert fresh MES conditions (2 minutes ago)
     await db.execute(
         """
         INSERT INTO conditions (
@@ -32,7 +32,7 @@ async def db_with_conditions(db):
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
         )
         """,
-        "MES1",
+        "MES",
         7.5,
         1.2,
         "BullAccel",
@@ -103,7 +103,7 @@ async def db_with_fresh_spx(db):
         now - timedelta(minutes=3),
     )
 
-    # Also insert fresh MES1 (should NOT be used when SPX is fresh)
+    # Also insert fresh MES (should NOT be used when SPX is fresh)
     await db.execute(
         """
         INSERT INTO conditions (
@@ -114,7 +114,7 @@ async def db_with_fresh_spx(db):
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
         )
         """,
-        "MES1",
+        "MES",
         6.0,
         1.0,
         "BearAccel",
@@ -135,7 +135,7 @@ class TestGetLatestMarketConditions:
 
     @pytest.mark.asyncio
     async def test_spx_uses_fresh_spx_conditions(self, db_with_fresh_spx):
-        """When SPX has fresh conditions, use them (not MES1)."""
+        """When SPX has fresh conditions, use them (not MES)."""
         repo = ConditionsRepository(db_with_fresh_spx)
         result = await repo.get_latest("SPX")
 
@@ -146,23 +146,23 @@ class TestGetLatestMarketConditions:
 
     @pytest.mark.asyncio
     async def test_spx_falls_back_to_mes1_when_stale(self, db_with_conditions):
-        """When SPX conditions are stale (>10 min), fall back to MES1."""
+        """When SPX conditions are stale (>10 min), fall back to MES."""
         repo = ConditionsRepository(db_with_conditions)
         result = await repo.get_latest("SPX")
 
         assert result is not None
-        assert result["ticker"] == "MES1"  # Fell back to MES1
+        assert result["ticker"] == "MES"  # Fell back to MES
         assert result["momentum_state"] == "BullAccel"
         assert result["opinion_score"] == 7.5
 
     @pytest.mark.asyncio
     async def test_spx_returns_none_when_both_stale(self, db):
-        """When both SPX and MES1 are stale, return None."""
+        """When both SPX and MES are stale, return None."""
         await db.execute("DELETE FROM conditions")
 
         now = datetime.now(pytz.UTC)
         # Insert very stale conditions for both
-        for ticker in ["SPX", "MES1"]:
+        for ticker in ["SPX", "MES"]:
             await db.execute(
                 """
                 INSERT INTO conditions (
@@ -181,22 +181,22 @@ class TestGetLatestMarketConditions:
 
     @pytest.mark.asyncio
     async def test_non_spx_ticker_no_fallback(self, db_with_conditions):
-        """Non-SPX tickers should not fall back to MES1."""
+        """Non-SPX tickers should not fall back to MES."""
         # Request conditions for a different ticker that doesn't exist
         repo = ConditionsRepository(db_with_conditions)
         result = await repo.get_latest("AAPL")
 
-        # Should not fall back to MES1
+        # Should not fall back to MES
         assert result is None
 
     @pytest.mark.asyncio
     async def test_mes1_returns_mes1_directly(self, db_with_conditions):
-        """MES1 should return MES1 conditions directly (no fallback needed)."""
+        """MES should return MES conditions directly (no fallback needed)."""
         repo = ConditionsRepository(db_with_conditions)
-        result = await repo.get_latest("MES1")
+        result = await repo.get_latest("MES")
 
         assert result is not None
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["momentum_state"] == "BullAccel"
 
     @pytest.mark.asyncio
@@ -234,7 +234,7 @@ class TestGetMarketConditionsAtTimestamp:
             target_time - timedelta(minutes=2),
         )
 
-        # Insert MES1 conditions 1 minute before target
+        # Insert MES conditions 1 minute before target
         await db.execute(
             """
             INSERT INTO conditions (
@@ -242,7 +242,7 @@ class TestGetMarketConditionsAtTimestamp:
                 volatility_percentile, created_at
             ) VALUES ($1, 6.0, 'BearDecel', 60, $2)
             """,
-            "MES1",
+            "MES",
             target_time - timedelta(minutes=1),
         )
 
@@ -262,13 +262,13 @@ class TestGetMarketConditionsAtTimestamp:
 
     @pytest.mark.asyncio
     async def test_spx_falls_back_to_mes1_at_timestamp(self, db):
-        """When SPX has no conditions near timestamp, fall back to MES1."""
+        """When SPX has no conditions near timestamp, fall back to MES."""
         await db.execute("DELETE FROM conditions")
 
         now = datetime.now(pytz.UTC)
         target_time = now - timedelta(hours=1)
 
-        # Only insert MES1 conditions near target time
+        # Only insert MES conditions near target time
         await db.execute(
             """
             INSERT INTO conditions (
@@ -276,7 +276,7 @@ class TestGetMarketConditionsAtTimestamp:
                 volatility_percentile, created_at
             ) VALUES ($1, 6.5, 'BullAccel', 55, $2)
             """,
-            "MES1",
+            "MES",
             target_time - timedelta(minutes=5),
         )
 
@@ -284,7 +284,7 @@ class TestGetMarketConditionsAtTimestamp:
         result = await repo.get_at_time("SPX", target_time)
 
         assert result is not None
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
         assert result["momentum_state"] == "BullAccel"
 
     @pytest.mark.asyncio
@@ -313,11 +313,11 @@ class TestConditionsTickerTraceability:
 
     @pytest.mark.asyncio
     async def test_fallback_includes_mes1_ticker(self, db_with_conditions):
-        """When falling back to MES1, ticker field should show MES1."""
+        """When falling back to MES, ticker field should show MES."""
         repo = ConditionsRepository(db_with_conditions)
         result = await repo.get_latest("SPX")
 
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"
 
     @pytest.mark.asyncio
     async def test_at_timestamp_includes_ticker_field(self, db):
@@ -332,7 +332,7 @@ class TestConditionsTickerTraceability:
                 volatility_percentile, created_at
             ) VALUES ($1, 7.0, 'BullAccel', 50, $2)
             """,
-            "MES1",
+            "MES",
             now - timedelta(minutes=5),
         )
 
@@ -340,4 +340,4 @@ class TestConditionsTickerTraceability:
         result = await repo.get_at_time("SPX", now)
 
         assert "ticker" in result
-        assert result["ticker"] == "MES1"
+        assert result["ticker"] == "MES"

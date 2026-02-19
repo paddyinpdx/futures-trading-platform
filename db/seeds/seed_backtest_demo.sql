@@ -69,18 +69,18 @@ INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price,
 
 -- Levels (VWAP trending up with price)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1!', 'vwap', 6835.00, 'tradingview', 'VWAP', '2025-12-18 06:30:00-08'),
-  ('MES1!', 'vwap', 6838.00, 'tradingview', 'VWAP', '2025-12-18 08:00:00-08'),
-  ('MES1!', 'vwap', 6841.00, 'tradingview', 'VWAP', '2025-12-18 10:00:00-08'),
-  ('MES1!', 'poc', 6837.00, 'tradingview', 'POC', '2025-12-18 06:30:00-08'),
-  ('MES1!', 'settlement', 6828.50, 'tradingview', 'Settlement', '2025-12-18 06:30:00-08'),
-  ('MES1!', 'on_high', 6832.00, 'tradingview', 'ON High', '2025-12-18 06:30:00-08'),
-  ('MES1!', 'on_low', 6825.00, 'tradingview', 'ON Low', '2025-12-18 06:30:00-08');
+  ('MES!', 'vwap', 6835.00, 'tradingview', 'VWAP', '2025-12-18 06:30:00-08'),
+  ('MES!', 'vwap', 6838.00, 'tradingview', 'VWAP', '2025-12-18 08:00:00-08'),
+  ('MES!', 'vwap', 6841.00, 'tradingview', 'VWAP', '2025-12-18 10:00:00-08'),
+  ('MES!', 'poc', 6837.00, 'tradingview', 'POC', '2025-12-18 06:30:00-08'),
+  ('MES!', 'settlement', 6828.50, 'tradingview', 'Settlement', '2025-12-18 06:30:00-08'),
+  ('MES!', 'on_high', 6832.00, 'tradingview', 'ON High', '2025-12-18 06:30:00-08'),
+  ('MES!', 'on_low', 6825.00, 'tradingview', 'ON Low', '2025-12-18 06:30:00-08');
 
 -- FVG zones (demand zone at 6830, supply at 6848)
 INSERT INTO zones (ticker, name, top_price, bottom_price, timestamp) VALUES
-  ('MES1!', 'demand', 6832.00, 6828.00, '2025-12-18 06:30:00-08'),
-  ('MES1!', 'supply', 6850.00, 6847.00, '2025-12-18 09:00:00-08');
+  ('MES!', 'demand', 6832.00, 6828.00, '2025-12-18 06:30:00-08'),
+  ('MES!', 'supply', 6850.00, 6847.00, '2025-12-18 09:00:00-08');
 
 -- ============================================================================
 -- DEC 17, 2025 - CHOPPY DAY (Mixed Results)
@@ -133,17 +133,17 @@ INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price,
 
 -- Levels (flat range, VWAP in middle)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1!', 'vwap', 6837.50, 'tradingview', 'VWAP', '2025-12-17 06:30:00-08'),
-  ('MES1!', 'vwap', 6838.00, 'tradingview', 'VWAP', '2025-12-17 10:00:00-08'),
-  ('MES1!', 'poc', 6838.00, 'tradingview', 'POC', '2025-12-17 06:30:00-08'),
-  ('MES1!', 'settlement', 6835.00, 'tradingview', 'Settlement', '2025-12-17 06:30:00-08'),
-  ('MES1!', 'on_high', 6842.00, 'tradingview', 'ON High', '2025-12-17 06:30:00-08'),
-  ('MES1!', 'on_low', 6833.00, 'tradingview', 'ON Low', '2025-12-17 06:30:00-08');
+  ('MES!', 'vwap', 6837.50, 'tradingview', 'VWAP', '2025-12-17 06:30:00-08'),
+  ('MES!', 'vwap', 6838.00, 'tradingview', 'VWAP', '2025-12-17 10:00:00-08'),
+  ('MES!', 'poc', 6838.00, 'tradingview', 'POC', '2025-12-17 06:30:00-08'),
+  ('MES!', 'settlement', 6835.00, 'tradingview', 'Settlement', '2025-12-17 06:30:00-08'),
+  ('MES!', 'on_high', 6842.00, 'tradingview', 'ON High', '2025-12-17 06:30:00-08'),
+  ('MES!', 'on_low', 6833.00, 'tradingview', 'ON Low', '2025-12-17 06:30:00-08');
 
 -- FVG zones (tight range, support at 6834, resistance at 6841)
 INSERT INTO zones (ticker, name, top_price, bottom_price, timestamp) VALUES
-  ('MES1!', 'demand', 6835.00, 6833.00, '2025-12-17 06:30:00-08'),
-  ('MES1!', 'supply', 6842.00, 6840.00, '2025-12-17 07:00:00-08');
+  ('MES!', 'demand', 6835.00, 6833.00, '2025-12-17 06:30:00-08'),
+  ('MES!', 'supply', 6842.00, 6840.00, '2025-12-17 07:00:00-08');
 
 -- ============================================================================
 -- DEC 16, 2025 - RUNNER MODE SHOWCASE (One Big Winner)
@@ -191,18 +191,18 @@ INSERT INTO trade_alerts (ticker, source, message, direction, confidence, price,
 
 -- Levels (strong uptrend, VWAP trailing)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1!', 'vwap', 6828.00, 'tradingview', 'VWAP', '2025-12-16 06:30:00-08'),
-  ('MES1!', 'vwap', 6835.00, 'tradingview', 'VWAP', '2025-12-16 08:00:00-08'),
-  ('MES1!', 'vwap', 6842.00, 'tradingview', 'VWAP', '2025-12-16 10:00:00-08'),
-  ('MES1!', 'poc', 6830.00, 'tradingview', 'POC', '2025-12-16 06:30:00-08'),
-  ('MES1!', 'settlement', 6820.00, 'tradingview', 'Settlement', '2025-12-16 06:30:00-08'),
-  ('MES1!', 'on_high', 6826.00, 'tradingview', 'ON High', '2025-12-16 06:30:00-08'),
-  ('MES1!', 'on_low', 6818.00, 'tradingview', 'ON Low', '2025-12-16 06:30:00-08');
+  ('MES!', 'vwap', 6828.00, 'tradingview', 'VWAP', '2025-12-16 06:30:00-08'),
+  ('MES!', 'vwap', 6835.00, 'tradingview', 'VWAP', '2025-12-16 08:00:00-08'),
+  ('MES!', 'vwap', 6842.00, 'tradingview', 'VWAP', '2025-12-16 10:00:00-08'),
+  ('MES!', 'poc', 6830.00, 'tradingview', 'POC', '2025-12-16 06:30:00-08'),
+  ('MES!', 'settlement', 6820.00, 'tradingview', 'Settlement', '2025-12-16 06:30:00-08'),
+  ('MES!', 'on_high', 6826.00, 'tradingview', 'ON High', '2025-12-16 06:30:00-08'),
+  ('MES!', 'on_low', 6818.00, 'tradingview', 'ON Low', '2025-12-16 06:30:00-08');
 
 -- FVG zones (demand zone early, no supply zone hit)
 INSERT INTO zones (ticker, name, top_price, bottom_price, timestamp) VALUES
-  ('MES1!', 'demand', 6827.00, 6823.00, '2025-12-16 06:30:00-08'),
-  ('MES1!', 'demand', 6832.00, 6829.00, '2025-12-16 07:00:00-08');
+  ('MES!', 'demand', 6827.00, 6823.00, '2025-12-16 06:30:00-08'),
+  ('MES!', 'demand', 6832.00, 6829.00, '2025-12-16 07:00:00-08');
 
 -- ============================================================================
 -- SUMMARY

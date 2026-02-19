@@ -117,7 +117,7 @@ def detect_type_from_source_prefix(message: str) -> Optional[DataType]:
     if "T" in first_field and ":" in first_field:
         # New format: timestamp is first, source is second
         second_field = parts[1].strip()
-        # Check if second field is pipe-delimited (e.g., "KDL|MES1!|...")
+        # Check if second field is pipe-delimited (e.g., "KDL|MES!|...")
         if "|" in second_field:
             source = second_field.split("|")[0].upper()
         else:
@@ -607,7 +607,7 @@ async def clear_date_range_for_backfill(
     Extends to full-day boundaries so the entire day(s) are replaced cleanly.
 
     IMPORTANT: Both source AND ticker must match for deletion. This allows
-    MES1 and MNQ1 data to coexist for the same source (e.g., KDL).
+    MES and MNQ data to coexist for the same source (e.g., KDL).
 
     Returns: number of records deleted
     """
@@ -886,7 +886,7 @@ async def commit_csv_upload(
 
     # Delete existing records for the same source(s), ticker(s), and date range before inserting
     # This ensures uploads replace old data rather than accumulating duplicates
-    # IMPORTANT: We filter by BOTH source AND ticker so MES1 and MNQ1 data can coexist
+    # IMPORTANT: We filter by BOTH source AND ticker so MES and MNQ data can coexist
     total_deleted = 0
     for row_type, rows in parsed_rows_by_type.items():
         if not rows:

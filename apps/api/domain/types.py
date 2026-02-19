@@ -86,7 +86,7 @@ class OrderStatusDict(TypedDict):
 class BrokerPositionDict(TypedDict):
     """IBKR position returned by IBKRClient.get_positions()."""
 
-    ticker: str  # Keryx ticker (e.g., "MES1")
+    ticker: str  # Keryx ticker (e.g., "MES")
     quantity: int  # Net position (positive=long, negative=short)
     avg_cost: float  # Average cost per contract
 

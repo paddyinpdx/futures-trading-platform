@@ -24,12 +24,12 @@ class QualificationTrace:
             {
                 "check": "Ranging Market Gate",
                 "effect": "Pass (TrendingUp)",
-                "against": "MES1:price_structure",
+                "against": "MES:price_structure",
                 "reported_at": "2026-01-07T14:30:00Z"
             },
             {
                 "check": "Market Hours",
-                "effect": "Open for MES1",
+                "effect": "Open for MES",
                 "against": None,
                 "reported_at": None
             },
@@ -54,7 +54,7 @@ class QualificationTrace:
         Args:
             check: Description of what was checked (e.g., "Ranging Market Gate")
             effect: Description of the effect (e.g., "Pass (TrendingUp)")
-            against: The metric being checked in format "ticker:name" (e.g., "MES1:price_structure")
+            against: The metric being checked in format "ticker:name" (e.g., "MES:price_structure")
             reported_at: When the metric was last updated
         """
         self.steps.append(

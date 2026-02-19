@@ -80,7 +80,7 @@ def sample_trade():
     return {
         "id": uuid4(),
         "trade_alert_qualification_id": uuid4(),
-        "ticker": "MES1",
+        "ticker": "MES",
         "trading_account": "Test",
         "direction": "long",  # New schema uses long/short
         "entry_price": Decimal("5995"),
@@ -270,7 +270,7 @@ class TestDataHelper:
     async def create_trade(
         self,
         direction: str = "long",  # New schema uses long/short
-        ticker: str = "MES1",
+        ticker: str = "MES",
         status: str = "open",
         entry_price: float = 5995.0,
         source: str = "REV",
@@ -341,7 +341,7 @@ class TestDataHelper:
     async def create_alert(
         self,
         direction: str = "bullish",
-        ticker: str = "MES1",
+        ticker: str = "MES",
         price: float = 6000.0,
         source: str = "REV",
     ) -> str:

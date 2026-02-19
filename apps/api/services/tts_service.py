@@ -136,7 +136,7 @@ def normalize_for_speech(text: str) -> str:
 
     result = re.sub(r"\b(\d+)([smhdw])\b", expand_timeframe, result, flags=re.IGNORECASE)
 
-    # 5. TICKER SYMBOLS: "MES1!" → "M E S 1!", "NQ1" → "N Q 1"
+    # 5. TICKER SYMBOLS: "MES!" → "M E S 1!", "NQ1" → "N Q 1"
     def space_ticker(match: re.Match[str]) -> str:
         letters = match.group(1)
         numbers = match.group(2)

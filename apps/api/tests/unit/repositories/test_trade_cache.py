@@ -40,7 +40,7 @@ class TestCacheReadWriteRoundTrip:
 
         trade = await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
@@ -52,12 +52,12 @@ class TestCacheReadWriteRoundTrip:
         )
 
         # Read from cache
-        cached_trades = await repo.get_open_trades_by_ticker(ticker="MES1")
+        cached_trades = await repo.get_open_trades_by_ticker(ticker="MES")
         assert len(cached_trades) == 1
         cached = cached_trades[0]
 
         assert cached["id"] == trade["id"]
-        assert cached["ticker"] == "MES1"
+        assert cached["ticker"] == "MES"
         assert cached["direction"] == "long"
         assert cached["status"] == "open"
         assert float(cached["entry_price"]) == 6000.00
@@ -75,7 +75,7 @@ class TestCacheReadWriteRoundTrip:
 
         await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "short",
                 "entry_price": Decimal("6050.00"),
@@ -84,12 +84,12 @@ class TestCacheReadWriteRoundTrip:
         )
 
         # Read from cache
-        cached = await repo.get_open_trades_by_ticker(ticker="MES1")
+        cached = await repo.get_open_trades_by_ticker(ticker="MES")
         assert len(cached) == 1
 
         # Disable cache, read from DB
         disable_backtest_trade_cache()
-        from_db = await repo.get_open_trades_by_ticker(ticker="MES1")
+        from_db = await repo.get_open_trades_by_ticker(ticker="MES")
         assert len(from_db) == 1
 
         # Compare key fields
@@ -106,7 +106,7 @@ class TestCacheReadWriteRoundTrip:
 
         trade = await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("5990.00"),
@@ -127,7 +127,7 @@ class TestCacheReadWriteRoundTrip:
 
         trade = await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
@@ -144,7 +144,7 @@ class TestCacheReadWriteRoundTrip:
         )
 
         # Should no longer appear in open trades
-        open_trades = await repo.get_open_trades_by_ticker(ticker="MES1")
+        open_trades = await repo.get_open_trades_by_ticker(ticker="MES")
         assert len(open_trades) == 0
 
         # But should still be findable by ID
@@ -164,7 +164,7 @@ class TestTighterStopCacheMutation:
 
         trade = await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
@@ -191,7 +191,7 @@ class TestTighterStopCacheMutation:
 
         trade = await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
@@ -222,7 +222,7 @@ class TestTighterStopCacheMutation:
 
         trade = await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
@@ -269,7 +269,7 @@ class TestHasOpenOrPendingTrades:
         # Create open trade
         trade1 = await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
@@ -291,7 +291,7 @@ class TestHasOpenOrPendingTrades:
         # Create another open trade
         await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "short",
                 "entry_price": Decimal("6050.00"),
@@ -311,7 +311,7 @@ class TestHasOpenOrPendingTrades:
         # Create pending trade
         pending = await repo.create_pending_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "entry_price": Decimal("5995.00"),
                 "limit_price": Decimal("5995.00"),
@@ -332,7 +332,7 @@ class TestHasOpenOrPendingTrades:
 
         pending = await repo.create_pending_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "entry_price": Decimal("5995.00"),
                 "limit_price": Decimal("5995.00"),
@@ -345,5 +345,5 @@ class TestHasOpenOrPendingTrades:
         assert has_open_or_pending_trades() is False
 
         # Verify pending trades list is also empty
-        pending_trades = await repo.get_pending_trades_by_ticker("MES1")
+        pending_trades = await repo.get_pending_trades_by_ticker("MES")
         assert len(pending_trades) == 0

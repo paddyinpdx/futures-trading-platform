@@ -40,17 +40,17 @@ class TestGetInstrumentType:
         assert get_instrument_type("QQQ") == "stock"
 
     def test_mes1_is_future(self):
-        assert get_instrument_type("MES1") == "future"
+        assert get_instrument_type("MES") == "future"
 
     def test_mnq1_is_future(self):
-        assert get_instrument_type("MNQ1") == "future"
+        assert get_instrument_type("MNQ") == "future"
 
     def test_mes1_with_bang_is_future(self):
-        """TradingView sends 'MES1!' - should still detect as future."""
-        assert get_instrument_type("MES1!") == "future"
+        """TradingView sends 'MES!' - should still detect as future."""
+        assert get_instrument_type("MES!") == "future"
 
     def test_mnq1_with_bang_is_future(self):
-        assert get_instrument_type("MNQ1!") == "future"
+        assert get_instrument_type("MNQ!") == "future"
 
     def test_unknown_ticker_is_stock(self):
         """Unknown tickers default to stock."""
@@ -75,14 +75,14 @@ class TestGetContractMultiplier:
 
     def test_mes1_multiplier_is_5(self):
         """MES is $5 per point."""
-        assert get_contract_multiplier("MES1") == 5
+        assert get_contract_multiplier("MES") == 5
 
     def test_mnq1_multiplier_is_2(self):
         """MNQ is $2 per point."""
-        assert get_contract_multiplier("MNQ1") == 2
+        assert get_contract_multiplier("MNQ") == 2
 
     def test_mes1_with_bang_multiplier(self):
-        assert get_contract_multiplier("MES1!") == 5
+        assert get_contract_multiplier("MES!") == 5
 
     def test_stock_multiplier_is_1(self):
         """Stocks default to multiplier of 1."""
@@ -102,10 +102,10 @@ class TestGetInstrumentSymbol:
         assert get_instrument_symbol("QQQ") == "QQQ"
 
     def test_mes1_symbol(self):
-        assert get_instrument_symbol("MES1") == "/MES"
+        assert get_instrument_symbol("MES") == "/MES"
 
     def test_mnq1_symbol(self):
-        assert get_instrument_symbol("MNQ1") == "/MNQ"
+        assert get_instrument_symbol("MNQ") == "/MNQ"
 
     def test_unknown_ticker_returns_as_is(self):
         assert get_instrument_symbol("AAPL") == "AAPL"
@@ -115,21 +115,21 @@ class TestNormalizeTicker:
     """Tests for normalize_ticker()."""
 
     def test_removes_trailing_bang(self):
-        assert normalize_ticker("MES1!") == "MES1"
-        assert normalize_ticker("MNQ1!") == "MNQ1"
+        assert normalize_ticker("MES!") == "MES"
+        assert normalize_ticker("MNQ!") == "MNQ"
 
     def test_preserves_ticker_without_bang(self):
         assert normalize_ticker("SPX") == "SPX"
-        assert normalize_ticker("MES1") == "MES1"
+        assert normalize_ticker("MES") == "MES"
 
 
 class TestIsTickerChecks:
     """Tests for is_futures_ticker() and is_stocks_ticker()."""
 
     def test_is_futures_ticker_true(self):
-        assert is_futures_ticker("MES1") is True
-        assert is_futures_ticker("MNQ1") is True
-        assert is_futures_ticker("MES1!") is True
+        assert is_futures_ticker("MES") is True
+        assert is_futures_ticker("MNQ") is True
+        assert is_futures_ticker("MES!") is True
 
     def test_is_futures_ticker_false(self):
         assert is_futures_ticker("SPX") is False
@@ -141,7 +141,7 @@ class TestIsTickerChecks:
         assert is_stocks_ticker("QQQ") is True
 
     def test_is_stocks_ticker_false(self):
-        assert is_stocks_ticker("MES1") is False
+        assert is_stocks_ticker("MES") is False
         assert is_stocks_ticker("AAPL") is False
 
 
@@ -156,8 +156,8 @@ class TestGetValidTickers:
 
     def test_contains_futures(self):
         tickers = get_valid_tickers()
-        assert "MES1" in tickers
-        assert "MNQ1" in tickers
+        assert "MES" in tickers
+        assert "MNQ" in tickers
 
 
 class TestIsMarketHoursForTicker:
@@ -200,42 +200,42 @@ class TestIsMarketHoursForTicker:
         """Futures should be open during RTH by default."""
         # Monday 10:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 10, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is True
+        assert is_market_hours_for_ticker("MES", dt) is True
 
     def test_futures_default_closed_before_rth(self):
         """Futures default: closed before RTH (6:30 AM PT)."""
         # Monday 3:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 3, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is False
+        assert is_market_hours_for_ticker("MES", dt) is False
 
     def test_futures_default_closed_after_rth(self):
         """Futures default: closed after RTH (1:00 PM PT)."""
         # Monday 2:00 PM PT
         dt = self._make_datetime(2026, 1, 5, 14, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is False
+        assert is_market_hours_for_ticker("MES", dt) is False
 
     def test_futures_default_closed_evening(self):
         """Futures default: closed in evening."""
         # Monday 10:00 PM PT
         dt = self._make_datetime(2026, 1, 5, 22, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is False
+        assert is_market_hours_for_ticker("MES", dt) is False
 
     def test_futures_closed_saturday(self):
         """Futures should be closed all day Saturday."""
         # Saturday 12:00 PM PT
         dt = self._make_datetime(2026, 1, 3, 12, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is False
+        assert is_market_hours_for_ticker("MES", dt) is False
 
     def test_futures_closed_sunday(self):
         """Futures should be closed Sunday (default RTH)."""
         # Sunday 7:00 PM PT
         dt = self._make_datetime(2026, 1, 4, 19, 0)
-        assert is_market_hours_for_ticker("MES1", dt) is False
+        assert is_market_hours_for_ticker("MES", dt) is False
 
     def test_futures_ticker_with_bang(self):
         """Should work with TradingView-style tickers."""
         dt = self._make_datetime(2026, 1, 5, 10, 0)
-        assert is_market_hours_for_ticker("MES1!", dt) is True
+        assert is_market_hours_for_ticker("MES!", dt) is True
 
     def test_uses_current_time_when_none_provided(self):
         """Should use current time when check_time is None."""
@@ -248,32 +248,32 @@ class TestIsMarketHoursForTicker:
     def test_extended_futures_rth_open(self):
         """Extended: futures during RTH should be allowed."""
         dt = self._make_datetime(2026, 1, 5, 10, 0)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_before_maintenance(self):
         """Extended: futures at 14:00 PT should be allowed (before maintenance)."""
         dt = self._make_datetime(2026, 1, 5, 14, 0)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_during_maintenance(self):
         """Extended: futures at 14:30 PT should be blocked (maintenance window)."""
         dt = self._make_datetime(2026, 1, 5, 14, 30)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_after_maintenance(self):
         """Extended: futures at 15:30 PT should be allowed (post-maintenance)."""
         dt = self._make_datetime(2026, 1, 5, 15, 30)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_friday_after_close(self):
         """Extended: futures at 18:00 PT Friday should be blocked (after extended close)."""
         dt = self._make_datetime(2026, 1, 2, 18, 0)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_monday_afternoon(self):
         """Extended: futures at 16:00 PT Mon-Thu should be allowed."""
         dt = self._make_datetime(2026, 1, 5, 16, 0)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_stocks_always_rth(self):
         """Extended: stocks at 14:00 PT should be blocked (stocks always RTH)."""
@@ -283,52 +283,52 @@ class TestIsMarketHoursForTicker:
     def test_extended_futures_overnight_session(self):
         """Extended: futures before 6:30 AM PT should be open (overnight Globex)."""
         dt = self._make_datetime(2026, 1, 5, 5, 0)  # Monday 5:00 AM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_early_morning(self):
         """Extended: futures at 6:09 AM PT should be open (overnight Globex)."""
         dt = self._make_datetime(2026, 1, 6, 6, 9)  # Tuesday 6:09 AM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_friday_before_close(self):
         """Extended: futures at 16:00 PT Friday should be allowed."""
         dt = self._make_datetime(2026, 1, 2, 16, 0)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_saturday_closed(self):
         """Extended: futures closed all day Saturday."""
         dt = self._make_datetime(2026, 1, 3, 10, 0)  # Saturday
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_sunday_before_open(self):
         """Extended: futures closed Sunday before 3 PM PT (Globex hasn't reopened)."""
         dt = self._make_datetime(2026, 1, 4, 14, 0)  # Sunday 2:00 PM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_sunday_after_open(self):
         """Extended: futures open Sunday at 3 PM PT (Globex reopens)."""
         dt = self._make_datetime(2026, 1, 4, 15, 30)  # Sunday 3:30 PM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_midnight(self):
         """Extended: futures at midnight (overnight Globex continuation)."""
         dt = self._make_datetime(2026, 1, 6, 0, 0)  # Tuesday midnight PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_just_before_maintenance(self):
         """Extended: futures at 14:14 PT should still be open (1 min before maintenance)."""
         dt = self._make_datetime(2026, 1, 5, 14, 14)  # Monday 2:14 PM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_maintenance_boundary_start(self):
         """Extended: futures at exactly 14:15 PT should be blocked (maintenance starts)."""
         dt = self._make_datetime(2026, 1, 5, 14, 15)  # Monday 2:15 PM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_maintenance_boundary_end(self):
         """Extended: futures at exactly 15:00 PT should be open (maintenance ends)."""
         dt = self._make_datetime(2026, 1, 5, 15, 0)  # Monday 3:00 PM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_stocks_overnight_still_blocked(self):
         """Extended: stocks at 3 AM should be blocked (stocks always RTH)."""
@@ -338,7 +338,7 @@ class TestIsMarketHoursForTicker:
     def test_extended_futures_friday_at_close(self):
         """Extended: futures at exactly 17:00 PT Friday should be blocked."""
         dt = self._make_datetime(2026, 1, 2, 17, 0)  # Friday 5:00 PM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is False
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
 
 
 class TestIsMarketHoursHolidays:
@@ -365,12 +365,12 @@ class TestIsMarketHoursHolidays:
     def test_futures_closed_on_presidents_day(self):
         """Futures (default RTH) should be closed on Presidents' Day."""
         dt = self._make_datetime(2026, 2, 16, 10, 0)  # Monday 10:00 AM PT
-        assert is_market_hours_for_ticker("MES1", dt) is False
+        assert is_market_hours_for_ticker("MES", dt) is False
 
     def test_futures_extended_open_on_presidents_day(self):
         """Futures with extended hours trade on Presidents' Day (CME shortened session)."""
         dt = self._make_datetime(2026, 2, 16, 8, 0)  # Presidents' Day, 8:00 AM PT
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
     def test_stocks_open_on_regular_weekday(self):
         """Control: stocks open on a regular Tuesday during RTH."""
@@ -385,25 +385,25 @@ class TestIsMarketHoursHolidays:
     def test_futures_extended_open_on_mlk_day(self):
         """Futures with extended hours trade on MLK Day (CME shortened session)."""
         dt = self._make_datetime(2026, 1, 19, 5, 0)  # Monday 5:00 AM PT (overnight)
-        assert is_market_hours_for_ticker("MES1", dt, allow_extended_hours=True) is True
+        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
 
 
 class TestDerivePnlDollars:
     """Tests for derive_pnl_dollars()."""
 
     def test_mes1_positive_points(self):
-        """MES1: 10 pts * 5 multiplier * 2 qty = $100."""
-        result = derive_pnl_dollars(10.0, "MES1", 2)
+        """MES: 10 pts * 5 multiplier * 2 qty = $100."""
+        result = derive_pnl_dollars(10.0, "MES", 2)
         assert result == 100.0
 
     def test_mes1_negative_points(self):
-        """MES1: -7.5 pts * 5 multiplier * 1 qty = -$37.50."""
-        result = derive_pnl_dollars(-7.5, "MES1", 1)
+        """MES: -7.5 pts * 5 multiplier * 1 qty = -$37.50."""
+        result = derive_pnl_dollars(-7.5, "MES", 1)
         assert result == -37.5
 
     def test_mnq1_positive_points(self):
-        """MNQ1: 20 pts * 2 multiplier * 3 qty = $120."""
-        result = derive_pnl_dollars(20.0, "MNQ1", 3)
+        """MNQ: 20 pts * 2 multiplier * 3 qty = $120."""
+        result = derive_pnl_dollars(20.0, "MNQ", 3)
         assert result == 120.0
 
     def test_spx_stock_multiplier_1(self):
@@ -413,7 +413,7 @@ class TestDerivePnlDollars:
 
     def test_zero_points(self):
         """Zero points = zero dollars."""
-        result = derive_pnl_dollars(0.0, "MES1", 5)
+        result = derive_pnl_dollars(0.0, "MES", 5)
         assert result == 0.0
 
     def test_unknown_ticker_uses_multiplier_1(self):
@@ -450,20 +450,20 @@ class TestGetTradePnlDollars:
     """Tests for get_trade_pnl_dollars()."""
 
     def test_mes1_trade(self):
-        """MES1 trade with pnl_points=10, qty=5 -> 10 * 5 * 5 = $250."""
+        """MES trade with pnl_points=10, qty=5 -> 10 * 5 * 5 = $250."""
         trade = {
             "pnl_points": Decimal("10.0"),
-            "ticker": "MES1",
+            "ticker": "MES",
             "initial_quantity": 5,
         }
         result = get_trade_pnl_dollars(trade)
         assert result == 250.0
 
     def test_mnq1_trade(self):
-        """MNQ1 trade with pnl_points=-8, qty=3 -> -8 * 2 * 3 = -$48."""
+        """MNQ trade with pnl_points=-8, qty=3 -> -8 * 2 * 3 = -$48."""
         trade = {
             "pnl_points": Decimal("-8.0"),
-            "ticker": "MNQ1",
+            "ticker": "MNQ",
             "initial_quantity": 3,
         }
         result = get_trade_pnl_dollars(trade)
@@ -473,7 +473,7 @@ class TestGetTradePnlDollars:
         """Uses quantity if initial_quantity is missing."""
         trade = {
             "pnl_points": Decimal("5.0"),
-            "ticker": "MES1",
+            "ticker": "MES",
             "quantity": 2,
         }
         result = get_trade_pnl_dollars(trade)
@@ -483,7 +483,7 @@ class TestGetTradePnlDollars:
         """Defaults to quantity 1 if neither initial_quantity nor quantity present."""
         trade = {
             "pnl_points": Decimal("10.0"),
-            "ticker": "MES1",
+            "ticker": "MES",
         }
         result = get_trade_pnl_dollars(trade)
         assert result == 50.0  # 10 * 5 * 1
@@ -492,7 +492,7 @@ class TestGetTradePnlDollars:
         """None pnl_points treated as 0."""
         trade = {
             "pnl_points": None,
-            "ticker": "MES1",
+            "ticker": "MES",
             "initial_quantity": 5,
         }
         result = get_trade_pnl_dollars(trade)
@@ -501,7 +501,7 @@ class TestGetTradePnlDollars:
     def test_missing_pnl_points(self):
         """Missing pnl_points treated as 0."""
         trade = {
-            "ticker": "MES1",
+            "ticker": "MES",
             "initial_quantity": 5,
         }
         result = get_trade_pnl_dollars(trade)

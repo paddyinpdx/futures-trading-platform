@@ -603,7 +603,7 @@ async def _run_single_day_impl(
 
     # =======================================================================
     # INSTRUMENT MAPPING: Determine alert source and trade ticker
-    # Allows trading MES1 futures using SPX trade alerts (same family)
+    # Allows trading MES futures using SPX trade alerts (same family)
     # =======================================================================
     trade_ticker = params.get("ticker")
     if not trade_ticker:

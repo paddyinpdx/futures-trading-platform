@@ -74,7 +74,7 @@ class ManualTradeRequest(BaseModel):
     @field_validator("ticker")
     @classmethod
     def validate_ticker(cls, v: str) -> str:
-        """Validate ticker is supported (SPY, QQQ, MES1, MNQ1)."""
+        """Validate ticker is supported (SPY, QQQ, MES, MNQ)."""
         valid_tickers = get_valid_tickers()
         if v not in valid_tickers:
             raise ValueError(f"Invalid ticker '{v}'. Must be one of: {', '.join(valid_tickers)}")

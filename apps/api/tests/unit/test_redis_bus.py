@@ -165,7 +165,7 @@ class TestAlertRouting:
 
     def test_get_alert_type_trade_rev(self):
         """Test trade alert detection for REV source."""
-        message = "REV|MES1!|Bullish|Pin Bar (75%)|6045.25"
+        message = "REV|MES!|Bullish|Pin Bar (75%)|6045.25"
         assert self._get_alert_type(message) == "trade"
 
     def test_get_alert_type_trade_mac(self):
@@ -175,7 +175,7 @@ class TestAlertRouting:
 
     def test_get_alert_type_context_ma(self):
         """Test context alert detection for MA source."""
-        message = "MA|MES1!|5m8EMA|6048.75"
+        message = "MA|MES!|5m8EMA|6048.75"
         assert self._get_alert_type(message) == "context"
 
     def test_get_alert_type_context_kdl(self):

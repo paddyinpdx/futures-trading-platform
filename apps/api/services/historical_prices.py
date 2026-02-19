@@ -248,7 +248,7 @@ async def get_historical_prices(
 
     Args:
         db_pool: Database connection pool
-        ticker: Ticker symbol (e.g., "SPX", "MES1")
+        ticker: Ticker symbol (e.g., "SPX", "MES")
         target_date: Date to fetch prices for
         start_time: Optional start time (PT). If provided, only expects prices
                     from this time onward. Useful when the first trade alert

@@ -4,7 +4,7 @@ API tests for zones endpoints.
 Tests the zones router which handles FVG (Fair Value Gap) zones queries.
 
 IMPORTANT: These tests require seed data in the test database.
-The seed data includes synthetic SPX zones since production only has MES1 zones.
+The seed data includes synthetic SPX zones since production only has MES zones.
 See tests/fixtures/seed_data.sql for the test data.
 """
 

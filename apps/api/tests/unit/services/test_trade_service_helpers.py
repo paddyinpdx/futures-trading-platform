@@ -25,7 +25,7 @@ from tests.unit.conftest import insert_test_trade
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 
 _CONFIG = SystemConfig(
-    accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES1")],
+    accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES")],
     active_account="Test",
 )
 
@@ -261,7 +261,7 @@ class TestPartialCloseTrade:
 
         pt_tz = PT_TZ
         simulation_time = pt_tz.localize(datetime(2026, 1, 23, 10, 30, 0))
-        time_context = TimeContext(ticker="MES1", current_time=simulation_time)
+        time_context = TimeContext(ticker="MES", current_time=simulation_time)
 
         result = await service.partial_close_trade(
             trade_id=UUID(trade_id),
@@ -394,7 +394,7 @@ class TestCheckRestrictions:
             mock_config.get_restrictions = AsyncMock(
                 return_value=[
                     RestrictionCriterion(
-                        id="r1", type="price", ticker="MES1", operator="above", value=6940.0
+                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
                     )
                 ]
             )
@@ -424,7 +424,7 @@ class TestCheckRestrictions:
             mock_config.get_restrictions = AsyncMock(
                 return_value=[
                     RestrictionCriterion(
-                        id="r1", type="price", ticker="MES1", operator="above", value=6940.0
+                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
                     )
                 ]
             )
@@ -454,7 +454,7 @@ class TestCheckRestrictions:
             mock_config.get_restrictions = AsyncMock(
                 return_value=[
                     RestrictionCriterion(
-                        id="r1", type="price", ticker="MES1", operator="below", value=6940.0
+                        id="r1", type="price", ticker="MES", operator="below", value=6940.0
                     )
                 ]
             )
@@ -484,7 +484,7 @@ class TestCheckRestrictions:
             mock_config.get_restrictions = AsyncMock(
                 return_value=[
                     RestrictionCriterion(
-                        id="r1", type="price", ticker="MES1", operator="below", value=6940.0
+                        id="r1", type="price", ticker="MES", operator="below", value=6940.0
                     )
                 ]
             )
@@ -513,7 +513,7 @@ class TestCheckRestrictions:
             mock_config.get_restrictions = AsyncMock(
                 return_value=[
                     RestrictionCriterion(
-                        id="r1", type="price", ticker="MES1", operator="above", value=6940.0
+                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
                     )
                 ]
             )
@@ -661,7 +661,7 @@ class TestCheckRestrictions:
             mock_config.get_restrictions = AsyncMock(
                 return_value=[
                     RestrictionCriterion(
-                        id="r1", type="price", ticker="MES1", operator="above", value=6940.0
+                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
                     ),  # Met
                     RestrictionCriterion(
                         id="r1", type="time", operator="after", value="09:30"
@@ -697,7 +697,7 @@ class TestCheckRestrictions:
             mock_config.get_restrictions = AsyncMock(
                 return_value=[
                     RestrictionCriterion(
-                        id="r1", type="price", ticker="MES1", operator="above", value=6940.0
+                        id="r1", type="price", ticker="MES", operator="above", value=6940.0
                     ),  # NOT met
                     RestrictionCriterion(
                         id="r1", type="time", operator="after", value="09:30"
@@ -726,14 +726,14 @@ class TestCloseAllEod:
         return [
             {
                 "id": uuid4(),
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "entry_price": Decimal("6950.00"),
                 "status": "open",
             },
             {
                 "id": uuid4(),
-                "ticker": "MNQ1",
+                "ticker": "MNQ",
                 "direction": "short",
                 "entry_price": Decimal("20500.00"),
                 "status": "open",
@@ -798,7 +798,7 @@ class TestCloseAllEod:
         service.trade_repo = mock_repos.trades
         service.price_provider = mock_price_provider
 
-        # Return 6960 for MES1
+        # Return 6960 for MES
         mock_price_provider.get_price = AsyncMock(return_value=6960.0)
 
         closed_trades = []
@@ -819,7 +819,7 @@ class TestCloseAllEod:
         """Should fallback to passed price when price_provider unavailable."""
         trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6950.00"),
             "status": "open",
@@ -913,8 +913,8 @@ class TestCloseAllEod:
 
         # Two pending orders
         pending_orders = [
-            {"id": uuid4(), "status": "pending", "ticker": "MES1", "direction": "long"},
-            {"id": uuid4(), "status": "pending", "ticker": "MNQ1", "direction": "short"},
+            {"id": uuid4(), "status": "pending", "ticker": "MES", "direction": "long"},
+            {"id": uuid4(), "status": "pending", "ticker": "MNQ", "direction": "short"},
         ]
         mock_repos.trades.get_pending_trades = AsyncMock(return_value=pending_orders)
         mock_repos.trades.cancel_trade = AsyncMock()
@@ -942,8 +942,8 @@ class TestCloseAllEod:
 
         # Mix of active and already-cancelled pending orders
         pending_orders = [
-            {"id": uuid4(), "status": "pending", "ticker": "MES1"},  # Active
-            {"id": uuid4(), "status": "cancelled", "ticker": "MES1"},  # Already cancelled
+            {"id": uuid4(), "status": "pending", "ticker": "MES"},  # Active
+            {"id": uuid4(), "status": "cancelled", "ticker": "MES"},  # Already cancelled
         ]
         mock_repos.trades.get_pending_trades = AsyncMock(return_value=pending_orders)
         mock_repos.trades.cancel_trade = AsyncMock()
@@ -966,14 +966,14 @@ class TestCloseAllEod:
         """EOD close should handle both open trades and pending orders."""
         open_trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6950.00"),
             "status": "open",
         }
         mock_repos.trades.get_all_open_trades = AsyncMock(return_value=[open_trade])
 
-        pending_order = {"id": uuid4(), "status": "pending", "ticker": "MES1"}
+        pending_order = {"id": uuid4(), "status": "pending", "ticker": "MES"}
         mock_repos.trades.get_pending_trades = AsyncMock(return_value=[pending_order])
         mock_repos.trades.cancel_trade = AsyncMock()
 
@@ -1017,7 +1017,7 @@ class TestOpenTradeFromQualifiedAlert:
         """Create sample position config."""
         from schemas.trading_profiles import PositionSettings
 
-        return PositionSettings(ticker="MES1", quantity=2)
+        return PositionSettings(ticker="MES", quantity=2)
 
     @pytest.mark.asyncio
     async def test_open_trade_no_restrictions(
@@ -1036,7 +1036,7 @@ class TestOpenTradeFromQualifiedAlert:
         # Mock _create_trade
         created_trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "bullish",
             "entry_price": Decimal("6950.00"),
             "status": "open",
@@ -1071,7 +1071,7 @@ class TestOpenTradeFromQualifiedAlert:
         # Mock create_pending_trade
         pending_trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "bullish",
             "entry_price": Decimal("6950.00"),
             "status": "pending",
@@ -1103,7 +1103,7 @@ class TestOpenTradeFromQualifiedAlert:
 
         created_trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "status": "open",
         }
         service._create_trade = AsyncMock(return_value=created_trade)
@@ -1144,14 +1144,14 @@ class TestOpenTradeFromQualifiedAlert:
 
         created_trade = {
             "id": uuid4(),
-            "ticker": "MES1",
+            "ticker": "MES",
             "status": "open",
         }
         service._create_trade = AsyncMock(return_value=created_trade)
 
         pt_tz = PT_TZ
         sim_time = pt_tz.localize(datetime(2026, 1, 23, 10, 0, 0))
-        time_context = TimeContext(ticker="MES1", current_time=sim_time)
+        time_context = TimeContext(ticker="MES", current_time=sim_time)
 
         alert_id = uuid4()
         await service.open_trade_from_qualified_alert(
@@ -1203,7 +1203,7 @@ class TestCheckAndApplyExits:
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         result = await service.check_and_apply_exits(
-            ticker="MES1",
+            ticker="MES",
             current_price=6950.0,
         )
 
@@ -1224,7 +1224,7 @@ class TestCheckAndApplyExits:
         sample_exit_result.peak_pnl_updates = [(trade_id, 2.5)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
-        await service.check_and_apply_exits(ticker="MES1", current_price=6950.0)
+        await service.check_and_apply_exits(ticker="MES", current_price=6950.0)
 
         mock_repos.trades.update_peak_pnl.assert_called_once_with(trade_id, 2.5)
 
@@ -1243,7 +1243,7 @@ class TestCheckAndApplyExits:
         sample_exit_result.max_drawdown_updates = [(trade_id, -1.5)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
-        await service.check_and_apply_exits(ticker="MES1", current_price=6950.0)
+        await service.check_and_apply_exits(ticker="MES", current_price=6950.0)
 
         mock_repos.trades.update_max_drawdown.assert_called_once_with(trade_id, -1.5)
 
@@ -1262,7 +1262,7 @@ class TestCheckAndApplyExits:
         sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
-        await service.check_and_apply_exits(ticker="MES1", current_price=6950.0)
+        await service.check_and_apply_exits(ticker="MES", current_price=6950.0)
 
         mock_repos.trades.activate_tighter_stop.assert_called_once_with(trade_id, 5.0)
 
@@ -1283,7 +1283,7 @@ class TestCheckAndApplyExits:
         scale_out.quantity = 2
         scale_out.exit_price = 6960.0
         scale_out.exit_reason = "remainder_tp"
-        scale_out.trade = {"ticker": "MES1", "direction": "long"}
+        scale_out.trade = {"ticker": "MES", "direction": "long"}
 
         sample_exit_result.scale_out_exits = [scale_out]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
@@ -1301,7 +1301,7 @@ class TestCheckAndApplyExits:
             mock_bus = AsyncMock()
             mock_get_bus.return_value = mock_bus
 
-            await service.check_and_apply_exits(ticker="MES1", current_price=6960.0)
+            await service.check_and_apply_exits(ticker="MES", current_price=6960.0)
 
         service.partial_close_trade.assert_called_once_with(
             trade_id=trade_id,
@@ -1316,7 +1316,7 @@ class TestCheckAndApplyExits:
         event_name, event = mock_bus.publish.call_args[0]
         assert event_name == "TradeScaleOutEvent"
         assert event.trade_id == str(trade_id)
-        assert event.ticker == "MES1"
+        assert event.ticker == "MES"
         assert event.direction == "long"
         assert event.quantity == 2
         assert event.remaining_quantity == 3
@@ -1354,7 +1354,7 @@ class TestCheckAndApplyExits:
             mock_bus = AsyncMock()
             mock_get_bus.return_value = mock_bus
 
-            result = await service.check_and_apply_exits(ticker="MES1", current_price=6960.0)
+            result = await service.check_and_apply_exits(ticker="MES", current_price=6960.0)
 
         assert len(result) == 1
         assert result[0] == closed_trade
@@ -1367,7 +1367,7 @@ class TestCheckAndApplyExits:
 
 
 class TestCrossTickerScenarios:
-    """Test cross-ticker trade scenarios (alert from SPX, trade on MES1)."""
+    """Test cross-ticker trade scenarios (alert from SPX, trade on MES)."""
 
     @pytest.fixture
     def spx_alert(self):
@@ -1381,16 +1381,16 @@ class TestCrossTickerScenarios:
 
     @pytest.fixture
     def mes1_position_config(self):
-        """Position config for MES1 trading."""
+        """Position config for MES trading."""
         from schemas.trading_profiles import PositionSettings
 
-        return PositionSettings(ticker="MES1", quantity=2)
+        return PositionSettings(ticker="MES", quantity=2)
 
     @pytest.mark.asyncio
     async def test_alert_from_spx_trade_on_mes1(
         self, mock_db_pool, mock_system_config, mock_repos, spx_alert, mes1_position_config
     ):
-        """Alert from SPX should open trade on MES1 per profile config."""
+        """Alert from SPX should open trade on MES per profile config."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
@@ -1398,16 +1398,16 @@ class TestCrossTickerScenarios:
         service.trade_repo = mock_repos.trades
         service.check_restrictions = AsyncMock(return_value=False)
 
-        created_trade = {"id": uuid4(), "ticker": "MES1", "status": "open"}
+        created_trade = {"id": uuid4(), "ticker": "MES", "status": "open"}
         service._create_trade = AsyncMock(return_value=created_trade)
 
         await service.open_trade_from_qualified_alert(
             alert_id=uuid4(),
             alert=spx_alert,  # Alert is from SPX
-            position_config=mes1_position_config,  # Trade on MES1
+            position_config=mes1_position_config,  # Trade on MES
         )
 
-        # Verify position_config was passed (which has ticker=MES1)
+        # Verify position_config was passed (which has ticker=MES)
         call_kwargs = service._create_trade.call_args.kwargs
         assert call_kwargs.get("position_config") == mes1_position_config
 
@@ -1426,8 +1426,8 @@ class TestCrossTickerScenarios:
         mock_price_provider = AsyncMock()
 
         async def get_price_by_ticker(ticker):
-            if ticker == "MES1":
-                return 6990.0  # MES1 price
+            if ticker == "MES":
+                return 6990.0  # MES price
             elif ticker == "SPX":
                 return 6950.0  # SPX price
             return None
@@ -1435,8 +1435,8 @@ class TestCrossTickerScenarios:
         mock_price_provider.get_price = AsyncMock(side_effect=get_price_by_ticker)
         service.price_provider = mock_price_provider
 
-        # Verify that when we need MES1 price, we get 6990, not 6950
-        mes1_price = await service.price_provider.get_price("MES1")
+        # Verify that when we need MES price, we get 6990, not 6950
+        mes1_price = await service.price_provider.get_price("MES")
         spx_price = await service.price_provider.get_price("SPX")
 
         assert mes1_price == 6990.0
@@ -1453,14 +1453,14 @@ class TestCrossTickerScenarios:
         trades = [
             {
                 "id": uuid4(),
-                "ticker": "MES1",
+                "ticker": "MES",
                 "direction": "long",
                 "entry_price": Decimal("6950.00"),
                 "status": "open",
             },
             {
                 "id": uuid4(),
-                "ticker": "MNQ1",
+                "ticker": "MNQ",
                 "direction": "short",
                 "entry_price": Decimal("20500.00"),
                 "status": "open",
@@ -1474,9 +1474,9 @@ class TestCrossTickerScenarios:
 
         # Return different prices for different tickers
         async def get_price_by_ticker(ticker):
-            if ticker == "MES1":
+            if ticker == "MES":
                 return 6960.0
-            elif ticker == "MNQ1":
+            elif ticker == "MNQ":
                 return 20520.0
             return None
 
@@ -1504,5 +1504,5 @@ class TestCrossTickerScenarios:
         mes1_close = next(c for c in closed_with_prices if c["trade_id"] == trades[0]["id"])
         mnq1_close = next(c for c in closed_with_prices if c["trade_id"] == trades[1]["id"])
 
-        assert mes1_close["exit_price"] == 6960.0  # MES1 price
-        assert mnq1_close["exit_price"] == 20520.0  # MNQ1 price
+        assert mes1_close["exit_price"] == 6960.0  # MES price
+        assert mnq1_close["exit_price"] == 20520.0  # MNQ price

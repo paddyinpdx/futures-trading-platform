@@ -50,7 +50,7 @@ export function Zones() {
         }
 
         const allZones: Zone[] = []
-        const tickers = ['SPX', 'MES1', 'MNQ1']
+        const tickers = ['SPX', 'MES', 'MNQ']
 
         const startDateParam = formatDate(startDate)
         const endDateParam = globalDate
@@ -128,9 +128,9 @@ export function Zones() {
 
   const getTickerStyle = (ticker: string) => {
     switch (ticker) {
-      case 'MES1':
+      case 'MES':
         return 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40'
-      case 'MNQ1':
+      case 'MNQ':
         return 'bg-violet-500/20 text-violet-300 border-violet-400/40'
       case 'SPX':
         return 'bg-amber-500/20 text-amber-300 border-amber-400/40'

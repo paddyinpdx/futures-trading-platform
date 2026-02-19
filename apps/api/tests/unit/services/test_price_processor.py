@@ -58,7 +58,7 @@ class TestPriceProcessorBasics:
         mock_get_bus.return_value = mock_bus
 
         result = await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
         )
@@ -69,7 +69,7 @@ class TestPriceProcessorBasics:
         call_args = mock_bus.publish.call_args
         assert call_args[0][0] == "PriceUpdatedEvent"
         event = call_args[0][1]
-        assert event.ticker == "MES1"
+        assert event.ticker == "MES"
         assert event.price == 6000.50
         assert event.source == "IBKR"
 
@@ -93,16 +93,16 @@ class TestPriceProcessorTradeMonitoring:
         mock_market_hours.return_value = True
 
         result = await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
             trading_engine=mock_trading_engine,
         )
 
         assert result["trades_checked"] is True
-        mock_trading_engine.check_pending_trades.assert_called_once_with("MES1", 6000.50)
-        mock_trading_engine.check_open_trades.assert_called_once_with("MES1", 6000.50)
-        mock_trading_engine.check_live_trades.assert_called_once_with("MES1")
+        mock_trading_engine.check_pending_trades.assert_called_once_with("MES", 6000.50)
+        mock_trading_engine.check_open_trades.assert_called_once_with("MES", 6000.50)
+        mock_trading_engine.check_live_trades.assert_called_once_with("MES")
 
     @pytest.mark.asyncio
     @patch("services.price_processor.is_market_hours_for_ticker")
@@ -136,7 +136,7 @@ class TestPriceProcessorTradeMonitoring:
         mock_market_hours.return_value = True
 
         result = await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
             trading_engine=None,
@@ -154,12 +154,12 @@ class TestPriceProcessorTradeMonitoring:
         """Should count triggered pending orders."""
         mock_market_hours.return_value = True
         mock_trading_engine.check_pending_trades.return_value = [
-            {"id": 1, "ticker": "MES1", "entry_price": 6000.0, "direction": "bullish"},
-            {"id": 2, "ticker": "MES1", "entry_price": 6001.0, "direction": "bullish"},
+            {"id": 1, "ticker": "MES", "entry_price": 6000.0, "direction": "bullish"},
+            {"id": 2, "ticker": "MES", "entry_price": 6001.0, "direction": "bullish"},
         ]
 
         result = await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
             trading_engine=mock_trading_engine,
@@ -180,7 +180,7 @@ class TestPriceProcessorTradeMonitoring:
         mock_trading_engine.check_live_trades.return_value = [{"id": 2}]
 
         result = await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
             trading_engine=mock_trading_engine,
@@ -208,13 +208,13 @@ class TestMarketHoursTickerAware:
         mock_market_hours.return_value = True
 
         await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
             trading_engine=mock_trading_engine,
         )
 
-        mock_market_hours.assert_called_once_with("MES1")
+        mock_market_hours.assert_called_once_with("MES")
 
 
 # =============================================================================
@@ -234,7 +234,7 @@ class TestPriceProcessorErrorHandling:
         mock_get_bus.return_value = mock_bus
 
         result = await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
         )
@@ -254,7 +254,7 @@ class TestPriceProcessorErrorHandling:
         mock_trading_engine.check_pending_trades.side_effect = Exception("Trading error")
 
         result = await process_price_update(
-            ticker="MES1",
+            ticker="MES",
             price=6000.50,
             source="IBKR",
             trading_engine=mock_trading_engine,

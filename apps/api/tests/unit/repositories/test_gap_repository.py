@@ -83,10 +83,10 @@ class TestGetCurrentGap:
         # Insert with normalized ticker
         await db_with_gaps.execute("""
             INSERT INTO gaps (ticker, distance, direction, fill_price, created_at)
-            VALUES ('MES1', 3.0, 'down', 6020.00, NOW())
+            VALUES ('MES', 3.0, 'down', 6020.00, NOW())
         """)
 
-        gap = await repo.get_current_gap("MES1!")
+        gap = await repo.get_current_gap("MES!")
 
         assert gap is not None
         assert float(gap["distance"]) == 3.0

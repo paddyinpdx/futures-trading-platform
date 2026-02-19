@@ -176,7 +176,7 @@ class TradeLogger:
         Args:
             trade_id: ID of the trade
             source: Alert source (REV, MAC, etc.)
-            ticker: Alert ticker (SPX, MES1, etc.)
+            ticker: Alert ticker (SPX, MES, etc.)
             direction: Trade direction (bullish, bearish)
             tags: Qualification tags applied
             context_time: The logical time of the event

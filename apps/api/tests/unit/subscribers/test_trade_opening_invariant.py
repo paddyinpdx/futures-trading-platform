@@ -19,9 +19,9 @@ def _make_event(alert_id: str, qual_id: str, **overrides) -> TradeAlertQualified
     """Create a minimal TradeAlertQualifiedEvent for testing."""
     defaults = {
         "alert_id": alert_id,
-        "ticker": "MES1",
+        "ticker": "MES",
         "source": "REV",
-        "message": "REV|MES1|long|6000",
+        "message": "REV|MES|long|6000",
         "direction": "long",
         "price": 6000.0,
         "icons": "",
@@ -46,7 +46,7 @@ async def _insert_alert_and_qualification(db) -> tuple[str, str]:
     await db.execute(
         """
         INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
-        VALUES ($1, 'MES1', 'REV', 'long', 6000.00, 'REV|MES1|long|6000')
+        VALUES ($1, 'MES', 'REV', 'long', 6000.00, 'REV|MES|long|6000')
         """,
         alert_id,
     )

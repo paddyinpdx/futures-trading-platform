@@ -25,7 +25,7 @@ async def get_reference_close_price(db_pool: asyncpg.Pool, ticker: str) -> Optio
 
     Args:
         db_pool: Database connection pool
-        ticker: Ticker symbol (e.g., "SPX", "MES1!")
+        ticker: Ticker symbol (e.g., "SPX", "MES!")
 
     Returns:
         Close price or None if not found
@@ -46,7 +46,7 @@ async def get_ticker_price(db_pool: asyncpg.Pool, ticker: str) -> Optional[float
 
     Args:
         db_pool: Database connection pool
-        ticker: Ticker symbol (e.g., "MES1!", "MNQ1!")
+        ticker: Ticker symbol (e.g., "MES!", "MNQ!")
 
     Returns:
         Price or None if not found

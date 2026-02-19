@@ -24,14 +24,14 @@ class TestHistoricalPricesIntegration:
 
         Test seed has ~5 minute intervals, so most 5-second buckets will be gaps.
         """
-        # Test seed has MES1 data for 2025-01-15
+        # Test seed has MES data for 2025-01-15
         result = await check_price_availability(
             db_pool=db_with_sample_data,
-            ticker="MES1",
+            ticker="MES",
             target_date=date(2025, 1, 15),
         )
 
-        assert result.ticker == "MES1"
+        assert result.ticker == "MES"
         assert result.date == date(2025, 1, 15)
         assert result.expected_count == 4680  # 6.5 hours at 5-second intervals
 
@@ -67,11 +67,11 @@ class TestHistoricalPricesIntegration:
         """
         result = await get_historical_prices(
             db_pool=db_with_sample_data,
-            ticker="MES1",
+            ticker="MES",
             target_date=date(2025, 1, 15),
         )
 
-        assert result.ticker == "MES1"
+        assert result.ticker == "MES"
         assert len(result.prices) > 0, "Should return price tuples"
 
         # Each price should be (timestamp, price) tuple
@@ -86,7 +86,7 @@ class TestHistoricalPricesIntegration:
         """
         result = await get_historical_prices(
             db_pool=db_with_sample_data,
-            ticker="MES1",
+            ticker="MES",
             target_date=date(2025, 1, 15),
         )
 
@@ -101,7 +101,7 @@ class TestHistoricalPricesIntegration:
         """
         result = await check_price_availability(
             db_pool=db_with_sample_data,
-            ticker="MES1",
+            ticker="MES",
             target_date=date(2025, 1, 15),
         )
 
@@ -121,7 +121,7 @@ class TestGapReporting:
         """
         result = await check_price_availability(
             db_pool=db_with_sample_data,
-            ticker="MES1",
+            ticker="MES",
             target_date=date(2025, 1, 15),
         )
 

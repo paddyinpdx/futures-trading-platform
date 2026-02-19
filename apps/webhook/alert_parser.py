@@ -10,18 +10,26 @@ import re
 from typing import Optional
 
 
+def _normalize_ticker(ticker: str) -> str:
+    """Normalize TradingView ticker: MES1! → MES, MNQ1! → MNQ, SPX → SPX."""
+    stripped = ticker.replace("!", "")
+    if stripped in ("MES1", "MNQ1"):
+        return stripped[:-1]
+    return stripped
+
+
 def extract_ticker(message: str) -> Optional[str]:
     """
     Extract ticker from alert message.
 
     Returns:
-        Ticker symbol (normalized, without trailing !)
+        Ticker symbol (normalized: MES1! → MES, SPX → SPX)
     """
     if "|" not in message:
         # Try to find ticker in natural language message
         ticker_match = re.search(r"\b([A-Z]{2,4}\d?!?)\b", message)
         if ticker_match:
-            return ticker_match.group(1).replace("!", "")
+            return _normalize_ticker(ticker_match.group(1))
         return None
 
     parts = message.split("|")
@@ -29,7 +37,7 @@ def extract_ticker(message: str) -> Optional[str]:
         return None
 
     # Second part is typically the ticker
-    ticker = parts[1].strip().rstrip("!")
+    ticker = _normalize_ticker(parts[1].strip())
     return ticker if ticker else None
 
 

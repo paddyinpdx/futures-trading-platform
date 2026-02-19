@@ -28,7 +28,7 @@ def _make_base_profile_dict() -> dict[str, Any]:
     """Create base profile settings as a dict for modification before validation."""
     return {
         "position": {
-            "ticker": "MES1",
+            "ticker": "MES",
             "quantity": 1,
         },
         "qualification": {},
@@ -73,14 +73,14 @@ class TestExtractRequirementsFromProfile:
 
         alert_reqs = [r for r in requirements if r.data_type == DataType.TRADE_ALERTS]
         assert len(alert_reqs) >= 1
-        assert any(r.ticker == "MES1" for r in alert_reqs)
+        assert any(r.ticker == "MES" for r in alert_reqs)
 
     def test_position_ticker_has_trade_alerts_requirement(self, base_profile_settings):
         """Position ticker should have a TRADE_ALERTS requirement."""
         requirements = extract_requirements_from_profile(base_profile_settings)
 
         alert_reqs = [
-            r for r in requirements if r.ticker == "MES1" and r.data_type == DataType.TRADE_ALERTS
+            r for r in requirements if r.ticker == "MES" and r.data_type == DataType.TRADE_ALERTS
         ]
         assert len(alert_reqs) == 1
         assert alert_reqs[0].priority == Priority.TRADE_ALERTS
@@ -125,7 +125,7 @@ class TestExtractRequirementsFromProfile:
         # Check that the EMA exit level is present (other qualification levels may also be extracted)
         ema_req = next((r for r in level_reqs if r.name == "5m8EMA"), None)
         assert ema_req is not None, "5m8EMA level requirement should be extracted"
-        assert ema_req.ticker == "MES1"
+        assert ema_req.ticker == "MES"
         assert ema_req.priority == Priority.EXIT_CONDITIONS
 
     # NOTE: Tests for ExitCondition-based level/zone extraction removed.
@@ -136,9 +136,9 @@ class TestExtractRequirementsFromProfile:
         """Should not duplicate requirements for the same ticker/type/name."""
         requirements = extract_requirements_from_profile(base_profile_settings)
 
-        # MES1 trade alerts should only appear once
+        # MES trade alerts should only appear once
         mes1_alert_reqs = [
-            r for r in requirements if r.ticker == "MES1" and r.data_type == DataType.TRADE_ALERTS
+            r for r in requirements if r.ticker == "MES" and r.data_type == DataType.TRADE_ALERTS
         ]
         assert len(mes1_alert_reqs) == 1
 
@@ -162,8 +162,8 @@ class TestExtractRequirementsFromProfile:
 
         requirements = extract_requirements_from_profile(profile)
 
-        # First should be trade alerts (MES1) - highest priority
-        assert requirements[0].ticker == "MES1"
+        # First should be trade alerts (MES) - highest priority
+        assert requirements[0].ticker == "MES"
         assert requirements[0].data_type == DataType.TRADE_ALERTS
         assert requirements[0].priority == Priority.TRADE_ALERTS
 
@@ -188,7 +188,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.TRADE_ALERTS,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.TRADE_ALERTS,
                     ),
                     status=AvailabilityStatus.OK,
@@ -198,7 +198,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.POSITION,
                     ),
                     status=AvailabilityStatus.OK,
@@ -219,7 +219,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.POSITION,
                     ),
                     status=AvailabilityStatus.MISSING,
@@ -240,7 +240,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.TRADE_ALERTS,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.TRADE_ALERTS,
                     ),
                     status=AvailabilityStatus.OK,
@@ -250,7 +250,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.POSITION,
                     ),
                     status=AvailabilityStatus.PARTIAL,
@@ -272,7 +272,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.POSITION,
                     ),
                     status=AvailabilityStatus.OK,
@@ -280,7 +280,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.LEVELS,
-                        ticker="MES1",
+                        ticker="MES",
                         name="5m8EMA",
                         priority=Priority.EXIT_CONDITIONS,
                     ),
@@ -300,7 +300,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.TRADE_ALERTS,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.TRADE_ALERTS,
                     ),
                     status=AvailabilityStatus.OK,
@@ -310,7 +310,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.POSITION,
                     ),
                     status=AvailabilityStatus.PARTIAL,
@@ -320,7 +320,7 @@ class TestBacktestAvailabilityReport:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.LEVELS,
-                        ticker="MES1",
+                        ticker="MES",
                         name="5m8EMA",
                         priority=Priority.EXIT_CONDITIONS,
                     ),
@@ -400,7 +400,7 @@ class TestWompWompMessage:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.TRADE_ALERTS,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.TRADE_ALERTS,
                     ),
                     status=AvailabilityStatus.OK,
@@ -410,7 +410,7 @@ class TestWompWompMessage:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.POSITION,
                     ),
                     status=AvailabilityStatus.OK,
@@ -434,7 +434,7 @@ class TestWompWompMessage:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.TRADE_ALERTS,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.TRADE_ALERTS,
                     ),
                     status=AvailabilityStatus.OK,
@@ -444,7 +444,7 @@ class TestWompWompMessage:
                 AvailabilityResult(
                     requirement=DataRequirement(
                         data_type=DataType.PRICES,
-                        ticker="MES1",
+                        ticker="MES",
                         priority=Priority.POSITION,
                     ),
                     status=AvailabilityStatus.PARTIAL,
@@ -469,14 +469,14 @@ class TestBuildUsableAlertPairs:
         """Default config should enable only reversals (REV + REVM) for position ticker."""
         from services.data_availability import _build_usable_alert_pairs
 
-        pairs = _build_usable_alert_pairs(base_profile_settings, "MES1")
+        pairs = _build_usable_alert_pairs(base_profile_settings, "MES")
 
         # Default: only reversals (REV + REVM) enabled; others disabled by default
-        assert ("REV", "MES1") in pairs
-        assert ("REVM", "MES1") in pairs  # REVM is also enabled when reversals enabled
+        assert ("REV", "MES") in pairs
+        assert ("REVM", "MES") in pairs  # REVM is also enabled when reversals enabled
         # mac, orb, etc. are disabled by default
-        assert ("MAC", "MES1") not in pairs
-        assert ("ORB", "MES1") not in pairs
+        assert ("MAC", "MES") not in pairs
+        assert ("ORB", "MES") not in pairs
 
     def test_boolean_format_backward_compatibility(self):
         """Old boolean format should work correctly (Pydantic coerces to objects)."""
@@ -515,13 +515,13 @@ class TestBuildUsableAlertPairs:
                 },
             }
         )
-        pairs = _build_usable_alert_pairs(profile, "MES1")
+        pairs = _build_usable_alert_pairs(profile, "MES")
 
-        # Both types use position ticker MES1
-        assert ("REV", "MES1") in pairs
-        assert ("REVM", "MES1") in pairs
-        assert ("MAC", "MES1") in pairs
-        # No SPX pairs since position ticker is MES1
+        # Both types use position ticker MES
+        assert ("REV", "MES") in pairs
+        assert ("REVM", "MES") in pairs
+        assert ("MAC", "MES") in pairs
+        # No SPX pairs since position ticker is MES
         assert ("REV", "SPX") not in pairs
         assert ("MAC", "SPX") not in pairs
 
@@ -538,11 +538,11 @@ class TestBuildUsableAlertPairs:
                 },
             }
         )
-        pairs = _build_usable_alert_pairs(profile, "MES1")
+        pairs = _build_usable_alert_pairs(profile, "MES")
 
-        # Should use position ticker MES1, NOT the stale trade_alert_ticker
-        assert ("REV", "MES1") in pairs
-        assert ("REVM", "MES1") in pairs
+        # Should use position ticker MES, NOT the stale trade_alert_ticker
+        assert ("REV", "MES") in pairs
+        assert ("REVM", "MES") in pairs
         assert ("REV", "SPX") not in pairs
 
     def test_disabled_alert_type_not_in_pairs(self):
@@ -560,13 +560,13 @@ class TestBuildUsableAlertPairs:
                 },
             }
         )
-        pairs = _build_usable_alert_pairs(profile, "MES1")
+        pairs = _build_usable_alert_pairs(profile, "MES")
 
         # Reversals should not be in pairs since disabled
-        assert ("REV", "MES1") not in pairs
-        assert ("REVM", "MES1") not in pairs
+        assert ("REV", "MES") not in pairs
+        assert ("REVM", "MES") not in pairs
         # mac should be in pairs with position ticker
-        assert ("MAC", "MES1") in pairs
+        assert ("MAC", "MES") in pairs
 
     def test_all_enabled_types_use_same_ticker(self):
         """All enabled types use the position ticker — no per-type ticker config."""
@@ -584,14 +584,14 @@ class TestBuildUsableAlertPairs:
                 },
             }
         )
-        pairs = _build_usable_alert_pairs(profile, "MES1")
+        pairs = _build_usable_alert_pairs(profile, "MES")
 
-        assert ("REV", "MES1") in pairs
-        assert ("REVM", "MES1") in pairs
-        assert ("MAC", "MES1") in pairs
-        assert ("ORB", "MES1") in pairs
-        assert ("FVGREV", "MES1") in pairs
-        # REV, REVM, MAC, ORB, FVGREV — all MES1
+        assert ("REV", "MES") in pairs
+        assert ("REVM", "MES") in pairs
+        assert ("MAC", "MES") in pairs
+        assert ("ORB", "MES") in pairs
+        assert ("FVGREV", "MES") in pairs
+        # REV, REVM, MAC, ORB, FVGREV — all MES
         assert len(pairs) == 5
 
 
@@ -618,9 +618,9 @@ class TestGetEnabledSourceTickerPairs:
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        # position.ticker is MES1 (from _make_base_profile_dict)
-        assert ("REV", "MES1") in pairs
-        assert ("REVM", "MES1") in pairs
+        # position.ticker is MES (from _make_base_profile_dict)
+        assert ("REV", "MES") in pairs
+        assert ("REVM", "MES") in pairs
 
     def test_all_enabled_types_use_position_ticker(self):
         """All enabled alert types should use the position ticker."""
@@ -638,9 +638,9 @@ class TestGetEnabledSourceTickerPairs:
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        assert ("REV", "MES1") in pairs
-        assert ("REVM", "MES1") in pairs
-        assert ("MAC", "MES1") in pairs
+        assert ("REV", "MES") in pairs
+        assert ("REVM", "MES") in pairs
+        assert ("MAC", "MES") in pairs
 
     def test_disabled_types_excluded(self):
         """Disabled alert types should not appear in pairs."""
@@ -658,5 +658,5 @@ class TestGetEnabledSourceTickerPairs:
         )
         pairs = get_enabled_source_ticker_pairs(profile)
 
-        assert ("REV", "MES1") in pairs
-        assert ("MAC", "MES1") not in pairs
+        assert ("REV", "MES") in pairs
+        assert ("MAC", "MES") not in pairs

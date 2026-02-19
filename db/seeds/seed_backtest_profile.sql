@@ -16,7 +16,7 @@ VALUES (
     'BACKTEST',
     '{
       "position": {
-        "ticker": "MES1",
+        "ticker": "MES",
         "quantity": 10
       },
       "qualification": {

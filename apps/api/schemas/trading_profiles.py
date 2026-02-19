@@ -18,14 +18,14 @@ class PositionSettings(BaseModel):
     Position configuration - defines WHAT to trade.
 
     This is the key configuration that determines:
-    - Which ticker/instrument to trade (only MES1 and MNQ1 are allowed)
+    - Which ticker/instrument to trade (only MES and MNQ are allowed)
     - Position sizing (quantity)
 
     Note: instrument_type is derived from ticker via get_instrument_type(),
     not stored in profile.
     """
 
-    ticker: str = Field(..., description="Position ticker to trade (MES1 or MNQ1) - REQUIRED")
+    ticker: str = Field(..., description="Position ticker to trade (MES or MNQ) - REQUIRED")
     quantity: int = Field(
         ..., ge=1, le=100, description="Number of contracts/shares per trade - REQUIRED"
     )
@@ -33,7 +33,7 @@ class PositionSettings(BaseModel):
     @field_validator("ticker")
     @classmethod
     def validate_position_ticker(cls, v: str) -> str:
-        """Validate that ticker is an allowed position ticker (MES1 or MNQ1)."""
+        """Validate that ticker is an allowed position ticker (MES or MNQ)."""
         from utils.instruments import ALLOWED_POSITION_TICKERS
 
         normalized = v.rstrip("!")
@@ -436,9 +436,7 @@ class RestrictionCriterion(BaseModel):
     operator: Literal["above", "below", "after", "before"] = Field(
         ..., description="Comparison operator"
     )
-    ticker: Optional[str] = Field(
-        None, description="Ticker for price restrictions (SPX, MES1, MNQ1)"
-    )
+    ticker: Optional[str] = Field(None, description="Ticker for price restrictions (SPX, MES, MNQ)")
     value: Union[float, str] = Field(
         ..., description="Price value (float) or time string (HH:MM in PT)"
     )

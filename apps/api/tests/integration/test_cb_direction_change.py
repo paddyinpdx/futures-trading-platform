@@ -34,7 +34,7 @@ PT = PT_TZ
 
 
 PROFILE_WITH_DLL = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -48,7 +48,7 @@ PROFILE_WITH_DLL = {
 }
 
 PROFILE_WITHOUT_DLL = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -61,7 +61,7 @@ PROFILE_WITHOUT_DLL = {
 }
 
 
-POSITION_CONFIG = PositionSettings(ticker="MES1", quantity=1)
+POSITION_CONFIG = PositionSettings(ticker="MES", quantity=1)
 EXIT_SETTINGS_CONFIG = {"stop_loss_points": 10.0}
 
 
@@ -84,7 +84,7 @@ async def _insert_backtest_run(db_pool, run_id, settings: dict | None = None) ->
 async def _insert_trade(
     db_pool,
     *,
-    ticker: str = "MES1",
+    ticker: str = "MES",
     direction: str = "short",
     entry_price: float = 6000.0,
     status: str = "open",
@@ -143,7 +143,7 @@ def _make_service(db_pool, system_config, entry_price: float = 6000.0):
 
 def _make_alert(direction: str = "bullish") -> dict:
     return {
-        "ticker": "MES1",
+        "ticker": "MES",
         "source": "REV",
         "message": f"REV {direction}",
         "direction": direction,
@@ -214,7 +214,7 @@ class TestCBRecheckAfterDirectionChange:
 
             service = _make_service(db_pool, system_config, entry_price=6000.0)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 4, 8, 30, tzinfo=PT),
             )
 
@@ -230,7 +230,7 @@ class TestCBRecheckAfterDirectionChange:
                         time_context=tc,
                         backtest_run_id=str(bt_run_id),
                         account_name="Backtest",
-                        ticker="MES1",
+                        ticker="MES",
                         position_config=POSITION_CONFIG,
                         exit_settings_config=EXIT_SETTINGS_CONFIG,
                     )
@@ -290,7 +290,7 @@ class TestCBRecheckAfterDirectionChange:
 
             service = _make_service(db_pool, system_config, entry_price=6000.0)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 4, 8, 30, tzinfo=PT),
             )
 
@@ -306,7 +306,7 @@ class TestCBRecheckAfterDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -344,7 +344,7 @@ class TestCBRecheckAfterDirectionChange:
 
             service = _make_service(db_pool, system_config, entry_price=6000.0)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 4, 8, 30, tzinfo=PT),
             )
 
@@ -359,7 +359,7 @@ class TestCBRecheckAfterDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -403,7 +403,7 @@ class TestCBRecheckAfterDirectionChange:
 
             service = _make_service(db_pool, system_config, entry_price=6000.0)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 4, 8, 30, tzinfo=PT),
             )
 
@@ -419,7 +419,7 @@ class TestCBRecheckAfterDirectionChange:
                     time_context=tc,
                     backtest_run_id=str(bt_run_id),
                     account_name="Backtest",
-                    ticker="MES1",
+                    ticker="MES",
                     position_config=POSITION_CONFIG,
                     exit_settings_config=EXIT_SETTINGS_CONFIG,
                 )
@@ -463,7 +463,7 @@ class TestCBRecheckAfterDirectionChange:
 
             service = _make_service(db_pool, system_config, entry_price=6000.0)
             tc = TimeContext(
-                ticker="MES1",
+                ticker="MES",
                 current_time=datetime(2026, 2, 4, 8, 30, tzinfo=PT),
             )
 
@@ -479,7 +479,7 @@ class TestCBRecheckAfterDirectionChange:
                         time_context=tc,
                         backtest_run_id=str(bt_run_id),
                         account_name="Backtest",
-                        ticker="MES1",
+                        ticker="MES",
                         position_config=POSITION_CONFIG,
                         exit_settings_config=EXIT_SETTINGS_CONFIG,
                     )

@@ -217,31 +217,31 @@ async def db_with_sample_data(db):
             ('SPX', 'HistoricalSupply', 6050.00, 6045.00, '2025-01-15 14:30:00+00')
     """)
 
-    # Insert sample MES1 prices for 2025-01-15 (sparse 5-minute intervals)
+    # Insert sample MES prices for 2025-01-15 (sparse 5-minute intervals)
     # Market hours: 6:30 AM - 1:00 PM PT = 14:30 - 21:00 UTC (during PST)
     await db.execute("""
         INSERT INTO prices (ticker, price, source, created_at)
         VALUES
-            ('MES1', 5998.25, 'IBKR', '2025-01-15 14:30:00+00'),
-            ('MES1', 6001.25, 'IBKR', '2025-01-15 14:35:00+00'),
-            ('MES1', 6001.75, 'IBKR', '2025-01-15 14:40:00+00'),
-            ('MES1', 6000.50, 'IBKR', '2025-01-15 14:45:00+00'),
-            ('MES1', 6003.50, 'IBKR', '2025-01-15 14:50:00+00'),
-            ('MES1', 6007.00, 'IBKR', '2025-01-15 14:55:00+00'),
-            ('MES1', 6008.50, 'IBKR', '2025-01-15 15:00:00+00'),
-            ('MES1', 6006.25, 'IBKR', '2025-01-15 15:05:00+00'),
-            ('MES1', 6005.75, 'IBKR', '2025-01-15 15:10:00+00'),
-            ('MES1', 6005.50, 'IBKR', '2025-01-15 15:15:00+00'),
-            ('MES1', 6005.25, 'IBKR', '2025-01-15 15:20:00+00'),
-            ('MES1', 6002.75, 'IBKR', '2025-01-15 15:25:00+00'),
-            ('MES1', 5998.50, 'IBKR', '2025-01-15 15:30:00+00'),
-            ('MES1', 5999.75, 'IBKR', '2025-01-15 15:35:00+00'),
-            ('MES1', 6002.50, 'IBKR', '2025-01-15 15:40:00+00'),
-            ('MES1', 6002.50, 'IBKR', '2025-01-15 15:45:00+00'),
-            ('MES1', 6003.00, 'IBKR', '2025-01-15 15:50:00+00'),
-            ('MES1', 6006.75, 'IBKR', '2025-01-15 15:55:00+00'),
-            ('MES1', 6001.75, 'IBKR', '2025-01-15 16:00:00+00'),
-            ('MES1', 6009.50, 'IBKR', '2025-01-15 16:05:00+00')
+            ('MES', 5998.25, 'IBKR', '2025-01-15 14:30:00+00'),
+            ('MES', 6001.25, 'IBKR', '2025-01-15 14:35:00+00'),
+            ('MES', 6001.75, 'IBKR', '2025-01-15 14:40:00+00'),
+            ('MES', 6000.50, 'IBKR', '2025-01-15 14:45:00+00'),
+            ('MES', 6003.50, 'IBKR', '2025-01-15 14:50:00+00'),
+            ('MES', 6007.00, 'IBKR', '2025-01-15 14:55:00+00'),
+            ('MES', 6008.50, 'IBKR', '2025-01-15 15:00:00+00'),
+            ('MES', 6006.25, 'IBKR', '2025-01-15 15:05:00+00'),
+            ('MES', 6005.75, 'IBKR', '2025-01-15 15:10:00+00'),
+            ('MES', 6005.50, 'IBKR', '2025-01-15 15:15:00+00'),
+            ('MES', 6005.25, 'IBKR', '2025-01-15 15:20:00+00'),
+            ('MES', 6002.75, 'IBKR', '2025-01-15 15:25:00+00'),
+            ('MES', 5998.50, 'IBKR', '2025-01-15 15:30:00+00'),
+            ('MES', 5999.75, 'IBKR', '2025-01-15 15:35:00+00'),
+            ('MES', 6002.50, 'IBKR', '2025-01-15 15:40:00+00'),
+            ('MES', 6002.50, 'IBKR', '2025-01-15 15:45:00+00'),
+            ('MES', 6003.00, 'IBKR', '2025-01-15 15:50:00+00'),
+            ('MES', 6006.75, 'IBKR', '2025-01-15 15:55:00+00'),
+            ('MES', 6001.75, 'IBKR', '2025-01-15 16:00:00+00'),
+            ('MES', 6009.50, 'IBKR', '2025-01-15 16:05:00+00')
     """)
 
     yield db
@@ -258,7 +258,7 @@ PT = PT_TZ
 async def insert_test_trade(
     db,
     *,
-    ticker: str = "MES1",
+    ticker: str = "MES",
     direction: str = "long",
     entry_price: float = 6000.0,
     status: str = "open",
@@ -339,7 +339,7 @@ async def insert_backtest_run(db, run_id=None, **overrides) -> str:
 async def insert_alert_and_qualification(
     db,
     *,
-    ticker: str = "MES1",
+    ticker: str = "MES",
     source: str = "REV",
     direction: str = "long",
     price: float = 6000.0,
@@ -383,10 +383,10 @@ def make_profile_settings(**overrides) -> ProfileSettings:
 
     Override any nested field via kwargs:
         make_profile_settings(daily_loss_limit=500.0)
-        make_profile_settings(ticker="MNQ1", max_open_trades=5)
+        make_profile_settings(ticker="MNQ", max_open_trades=5)
     """
     # Extract known shorthand overrides
-    ticker = overrides.pop("ticker", "MES1")
+    ticker = overrides.pop("ticker", "MES")
     quantity = overrides.pop("quantity", 1)
     stop_loss_points = overrides.pop("stop_loss_points", 10.0)
     max_open_trades = overrides.pop("max_open_trades", 3)
@@ -414,7 +414,7 @@ def make_profile_config_service(settings: ProfileSettings | None = None) -> Magi
     if settings is None:
         settings = make_profile_settings()
     svc = MagicMock()
-    svc.system_config = {"timezone": TIMEZONE_PT, "allowed_tickers": ["MES1"]}
+    svc.system_config = {"timezone": TIMEZONE_PT, "allowed_tickers": ["MES"]}
     svc.get_profile_settings = AsyncMock(return_value=settings)
     return svc
 
@@ -422,7 +422,7 @@ def make_profile_config_service(settings: ProfileSettings | None = None) -> Magi
 async def insert_test_level(
     db,
     *,
-    ticker: str = "MES1",
+    ticker: str = "MES",
     name: str = "5m8EMA",
     price: float = 6000.0,
     source: str = "MA",

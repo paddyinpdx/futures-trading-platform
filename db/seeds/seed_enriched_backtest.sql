@@ -54,44 +54,44 @@ INSERT INTO price_snapshots (ticker, price, source, timestamp) VALUES
 -- ============================================================================
 -- VWAP trending up, below price (bullish bias)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1', 'vwap', 6820.00, 'tradingview', 'VWAP', '2025-12-10 06:30:00-08'),
-  ('MES1', 'vwap', 6828.00, 'tradingview', 'VWAP', '2025-12-10 08:00:00-08'),
-  ('MES1', 'vwap', 6835.00, 'tradingview', 'VWAP', '2025-12-10 10:00:00-08');
+  ('MES', 'vwap', 6820.00, 'tradingview', 'VWAP', '2025-12-10 06:30:00-08'),
+  ('MES', 'vwap', 6828.00, 'tradingview', 'VWAP', '2025-12-10 08:00:00-08'),
+  ('MES', 'vwap', 6835.00, 'tradingview', 'VWAP', '2025-12-10 10:00:00-08');
 
 -- POC also below price (bullish bias)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1', 'poc', 6822.00, 'tradingview', 'POC', '2025-12-10 06:30:00-08');
+  ('MES', 'poc', 6822.00, 'tradingview', 'POC', '2025-12-10 06:30:00-08');
 
 -- Settlement well below (bullish bias)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1', 'settlement', 6810.00, 'tradingview', 'Settlement', '2025-12-10 06:30:00-08');
+  ('MES', 'settlement', 6810.00, 'tradingview', 'Settlement', '2025-12-10 06:30:00-08');
 
 -- Support levels (will trigger near_support)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1', 'on_low', 6825.00, 'tradingview', 'ON Low', '2025-12-10 06:30:00-08'),
-  ('MES1', 'val', 6827.00, 'tradingview', 'VAL', '2025-12-10 06:30:00-08');
+  ('MES', 'on_low', 6825.00, 'tradingview', 'ON Low', '2025-12-10 06:30:00-08'),
+  ('MES', 'val', 6827.00, 'tradingview', 'VAL', '2025-12-10 06:30:00-08');
 
 -- Resistance levels (will trigger near_resistance / into_resistance)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1', 'on_high', 6846.00, 'tradingview', 'ON High', '2025-12-10 06:30:00-08'),
-  ('MES1', 'vah', 6844.00, 'tradingview', 'VAH', '2025-12-10 06:30:00-08'),
-  ('MES1', 'prior_rth_high', 6847.00, 'tradingview', 'Prior RTH High', '2025-12-10 06:30:00-08');
+  ('MES', 'on_high', 6846.00, 'tradingview', 'ON High', '2025-12-10 06:30:00-08'),
+  ('MES', 'vah', 6844.00, 'tradingview', 'VAH', '2025-12-10 06:30:00-08'),
+  ('MES', 'prior_rth_high', 6847.00, 'tradingview', 'Prior RTH High', '2025-12-10 06:30:00-08');
 
 -- Create confluence cluster at 6845 (multiple levels within 5 points)
 INSERT INTO levels (ticker, name, price, source, display_name, timestamp) VALUES
-  ('MES1', 'hod', 6845.50, 'tradingview', 'HOD', '2025-12-10 09:00:00-08'),
-  ('MES1', 'ibh', 6846.50, 'tradingview', 'IBH', '2025-12-10 09:00:00-08');
+  ('MES', 'hod', 6845.50, 'tradingview', 'HOD', '2025-12-10 09:00:00-08'),
+  ('MES', 'ibh', 6846.50, 'tradingview', 'IBH', '2025-12-10 09:00:00-08');
 
 -- ============================================================================
 -- FVG ZONES (Demand/Supply zones)
 -- ============================================================================
 -- Bullish FVG zone at 6828 (aligned with bullish signals)
 INSERT INTO zones (ticker, name, top_price, bottom_price, timestamp) VALUES
-  ('MES1', 'demand', 6830.00, 6826.00, '2025-12-10 06:30:00-08');
+  ('MES', 'demand', 6830.00, 6826.00, '2025-12-10 06:30:00-08');
 
 -- Bearish FVG zone at 6844 (aligned with resistance)
 INSERT INTO zones (ticker, name, top_price, bottom_price, timestamp) VALUES
-  ('MES1', 'supply', 6847.00, 6843.00, '2025-12-10 09:00:00-08');
+  ('MES', 'supply', 6847.00, 6843.00, '2025-12-10 09:00:00-08');
 
 -- ============================================================================
 -- SIGNAL ALERTS (Positioned to trigger qualification tags)

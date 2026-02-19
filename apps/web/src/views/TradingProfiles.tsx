@@ -23,7 +23,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 // Supported position tickers (micro futures only)
-const ALLOWED_TICKERS = ['MES1', 'MNQ1']
+const ALLOWED_TICKERS = ['MES', 'MNQ']
 
 export function TradingProfiles() {
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -253,7 +253,7 @@ export function TradingProfiles() {
     )
   }
 
-  const currentTicker = editedSettings.position?.ticker || 'MES1'
+  const currentTicker = editedSettings.position?.ticker || 'MES'
 
   // Helper to get alert type enabled state (handles both old bool and new object format)
   const getAlertTypeEnabled = (alertType: string): boolean => {

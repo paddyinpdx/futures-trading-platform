@@ -39,7 +39,7 @@ async def db_with_trades(db):
             entry_price, status, opened_at,
             exit_settings, live
         )
-        VALUES ($1, 'MES1', 'Test', 'long',
+        VALUES ($1, 'MES', 'Test', 'long',
                 5995.00, 'open', NOW(),
                 '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}', TRUE)
     """,
@@ -52,7 +52,7 @@ async def db_with_trades(db):
             entry_price, status, opened_at,
             exit_settings, live
         )
-        VALUES ($1, 'MES1', 'Test', 'short',
+        VALUES ($1, 'MES', 'Test', 'short',
                 6055.00, 'open', NOW() - INTERVAL '1 hour',
                 '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}', TRUE)
     """,
@@ -67,7 +67,7 @@ async def db_with_trades(db):
             id, ticker, trading_account, direction,
             entry_price, status, opened_at, limit_price, live
         )
-        VALUES ($1, 'MES1', 'Test', 'long',
+        VALUES ($1, 'MES', 'Test', 'long',
                 6008.00, 'pending', NOW(), 6008.00, TRUE)
     """,
         pending_id,
@@ -85,7 +85,7 @@ async def db_with_trades(db):
             entry_price, exit_price,
             status, opened_at, closed_at, pnl_points, live
         )
-        VALUES ($1, 'MES1', 'Test', 'long',
+        VALUES ($1, 'MES', 'Test', 'long',
                 5975.00, 6010.00,
                 'closed', $2, $3, 30.0, TRUE)
     """,
@@ -100,7 +100,7 @@ async def db_with_trades(db):
             entry_price, exit_price,
             status, opened_at, closed_at, pnl_points, live
         )
-        VALUES ($1, 'MES1', 'Test', 'short',
+        VALUES ($1, 'MES', 'Test', 'short',
                 6025.00, 6000.00,
                 'closed', $2, $3, -20.0, TRUE)
     """,
@@ -201,7 +201,7 @@ class TestGetPendingTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, limit_price)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
         """,
             active_id,
         )
@@ -212,7 +212,7 @@ class TestGetPendingTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, limit_price, closed_at)
-            VALUES ($1, 'MES1', 'Test', 'short', 6050.00, 'expired', NOW(), 6050.00, NOW())
+            VALUES ($1, 'MES', 'Test', 'short', 6050.00, 'expired', NOW(), 6050.00, NOW())
         """,
             eod_cancelled_id,
         )
@@ -223,7 +223,7 @@ class TestGetPendingTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, limit_price, closed_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6020.00, 'invalidated', NOW(), 6020.00, NOW())
+            VALUES ($1, 'MES', 'Test', 'long', 6020.00, 'invalidated', NOW(), 6020.00, NOW())
         """,
             invalidated_id,
         )
@@ -234,7 +234,7 @@ class TestGetPendingTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, closed_at, exit_price)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00)
         """,
             normal_closed_id,
         )
@@ -258,7 +258,7 @@ class TestGetPendingTrades:
         await db.execute("""
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, closed_at, exit_price, limit_price)
-            VALUES ('MES1', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00, 6000.00)
+            VALUES ('MES', 'Test', 'long', 6000.00, 'closed', NOW(), NOW(), 6030.00, 6000.00)
         """)
 
         trades = await repo.get_pending_trades()
@@ -314,7 +314,7 @@ class TestGetClosedTradesToday:
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points
             )
-            VALUES ($1, 'MES1', 'Test', 'long',
+            VALUES ($1, 'MES', 'Test', 'long',
                     5975.00, 6010.00,
                     'closed', $2, $3, 30.0)
             """,
@@ -333,7 +333,7 @@ class TestGetClosedTradesToday:
                 status, opened_at, closed_at, pnl_points,
                 backtest_run_id
             )
-            VALUES ($1, 'MES1', 'Backtest', 'long',
+            VALUES ($1, 'MES', 'Backtest', 'long',
                     5975.00, 6010.00,
                     'closed', $2, $3, 60.0, $4)
             """,
@@ -373,7 +373,7 @@ class TestGetTradesByRun:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', NOW(), $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW(), $2)
             """,
             trade_id,
             run_id,
@@ -407,7 +407,7 @@ class TestGetTradesByRun:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points, backtest_run_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0, $4)
             """,
             trade_id,
@@ -442,7 +442,7 @@ class TestGetTradesByRun:
             """
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
-            VALUES ('MES1', 'Test', 'long', 6000.00, 'open', NOW(), $1)
+            VALUES ('MES', 'Test', 'long', 6000.00, 'open', NOW(), $1)
             """,
             run_id,
         )
@@ -451,7 +451,7 @@ class TestGetTradesByRun:
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points, backtest_run_id)
-            VALUES ('MES1', 'Test', 'short', 6050.00, 6030.00, 'closed',
+            VALUES ('MES', 'Test', 'short', 6050.00, 6030.00, 'closed',
                     NOW(), NOW(), 5.0, $1)
             """,
             run_id,
@@ -484,7 +484,7 @@ class TestGetTradesByRun:
                 """
                 INSERT INTO trades (ticker, trading_account, direction,
                     entry_price, status, opened_at, backtest_run_id)
-                VALUES ('MES1', 'Test', 'long', 6000.00, $1, NOW(), $2)
+                VALUES ('MES', 'Test', 'long', 6000.00, $1, NOW(), $2)
                 """,
                 status,
                 run_id,
@@ -518,7 +518,7 @@ class TestGetTradesByRun:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', NOW(), $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', NOW(), $2)
             """,
             trade_a,
             run_a,
@@ -527,7 +527,7 @@ class TestGetTradesByRun:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
-            VALUES ($1, 'MES1', 'Test', 'short', 6050.00, 'open', NOW(), $2)
+            VALUES ($1, 'MES', 'Test', 'short', 6050.00, 'open', NOW(), $2)
             """,
             trade_b,
             run_b,
@@ -560,7 +560,7 @@ class TestDateFieldFiltering:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0)
             """,
             trade_id,
@@ -594,7 +594,7 @@ class TestDateFieldFiltering:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0)
             """,
             trade_id,
@@ -630,7 +630,7 @@ class TestDateFieldFiltering:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points, backtest_run_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0, $4)
             """,
             trade_id,
@@ -666,7 +666,7 @@ class TestDateFieldFiltering:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0)
             """,
             trade_id,
@@ -703,7 +703,7 @@ class TestGetCarriedOverTrades:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0)
             """,
             trade_id,
@@ -728,7 +728,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
             """,
             trade_id,
@@ -754,7 +754,7 @@ class TestGetCarriedOverTrades:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0)
             """,
             trade_id,
@@ -779,7 +779,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
             """,
             trade_id,
@@ -802,7 +802,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, limit_price)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'pending',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending',
                     $2, 6000.00)
             """,
             trade_id,
@@ -835,7 +835,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2, $3)
             """,
             bt_trade_id,
@@ -849,7 +849,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
             """,
             live_trade_id,
@@ -882,7 +882,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
-            VALUES ('MES1', 'Test', 'long', 6000.00, 'open',
+            VALUES ('MES', 'Test', 'long', 6000.00, 'open',
                     $1, $2)
             """,
             today_start + timedelta(hours=10),
@@ -895,7 +895,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open',
                     $2)
             """,
             live_trade_id,
@@ -921,7 +921,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
             early_id,
             today_start + timedelta(hours=8),
@@ -933,7 +933,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
             late_id,
             today_start + timedelta(hours=14),
@@ -956,7 +956,7 @@ class TestGetCarriedOverTrades:
         await db.execute(
             """
             INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
-            VALUES ($1, 'Test alert', 'bullish', 'MES1', 'REV', 6000.00)
+            VALUES ($1, 'Test alert', 'bullish', 'MES', 'REV', 6000.00)
             """,
             alert_id,
         )
@@ -975,7 +975,7 @@ class TestGetCarriedOverTrades:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, trade_alert_qualification_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2, $3)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2, $3)
             """,
             trade_id,
             today_start + timedelta(hours=10),
@@ -1008,7 +1008,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
             trade_id,
             today_start - timedelta(hours=14),  # opened yesterday
@@ -1031,7 +1031,7 @@ class TestGetOpenTradesCarriedIn:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0)
             """,
             trade_id,
@@ -1055,7 +1055,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
             trade_id,
             today_start + timedelta(hours=2),  # opened today
@@ -1077,7 +1077,7 @@ class TestGetOpenTradesCarriedIn:
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, exit_price, status, opened_at, closed_at,
                 pnl_points)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 6020.00, 'closed',
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
                     $2, $3, 10.0)
             """,
             trade_id,
@@ -1100,7 +1100,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'pending', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'pending', $2)
             """,
             trade_id,
             today_start - timedelta(hours=14),
@@ -1131,7 +1131,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2, $3)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2, $3)
             """,
             bt_trade_id,
             today_start - timedelta(hours=14),
@@ -1144,7 +1144,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
             live_trade_id,
             today_start - timedelta(hours=14),
@@ -1168,7 +1168,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
             early_id,
             today_start - timedelta(hours=20),
@@ -1180,7 +1180,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
             """,
             late_id,
             today_start - timedelta(hours=8),
@@ -1202,7 +1202,7 @@ class TestGetOpenTradesCarriedIn:
         await db.execute(
             """
             INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
-            VALUES ($1, 'Test alert', 'bullish', 'MES1', 'FVGREV', 6000.00)
+            VALUES ($1, 'Test alert', 'bullish', 'MES', 'FVGREV', 6000.00)
             """,
             alert_id,
         )
@@ -1221,7 +1221,7 @@ class TestGetOpenTradesCarriedIn:
             """
             INSERT INTO trades (id, ticker, trading_account, direction,
                 entry_price, status, opened_at, trade_alert_qualification_id)
-            VALUES ($1, 'MES1', 'Test', 'long', 6000.00, 'open', $2, $3)
+            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2, $3)
             """,
             trade_id,
             today_start - timedelta(hours=14),
@@ -1265,7 +1265,7 @@ class TestGetClosedTradesByDateRange:
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points
             )
-            VALUES ($1, 'MES1', 'Test', 'long',
+            VALUES ($1, 'MES', 'Test', 'long',
                     5995.00, 6010.00,
                     'closed', NOW() - INTERVAL '2 days', NOW() - INTERVAL '2 days', 10.0)
         """,
@@ -1296,7 +1296,7 @@ class TestGetTodayClosedPnl:
         assert len(pnl_records) == 2
         # pnl_points: 30.0 (long winner) + (-20.0) (short loser) = 10.0 pts
         # In dollars: 30.0*5*1 + (-20.0)*5*1 = 150 - 100 = $50
-        multiplier = 5  # MES1
+        multiplier = 5  # MES
         total_pnl_dollars = sum(
             float(r["pnl_points"]) * multiplier * r["initial_quantity"]
             for r in pnl_records
@@ -1327,7 +1327,7 @@ class TestGetTodayClosedPnl:
             backtest_run_id,
         )
 
-        # Insert a REAL closed trade with 20 pts profit ($100 for MES1)
+        # Insert a REAL closed trade with 20 pts profit ($100 for MES)
         await db.execute(
             """
             INSERT INTO trades (
@@ -1335,7 +1335,7 @@ class TestGetTodayClosedPnl:
                 entry_price, exit_price,
                 status, opened_at, closed_at, pnl_points
             )
-            VALUES ('MES1', 'Test', 'long',
+            VALUES ('MES', 'Test', 'long',
                     5975.00, 6010.00,
                     'closed', $1, $2, 20.0)
             """,
@@ -1352,7 +1352,7 @@ class TestGetTodayClosedPnl:
                 status, opened_at, closed_at, pnl_points,
                 backtest_run_id
             )
-            VALUES ('MES1', 'Backtest', 'long',
+            VALUES ('MES', 'Backtest', 'long',
                     5975.00, 6010.00,
                     'closed', $1, $2, 100.0, $3)
             """,
@@ -1365,7 +1365,7 @@ class TestGetTodayClosedPnl:
 
         # Should only include the REAL trade's P&L (20 pts), not the backtest (100 pts)
         assert len(pnl_records) == 1
-        multiplier = 5  # MES1
+        multiplier = 5  # MES
         total_pnl_dollars = sum(
             float(r["pnl_points"]) * multiplier * r["initial_quantity"]
             for r in pnl_records
@@ -1407,7 +1407,7 @@ class TestCancelTrade:
         row = await db.fetchrow("""
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, limit_price)
-            VALUES ('MES1', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
+            VALUES ('MES', 'Test', 'long', 6000.00, 'pending', NOW(), 6000.00)
             RETURNING id
         """)
 
@@ -1429,7 +1429,7 @@ class TestCancelTrade:
         row = await db.fetchrow("""
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, limit_price, cancel_pending_price)
-            VALUES ('MES1', 'Test', 'long', 6010.00, 'pending', NOW(), 6010.00, 6000.00)
+            VALUES ('MES', 'Test', 'long', 6010.00, 'pending', NOW(), 6010.00, 6000.00)
             RETURNING id
         """)
 
@@ -1506,7 +1506,7 @@ class TestGetTradeByAlertId:
         await db.execute(
             """
             INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
-            VALUES ($1, 'Test alert', 'bullish', 'MES1', 'test', 6000.00)
+            VALUES ($1, 'Test alert', 'bullish', 'MES', 'test', 6000.00)
         """,
             alert_id,
         )
@@ -1528,7 +1528,7 @@ class TestGetTradeByAlertId:
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, status, opened_at
             )
-            VALUES ($1, $2, 'MES1', 'Test', 'long', 5995.00, 'open', NOW())
+            VALUES ($1, $2, 'MES', 'Test', 'long', 5995.00, 'open', NOW())
         """,
             trade_id,
             confidence_id,
@@ -1573,10 +1573,10 @@ class TestGetOpenTradesByTicker:
         """Should filter by ticker when specified."""
         repo = TradeRepository(db_with_trades)
 
-        trades = await repo.get_open_trades_by_ticker(ticker="MES1")
+        trades = await repo.get_open_trades_by_ticker(ticker="MES")
 
         for trade in trades:
-            assert trade["ticker"] == "MES1"
+            assert trade["ticker"] == "MES"
 
     @pytest.mark.asyncio
     async def test_excludes_live_when_requested(self, db):
@@ -1588,8 +1588,8 @@ class TestGetOpenTradesByTicker:
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, live, opened_at)
             VALUES
-                ('MES1', 'Test', 'long', 5995.00, 'open', TRUE, NOW()),
-                ('MES1', 'Test', 'long', 5995.00, 'open', FALSE, NOW())
+                ('MES', 'Test', 'long', 5995.00, 'open', TRUE, NOW()),
+                ('MES', 'Test', 'long', 5995.00, 'open', FALSE, NOW())
         """)
 
         trades = await repo.get_open_trades_by_ticker(include_live=False)
@@ -1619,8 +1619,8 @@ class TestGetOpenTradesByTicker:
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES
-                ('MES1', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
-                ('MES1', 'Backtest', 'long', 5995.00, 'open', NOW(), $1)
+                ('MES', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
+                ('MES', 'Backtest', 'long', 5995.00, 'open', NOW(), $1)
         """,
             backtest_run_id,
         )
@@ -1651,8 +1651,8 @@ class TestGetOpenTradesByTicker:
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at, backtest_run_id)
             VALUES
-                ('MES1', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
-                ('MES1', 'Backtest', 'long', 5995.00, 'open', NOW(), $1)
+                ('MES', 'Brokerage', 'long', 5995.00, 'open', NOW(), NULL),
+                ('MES', 'Backtest', 'long', 5995.00, 'open', NOW(), $1)
         """,
             backtest_run_id,
         )
@@ -1674,10 +1674,10 @@ class TestGetPendingTradesByTicker:
         await db.execute("""
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ('MES1', 'Test', 'long', 5995.00, 'pending', NOW())
+            VALUES ('MES', 'Test', 'long', 5995.00, 'pending', NOW())
         """)
 
-        trades = await repo.get_pending_trades_by_ticker("MES1")
+        trades = await repo.get_pending_trades_by_ticker("MES")
 
         assert len(trades) == 1
         assert trades[0]["status"] == "pending"
@@ -1703,10 +1703,10 @@ class TestGetLiveTradesByTicker:
         await db.execute("""
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, live, opened_at)
-            VALUES ('MES1', 'Test', 'long', 5995.00, 'open', TRUE, NOW())
+            VALUES ('MES', 'Test', 'long', 5995.00, 'open', TRUE, NOW())
         """)
 
-        trades = await repo.get_live_trades_by_ticker("MES1")
+        trades = await repo.get_live_trades_by_ticker("MES")
 
         assert len(trades) == 1
         assert trades[0]["live"] is True
@@ -1821,7 +1821,7 @@ class TestDeletePendingTrade:
         row = await db.fetchrow("""
             INSERT INTO trades (ticker, trading_account, direction,
                 entry_price, status, opened_at)
-            VALUES ('MES1', 'Test', 'long', 5995.00, 'pending', NOW())
+            VALUES ('MES', 'Test', 'long', 5995.00, 'pending', NOW())
             RETURNING id
         """)
 
@@ -1860,7 +1860,7 @@ class TestCreateTrade:
         repo = TradeRepository(db)
 
         trade_data = {
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
@@ -1874,7 +1874,7 @@ class TestCreateTrade:
 
         assert trade is not None
         assert trade["status"] == "open"
-        assert trade["ticker"] == "MES1"
+        assert trade["ticker"] == "MES"
         # Direction is normalized to long/short in repository
         assert trade["direction"] == "long"
         assert float(trade["entry_price"]) == 6000.00
@@ -1890,7 +1890,7 @@ class TestCreateTrade:
         await db.execute(
             """
             INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
-            VALUES ($1, 'Test alert', 'bullish', 'MES1', 'test', 6000.00)
+            VALUES ($1, 'Test alert', 'bullish', 'MES', 'test', 6000.00)
         """,
             alert_id,
         )
@@ -1908,7 +1908,7 @@ class TestCreateTrade:
 
         trade_data = {
             "trade_alert_qualification_id": confidence_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
@@ -1945,7 +1945,7 @@ class TestCreateTrade:
         repo = TradeRepository(db)
 
         trade_data = {
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "direction": "short",
             "entry_price": Decimal("6050.00"),
@@ -1969,7 +1969,7 @@ class TestCreateTrade:
 
         # Test bullish -> long
         trade_data = {
-            "ticker": "MES1",
+            "ticker": "MES",
             "trading_account": "Test",
             "direction": "bullish",  # Legacy value
             "entry_price": Decimal("6000.00"),
@@ -2000,7 +2000,7 @@ class TestCreatePendingTrade:
         await db.execute(
             """
             INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
-            VALUES ($1, 'Test alert', 'bullish', 'MES1', 'test', 6000.00)
+            VALUES ($1, 'Test alert', 'bullish', 'MES', 'test', 6000.00)
         """,
             alert_id,
         )
@@ -2017,7 +2017,7 @@ class TestCreatePendingTrade:
 
         trade_data = {
             "trade_alert_qualification_id": confidence_id,
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "limit_price": Decimal("6000.00"),
@@ -2050,7 +2050,7 @@ class TestCreatePendingTrade:
         )
 
         trade_data = {
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "limit_price": Decimal("6000.00"),
@@ -2069,7 +2069,7 @@ class TestCreatePendingTrade:
         repo = TradeRepository(db)
 
         trade_data = {
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "limit_price": Decimal("6000.00"),
@@ -2090,13 +2090,13 @@ class TestCreatePendingTrade:
         await db.execute(
             """
             INSERT INTO trade_alerts (id, tv_alert_message, direction, ticker, source, price)
-            VALUES ($1, 'Test', 'bullish', 'MES1', 'test', 5995.00)
+            VALUES ($1, 'Test', 'bullish', 'MES', 'test', 5995.00)
         """,
             alert_id,
         )
 
         trade_data = {
-            "ticker": "MES1",
+            "ticker": "MES",
             "direction": "long",
             "entry_price": Decimal("5995.00"),
             "limit_price": Decimal("5995.00"),
@@ -2106,7 +2106,7 @@ class TestCreatePendingTrade:
         trade = await repo.create_pending_trade(trade_data)
 
         assert trade is not None
-        assert trade["ticker"] == "MES1"
+        assert trade["ticker"] == "MES"
 
 
 class TestCloseTrade:
@@ -2124,7 +2124,7 @@ class TestCloseTrade:
                 entry_price, status, opened_at,
                 exit_settings
             )
-            VALUES ('MES1', 'Test', 'long',
+            VALUES ('MES', 'Test', 'long',
                     6000.00, 'open', NOW(),
                     '{"stop_loss_points": 20.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}'::jsonb)
             RETURNING id
@@ -2156,7 +2156,7 @@ class TestCloseTrade:
                 ticker, trading_account, direction,
                 entry_price, status, opened_at
             )
-            VALUES ('MES1', 'Test', 'short',
+            VALUES ('MES', 'Test', 'short',
                     6050.00, 'open', NOW())
             RETURNING id
         """)

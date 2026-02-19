@@ -73,7 +73,7 @@ async def health(
     position_synced = None
     if ibkr_connected and engine:
         try:
-            for t in ["MES1", "MNQ1"]:
+            for t in ["MES", "MNQ"]:
                 disc = await engine.reconcile_positions(t)
                 if disc is not None and disc != 0:
                     position_synced = False

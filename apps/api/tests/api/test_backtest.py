@@ -312,7 +312,7 @@ class TestBacktestProfileTickerResolution:
     @pytest.mark.asyncio
     async def test_backtest_uses_profile_ticker(self, client, db_pool):
         """POST backtest with profile_name - uses ticker from profile position settings"""
-        # First, create a test profile with MES1 ticker
+        # First, create a test profile with MES ticker
         profile_name = f"test_mes1_profile_{datetime.now().timestamp()}"
         create_response = await client.post(
             "trading-profiles",
@@ -320,7 +320,7 @@ class TestBacktestProfileTickerResolution:
                 "name": profile_name,
                 "settings": {
                     "position": {
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "quantity": 1,
                     },
                     "qualification": {},
@@ -351,8 +351,8 @@ class TestBacktestProfileTickerResolution:
             assert response.status_code == 200
             data = response.json()
 
-            # The backtest should use MES1 (from profile), not SPX.
-            # On a test date with no MES1 alerts, the day is skipped and
+            # The backtest should use MES (from profile), not SPX.
+            # On a test date with no MES alerts, the day is skipped and
             # the backtest completes without error. If ticker resolution
             # fell back to SPX, we'd get a different error or SPX trades.
             assert data.get("error") is None, f"Unexpected error: {data.get('error')}"
@@ -366,7 +366,7 @@ class TestBacktestFuturesInstrumentType:
     """
     Tests for futures backtest - instrument_type and entry_price handling.
 
-    Uses seed data from seed_data.sql which contains SPX prices, MES1 alerts,
+    Uses seed data from seed_data.sql which contains SPX prices, MES alerts,
     qualifications, and levels for 2025-01-15.
     """
 
@@ -377,7 +377,7 @@ class TestBacktestFuturesInstrumentType:
     @pytest.mark.asyncio
     async def test_mes1_backtest_trades_have_correct_instrument_type(self, client, db_pool):
         """
-        POST backtest with MES1 profile - all trades should have instrument_type='future'.
+        POST backtest with MES profile - all trades should have instrument_type='future'.
 
         This verifies that when backtesting with a futures profile:
         1. Trades are created with instrument_type='future'
@@ -388,14 +388,14 @@ class TestBacktestFuturesInstrumentType:
         run_id = None
 
         try:
-            # Create MES1 futures profile
+            # Create MES futures profile
             create_response = await client.post(
                 "trading-profiles",
                 json={
                     "name": profile_name,
                     "settings": {
                         "position": {
-                            "ticker": "MES1",
+                            "ticker": "MES",
                             "quantity": 1,
                         },
                         "qualification": {},
@@ -414,7 +414,7 @@ class TestBacktestFuturesInstrumentType:
             verify_response = await client.get(f"trading-profiles/{profile_name}")
             assert verify_response.status_code == 200, f"Profile not found: {profile_name}"
             profile_data = verify_response.json()
-            assert profile_data["settings"]["position"]["ticker"] == "MES1", (
+            assert profile_data["settings"]["position"]["ticker"] == "MES", (
                 f"Profile ticker mismatch: {profile_data['settings'].get('position', {})}"
             )
 
@@ -447,8 +447,8 @@ class TestBacktestFuturesInstrumentType:
 
             # CRITICAL ASSERTIONS - verify futures handling
             for trade in trades:
-                # Trade ticker should be MES1 (from profile), not SPX
-                assert trade["ticker"] == "MES1", f"Trade should be MES1, got {trade['ticker']}"
+                # Trade ticker should be MES (from profile), not SPX
+                assert trade["ticker"] == "MES", f"Trade should be MES, got {trade['ticker']}"
 
                 # Entry price should be populated from underlying
                 assert trade["entry_price"] is not None, "entry_price should not be None"
@@ -462,7 +462,7 @@ class TestBacktestFuturesInstrumentType:
                     "short",
                 ), f"direction should be long or short, got {trade['direction']}"
 
-                # Note: For same-ticker alerts (MES1 alerts for MES1 position),
+                # Note: For same-ticker alerts (MES alerts for MES position),
                 # entry price uses the alert's embedded price, which may differ slightly
                 # from the prices table due to TradingView timing.
                 # Cross-ticker price verification is tested separately in
@@ -478,25 +478,25 @@ class TestBacktestFuturesInstrumentType:
     @pytest.mark.asyncio
     async def test_mes1_backtest_no_spx_trades_created(self, client, db_pool):
         """
-        POST backtest with MES1 profile - NO SPX trades should be created.
+        POST backtest with MES profile - NO SPX trades should be created.
 
         This verifies the ticker resolution is correct:
         - Trade alerts come from SPX (family leader) - this is normal
-        - But trades are created for MES1 (the profile's position.ticker)
+        - But trades are created for MES (the profile's position.ticker)
         - No SPX option trades should exist in the database for this run
         """
         profile_name = f"test_no_spx_trades_{datetime.now().timestamp()}"
         run_id = None
 
         try:
-            # Create MES1 futures profile
+            # Create MES futures profile
             create_response = await client.post(
                 "trading-profiles",
                 json={
                     "name": profile_name,
                     "settings": {
                         "position": {
-                            "ticker": "MES1",
+                            "ticker": "MES",
                             "quantity": 1,
                         },
                         "qualification": {},
@@ -532,14 +532,14 @@ class TestBacktestFuturesInstrumentType:
             # Verify NO SPX trades were created
             spx_trades = [t for t in trades if t["ticker"] == "SPX"]
             assert len(spx_trades) == 0, (
-                f"Found {len(spx_trades)} SPX trades when profile specifies MES1! "
+                f"Found {len(spx_trades)} SPX trades when profile specifies MES! "
                 f"SPX trade IDs: {[str(t['id']) for t in spx_trades]}"
             )
 
-            # Verify ALL trades are MES1
-            mes1_trades = [t for t in trades if t["ticker"] == "MES1"]
+            # Verify ALL trades are MES
+            mes1_trades = [t for t in trades if t["ticker"] == "MES"]
             assert len(mes1_trades) == len(trades), (
-                f"Not all trades are MES1. Total: {len(trades)}, MES1: {len(mes1_trades)}"
+                f"Not all trades are MES. Total: {len(trades)}, MES: {len(mes1_trades)}"
             )
 
         finally:
@@ -551,11 +551,11 @@ class TestBacktestFuturesInstrumentType:
     @pytest.mark.asyncio
     async def test_futures_backtest_pnl_calculation(self, client, db_pool):
         """
-        POST backtest with MES1 - P&L should be calculated from underlying price movements.
+        POST backtest with MES - P&L should be calculated from underlying price movements.
 
         For futures:
         - pnl_dollars = pnl_points * contract_multiplier * quantity
-        - MES1 multiplier is $5 per point
+        - MES multiplier is $5 per point
         - No option pricing involved
         """
         profile_name = f"test_futures_pnl_{datetime.now().timestamp()}"
@@ -568,7 +568,7 @@ class TestBacktestFuturesInstrumentType:
                     "name": profile_name,
                     "settings": {
                         "position": {
-                            "ticker": "MES1",
+                            "ticker": "MES",
                             "quantity": 1,
                         },
                         "qualification": {},
@@ -610,8 +610,8 @@ class TestBacktestFuturesInstrumentType:
             for trade in closed_trades:
                 entry = float(trade["entry_price"])
                 exit_p = float(trade["exit_price"])
-                # Contract multiplier is derived from ticker (MES1 = 5)
-                multiplier = 5  # MES1 futures multiplier
+                # Contract multiplier is derived from ticker (MES = 5)
+                multiplier = 5  # MES futures multiplier
                 quantity = trade["quantity"] or 1
                 init_qty = trade["initial_quantity"] or quantity
                 direction = trade["direction"]
@@ -679,11 +679,11 @@ class TestBacktestBearishDirection:
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7)
                 """,
                 bearish_alert_id,
-                "MES1",
+                "MES",
                 "REV",
                 "bearish",
                 Decimal("5980.00"),
-                "REV|MES1|bearish|Pin Bar|5980.00",
+                "REV|MES|bearish|Pin Bar|5980.00",
                 test_datetime,
             )
 
@@ -693,7 +693,7 @@ class TestBacktestBearishDirection:
                 json={
                     "name": profile_name,
                     "settings": {
-                        "position": {"ticker": "MES1", "quantity": 1},
+                        "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
                             "max_open_trades": 3,
@@ -737,7 +737,7 @@ class TestBacktestBearishDirection:
 
             # Verify short trades have correct properties
             for trade in short_trades:
-                assert trade["ticker"] == "MES1"
+                assert trade["ticker"] == "MES"
                 assert trade["entry_price"] is not None
                 assert float(trade["entry_price"]) > 0
 
@@ -771,7 +771,7 @@ class TestBacktestBearishDirection:
                 json={
                     "name": profile_name,
                     "settings": {
-                        "position": {"ticker": "MES1", "quantity": 1},
+                        "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
                             "max_open_trades": 3,
@@ -812,7 +812,7 @@ class TestBacktestBearishDirection:
             for trade in short_trades:
                 entry = float(trade["entry_price"])
                 exit_p = float(trade["exit_price"])
-                multiplier = 5  # MES1 futures multiplier
+                multiplier = 5  # MES futures multiplier
                 quantity = trade["quantity"] or 1
                 init_qty = trade["initial_quantity"] or quantity
                 pnl_points = float(trade["pnl_points"])
@@ -866,7 +866,7 @@ class TestBacktestBearishDirection:
                 json={
                     "name": profile_name,
                     "settings": {
-                        "position": {"ticker": "MES1", "quantity": 1},
+                        "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
                             "max_open_trades": 5,  # Allow multiple trades
@@ -908,7 +908,7 @@ class TestBacktestBearishDirection:
             short_trades = [t for t in trades if t["direction"] == "short"]
 
             # Verify P&L formulas are direction-specific
-            multiplier = 5  # MES1
+            multiplier = 5  # MES
 
             for trade in long_trades:
                 if trade["exit_price"] is None:
@@ -1120,14 +1120,14 @@ class TestBacktestRunIsolation:
         profile_name = f"test_isolation_db_{datetime.now().timestamp()}"
 
         try:
-            # Create MES1 futures profile for the test
+            # Create MES futures profile for the test
             create_response = await client.post(
                 "trading-profiles",
                 json={
                     "name": profile_name,
                     "settings": {
                         "position": {
-                            "ticker": "MES1",
+                            "ticker": "MES",
                             "quantity": 1,
                         },
                         "qualification": {},
@@ -1219,14 +1219,14 @@ class TestBacktestRunIsolation:
         profile_name = f"test_isolation_delete_{datetime.now().timestamp()}"
 
         try:
-            # Create MES1 futures profile for the test
+            # Create MES futures profile for the test
             create_response = await client.post(
                 "trading-profiles",
                 json={
                     "name": profile_name,
                     "settings": {
                         "position": {
-                            "ticker": "MES1",
+                            "ticker": "MES",
                             "quantity": 1,
                         },
                         "qualification": {},

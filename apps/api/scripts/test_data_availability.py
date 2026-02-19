@@ -3,7 +3,7 @@
 Test script for data availability checker against production database.
 
 Usage:
-    python scripts/test_data_availability.py --ticker MES1 --start 2025-01-10 --end 2025-01-15
+    python scripts/test_data_availability.py --ticker MES --start 2025-01-10 --end 2025-01-15
 
 Or with a profile name:
     python scripts/test_data_availability.py --profile "Default Profile" --start 2025-01-10 --end 2025-01-15
@@ -133,7 +133,7 @@ async def test_with_profile(profile_name: str, start: date, end: date) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description="Test data availability checker")
-    parser.add_argument("--ticker", type=str, help="Ticker to check (e.g., MES1, SPX)")
+    parser.add_argument("--ticker", type=str, help="Ticker to check (e.g., MES, SPX)")
     parser.add_argument("--profile", type=str, help="Profile name to check")
     parser.add_argument("--start", type=str, required=True, help="Start date (YYYY-MM-DD)")
     parser.add_argument("--end", type=str, required=True, help="End date (YYYY-MM-DD)")

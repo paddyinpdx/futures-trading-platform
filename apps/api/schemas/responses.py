@@ -129,7 +129,7 @@ class AlertsHealthResponse(BaseModel):
     - FVG zones
     """
 
-    position_ticker: str = Field(description="Position ticker being checked (MES1/MNQ1)")
+    position_ticker: str = Field(description="Position ticker being checked (MES/MNQ)")
     profile: str = Field(description="Active trading profile name")
     overall_status: str = Field(description="Overall status: 'ok', 'warning', or 'error'")
     levels: dict[str, DataHealthResponse] = Field(
@@ -142,7 +142,7 @@ class AlertsHealthResponse(BaseModel):
     class Config:
         json_schema_extra = {
             "example": {
-                "position_ticker": "MES1",
+                "position_ticker": "MES",
                 "profile": "aggressive-momentum",
                 "overall_status": "ok",
                 "levels": {
@@ -241,7 +241,7 @@ class PendingTradeResponse(BaseModel):
                 "direction": "long",
                 "limit_price": 6050.00,
                 "current_price": 6055.00,
-                "ticker": "MES1",
+                "ticker": "MES",
                 "message": "Limit order created, waiting for fill",
             }
         }
@@ -265,7 +265,7 @@ class ManualTradeOpenedResponse(BaseModel):
                 "trade_id": "550e8400-e29b-41d4-a716-446655440000",
                 "direction": "long",
                 "entry_price": 6050.00,
-                "ticker": "MES1",
+                "ticker": "MES",
                 "price_profit_target": 6070.00,
                 "price_stop_loss": 6040.00,
             }
@@ -528,7 +528,7 @@ class PendingTradesResponse(BaseModel):
                 "pending_trades": [
                     {
                         "id": "550e8400-e29b-41d4-a716-446655440000",
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "direction": "long",
                         "status": "pending",
                         "quantity": 10,
@@ -585,7 +585,7 @@ class TradeLogsResponse(BaseModel):
                 "logs": [
                     {
                         "id": "660e8400-e29b-41d4-a716-446655440001",
-                        "log": "Trade OPENED: long MES1 @ 6050.00 | Target: 6070.00 | Stop: 6040.00",
+                        "log": "Trade OPENED: long MES @ 6050.00 | Target: 6070.00 | Stop: 6040.00",
                         "context_time_at": "2026-01-26T09:35:00Z",
                         "created_at": "2026-01-26T09:35:00Z",
                     },
@@ -652,7 +652,7 @@ class OpenTradesResponse(BaseModel):
                 "trades": [
                     {
                         "id": "550e8400-e29b-41d4-a716-446655440000",
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "direction": "long",
                         "entry_price": 6000.00,
                         "current_price": 6015.25,
@@ -711,7 +711,7 @@ class ClosedTradesResponse(BaseModel):
                 "trades": [
                     {
                         "id": "550e8400-e29b-41d4-a716-446655440001",
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "direction": "long",
                         "entry_price": 6000.00,
                         "exit_price": 6020.50,

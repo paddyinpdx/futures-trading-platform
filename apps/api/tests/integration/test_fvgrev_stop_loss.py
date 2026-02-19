@@ -28,7 +28,7 @@ from services.trading.trade_service import TradeService
 
 # Minimal profile settings for tests (no stop_loss_points)
 PROFILE_SETTINGS_NO_STOP = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -42,7 +42,7 @@ PROFILE_SETTINGS_NO_STOP = {
 
 # Profile with stop_loss_points = 5
 PROFILE_SETTINGS_STOP_5 = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -56,7 +56,7 @@ PROFILE_SETTINGS_STOP_5 = {
 
 # Profile with stop_loss_points = 15 (wider than typical extreme)
 PROFILE_SETTINGS_STOP_15 = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -71,7 +71,7 @@ PROFILE_SETTINGS_STOP_15 = {
 
 # Profile with stop_loss_points = 10 and use_alert_stop: true (for REV tests)
 PROFILE_SETTINGS_ALERT_STOP_10 = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -85,7 +85,7 @@ PROFILE_SETTINGS_ALERT_STOP_10 = {
 
 # Profile with stop_loss_points = 10 but use_alert_stop: false (default)
 PROFILE_SETTINGS_NO_ALERT_STOP_10 = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -99,7 +99,7 @@ PROFILE_SETTINGS_NO_ALERT_STOP_10 = {
 
 # Profile with use_alert_stop but no profile stop_loss_points
 PROFILE_SETTINGS_ALERT_STOP_NO_PROFILE = {
-    "position": {"ticker": "MES1", "quantity": 1},
+    "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
         "gates": {},
         "alert_types": {"rev": {"enabled": True}},
@@ -120,8 +120,8 @@ def _make_fvgrev_alert(
     """Create a FVGREV alert dict."""
     return {
         "type": "trade_alert",
-        "message": f"FVGREV|MES1|{direction}|{price}|Zone reversal|{cancel_pending_price}|6875|6900|2026-02-07T08:24:00",
-        "ticker": "MES1",
+        "message": f"FVGREV|MES|{direction}|{price}|Zone reversal|{cancel_pending_price}|6875|6900|2026-02-07T08:24:00",
+        "ticker": "MES",
         "direction": direction,
         "pattern_type": "Zone reversal",
         "price": price,
@@ -139,8 +139,8 @@ def _make_rev_alert(direction: str = "bullish", price: float = 6912.0) -> dict:
     """Create a non-FVGREV alert (REV) without metadata for comparison."""
     return {
         "type": "trade_alert",
-        "message": f"REV|MES1|{direction}|Reversal|{price}",
-        "ticker": "MES1",
+        "message": f"REV|MES|{direction}|Reversal|{price}",
+        "ticker": "MES",
         "direction": direction,
         "pattern_type": "Reversal",
         "price": price,
@@ -156,8 +156,8 @@ def _make_rev_alert_with_stop(
     """Create a REV alert with intra-bar metadata (cancel_pending_price)."""
     return {
         "type": "trade_alert",
-        "message": f"REV|MES1|{direction}|Pinbar|{price}|{cancel_pending_price}|2026-02-10T09:15:00",
-        "ticker": "MES1",
+        "message": f"REV|MES|{direction}|Pinbar|{price}|{cancel_pending_price}|2026-02-10T09:15:00",
+        "ticker": "MES",
         "direction": direction,
         "pattern_type": "Pinbar",
         "price": price,
@@ -196,7 +196,7 @@ async def _cleanup(db_pool, trade_ids: list, profile_name: str) -> None:
     await db_pool.execute("DELETE FROM trading_profiles WHERE name = $1", profile_name)
 
 
-POSITION_CONFIG = PositionSettings(ticker="MES1", quantity=1)
+POSITION_CONFIG = PositionSettings(ticker="MES", quantity=1)
 
 
 def _make_service(db_pool, system_config, entry_price: float = 6912.0):
@@ -237,7 +237,7 @@ class TestFVGREVStopLossDerivation:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -272,7 +272,7 @@ class TestFVGREVStopLossDerivation:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -305,7 +305,7 @@ class TestFVGREVStopLossDerivation:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -338,7 +338,7 @@ class TestFVGREVStopLossDerivation:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -369,7 +369,7 @@ class TestFVGREVStopLossDerivation:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -401,7 +401,7 @@ class TestFVGREVStopLossDerivation:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -446,7 +446,7 @@ class TestRevAlertStop:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -482,7 +482,7 @@ class TestRevAlertStop:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -519,7 +519,7 @@ class TestRevAlertStop:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -556,7 +556,7 @@ class TestRevAlertStop:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )
@@ -592,7 +592,7 @@ class TestRevAlertStop:
                 alert_id=uuid4(),
                 alert=alert,
                 account_name="Backtest",
-                ticker="MES1",
+                ticker="MES",
                 profile_name=self.PROFILE,
                 position_config=POSITION_CONFIG,
             )

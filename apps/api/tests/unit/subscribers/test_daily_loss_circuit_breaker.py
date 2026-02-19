@@ -39,7 +39,7 @@ _EVENT_BUS = "subscribers.alert_subscriber.get_event_bus"
 def _make_event(
     alert_id: str,
     source: str = "REV",
-    ticker: str = "MES1",
+    ticker: str = "MES",
     direction: str = "bullish",
     price: float = 6000.0,
     time_context: MagicMock | None = None,
@@ -90,21 +90,21 @@ class TestDailyLossCircuitBreakerBlocks:
     async def test_triggered_when_realized_losses_exceed_limit(self, mock_bus, mock_pairs, db):
         """When realized P&L exceeds the limit, trade is blocked.
 
-        MES1 multiplier = 5, so pnl_points=-100 → -$500 per contract.
+        MES multiplier = 5, so pnl_points=-100 → -$500 per contract.
         With daily_loss_limit=400, -$500 > -$400 → CB fires.
         """
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         # Insert a real trade_alert for the event's alert_id
         alert_id, _ = await insert_alert_and_qualification(db)
 
         # Insert a closed trade with enough losses to exceed limit
-        # MES1 multiplier=5, pnl_points=-100 → -$500 realized
+        # MES multiplier=5, pnl_points=-100 → -$500 realized
         await insert_test_trade(
             db,
             status="closed",
@@ -142,14 +142,14 @@ class TestDailyLossCircuitBreakerBlocks:
     async def test_triggered_at_exact_limit(self, mock_bus, mock_pairs, db):
         """When combined P&L exactly equals the negative limit, trade is blocked.
 
-        MES1 multiplier=5, pnl_points=-80 → -$400. daily_loss_limit=400.
+        MES multiplier=5, pnl_points=-80 → -$400. daily_loss_limit=400.
         combined_pnl (-$400) <= -daily_loss_limit (-$400) → CB fires.
         """
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)
@@ -187,7 +187,7 @@ class TestDailyLossCircuitBreakerBlocks:
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)
@@ -237,7 +237,7 @@ class TestDailyLossCircuitBreakerBlocks:
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)
@@ -292,7 +292,7 @@ class TestDailyLossCircuitBreakerPassThrough:
 
         settings = make_profile_settings(daily_loss_limit=None)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)
@@ -330,7 +330,7 @@ class TestDailyLossCircuitBreakerPassThrough:
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)
@@ -364,7 +364,7 @@ class TestDailyLossCircuitBreakerPassThrough:
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)
@@ -391,7 +391,7 @@ class TestDailyLossCircuitBreakerPassThrough:
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)
@@ -428,7 +428,7 @@ class TestDailyLossCircuitBreakerPassThrough:
 
         settings = make_profile_settings(daily_loss_limit=400.0)
         profile_svc = make_profile_config_service(settings)
-        mock_pairs.return_value = {("REV", "MES1")}
+        mock_pairs.return_value = {("REV", "MES")}
         mock_bus.return_value.publish = AsyncMock()
 
         alert_id, _ = await insert_alert_and_qualification(db)

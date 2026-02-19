@@ -26,7 +26,7 @@ def make_profile_with_exits(
     return {
         "name": name,
         "settings": {
-            "position": {"ticker": "MES1", "quantity": 1},
+            "position": {"ticker": "MES", "quantity": 1},
             "qualification": {},
             "management": {
                 "max_open_trades": max_open_trades,
@@ -174,7 +174,7 @@ class TestProfileWithExitSettings:
         # Update with new exit_settings
         update_data = {
             "settings": {
-                "position": {"ticker": "MES1", "quantity": 1},
+                "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
                     "max_open_trades": 3,
@@ -514,7 +514,7 @@ class TestShortPositionExitSettings:
         # Update with short-style settings (tighter stops, different targets)
         update_data = {
             "settings": {
-                "position": {"ticker": "MES1", "quantity": 1},
+                "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
                     "max_open_trades": 3,

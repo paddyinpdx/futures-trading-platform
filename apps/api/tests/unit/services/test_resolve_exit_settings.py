@@ -301,7 +301,7 @@ class TestResolveExitSettings:
         profile_data = {
             "name": "test-profile",
             "settings": {
-                "position": {"ticker": "MES1", "quantity": 1},
+                "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
                     "max_open_trades": 3,
@@ -335,7 +335,7 @@ class TestResolveExitSettings:
         profile_data = {
             "name": "default",
             "settings": {
-                "position": {"ticker": "MES1", "quantity": 1},
+                "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
                     "max_open_trades": 3,
@@ -401,7 +401,7 @@ class TestResolveExitSettings:
         profile_data = {
             "name": "test-profile",
             "settings": {
-                "position": {"ticker": "MES1", "quantity": 1},
+                "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
                     "max_open_trades": 3,
@@ -433,7 +433,7 @@ class TestResolveExitSettings:
         profile_data = {
             "name": "full-profile",
             "settings": {
-                "position": {"ticker": "MES1", "quantity": 1},
+                "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
                     "max_open_trades": 3,

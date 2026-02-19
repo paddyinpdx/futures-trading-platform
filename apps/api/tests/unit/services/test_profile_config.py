@@ -58,7 +58,7 @@ def profile_with_restrictions(base_exit_settings):
         "is_active": True,
         "is_system": False,
         "settings": {
-            "position": {"ticker": "MES1", "quantity": 1},
+            "position": {"ticker": "MES", "quantity": 1},
             "qualification": {},
             "management": {
                 "exit_settings": base_exit_settings,
@@ -91,7 +91,7 @@ def profile_without_restrictions(base_exit_settings):
         "is_active": True,
         "is_system": True,
         "settings": {
-            "position": {"ticker": "MES1", "quantity": 1},
+            "position": {"ticker": "MES", "quantity": 1},
             "qualification": {},
             "management": {
                 "exit_settings": base_exit_settings,
@@ -202,7 +202,7 @@ class TestHasRestrictions:
             return_value={
                 "name": "EMPTY_RESTRICTIONS",
                 "settings": {
-                    "position": {"ticker": "MES1", "quantity": 1},
+                    "position": {"ticker": "MES", "quantity": 1},
                     "qualification": {},
                     "management": {
                         "exit_settings": base_exit_settings,
@@ -274,7 +274,7 @@ class TestGetPositionSettings:
                 "name": "FUTURES_PROFILE",
                 "settings": {
                     "position": {
-                        "ticker": "MES1",
+                        "ticker": "MES",
                         "quantity": 10,
                     },
                     "qualification": {},
@@ -289,7 +289,7 @@ class TestGetPositionSettings:
         settings = await service.get_position_settings()
 
         # get_position_settings returns PositionSettings which has ticker and quantity
-        assert settings.ticker == "MES1"
+        assert settings.ticker == "MES"
         assert settings.quantity == 10
 
     @pytest.mark.asyncio

@@ -42,7 +42,7 @@ export const useLevelsFiltersStore = create<LevelsFiltersStore>()(
           }
         }),
 
-      selectedTickers: ['MES1'],
+      selectedTickers: ['MES'],
       setSelectedTickers: (tickers) => set({ selectedTickers: tickers }),
       toggleTicker: (ticker) =>
         set((state) => {

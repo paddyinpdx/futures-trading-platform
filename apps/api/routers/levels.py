@@ -32,7 +32,7 @@ def _add_icons(level: LevelDict) -> LevelDict:
 
 @router.get("/current", response_model=LevelsResponse, summary="List Latest Levels")
 async def get_current_levels(
-    ticker: str = Query(..., description="Ticker symbol (e.g., MES1, MNQ1)"),
+    ticker: str = Query(..., description="Ticker symbol (e.g., MES, MNQ)"),
     target_date: Optional[date] = Query(
         default=None, alias="date", description="Filter to levels from specific date"
     ),

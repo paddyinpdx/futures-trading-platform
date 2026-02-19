@@ -41,7 +41,7 @@ async def _create_and_close_trade(
 ) -> None:
     """Helper: create a trade and close it with given P&L."""
     trade_data = {
-        "ticker": "MES1",
+        "ticker": "MES",
         "trading_account": "Test",
         "direction": "long",
         "entry_price": Decimal("6000.00"),
@@ -53,7 +53,7 @@ async def _create_and_close_trade(
     trade = await repo.create_trade(trade_data)
 
     # Convert dollars to points: pnl_points = pnl_dollars / (multiplier * quantity)
-    # MES1 multiplier = 5, quantity = 1
+    # MES multiplier = 5, quantity = 1
     pnl_points = pnl_dollars / (5 * 1)
     close_data = {
         "exit_price": Decimal("6010.00") if pnl_dollars >= 0 else Decimal("5990.00"),
@@ -128,7 +128,7 @@ class TestGetDailyRealizedPnl:
         await db.execute(
             """
             INSERT INTO trading_profiles (name, settings, is_active, is_system)
-            VALUES ('TEST', '{"position":{"ticker":"MES1","quantity":1},"qualification":{"alert_types":{"rev":true}},"management":{"max_open_trades":3,"exit_settings":{"stop_loss_points":10}}}'::jsonb, false, false)
+            VALUES ('TEST', '{"position":{"ticker":"MES","quantity":1},"qualification":{"alert_types":{"rev":true}},"management":{"max_open_trades":3,"exit_settings":{"stop_loss_points":10}}}'::jsonb, false, false)
             """
         )
         await db.execute(
@@ -191,7 +191,7 @@ class TestGetDailyRealizedPnlCache:
         # Create an open trade (not closed yet)
         await repo.create_trade(
             {
-                "ticker": "MES1",
+                "ticker": "MES",
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),

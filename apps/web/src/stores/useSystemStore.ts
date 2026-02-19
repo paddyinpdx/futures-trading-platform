@@ -207,7 +207,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   // Market status actions - SINGLE SOURCE OF TRUTH
-  fetchMarketStatus: async (ticker = 'MES1') => {
+  fetchMarketStatus: async (ticker = 'MES') => {
     try {
       const status = await api.getMarketStatus(ticker)
       set({ marketStatus: status })

@@ -8,8 +8,8 @@ the latest price in-memory via ib_async's background updates.
 Usage:
     client = IBKRClient(host="ib-gateway", port=4002)
     await client.connect()
-    price = client.get_price("MES1")  # Non-blocking read from cache
-    await client.place_market_order("MES1", "BUY", 1)
+    price = client.get_price("MES")  # Non-blocking read from cache
+    await client.place_market_order("MES", "BUY", 1)
     await client.disconnect()
 """
 
@@ -24,8 +24,8 @@ from utils.logger import log_error, log_info, log_warning
 
 # Internal ticker → IBKR contract mapping
 _CONTRACT_MAP: dict[str, Contract] = {
-    "MES1": ContFuture("MES", exchange="CME"),
-    "MNQ1": ContFuture("MNQ", exchange="CME"),
+    "MES": ContFuture("MES", exchange="CME"),
+    "MNQ": ContFuture("MNQ", exchange="CME"),
 }
 
 
@@ -94,7 +94,7 @@ class IBKRClient:
         the cached last price — no network call.
 
         Args:
-            ticker: Internal ticker (e.g., "MES1", "MNQ1")
+            ticker: Internal ticker (e.g., "MES", "MNQ")
 
         Returns:
             Last price as float, or None if not available
@@ -126,7 +126,7 @@ class IBKRClient:
         Place a market order.
 
         Args:
-            ticker: Internal ticker (e.g., "MES1")
+            ticker: Internal ticker (e.g., "MES")
             action: "BUY" or "SELL"
             quantity: Number of contracts
 
@@ -160,7 +160,7 @@ class IBKRClient:
         Place a stop order.
 
         Args:
-            ticker: Internal ticker (e.g., "MES1")
+            ticker: Internal ticker (e.g., "MES")
             action: "BUY" or "SELL"
             quantity: Number of contracts
             stop_price: Stop trigger price
@@ -319,7 +319,7 @@ class IBKRClient:
         Get current positions from IBKR.
 
         Returns positions as Keryx-ticker-mapped dicts. Only returns positions
-        for tickers in _CONTRACT_MAP (MES1, MNQ1).
+        for tickers in _CONTRACT_MAP (MES, MNQ).
 
         Returns:
             List of BrokerPositionDict with ticker, quantity, avg_cost
@@ -327,12 +327,9 @@ class IBKRClient:
         if not self.is_connected():
             return []
 
-        # Reverse map: IB symbol → Keryx ticker (derived from _CONTRACT_MAP keys)
-        # _CONTRACT_MAP keys are "MES1"→ContFuture("MES",...), "MNQ1"→ContFuture("MNQ",...)
-        # IB positions report the base symbol (MES, MNQ), so strip the trailing "1"
-        ib_to_keryx: dict[str, str] = {
-            keryx_ticker.rstrip("1"): keryx_ticker for keryx_ticker in _CONTRACT_MAP
-        }
+        # Reverse map: IB symbol → Keryx ticker
+        # After normalization, Keryx tickers match IB symbols (MES, MNQ)
+        ib_to_keryx: dict[str, str] = {k: k for k in _CONTRACT_MAP}
 
         try:
             positions = self._ib.positions()

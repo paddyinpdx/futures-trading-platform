@@ -45,7 +45,7 @@ export function Alerts() {
   }
 
   // Manual alert form state
-  const [manualTicker, setManualTicker] = useState('MES1!')
+  const [manualTicker, setManualTicker] = useState('MES!')
   const [manualDirection, setManualDirection] = useState<'bullish' | 'bearish'>('bullish')
   const [manualPattern, setManualPattern] = useState('')
   const [manualConfidence, setManualConfidence] = useState(70)
@@ -204,8 +204,8 @@ export function Alerts() {
                 onChange={(e) => setManualTicker(e.target.value)}
                 className='px-2 py-1.5 text-sm bg-background border border-border rounded cursor-pointer w-20'
               >
-                <option value='MES1!'>MES</option>
-                <option value='MNQ1!'>MNQ</option>
+                <option value='MES!'>MES</option>
+                <option value='MNQ!'>MNQ</option>
               </select>
 
               {/* Direction */}

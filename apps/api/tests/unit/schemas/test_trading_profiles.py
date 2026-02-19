@@ -225,7 +225,7 @@ class TestProfileSettingsIntegration:
     def test_full_profile_with_alert_types(self):
         """Full profile should support alert type configuration."""
         settings = ProfileSettings(
-            position={"ticker": "MES1", "quantity": 2},
+            position={"ticker": "MES", "quantity": 2},
             qualification={
                 "alert_types": {
                     "rev": {"enabled": True},
@@ -241,7 +241,7 @@ class TestProfileSettingsIntegration:
             },
         )
 
-        assert settings.position.ticker == "MES1"
+        assert settings.position.ticker == "MES"
         assert settings.qualification.alert_types.rev.enabled is True
         assert settings.qualification.alert_types.mac.enabled is True
         assert settings.qualification.alert_types.orb.enabled is False
@@ -249,7 +249,7 @@ class TestProfileSettingsIntegration:
     def test_backward_compat_full_profile(self):
         """Profile with old boolean alert_types format should still work."""
         settings = ProfileSettings(
-            position={"ticker": "MES1", "quantity": 1},
+            position={"ticker": "MES", "quantity": 1},
             qualification={
                 "alert_types": {
                     "rev": True,
@@ -270,11 +270,11 @@ class TestProfileSettingsIntegration:
     def test_stale_trade_alert_ticker_in_profile(self):
         """Profile with stale trade_alert_ticker in JSONB should load without error."""
         settings = ProfileSettings(
-            position={"ticker": "MES1", "quantity": 2},
+            position={"ticker": "MES", "quantity": 2},
             qualification={
                 "alert_types": {
                     "rev": {"enabled": True, "trade_alert_ticker": "SPX"},
-                    "hls": {"enabled": True, "trade_alert_ticker": "MES1"},
+                    "hls": {"enabled": True, "trade_alert_ticker": "MES"},
                 },
             },
             management={
@@ -611,7 +611,7 @@ class TestProfileSettingsWithHLS:
     def test_profile_has_hls_strategy_by_default(self):
         """Profile should include hls_strategy with defaults."""
         settings = ProfileSettings(
-            position={"ticker": "MES1", "quantity": 10},
+            position={"ticker": "MES", "quantity": 10},
             qualification={},
             management={
                 "max_open_trades": 3,
@@ -629,7 +629,7 @@ class TestProfileSettingsWithHLS:
     def test_full_profile_with_hls_enabled(self):
         """Full profile with HLS enabled in alert_types."""
         settings = ProfileSettings(
-            position={"ticker": "MES1", "quantity": 10},
+            position={"ticker": "MES", "quantity": 10},
             qualification={
                 "alert_types": {
                     "rev": {"enabled": True},
@@ -659,7 +659,7 @@ class TestProfileSettingsWithHLS:
         )
 
         original = ProfileSettings(
-            position={"ticker": "MES1", "quantity": 1},
+            position={"ticker": "MES", "quantity": 1},
             qualification={},
             management={
                 "max_open_trades": 3,

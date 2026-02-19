@@ -23,7 +23,7 @@ function isToday(dateStr: string): boolean {
 }
 
 // Tickers to always fetch for static levels
-const STATIC_TICKERS = ['MES1', 'MNQ1']
+const STATIC_TICKERS = ['MES', 'MNQ']
 
 export function Levels() {
   // Persisted filter state
@@ -43,7 +43,7 @@ export function Levels() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Fetch data for MES1 and MNQ1
+        // Fetch data for MES and MNQ
         const allLevels: Level[] = []
 
         for (const ticker of STATIC_TICKERS) {
@@ -289,9 +289,9 @@ export function Levels() {
 
   const getTickerStyle = (ticker: string) => {
     switch (ticker) {
-      case 'MES1':
+      case 'MES':
         return 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40'
-      case 'MNQ1':
+      case 'MNQ':
         return 'bg-violet-500/20 text-violet-300 border-violet-400/40'
       case 'SPX':
         return 'bg-amber-500/20 text-amber-300 border-amber-400/40'
@@ -319,17 +319,17 @@ export function Levels() {
 
   // Split static levels by ticker and sort by price descending
   const mes1StaticLevels = filteredLevels
-    .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MES1')
+    .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MES')
     .sort((a, b) => b.price - a.price)
   const mnq1StaticLevels = filteredLevels
-    .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MNQ1')
+    .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MNQ')
     .sort((a, b) => b.price - a.price)
   // Split dynamic levels by ticker and sort by price descending
   const mes1DynamicLevels = filteredLevels
-    .filter(l => DYNAMIC_SOURCES.includes(l.source) && l.ticker === 'MES1')
+    .filter(l => DYNAMIC_SOURCES.includes(l.source) && l.ticker === 'MES')
     .sort((a, b) => b.price - a.price)
   const mnq1DynamicLevels = filteredLevels
-    .filter(l => DYNAMIC_SOURCES.includes(l.source) && l.ticker === 'MNQ1')
+    .filter(l => DYNAMIC_SOURCES.includes(l.source) && l.ticker === 'MNQ')
     .sort((a, b) => b.price - a.price)
   const otherLevels = filteredLevels.filter(l =>
     !STATIC_SOURCES.includes(l.source) && !DYNAMIC_SOURCES.includes(l.source)
@@ -502,7 +502,7 @@ export function Levels() {
           <div className='space-y-6'>
             {activeTab === 'static' && (
               <div className='space-y-6'>
-                {/* MES1 Static Levels Section */}
+                {/* MES Static Levels Section */}
                 {mes1StaticLevels.length > 0 && (() => {
                   const stats = getRangeStats(mes1StaticLevels)
                   return (
@@ -511,10 +511,10 @@ export function Levels() {
                         <span
                           className={cn(
                             'px-2 py-0.5 rounded-md border text-xs font-bold',
-                            getTickerStyle('MES1'),
+                            getTickerStyle('MES'),
                           )}
                         >
-                          MES1
+                          MES
                         </span>
                         <span>Static Levels</span>
                         <span className='flex-1' />
@@ -551,7 +551,7 @@ export function Levels() {
                   )
                 })()}
 
-                {/* MNQ1 Static Levels Section */}
+                {/* MNQ Static Levels Section */}
                 {mnq1StaticLevels.length > 0 && (() => {
                   const stats = getRangeStats(mnq1StaticLevels)
                   return (
@@ -560,10 +560,10 @@ export function Levels() {
                         <span
                           className={cn(
                             'px-2 py-0.5 rounded-md border text-xs font-bold',
-                            getTickerStyle('MNQ1'),
+                            getTickerStyle('MNQ'),
                           )}
                         >
-                          MNQ1
+                          MNQ
                         </span>
                         <span>Static Levels</span>
                         <span className='flex-1' />
@@ -604,17 +604,17 @@ export function Levels() {
 
             {activeTab === 'dynamic' && (
               <div className='space-y-6'>
-                {/* MES1 Dynamic Levels Section */}
+                {/* MES Dynamic Levels Section */}
                 {mes1DynamicLevels.length > 0 && (
                   <div className='space-y-2'>
                     <h3 className='text-lg font-semibold text-muted-foreground flex items-center gap-2'>
                       <span
                         className={cn(
                           'px-2 py-0.5 rounded-md border text-xs font-bold',
-                          getTickerStyle('MES1'),
+                          getTickerStyle('MES'),
                         )}
                       >
-                        MES1
+                        MES
                       </span>
                       <span>{dynamicSectionTitle}</span>
                       {latestMes1DynamicTimestamp && (
@@ -638,17 +638,17 @@ export function Levels() {
                   </div>
                 )}
 
-                {/* MNQ1 Dynamic Levels Section */}
+                {/* MNQ Dynamic Levels Section */}
                 {mnq1DynamicLevels.length > 0 && (
                   <div className='space-y-2'>
                     <h3 className='text-lg font-semibold text-muted-foreground flex items-center gap-2'>
                       <span
                         className={cn(
                           'px-2 py-0.5 rounded-md border text-xs font-bold',
-                          getTickerStyle('MNQ1'),
+                          getTickerStyle('MNQ'),
                         )}
                       >
-                        MNQ1
+                        MNQ
                       </span>
                       <span>{dynamicSectionTitle}</span>
                       {latestMnq1DynamicTimestamp && (
