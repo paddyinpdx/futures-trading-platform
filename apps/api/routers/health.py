@@ -69,6 +69,20 @@ async def health(
     _ibkr_client = _get_ibkr_client()
     ibkr_connected = _ibkr_client.is_connected() if _ibkr_client is not None else None
 
+    # Check position sync (lightweight — reads from IBKR cache + DB query)
+    position_synced = None
+    if ibkr_connected and engine:
+        try:
+            for t in ["MES1", "MNQ1"]:
+                disc = await engine.reconcile_positions(t)
+                if disc is not None and disc != 0:
+                    position_synced = False
+                    break
+            else:
+                position_synced = True
+        except Exception:  # noqa: BLE001 - health check must not fail
+            position_synced = None
+
     result = {
         "status": "running",
         "tts_available": getattr(request.app.state, "polly_client", None) is not None,
@@ -76,6 +90,7 @@ async def health(
         "trading_enabled": engine.is_trading_enabled() if engine else False,
         "connected_clients": websocket_count(),
         "ibkr_connected": ibkr_connected,
+        "position_synced": position_synced,
     }
 
     # Check tunnel health (skip if this is an internal call to avoid infinite loop)

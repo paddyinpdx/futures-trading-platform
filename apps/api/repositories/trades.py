@@ -679,6 +679,31 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(query, *params)
         return cast(TradeRow, row) if row else None
 
+    async def update_entry_price(
+        self,
+        trade_id: UUID,
+        new_entry_price: float,
+    ) -> Optional[TradeRow]:
+        """
+        Update trade entry price after broker fill price reconciliation.
+
+        Called when the actual IBKR fill price differs from the alert-derived
+        entry price originally stored at trade creation time.
+
+        Args:
+            trade_id: The trade UUID
+            new_entry_price: Actual fill price from IBKR
+
+        Returns:
+            Updated trade row, or None if not found
+        """
+        row = await self.fetchrow(
+            "UPDATE trades SET entry_price = $1 WHERE id = $2 RETURNING *",
+            Decimal(str(new_entry_price)),
+            trade_id,
+        )
+        return cast(TradeRow, row) if row else None
+
     # =========================================================================
     # Trade Monitoring Updates (moved from TradeManager)
     # =========================================================================

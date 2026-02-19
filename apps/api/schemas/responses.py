@@ -33,6 +33,9 @@ class HealthResponse(BaseModel):
     ibkr_connected: Optional[bool] = Field(
         default=None, description="IBKR Gateway connection status"
     )
+    position_synced: Optional[bool] = Field(
+        default=None, description="IBKR positions match DB (None if IBKR not connected)"
+    )
     tunnel: Optional[TunnelHealth] = Field(default=None, description="Cloudflare tunnel status")
 
 

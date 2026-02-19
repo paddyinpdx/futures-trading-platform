@@ -428,6 +428,112 @@ class TradeLogger:
             context_time,
         )
 
+    # =========================================================================
+    # Broker Order Logging
+    # =========================================================================
+
+    async def log_broker_entry_order(
+        self,
+        trade_id: UUID,
+        action: str,
+        quantity: int,
+        order_id: int,
+        context_time: Optional[datetime] = None,
+    ) -> Optional[UUID]:
+        """Log successful entry market order placement."""
+        return await self.log(
+            trade_id,
+            f"BROKER ENTRY: {action} {quantity} @ market (orderId={order_id})",
+            context_time,
+        )
+
+    async def log_broker_stop_order(
+        self,
+        trade_id: UUID,
+        action: str,
+        quantity: int,
+        stop_price: float,
+        order_id: int,
+        context_time: Optional[datetime] = None,
+    ) -> Optional[UUID]:
+        """Log successful stop order placement."""
+        return await self.log(
+            trade_id,
+            f"BROKER STOP: {action} {quantity} @ ${stop_price:.2f} (orderId={order_id})",
+            context_time,
+        )
+
+    async def log_broker_stop_modified(
+        self,
+        trade_id: UUID,
+        order_id: int,
+        new_stop_price: float,
+        new_quantity: Optional[int] = None,
+        context_time: Optional[datetime] = None,
+    ) -> Optional[UUID]:
+        """Log successful stop order modification."""
+        msg = f"BROKER STOP MODIFIED: orderId={order_id} → ${new_stop_price:.2f}"
+        if new_quantity is not None:
+            msg += f", qty={new_quantity}"
+        return await self.log(trade_id, msg, context_time)
+
+    async def log_broker_stop_cancelled(
+        self,
+        trade_id: UUID,
+        order_id: int,
+        context_time: Optional[datetime] = None,
+    ) -> Optional[UUID]:
+        """Log successful stop order cancellation."""
+        return await self.log(
+            trade_id,
+            f"BROKER STOP CANCELLED: orderId={order_id}",
+            context_time,
+        )
+
+    async def log_broker_exit_order(
+        self,
+        trade_id: UUID,
+        action: str,
+        quantity: int,
+        order_id: int,
+        context_time: Optional[datetime] = None,
+    ) -> Optional[UUID]:
+        """Log successful exit market order placement."""
+        return await self.log(
+            trade_id,
+            f"BROKER EXIT: {action} {quantity} @ market (orderId={order_id})",
+            context_time,
+        )
+
+    async def log_broker_fill_corrected(
+        self,
+        trade_id: UUID,
+        order_id: int,
+        old_price: float,
+        new_price: float,
+        context_time: Optional[datetime] = None,
+    ) -> Optional[UUID]:
+        """Log entry price correction from actual fill."""
+        return await self.log(
+            trade_id,
+            f"BROKER FILL: entry price corrected ${old_price:.2f} → ${new_price:.2f} (orderId={order_id})",
+            context_time,
+        )
+
+    async def log_broker_error(
+        self,
+        trade_id: UUID,
+        action: str,
+        detail: str,
+        context_time: Optional[datetime] = None,
+    ) -> Optional[UUID]:
+        """Log a broker order failure."""
+        return await self.log(
+            trade_id,
+            f"BROKER ERROR: {action} failed — {detail}",
+            context_time,
+        )
+
     async def get_logs(self, trade_id: UUID) -> list[TradeLogRow]:
         """Get all logs for a trade."""
         return await self.repos.trade_logs.get_by_trade_id(trade_id)

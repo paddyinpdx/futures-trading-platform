@@ -83,6 +83,14 @@ class OrderStatusDict(TypedDict):
     avgFillPrice: float
 
 
+class BrokerPositionDict(TypedDict):
+    """IBKR position returned by IBKRClient.get_positions()."""
+
+    ticker: str  # Keryx ticker (e.g., "MES1")
+    quantity: int  # Net position (positive=long, negative=short)
+    avg_cost: float  # Average cost per contract
+
+
 class TradeRow(TypedDict, total=False):
     """Raw database row from trades table."""
 

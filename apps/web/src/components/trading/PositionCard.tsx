@@ -175,21 +175,30 @@ export function PositionCard({
             </span>
           )}
           <div className='flex items-center gap-2'>
-            {position.price_source === 'simulated' && (
-              <span className='text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20 font-semibold'>
-                SIM
-              </span>
-            )}
-            {position.is_live && position.trading_account && (
-              <span className='text-xs px-2 py-0.5 rounded-full border font-semibold bg-blue-500/10 border-blue-500/30 text-blue-600'>
-                {position.trading_account}
-              </span>
-            )}
-            {position.is_live && (
-              <span className='text-xs px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 font-semibold'>
-                LIVE
-              </span>
-            )}
+            {position.is_live
+              ? (
+                <>
+                  {position.trading_account && (
+                    <span className='text-xs px-2 py-0.5 rounded-full border font-semibold bg-blue-500/10 border-blue-500/30 text-blue-600'>
+                      {position.trading_account}
+                    </span>
+                  )}
+                  <span className='text-xs px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 font-semibold'>
+                    LIVE
+                  </span>
+                </>
+              )
+              : position.price_source === 'simulated'
+              ? (
+                <span className='text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 border border-blue-500/20 font-semibold'>
+                  SIM
+                </span>
+              )
+              : (
+                <span className='text-xs px-2 py-0.5 rounded-full bg-yellow-500/10 text-yellow-500 border border-yellow-500/20 font-semibold'>
+                  PAPER
+                </span>
+              )}
             {position.alert_source
               ? (() => {
                 const badge = getAlertTypeBadgeClasses(position.alert_source, direction)

@@ -18,7 +18,7 @@ from typing import Optional
 from ib_async import ContFuture, Contract, IB, MarketOrder, StopOrder, Ticker
 from ib_async import Trade as IBTrade
 
-from domain.types import OrderStatusDict
+from domain.types import BrokerPositionDict, OrderStatusDict
 from utils.logger import log_error, log_info, log_warning
 
 
@@ -77,6 +77,9 @@ class IBKRClient:
                         log_warning(f"Failed to qualify IBKR contract for {ticker}")
                 except Exception as e:  # noqa: BLE001 - IBKR contract qualification
                     log_error(f"Error subscribing to {ticker}: {e}")
+
+            # Recover open orders from previous session (survives restarts)
+            await self._recover_open_orders()
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure
             self._connected = False
@@ -308,8 +311,77 @@ class IBKRClient:
         return cancelled
 
     # =========================================================================
+    # Position Queries
+    # =========================================================================
+
+    async def get_positions(self) -> list[BrokerPositionDict]:
+        """
+        Get current positions from IBKR.
+
+        Returns positions as Keryx-ticker-mapped dicts. Only returns positions
+        for tickers in _CONTRACT_MAP (MES1, MNQ1).
+
+        Returns:
+            List of BrokerPositionDict with ticker, quantity, avg_cost
+        """
+        if not self.is_connected():
+            return []
+
+        # Reverse map: IB symbol → Keryx ticker (derived from _CONTRACT_MAP keys)
+        # _CONTRACT_MAP keys are "MES1"→ContFuture("MES",...), "MNQ1"→ContFuture("MNQ",...)
+        # IB positions report the base symbol (MES, MNQ), so strip the trailing "1"
+        ib_to_keryx: dict[str, str] = {
+            keryx_ticker.rstrip("1"): keryx_ticker for keryx_ticker in _CONTRACT_MAP
+        }
+
+        try:
+            positions = self._ib.positions()
+            result: list[BrokerPositionDict] = []
+            for pos in positions:
+                ib_symbol = pos.contract.symbol
+                keryx_ticker = ib_to_keryx.get(ib_symbol)
+                if keryx_ticker and pos.position != 0:
+                    result.append(
+                        BrokerPositionDict(
+                            ticker=keryx_ticker,
+                            quantity=int(pos.position),
+                            avg_cost=float(pos.avgCost),
+                        )
+                    )
+            return result
+        except Exception as e:  # noqa: BLE001 - position query failure
+            log_warning(f"Failed to query IBKR positions: {e}")
+            return []
+
+    # =========================================================================
     # Connection Management
     # =========================================================================
+
+    async def _recover_open_orders(self) -> None:
+        """
+        Re-populate _orders dict from IBKR's open orders.
+
+        Called on connect/reconnect to recover orders placed before a restart.
+        Uses reqOpenOrdersAsync() to explicitly query the gateway rather than
+        relying on ib_async's internal cache which may not be synced yet.
+        """
+        try:
+            open_trades = await self._ib.reqOpenOrdersAsync()
+            if not open_trades:
+                return
+
+            recovered = 0
+            for ib_trade in open_trades:
+                order_id: int = ib_trade.order.orderId
+                if order_id not in self._orders:
+                    self._orders[order_id] = ib_trade
+                    recovered += 1
+
+            if recovered > 0:
+                order_ids = [t.order.orderId for t in open_trades]
+                log_info(f"IBKR: recovered {recovered} open orders: {order_ids}")
+        except Exception as e:  # noqa: BLE001 - order recovery is non-fatal
+            log_warning(f"Failed to recover open orders from IBKR: {e}")
 
     def is_connected(self) -> bool:
         """Check if connected to IB Gateway."""

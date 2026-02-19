@@ -305,7 +305,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                       <span className='text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20'>
                         +{nonBtPositions.length} {nonBtPositions.some(p => p.is_live)
                           ? 'LIVE'
-                          : 'SIM'}
+                          : nonBtPositions.some(p => p.price_source === 'simulated')
+                          ? 'SIM'
+                          : 'PAPER'}
                       </span>
                     )}
                   </div>

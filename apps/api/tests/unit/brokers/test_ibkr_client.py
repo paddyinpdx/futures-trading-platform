@@ -26,6 +26,7 @@ def mock_ib():
     ib.connectAsync = AsyncMock()
     ib.qualifyContractsAsync = AsyncMock()
     ib.reqMktData = MagicMock()
+    ib.reqOpenOrdersAsync = AsyncMock(return_value=[])
     ib.disconnect = MagicMock()
     ib.disconnectedEvent = MagicMock()
     ib.placeOrder = MagicMock()
@@ -172,6 +173,81 @@ class TestIBKRClientConnect:
             await client.connect()
 
         assert client._connected is False
+
+
+# =============================================================================
+# _recover_open_orders() Tests
+# =============================================================================
+
+
+class TestIBKRClientRecoverOpenOrders:
+    """Tests for IBKRClient._recover_open_orders()."""
+
+    @pytest.mark.asyncio
+    async def test_connect_recovers_open_orders(self, client, mock_ib):
+        """connect() calls reqOpenOrdersAsync and populates _orders."""
+        recovered_trade = make_ib_trade(order_id=100, status="Submitted")
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+        mock_ib.reqOpenOrdersAsync.return_value = [recovered_trade]
+
+        await client.connect()
+
+        assert 100 in client._orders
+        assert client._orders[100] is recovered_trade
+
+    @pytest.mark.asyncio
+    async def test_no_open_orders(self, client, mock_ib):
+        """No open orders at gateway → _orders stays empty."""
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+        mock_ib.reqOpenOrdersAsync.return_value = []
+
+        await client.connect()
+
+        assert client._orders == {}
+
+    @pytest.mark.asyncio
+    async def test_skips_already_tracked_orders(self, client, mock_ib):
+        """Orders already in _orders are not replaced."""
+        existing_trade = make_ib_trade(order_id=100, status="Submitted")
+        client._orders[100] = existing_trade
+
+        recovered_trade = make_ib_trade(order_id=100, status="Filled")
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+        mock_ib.reqOpenOrdersAsync.return_value = [recovered_trade]
+
+        await client.connect()
+
+        # Should keep the existing reference, not replace with recovered
+        assert client._orders[100] is existing_trade
+
+    @pytest.mark.asyncio
+    async def test_recovers_multiple_orders(self, client, mock_ib):
+        """Multiple open orders recovered."""
+        trade1 = make_ib_trade(order_id=101, status="Submitted")
+        trade2 = make_ib_trade(order_id=102, status="PreSubmitted")
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+        mock_ib.reqOpenOrdersAsync.return_value = [trade1, trade2]
+
+        await client.connect()
+
+        assert 101 in client._orders
+        assert 102 in client._orders
+
+    @pytest.mark.asyncio
+    async def test_recovery_failure_is_non_fatal(self, client, mock_ib):
+        """reqOpenOrdersAsync raises → connect() still succeeds."""
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+        mock_ib.reqOpenOrdersAsync.side_effect = Exception("Timeout")
+
+        await client.connect()
+
+        assert client._connected is True
+        assert client._orders == {}
 
 
 # =============================================================================
@@ -532,3 +608,63 @@ class TestIBKRClientCancelAllOpenOrders:
         result = await client.cancel_all_open_orders()
 
         assert result == 0
+
+
+# =============================================================================
+# get_positions() Tests
+# =============================================================================
+
+
+class TestIBKRClientGetPositions:
+    """Tests for IBKRClient.get_positions()."""
+
+    @pytest.mark.asyncio
+    async def test_returns_mapped_positions(self, connected_client, mock_ib):
+        """Positions with known tickers → mapped to Keryx tickers."""
+        pos = MagicMock()
+        pos.contract.symbol = "MES"
+        pos.position = 2
+        pos.avgCost = 6050.0
+        mock_ib.positions.return_value = [pos]
+
+        result = await connected_client.get_positions()
+
+        assert len(result) == 1
+        assert result[0]["ticker"] == "MES1"
+        assert result[0]["quantity"] == 2
+        assert result[0]["avg_cost"] == 6050.0
+
+    @pytest.mark.asyncio
+    async def test_ignores_unknown_symbols(self, connected_client, mock_ib):
+        """Positions for unknown symbols → filtered out."""
+        pos = MagicMock()
+        pos.contract.symbol = "AAPL"
+        pos.position = 100
+        pos.avgCost = 150.0
+        mock_ib.positions.return_value = [pos]
+
+        result = await connected_client.get_positions()
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_ignores_zero_positions(self, connected_client, mock_ib):
+        """Zero-quantity positions → filtered out."""
+        pos = MagicMock()
+        pos.contract.symbol = "MES"
+        pos.position = 0
+        pos.avgCost = 6050.0
+        mock_ib.positions.return_value = [pos]
+
+        result = await connected_client.get_positions()
+
+        assert result == []
+
+    @pytest.mark.asyncio
+    async def test_not_connected(self, client):
+        """Not connected → returns empty list."""
+        client._connected = False
+
+        result = await client.get_positions()
+
+        assert result == []
