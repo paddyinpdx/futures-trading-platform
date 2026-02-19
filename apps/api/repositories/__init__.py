@@ -198,9 +198,12 @@ class Repositories:
                 return backtest_trades + live_after
             return backtest_trades
         else:
-            return await self.trades.get_non_backtest_trades(
-                statuses, day_start, day_end, date_field=date_field
-            )
+            if category in ("open", "pending"):
+                return await self.trades.get_non_backtest_trades(statuses)
+            else:
+                return await self.trades.get_non_backtest_trades(
+                    statuses, day_start, day_end, date_field=date_field
+                )
 
     async def get_effective_open_trades(
         self,

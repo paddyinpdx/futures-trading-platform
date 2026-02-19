@@ -59,12 +59,7 @@ class TestGetTradesForDateNoBacktest:
         result = await repos.get_trades_for_date("open", today, day_start)
 
         assert result == live_trades
-        mock_trades.get_non_backtest_trades.assert_called_once_with(
-            ["open"],
-            day_start,
-            day_start + timedelta(days=1),
-            date_field="opened_at",
-        )
+        mock_trades.get_non_backtest_trades.assert_called_once_with(["open"])
 
     @pytest.mark.asyncio
     async def test_returns_non_backtest_closed_trades(self, mock_repos):
@@ -100,11 +95,30 @@ class TestGetTradesForDateNoBacktest:
 
         assert result == pending
         mock_trades.get_non_backtest_trades.assert_called_once_with(
-            ["pending", "cancelled", "expired", "invalidated"],
-            day_start,
-            day_start + timedelta(days=1),
-            date_field="opened_at",
+            ["pending", "cancelled", "expired", "invalidated"]
         )
+
+    @pytest.mark.asyncio
+    async def test_open_trade_from_previous_day_visible(self, mock_repos):
+        """A non-backtest open trade opened yesterday must appear today (no date filter)."""
+        repos, mock_trades, mock_backtest_runs = mock_repos
+        today = date(2026, 2, 19)
+        day_start = datetime(2026, 2, 19, tzinfo=pytz.UTC)
+
+        # Trade opened yesterday, still open
+        yesterday_trade = {
+            "id": uuid4(),
+            "status": "open",
+            "ticker": "MES1",
+            "opened_at": datetime(2026, 2, 18, 19, 40, tzinfo=pytz.UTC),
+        }
+        mock_trades.get_non_backtest_trades.return_value = [yesterday_trade]
+
+        result = await repos.get_trades_for_date("open", today, day_start)
+
+        assert result == [yesterday_trade]
+        # Called with only statuses — no date filter that would exclude yesterday's trade
+        mock_trades.get_non_backtest_trades.assert_called_once_with(["open"])
 
 
 class TestGetTradesForDateWithBacktest:
