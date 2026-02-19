@@ -69,9 +69,6 @@ TIER_4_LEVELS: frozenset[str] = frozenset(
 
 ALL_ELIGIBLE_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVELS | TIER_4_LEVELS
 
-# MPL levels that require freshness check (must be from current trading date)
-MPL_FRESHNESS_LEVELS: frozenset[str] = frozenset({"poc", "vah", "val"})
-
 # FVG zone boundaries injected as synthetic levels use this prefix
 FVG_LEVEL_PREFIX = "fvg_"
 
@@ -290,8 +287,9 @@ def build_opposing_candidates(
 
         tier = get_tier(name)
 
-        # MPL freshness: poc/vah/val must be from current trading date
-        if name in MPL_FRESHNESS_LEVELS and isinstance(level_data, dict):
+        # Level freshness: all levels must be from current trading date
+        # FVG zone boundaries exempt — zones have their own health lifecycle
+        if isinstance(level_data, dict) and not name.startswith(FVG_LEVEL_PREFIX):
             created_at = level_data.get("created_at")
             if isinstance(created_at, datetime) and created_at.date() != current_date:
                 continue

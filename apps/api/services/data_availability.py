@@ -92,12 +92,23 @@ LEVELS_BY_SOURCE_MA = [
     "D200EMA",
 ]
 
+# RVW = Rolling VWAP indicator (multi-timeframe VWAPs updated throughout the day)
+LEVELS_BY_SOURCE_RVW = [
+    "rvw_d",
+    "rvw_dalt",
+    "rvw_w",
+    "rvw_m",
+    "rvw_q",
+    "rvw_y",
+]
+
 # All level sources with their expected levels
 # Used by both live health checks and backtest availability
 LEVEL_SOURCES = {
     "KDL": LEVELS_BY_SOURCE_KDL,
     "MPL": LEVELS_BY_SOURCE_MPL,
     "MA": LEVELS_BY_SOURCE_MA,
+    "RVW": LEVELS_BY_SOURCE_RVW,
 }
 
 # Significant levels for qualification are from these sources
@@ -235,7 +246,7 @@ async def check_latest(
         # Check staleness for MA (dynamic) levels only, during market hours
         stale = []
         max_stale_minutes = None
-        if should_check_staleness and source == "MA":
+        if should_check_staleness and source in ("MA", "RVW"):
             for name in present:
                 level_data = all_levels[name]
                 if isinstance(level_data, dict) and "created_at" in level_data:

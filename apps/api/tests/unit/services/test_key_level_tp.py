@@ -376,12 +376,18 @@ class TestTierOverride:
 
 
 # =============================================================================
-# MPL Freshness
+# Level Freshness (all levels must be from current trading date)
 # =============================================================================
 
 
-class TestMPLFreshness:
-    """Tests for MPL level freshness checking (poc, vah, val)."""
+class TestLevelFreshness:
+    """Tests for level freshness checking — all levels with created_at must be current day.
+
+    FVG zone boundaries are exempt (zones have their own health lifecycle).
+    Levels without created_at (plain floats, dicts missing the field) pass through.
+    """
+
+    # --- MPL levels (poc, vah, val) — original freshness targets ---
 
     def test_stale_poc_is_skipped(self):
         """poc from yesterday should be excluded."""
@@ -414,8 +420,74 @@ class TestMPLFreshness:
         assert result is not None
         assert result["level_name"] == "vah"
 
-    def test_non_mpl_level_ignores_date(self):
-        """prior_rth_high should not be affected by freshness check."""
+    def test_stale_val_is_skipped(self):
+        """val from yesterday should be excluded."""
+        levels = {
+            "val": _make_level(6010.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="short",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    # --- Tier 1: Daily MAs ---
+
+    def test_stale_d8ema_is_skipped(self):
+        """D8EMA from yesterday should be excluded."""
+        levels = {
+            "D8EMA": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    def test_fresh_d8ema_is_eligible(self):
+        """D8EMA from today should be included."""
+        levels = {
+            "D8EMA": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is not None
+        assert result["level_name"] == "D8EMA"
+        assert result["tier"] == 1
+
+    def test_stale_d200ema_is_skipped(self):
+        """D200EMA from 6 days ago should be excluded (the original bug scenario)."""
+        levels = {
+            "D200EMA": _make_level(6050.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    # --- Tier 2: Key structural levels ---
+
+    def test_stale_prior_rth_high_is_skipped(self):
+        """prior_rth_high from yesterday should now be excluded (broadened freshness)."""
         levels = {
             "prior_rth_high": _make_level(
                 6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
@@ -429,8 +501,236 @@ class TestMPLFreshness:
             quantity=1,
             current_date=TODAY,
         )
+        assert result is None
+
+    def test_fresh_prior_rth_high_is_eligible(self):
+        """prior_rth_high from today should be included."""
+        levels = {
+            "prior_rth_high": _make_level(
+                6050.0, dt=datetime(2026, 2, 18, 9, 30, 0, tzinfo=timezone.utc)
+            ),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
         assert result is not None
         assert result["level_name"] == "prior_rth_high"
+
+    def test_stale_settlement_is_skipped(self):
+        """settlement from yesterday should be excluded."""
+        levels = {
+            "settlement": _make_level(
+                6050.0, dt=datetime(2026, 2, 17, 20, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    # --- Tier 3/4: VWAPs (the bug that triggered this fix) ---
+
+    def test_stale_rvw_d_is_skipped(self):
+        """rvw_d (daily VWAP) from yesterday should be excluded."""
+        levels = {
+            "rvw_d": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    def test_fresh_rvw_d_is_eligible(self):
+        """rvw_d from today should be included."""
+        levels = {
+            "rvw_d": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is not None
+        assert result["level_name"] == "rvw_d"
+
+    def test_stale_rvw_dalt_is_skipped(self):
+        """rvw_dalt from yesterday should be excluded."""
+        levels = {
+            "rvw_dalt": _make_level(
+                6010.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="short",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    def test_stale_rvw_w_is_skipped(self):
+        """rvw_w (weekly VWAP) from 6 days ago — the original bug scenario."""
+        levels = {
+            "rvw_w": _make_level(6050.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    def test_stale_dvw_2d_is_skipped(self):
+        """dvw_2d from yesterday should be excluded."""
+        levels = {
+            "dvw_2d": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    # --- FVG boundaries: exempt from freshness ---
+
+    def test_fvg_boundary_exempt_from_freshness(self):
+        """FVG zone boundaries with old created_at should still be included."""
+        levels: dict = {}
+        # Zone from yesterday — boundary should still be included
+        old_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        zones = [_make_zone("supply", 6055.0, 6050.0, dt=old_dt)]
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+            zones=zones,
+        )
+        assert result is not None
+        assert result["level_name"] == "fvg_supply_bottom_6050.0"
+
+    # --- Edge cases: levels without created_at pass through (permissive) ---
+
+    def test_level_without_created_at_passes_through(self):
+        """Dict level missing created_at should NOT be filtered out."""
+        levels: dict = {
+            "prior_rth_high": {"price": 6050.0, "display_name": "Prior RTH High", "ticker": "MES1"},
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"
+
+    def test_plain_float_level_not_affected(self):
+        """Plain float levels (not dicts) bypass freshness check entirely."""
+        levels: dict = {"prior_rth_high": 6050.0}
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"
+
+    # --- Mixed scenarios: stale + fresh levels ---
+
+    def test_stale_levels_skipped_fresh_ones_used(self):
+        """Mix of stale and fresh: only fresh levels should be candidates."""
+        levels = {
+            "D8EMA": _make_level(
+                6040.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+            ),  # Stale
+            "prior_rth_high": _make_level(
+                6050.0, dt=datetime(2026, 2, 18, 9, 30, 0, tzinfo=timezone.utc)
+            ),  # Fresh
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"  # D8EMA (stale) skipped
+
+    def test_all_levels_stale_returns_none(self):
+        """When every level is stale, no target can be resolved."""
+        stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "D8EMA": _make_level(6050.0, dt=stale_dt),
+            "prior_rth_high": _make_level(6060.0, dt=stale_dt),
+            "rvw_d": _make_level(6070.0, dt=stale_dt),
+            "poc": _make_level(6080.0, dt=stale_dt),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    def test_fvg_survives_when_all_regular_levels_stale(self):
+        """FVG boundary is the only option when all regular levels are stale."""
+        stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "D8EMA": _make_level(6050.0, dt=stale_dt),
+            "prior_rth_high": _make_level(6060.0, dt=stale_dt),
+        }
+        zones = [_make_zone("supply", 6055.0, 6050.0, dt=stale_dt)]
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+            zones=zones,
+        )
+        assert result is not None
+        assert result["level_name"] == "fvg_supply_bottom_6050.0"
 
 
 # =============================================================================
@@ -879,6 +1179,149 @@ class TestCongestion:
         assert "poc" in reason
         assert "on_high" in reason
 
+    def test_stale_ema_not_counted(self):
+        """Stale D8EMA (yesterday) should not trigger congestion."""
+        levels = {
+            "D8EMA": _make_level(6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None
+
+    def test_stale_rvw_cluster_not_counted(self):
+        """Stale rvw_d + rvw_dalt cluster should not trigger congestion (the original bug)."""
+        stale_dt = datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "rvw_d": _make_level(6035.0, dt=stale_dt),
+            "rvw_dalt": _make_level(6038.0, dt=stale_dt),  # 3 pts from rvw_d
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None  # Both stale → 0 candidates → no block
+
+    def test_fresh_rvw_cluster_blocks(self):
+        """Fresh rvw_d + rvw_dalt within 5 pts should cluster and block."""
+        fresh_dt = datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "rvw_d": _make_level(6035.0, dt=fresh_dt),
+            "rvw_dalt": _make_level(6038.0, dt=fresh_dt),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is not None
+        assert "2 opposing levels clustered" in reason
+        assert "rvw_d" in reason
+        assert "rvw_dalt" in reason
+
+    def test_stale_structural_not_counted(self):
+        """Stale prior_rth_high (yesterday) should not trigger congestion."""
+        levels = {
+            "prior_rth_high": _make_level(
+                6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None
+
+    def test_mix_stale_fresh_only_fresh_evaluated(self):
+        """Stale Tier 1 + fresh single Tier 3 → no block (stale dropped, single T3 passes)."""
+        levels = {
+            "D8EMA": _make_level(
+                6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+            ),  # Stale T1
+            "on_high": _make_level(6038.0),  # Fresh T3 (default date is today)
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None  # D8EMA dropped, single T3 doesn't block
+
+    def test_all_stale_returns_none(self):
+        """When every level is stale, congestion returns None."""
+        stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "D8EMA": _make_level(6035.0, dt=stale_dt),
+            "prior_rth_high": _make_level(6038.0, dt=stale_dt),
+            "rvw_d": _make_level(6040.0, dt=stale_dt),
+            "poc": _make_level(6042.0, dt=stale_dt),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None
+
+    def test_fvg_boundary_still_blocks_when_levels_stale(self):
+        """FVG boundary (exempt from freshness) should still block even when all regular levels stale."""
+        stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "D8EMA": _make_level(6035.0, dt=stale_dt),  # Stale, dropped
+        }
+        zones = [_make_zone("supply", 6040.0, 6035.0, dt=stale_dt)]  # FVG boundary 5 pts above
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=zones,
+        )
+        assert reason is not None
+        assert "fvg_supply_bottom" in reason
+
+    def test_stale_rvw_one_fresh_partner_no_cluster(self):
+        """Stale rvw_w + fresh on_high → only 1 Tier 3 candidate, no cluster."""
+        levels = {
+            "rvw_w": _make_level(
+                6036.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+            ),  # Stale
+            "on_high": _make_level(6039.0),  # Fresh, default dt is today
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None  # Only on_high survives → single T3 → no block
+
+    def test_stale_rvw_six_days_ago(self):
+        """rvw_d from 6 days ago should not count (reproduces the exact Feb 19 bug)."""
+        levels = {
+            "rvw_d": _make_level(6035.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
+            "rvw_dalt": _make_level(
+                6038.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bearish",
+            reference_price=6045.0,
+            current_date=TODAY,
+        )
+        assert reason is None
+
     def test_tier1_takes_precedence_over_cluster(self):
         """Tier 1 within range should block before cluster is checked."""
         levels = {
@@ -1137,6 +1580,70 @@ class TestBuildOpposingCandidates:
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 1
         assert candidates[0][0] == "vah"
+
+    def test_stale_ema_excluded(self):
+        """Stale D8EMA (yesterday) should be excluded from candidates."""
+        levels = {
+            "D8EMA": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        assert len(candidates) == 0
+
+    def test_stale_rvw_excluded(self):
+        """Stale rvw_d (yesterday) should be excluded from candidates."""
+        levels = {
+            "rvw_d": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        assert len(candidates) == 0
+
+    def test_stale_structural_excluded(self):
+        """Stale prior_rth_high (yesterday) should be excluded from candidates."""
+        levels = {
+            "prior_rth_high": _make_level(
+                6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        assert len(candidates) == 0
+
+    def test_fresh_rvw_included(self):
+        """Fresh rvw_d (today) should be included."""
+        levels = {
+            "rvw_d": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        assert len(candidates) == 1
+        assert candidates[0][0] == "rvw_d"
+
+    def test_fvg_boundary_exempt_from_freshness(self):
+        """FVG boundaries bypass freshness — old created_at still included."""
+        old_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        levels: dict = inject_fvg_boundaries({}, [_make_zone("supply", 6055.0, 6050.0, dt=old_dt)])
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        assert len(candidates) == 2  # both top and bottom boundaries
+
+    def test_mixed_stale_and_fresh_only_fresh_included(self):
+        """Only fresh levels appear as candidates; stale ones are silently dropped."""
+        stale = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        fresh = datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "D8EMA": _make_level(6040.0, dt=stale),  # Tier 1, stale
+            "prior_rth_high": _make_level(6050.0, dt=fresh),  # Tier 2, fresh
+            "rvw_d": _make_level(6060.0, dt=stale),  # Tier 4, stale
+            "on_high": _make_level(6070.0, dt=fresh),  # Tier 3, fresh
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        names = {c[0] for c in candidates}
+        assert names == {"prior_rth_high", "on_high"}
+
+    def test_dict_without_created_at_passes(self):
+        """Dict levels missing created_at are treated as fresh (permissive)."""
+        levels: dict = {
+            "prior_rth_high": {"price": 6050.0, "display_name": "x", "ticker": "MES1"},
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        assert len(candidates) == 1
 
     def test_plain_float_price_format(self):
         """Levels stored as plain floats (not dicts) should work."""

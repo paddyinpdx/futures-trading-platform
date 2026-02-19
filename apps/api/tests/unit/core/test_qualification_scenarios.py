@@ -171,6 +171,140 @@ class TestLevelCongestionScenarios:
         result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
         assert result.action == "trade"
 
+    def test_levels_without_created_at_still_counted(self):
+        """Levels missing created_at are treated as fresh (permissive) — still block."""
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "D8EMA" in (result.skip_reason or "")
+
+
+class TestLevelCongestionFreshnessScenarios:
+    """Level freshness filtering within the congestion gate.
+
+    All levels with created_at must be from the current trading date.
+    FVG boundaries are exempt. Levels without created_at pass through (permissive).
+    """
+
+    def _q(self) -> TradeAlertQualifier:
+        return _make_qualifier({"level_congestion": {"enabled": True}})
+
+    def test_stale_mpl_not_counted(self):
+        """Stale poc (yesterday) should not trigger congestion."""
+        levels = {
+            "poc": {
+                "price": 6005.0,
+                "display_name": "POC",
+                "created_at": PT.localize(datetime(2026, 1, 5, 10, 0)),
+            },
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_fresh_mpl_in_cluster_blocks(self):
+        """Fresh poc + another Tier 3 within 5 pts should form cluster and block."""
+        levels = {
+            "poc": {
+                "price": 6005.0,
+                "display_name": "POC",
+                "created_at": PT.localize(datetime(2026, 1, 6, 10, 0)),
+            },
+            "on_high": {"price": 6008.0, "display_name": "ON High"},
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "level_congestion" in (result.skip_reason or "")
+
+    def test_stale_ema_not_counted(self):
+        """Stale D8EMA (yesterday) should not trigger congestion."""
+        levels = {
+            "D8EMA": {
+                "price": 6008.0,
+                "display_name": "D8EMA",
+                "created_at": PT.localize(datetime(2026, 1, 5, 10, 0)),
+            },
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_fresh_ema_still_blocks(self):
+        """Fresh D8EMA (today) within 10 pts should still block."""
+        levels = {
+            "D8EMA": {
+                "price": 6008.0,
+                "display_name": "D8EMA",
+                "created_at": PT.localize(datetime(2026, 1, 6, 10, 0)),
+            },
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert "D8EMA" in (result.skip_reason or "")
+
+    def test_stale_rvw_cluster_not_counted(self):
+        """Stale rvw_d + rvw_dalt should not form a cluster — the original bug scenario."""
+        stale_dt = PT.localize(datetime(2026, 1, 3, 10, 0))  # 3 days before ALERT_TIME
+        levels = {
+            "rvw_d": {"price": 6005.0, "display_name": "Daily VWAP", "created_at": stale_dt},
+            "rvw_dalt": {
+                "price": 6008.0,
+                "display_name": "Daily Alt VWAP",
+                "created_at": stale_dt,
+            },
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"  # Both stale → no candidates → no cluster
+
+    def test_stale_structural_not_counted(self):
+        """Stale prior_rth_high (yesterday) should not trigger congestion."""
+        levels = {
+            "prior_rth_high": {
+                "price": 6005.0,
+                "display_name": "Prior RTH High",
+                "created_at": PT.localize(datetime(2026, 1, 5, 10, 0)),
+            },
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_mix_stale_fresh_only_fresh_evaluated(self):
+        """Mix of stale and fresh: only fresh levels participate in congestion."""
+        stale_dt = PT.localize(datetime(2026, 1, 5, 10, 0))
+        fresh_dt = PT.localize(datetime(2026, 1, 6, 10, 0))
+        levels = {
+            # Stale Tier 1 — would block if fresh, but should be skipped
+            "D8EMA": {"price": 6005.0, "display_name": "D8EMA", "created_at": stale_dt},
+            # Fresh single Tier 3 — not enough for cluster
+            "on_high": {"price": 6008.0, "display_name": "ON High", "created_at": fresh_dt},
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"  # Stale D8EMA dropped, single Tier 3 doesn't block
+
+    def test_all_stale_levels_gate_passes(self):
+        """When every level is stale, congestion gate passes."""
+        stale_dt = PT.localize(datetime(2026, 1, 5, 10, 0))
+        levels = {
+            "D8EMA": {"price": 6005.0, "display_name": "D8EMA", "created_at": stale_dt},
+            "prior_rth_high": {
+                "price": 6008.0,
+                "display_name": "Prior RTH High",
+                "created_at": stale_dt,
+            },
+            "rvw_d": {"price": 6003.0, "display_name": "Daily VWAP", "created_at": stale_dt},
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_stale_rvw_fresh_tier3_no_cluster(self):
+        """Stale rvw_w + fresh on_high → only 1 candidate, no cluster → passes."""
+        stale_dt = PT.localize(datetime(2026, 1, 5, 10, 0))
+        fresh_dt = PT.localize(datetime(2026, 1, 6, 10, 0))
+        levels = {
+            "rvw_w": {"price": 6006.0, "display_name": "Weekly VWAP", "created_at": stale_dt},
+            "on_high": {"price": 6009.0, "display_name": "ON High", "created_at": fresh_dt},
+        }
+        result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"  # Only on_high survives → single Tier 3 → no block
+
 
 class TestMultipleGatesScenarios:
     """Multiple gates enabled: first failing gate blocks, all pass = trade."""
