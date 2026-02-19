@@ -184,7 +184,12 @@ def normalize_for_speech(text: str) -> str:
     # 8. LETTER-NUMBER COMBOS: "R1" → "R 1", "S2" → "S 2"
     result = re.sub(r"\b([A-Z])(\d+)\b", r"\1 \2", result)
 
-    # 9. COMMON SYMBOLS
+    # 9. PRONUNCIATION FIXES
+    # "close" (verb/noun): Polly defaults to adjective pronunciation (/kloʊs/ "nearby")
+    # Replace with "cloze" which forces the correct /kloʊz/ ("market close", "close a trade")
+    result = re.sub(r"\bclose\b", "cloze", result, flags=re.IGNORECASE)
+
+    # 10. COMMON SYMBOLS
     result = result.replace("&", " and ")
     result = result.replace("+", " plus ")
     result = result.replace("->", " to ")
