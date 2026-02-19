@@ -249,7 +249,7 @@ print_section "Other Checks"
 # OpenAPI spec update
 echo -e "${CYAN}Updating OpenAPI spec...${NC}"
 START=$(date +%s)
-if curl -s "$TEST_API_URL/openapi.json" > docs-site/static/api/openapi.json 2>/dev/null; then
+if curl -s "$TEST_API_URL/openapi.json" > openapi.json 2>/dev/null; then
     RESULTS[openapi]="${GREEN}✓ PASS${NC}"
 else
     RESULTS[openapi]="${YELLOW}⚠ WARN${NC}"

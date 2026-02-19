@@ -10,7 +10,6 @@ API_DIR="$PROJECT_ROOT/apps/api"
 
 API_URL="http://localhost:8000/openapi.json"
 ROOT_SPEC="$PROJECT_ROOT/openapi.json"
-DOCS_SPEC="$PROJECT_ROOT/docs-site/static/api/openapi.json"
 
 # Color codes
 RED='\033[0;31m'
@@ -56,18 +55,11 @@ if ! python3 -c "import json; json.load(open('$ROOT_SPEC'))" 2>/dev/null; then
     exit 1
 fi
 
-# Copy to docs-site location
-cp "$ROOT_SPEC" "$DOCS_SPEC"
-
 # Check if files changed and add to commit
 CHANGED=false
 if ! git diff --quiet "$ROOT_SPEC" 2>/dev/null; then
     CHANGED=true
     git add "$ROOT_SPEC"
-fi
-if ! git diff --quiet "$DOCS_SPEC" 2>/dev/null; then
-    CHANGED=true
-    git add "$DOCS_SPEC"
 fi
 
 if [ "$CHANGED" = true ]; then
