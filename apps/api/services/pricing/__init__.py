@@ -1,12 +1,12 @@
 """
 Pricing Service - Public API
 
-Fetches prices from various sources (Schwab, Databento, DB).
+Fetches prices from various sources (IBKR, DB).
 
 Usage:
     from services.pricing import PriceFetcher
 
-    price_service = PriceFetcher(get_db_pool, get_schwab_client)
+    price_service = PriceFetcher(get_db_pool)
     price, source = await price_service.get_price(ticker)
     price, source = await price_service.get_price(ticker, at=some_datetime)
 """

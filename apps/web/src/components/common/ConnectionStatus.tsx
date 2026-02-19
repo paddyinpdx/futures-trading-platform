@@ -8,7 +8,7 @@ type DataStatus = 'ok' | 'warning' | 'error' | 'unknown'
 
 export function ConnectionStatus() {
   const { connected } = useSystemStore()
-  const [schwabConnected, setSchwabConnected] = useState(false)
+  const [ibkrConnected, setIbkrConnected] = useState(false)
   const [webhookConnected, setWebhookConnected] = useState(false)
   const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
   const prevConnected = useRef(connected)
@@ -23,20 +23,14 @@ export function ConnectionStatus() {
 
   useEffect(() => {
     const checkHealth = async () => {
-      // Check Schwab health
-      try {
-        const health = await api.getSchwabHealth(true)
-        setSchwabConnected(health.status === 'healthy' && health.api_connected)
-      } catch {
-        setSchwabConnected(false)
-      }
-
-      // Check Webhook health (via tunnel - webhook comes through Cloudflare tunnel)
+      // Check IBKR + Webhook health (both from /health endpoint)
       try {
         const status = await api.getStatus(true)
         setWebhookConnected(status.tunnel?.healthy === true)
+        setIbkrConnected(status.ibkr_connected === true)
       } catch {
         setWebhookConnected(false)
+        setIbkrConnected(false)
       }
 
       // Check qualification data availability
@@ -81,15 +75,15 @@ export function ConnectionStatus() {
         <span className='text-xs text-muted-foreground'>Webhook</span>
       </div>
 
-      {/* Schwab Connection */}
+      {/* IBKR Connection */}
       <div className='flex items-center gap-2'>
         <div
           className={cn(
             'h-2 w-2 rounded-full',
-            schwabConnected ? 'bg-success animate-pulse' : 'bg-destructive',
+            ibkrConnected ? 'bg-success animate-pulse' : 'bg-destructive',
           )}
         />
-        <span className='text-xs text-muted-foreground'>Schwab</span>
+        <span className='text-xs text-muted-foreground'>IBKR</span>
       </div>
 
       {/* Qualification Data Availability */}

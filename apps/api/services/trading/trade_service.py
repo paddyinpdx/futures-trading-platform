@@ -94,7 +94,6 @@ from .trade_monitoring_service import (
 
 # Type checking imports
 if TYPE_CHECKING:
-    from brokers.schwab.client import SchwabClient
     from schemas.system_config import AccountConfig
 
 
@@ -141,14 +140,12 @@ class TradeService:
         self,
         db_pool: asyncpg.Pool,
         system_config: SystemConfig,
-        schwab_clients: Optional[dict[str, "SchwabClient"]] = None,
         price_provider: Optional[PriceProvider] = None,
         qualification_config: Optional[QualificationConfigDict] = None,
     ):
         self.db = db_pool
         self.system_config = system_config
         self.tz = pytz.timezone(system_config.timezone)
-        self.schwab_clients = schwab_clients or {}
         self.live_trading = system_config.live_trading
 
         # Initialize repositories
@@ -184,11 +181,9 @@ class TradeService:
         self._monitoring = TradeMonitoringService(db_pool, system_config)
 
         execution_mode = "LIVE" if self.live_trading else "PAPER"
-        schwab_status = "connected" if self.schwab_clients else "not connected"
-        account_count = len(self.schwab_clients)
         log_info(
-            f"TradeService initialized: execution={execution_mode}, schwab={schwab_status}, "
-            f"accounts={account_count}, active={self.trading_config.active_account_name}"
+            f"TradeService initialized: execution={execution_mode}, "
+            f"active={self.trading_config.active_account_name}"
         )
 
     # =========================================================================
@@ -1356,56 +1351,14 @@ class TradeService:
         """
         Check live broker orders for status updates.
 
-        Queries Schwab API for order status and closes trades
-        if stop/target orders have been filled.
-
         Args:
             ticker: Ticker symbol to check
 
         Returns:
-            List of trades with updated status (if any stop/target orders filled)
+            List of trades with updated status (if any broker orders filled)
         """
-        # Get live trades (those with is_live=true)
-        live_trades = await self.trade_repo.get_live_trades_by_ticker(ticker)
-        if not live_trades:
-            return []
-
-        closed_trades = []
-
-        for trade in live_trades:
-            account_name = trade.get("trading_account")
-            if not account_name or account_name not in self.schwab_clients:
-                continue
-
-            schwab_client = self.schwab_clients[account_name]
-
-            # Check order status via Schwab API
-            try:
-                # Get the order ID from trade metadata (not in TradeRow TypedDict - broker-specific)
-                order_id = cast(Optional[str], trade.get("broker_order_id"))
-                if not order_id:
-                    continue
-
-                # get_order_status is synchronous
-                order_status = schwab_client.get_order_status(order_id)
-
-                if order_status.status == "FILLED":
-                    # Order was filled - close the trade
-                    fill_price = order_status.filled_price or float(trade["entry_price"])
-                    exit_reason = "broker_filled"
-
-                    closed_trade = await self.close_trade(
-                        trade["id"],
-                        fill_price,
-                        exit_reason,
-                    )
-                    closed_trades.append(closed_trade)
-                    log_info(f"Live order filled: {ticker} @ ${fill_price}")
-
-            except Exception as e:  # noqa: BLE001 - Schwab API failure
-                log_error(f"Error checking live order status: {e}")
-
-        return closed_trades
+        log_debug("Live order checking not implemented — IBKR order management pending")
+        return []
 
     async def close_all_eod(
         self, current_price: float, simulation_timestamp: Optional[datetime] = None
@@ -1778,7 +1731,7 @@ class TradeService:
             entry_price = Decimal(str(entry_price_float))
             log_debug(f"Entry price from time_context: {entry_price}")
         else:
-            # Live trading: use price_provider (DB → Schwab fallback)
+            # Live trading: use price_provider (DB-backed)
             if not self.price_provider:
                 raise ValueError("No price_provider available for live trading")
             entry_price_float = await self.price_provider.get_price(ticker)

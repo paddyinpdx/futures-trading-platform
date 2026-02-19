@@ -23,7 +23,7 @@ class PriceRepository(BaseRepository):
 
         This is the SINGLE SOURCE OF TRUTH for current price from database.
 
-        Note: This does NOT include Schwab API fallback - that's handled by
+        Note: This does NOT include broker API fallback - that's handled by
         the calling code in services/prices.py.
 
         Args:
@@ -140,7 +140,7 @@ class PriceRepository(BaseRepository):
         Args:
             ticker: Ticker symbol
             price: Current price
-            source: Price source identifier (e.g., "SCHWAB", "DATABENTO")
+            source: Price source identifier (e.g., "IBKR", "DATABENTO")
 
         Returns:
             True if insert succeeded
@@ -219,7 +219,7 @@ class PriceRepository(BaseRepository):
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) = $3
-              AND source IN ('SCHWAB', 'DATABENTO')
+              AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
             ORDER BY created_at
             """,
             ticker,
@@ -297,7 +297,7 @@ class PriceRepository(BaseRepository):
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') < $2
-              AND source IN ('SCHWAB', 'DATABENTO')
+              AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
             ORDER BY created_at DESC
             LIMIT 1
             """,

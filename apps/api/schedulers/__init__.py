@@ -8,9 +8,7 @@ Trade monitoring is event-driven (triggered by price updates).
 """
 
 from .announcements import announcement_scheduler
-from .auth import schwab_auth_monitor
 
 __all__ = [
     "announcement_scheduler",
-    "schwab_auth_monitor",
 ]

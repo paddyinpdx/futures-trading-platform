@@ -175,7 +175,7 @@ class PriceService:
         Args:
             ticker: Ticker symbol
             price: Current price
-            source: Price source (e.g., "SCHWAB", "DATABENTO")
+            source: Price source (e.g., "IBKR", "DATABENTO")
             trigger_trade_monitoring: Whether to check trades (default True)
 
         Returns:

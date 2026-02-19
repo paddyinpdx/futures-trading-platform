@@ -2,25 +2,22 @@
 Price Service - Single source of truth for fetching prices.
 
 This is a pure service that fetches prices:
-- Live prices (no timestamp): Schwab API only
+- Live prices: via IBKR (handled by PriceService in services/price_service.py)
 - Historical prices (with timestamp): DB lookup
 
 Usage:
-    # Live price
-    price, source = await price_service.get_price("SPX")
-
     # Historical price
-    price, source = await price_service.get_price("SPX", at=some_datetime)
+    price, source = await price_service.get_price("MES1", at=some_datetime)
 
     # All prices for a date (backtesting)
-    prices = await price_service.get_historical_prices("SPX", date(2025, 1, 15))
+    prices = await price_service.get_historical_prices("MES1", date(2025, 1, 15))
 """
 
 from datetime import date, datetime, tzinfo
 from typing import TYPE_CHECKING, Callable, Optional
 
 from constants.market import PT_TZ
-from domain.types import PriceTimestampRow, SchwabClientProtocol
+from domain.types import PriceTimestampRow
 from repositories.prices import PriceRepository
 
 if TYPE_CHECKING:
@@ -35,26 +32,21 @@ class PriceFetcher:
     """
     Pure price fetching service.
 
-    - Live prices: Schwab API (no DB lookup - that's historical data)
+    - Live prices: handled by PriceService (IBKR streaming)
     - Historical prices: DB lookup
     """
 
     def __init__(
         self,
         get_db_pool: Optional[Callable[[], "asyncpg.Pool[asyncpg.Record]"]] = None,
-        get_schwab_client: Optional[
-            Callable[[], SchwabClientProtocol]
-        ] = None,  # External Schwab lib
     ):
         """
         Initialize price service.
 
         Args:
             get_db_pool: Function that returns database connection pool (optional)
-            get_schwab_client: Function that returns Schwab client (optional)
         """
         self.get_db_pool = get_db_pool
-        self.get_schwab_client = get_schwab_client
 
     async def get_price(
         self,
@@ -65,16 +57,17 @@ class PriceFetcher:
         Get price for ticker.
 
         Args:
-            ticker: Ticker symbol (e.g., "SPX", "MES1")
-            at: None = live price (Schwab API)
+            ticker: Ticker symbol (e.g., "MES1")
+            at: None = no live price available from this service
                 datetime = historical price (DB)
 
         Returns:
             Tuple of (price, source) or (None, None) if unavailable
-            Source is "SCHWAB" or "DB"
+            Source is "DB" for historical prices
         """
         if at is None:
-            return self._get_live_price(ticker)
+            log_debug(f"Live price not available via PriceFetcher for {ticker}")
+            return None, None
         else:
             return await self._get_historical_price(ticker, at)
 
@@ -90,7 +83,7 @@ class PriceFetcher:
         Loads from database (primary source for historical data).
 
         Args:
-            ticker: Ticker symbol (e.g., "SPX")
+            ticker: Ticker symbol (e.g., "MES1")
             target_date: Date to fetch prices for
             interval_ms: Interval in milliseconds (default: PRICE_INTERVAL_SECONDS * 1000)
 
@@ -111,53 +104,6 @@ class PriceFetcher:
         return []
 
     # =========================================================================
-    # Private methods - Live prices
-    # =========================================================================
-
-    def _get_live_price(self, ticker: str) -> tuple[Optional[float], Optional[str]]:
-        """
-        Get live price from Schwab API.
-
-        No DB lookup - DB contains historical data, not live prices.
-        """
-        if not self.get_schwab_client:
-            log_warning(f"No Schwab client configured for live price: {ticker}")
-            return None, None
-
-        schwab_client = self.get_schwab_client()
-        if not schwab_client:
-            log_warning(f"Schwab client not available for live price: {ticker}")
-            return None, None
-
-        schwab_symbol = self._get_schwab_symbol(ticker)
-        if not schwab_symbol:
-            log_warning(f"No Schwab symbol mapping for ticker: {ticker}")
-            return None, None
-
-        try:
-            price = schwab_client.get_underlying_price(schwab_symbol)
-            if price is not None:
-                log_debug(f"Live price for {ticker}: ${price:.2f} (Schwab)")
-                return price, "SCHWAB"
-        except Exception as e:  # noqa: BLE001 - Schwab API failure
-            log_error(f"Schwab price fetch failed for {ticker}: {e}")
-
-        return None, None
-
-    def _get_schwab_symbol(self, ticker: str) -> Optional[str]:
-        """Map internal ticker to Schwab symbol."""
-        mappings = {
-            "SPX": "$SPX",
-            "SPY": "SPY",
-            "QQQ": "QQQ",
-            "MES1": "/MES",
-            "MNQ1": "/MNQ",
-            "ES1": "/ES",
-            "NQ1": "/NQ",
-        }
-        return mappings.get(ticker)
-
-    # =========================================================================
     # Private methods - Historical prices
     # =========================================================================
 
@@ -171,7 +117,6 @@ class PriceFetcher:
 
         Looks up price in DB.
         """
-        # Try DB first
         price = await self._get_db_price(ticker, at)
         if price is not None:
             log_debug(f"Historical price for {ticker} at {at}: ${price:.2f} (DB)")
@@ -224,14 +169,12 @@ def get_price_service() -> Optional[PriceFetcher]:
 
 def init_price_service(
     get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
-    get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,  # External Schwab lib
 ) -> PriceFetcher:
     """
     Initialize global PriceFetcher instance.
 
     Args:
         get_db_pool: Function that returns database connection pool
-        get_schwab_client: Function that returns Schwab client
 
     Returns:
         Initialized PriceFetcher instance
@@ -239,7 +182,6 @@ def init_price_service(
     global _price_service
     _price_service = PriceFetcher(
         get_db_pool=get_db_pool,
-        get_schwab_client=get_schwab_client,
     )
     log_info(f"PriceFetcher initialized (interval={PRICE_INTERVAL_SECONDS}s)")
     return _price_service

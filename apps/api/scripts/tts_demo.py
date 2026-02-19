@@ -142,7 +142,7 @@ def main() -> None:
     print("\n--- Auth Warnings ---\n")
 
     demo_message(
-        "Warning: Schwab authentication token is missing. Please re-authenticate to continue trading.",
+        "Warning: Broker connection lost. Please check IBKR Gateway status.",
         pause,
         icon="⚠️",
     )

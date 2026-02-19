@@ -393,30 +393,6 @@ class KeryxAPI {
     return this.request('/accounts')
   }
 
-  // Schwab Auth
-  async getSchwabStatus(): Promise<
-    {
-      authenticated: boolean
-      credentials_configured?: boolean
-      expired?: boolean
-      message?: string
-    }
-  > {
-    return this.request('/schwab/status')
-  }
-
-  async getSchwabHealth(silent = false): Promise<
-    {
-      status: string
-      authenticated: boolean
-      api_connected: boolean
-      spx_price?: number
-      message: string
-    }
-  > {
-    return this.request('/schwab/health', undefined, false, silent)
-  }
-
   // Gaps
   async getCurrentGap(ticker: string): Promise<
     {
@@ -446,10 +422,6 @@ class KeryxAPI {
     const params = new URLSearchParams({ ticker })
     if (limit) params.append('limit', String(limit))
     return this.request(`/gaps/history?${params}`)
-  }
-
-  getSchwabLoginUrl(): string {
-    return `${this.baseURL}/schwab/login`
   }
 
   // Alerts

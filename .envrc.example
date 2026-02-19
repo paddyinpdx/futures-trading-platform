@@ -2,11 +2,6 @@
 # Copy this to .envrc and fill in your actual values
 # .envrc is gitignored — never commit it
 
-# Schwab API credentials
-export SCHWAB_CLIENT_ID="your_client_id"
-export SCHWAB_CLIENT_SECRET="your_secret"  # pragma: allowlist secret
-export SCHWAB_CALLBACK_URL="https://alerts.keryx.io/schwab/callback"
-
 # Cloudflare Tunnel Token
 export CLOUDFLARE_TUNNEL_TOKEN="your_tunnel_token"
 

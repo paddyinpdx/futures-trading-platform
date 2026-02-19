@@ -28,6 +28,7 @@ export interface SystemStatus {
   trading_enabled: boolean
   connected_clients: number
   tunnel?: TunnelStatus
+  ibkr_connected?: boolean | null
 }
 
 /** Health status for a single data category */

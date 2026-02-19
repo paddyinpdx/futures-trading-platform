@@ -35,7 +35,7 @@ class DbPriceProvider(PriceProvider):
     Price provider backed by database lookups.
 
     Queries the prices table which is updated every 5 seconds by the
-    Schwab polling loop. No in-memory cache needed.
+    IBKR polling loop. No in-memory cache needed.
     """
 
     def __init__(self, db_pool: Optional[asyncpg.Pool]) -> None:

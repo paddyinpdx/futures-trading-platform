@@ -15,8 +15,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from websockets.asyncio.server import ServerConnection, serve as ws_serve
 
-from brokers.schwab.auth import router as schwab_router
-from brokers.schwab.client import SchwabClient
 from services.trading import TradeService
 from routers.accounts import router as accounts_router
 from routers.alerts import router as alerts_router
@@ -30,7 +28,7 @@ from routers.health import router as health_router
 from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
-from schedulers import announcement_scheduler, schwab_auth_monitor
+from schedulers import announcement_scheduler
 from services.price_service import get_price_service
 from schemas.webhook import TTSAnnounceRequest
 from services.broadcaster import add_websocket, remove_websocket
@@ -77,14 +75,13 @@ voice_config = load_voice_config()
 
 
 ws_server_task = None
-schwab_monitor_task = None
 
 _init_lock = asyncio.Lock()
 
 
 async def get_db_pool():
     """Lazy database connection - connects on first use."""
-    global db_pool, trading_engine, schwab_client, schwab_clients, ibkr_client
+    global db_pool, trading_engine, ibkr_client
 
     if db_pool is not None:
         return db_pool
@@ -113,45 +110,6 @@ async def get_db_pool():
                     )
                 if keryx_env == "production" and db_name == "keryx_test":
                     log_warning(f"Production environment connected to test database '{db_name}'")
-
-            # Initialize Schwab clients for multi-account trading
-            from utils.config import TradingConfig
-
-            trading_config = TradingConfig(config.get("trading", {}))
-
-            schwab_clients = {}
-
-            # Skip Schwab client initialization if credentials are not configured
-            # (e.g., in test environments)
-            schwab_client_id = os.environ.get("SCHWAB_CLIENT_ID", "")
-            if not schwab_client_id:
-                log_info("Schwab client disabled - SCHWAB_CLIENT_ID not configured")
-            else:
-                for account in trading_config.accounts.values():
-                    # Skip pure demo accounts (type == "demo")
-                    if account.type == "demo":
-                        log_info(f"Skipping Schwab client for demo account: {account.name}")
-                        continue
-
-                    try:
-                        # Initialize Schwab client for pricing (and optionally trading if account_hash set)
-                        schwab_clients[account.name] = SchwabClient(
-                            token_path="/app/data/schwab_tokens.json",
-                            account_hash=account.account_hash,  # None = pricing only, set = can place orders
-                        )
-                        if account.account_hash:
-                            log_info(
-                                f"Initialized Schwab client for account: {account.name} (pricing + trading)"
-                            )
-                        else:
-                            log_info(
-                                f"Initialized Schwab client for account: {account.name} (pricing only)"
-                            )
-                    except Exception as e:  # noqa: BLE001 - Schwab client init failure
-                        log_error(f"Failed to initialize Schwab client for {account.name}: {e}")
-
-            # Keep backward compatibility: set schwab_client to first non-demo client
-            schwab_client = next(iter(schwab_clients.values()), None)
 
             # Create price provider for TradeManager (DB-backed, no cache)
             price_provider = DbPriceProvider(db_pool)
@@ -194,7 +152,6 @@ async def get_db_pool():
             trading_engine = TradeService(
                 db_pool,
                 system_config,
-                schwab_clients,
                 price_provider,
                 qualification_config,
             )
@@ -229,8 +186,6 @@ async def get_db_pool():
             app.state.db_pool = db_pool
             app.state.trading_engine = trading_engine
             app.state.config = config
-            app.state.schwab_client = schwab_client
-            app.state.schwab_clients = schwab_clients
             app.state.profile_config_service = profile_config_service
 
             profile_name = (
@@ -254,7 +209,6 @@ openapi_tags = [
     {"name": "Gaps"},
     {"name": "Health"},
     {"name": "Levels"},
-    {"name": "Schwab"},
     {"name": "Settings"},
     {"name": "Trade Profiles"},
     {"name": "Trades"},
@@ -345,7 +299,6 @@ async def announce(body: TTSAnnounceRequest):
 
 
 # --- Router Registration ---
-app.include_router(schwab_router)
 app.include_router(settings_router)
 app.include_router(trading_router)
 app.include_router(alerts_router)
@@ -358,17 +311,11 @@ app.include_router(health_router)
 app.include_router(backtest_router)
 app.include_router(alerts_backfill_router)
 app.include_router(trading_profiles_router)
-schwab_client: Optional[SchwabClient] = None
-schwab_clients: dict = {}  # Dictionary of account_name -> SchwabClient
 
 
 # --- Accessor functions for schedulers ---
 def _get_trading_engine():
     return trading_engine
-
-
-def _get_schwab_client():
-    return schwab_client
 
 
 def _get_ibkr_client() -> Optional["IBKRClient"]:
@@ -382,7 +329,7 @@ def _get_db_pool():
 @app.on_event("startup")
 async def startup_event():
     """Start background tasks on startup."""
-    global schwab_monitor_task, ws_server_task, schwab_client, schwab_clients, ibkr_client
+    global ws_server_task, ibkr_client
 
     log_debug("startup_event starting")
 
@@ -397,8 +344,6 @@ async def startup_event():
         log_info("TTS backend: AWS Polly")
     else:
         log_info("TTS disabled via DISABLE_TTS environment variable")
-
-    app.state.schwab_clients = schwab_clients
 
     # Start WebSocket server — suppress noisy handshake errors from the
     # websockets library (clients disconnecting mid-handshake is normal)
@@ -415,10 +360,6 @@ async def startup_event():
             traceback.print_exc()
 
     ws_server_task = asyncio.create_task(run_ws_server())
-
-    # Start Schwab auth monitor
-    asyncio.create_task(schwab_auth_monitor(_get_trading_engine))
-    log_info("Schwab auth monitor started", "🔐")
 
     await get_db_pool()
 

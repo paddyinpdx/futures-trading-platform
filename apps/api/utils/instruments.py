@@ -54,13 +54,13 @@ class MarketStatusResult(TypedDict):
 # Futures instrument configuration
 FUTURES_CONFIG: dict[str, FuturesConfig] = {
     "MES1": {
-        "symbol": "/MES",  # Schwab symbol
+        "symbol": "/MES",  # CME symbol
         "name": "Micro E-mini S&P 500",
         "contract_multiplier": 5,  # $5 per point
         "tick_size": 0.25,
     },
     "MNQ1": {
-        "symbol": "/MNQ",  # Schwab symbol
+        "symbol": "/MNQ",  # CME symbol
         "name": "Micro E-mini Nasdaq-100",
         "contract_multiplier": 2,  # $2 per point
         "tick_size": 0.25,

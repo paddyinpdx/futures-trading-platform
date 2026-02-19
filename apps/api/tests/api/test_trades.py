@@ -223,7 +223,7 @@ class TestManualTradeLimitOrders:
         """POST trades/manual - price level targets with valid params is accepted.
 
         This test verifies that valid price target params pass validation.
-        The actual trade creation may fail due to missing dependencies (Schwab,
+        The actual trade creation may fail due to missing dependencies (broker,
         trading engine, etc.) in test environment - that's expected.
         """
         response = await client.post(

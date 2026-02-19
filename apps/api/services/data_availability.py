@@ -4,7 +4,7 @@ Data Availability Service
 Validates that all required data exists before running a backtest.
 Extracts ticker dependencies from trading profiles and checks availability.
 
-Price data must be pre-loaded in DB (via Databento or Schwab).
+Price data must be pre-loaded in DB (via IBKR or Databento).
 
 Usage:
     result = await check_backtest_requirements(
@@ -778,7 +778,7 @@ class BacktestAvailabilityReport:
             lines.append("")
             lines.append(
                 "Missing required price data for this backtest. "
-                "Ensure prices are loaded via Databento or Schwab."
+                "Ensure prices are loaded via IBKR or Databento."
             )
             # Show which tickers are missing
             missing = [
@@ -973,7 +973,7 @@ async def _check_prices_for_range(
     """
     Check price availability for a date range.
 
-    Prices must be pre-loaded in DB (via Databento or Schwab).
+    Prices must be pre-loaded in DB (via IBKR or Databento).
 
     Args:
         db_pool: Database connection pool

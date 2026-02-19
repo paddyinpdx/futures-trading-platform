@@ -10,8 +10,7 @@ Tests cover:
 """
 
 from datetime import date, datetime
-from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -323,150 +322,20 @@ class TestGetOpenTradesFiltered:
 
 
 class TestCheckLiveOrders:
-    """Test check_live_orders for broker order status checking."""
+    """Test check_live_orders stub (IBKR order management pending)."""
 
     @pytest.mark.asyncio
-    async def test_no_live_trades_returns_empty(self, mock_db_pool, mock_system_config, mock_repos):
-        """No live trades should return empty list."""
+    async def test_returns_empty_list(self, mock_db_pool, mock_system_config, mock_repos):
+        """Stubbed check_live_orders should always return empty list."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
         service.repos = mock_repos
         service.trade_repo = mock_repos.trades
-
-        mock_repos.trades.get_live_trades_by_ticker = AsyncMock(return_value=[])
 
         result = await service.check_live_orders(ticker="MES1")
 
         assert result == []
-
-    @pytest.mark.asyncio
-    async def test_trade_without_account_skipped(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Trade without trading_account should be skipped."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
-        service.schwab_clients = {}
-
-        live_trade = {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "trading_account": None,  # No account
-            "broker_order_id": "123",
-        }
-        mock_repos.trades.get_live_trades_by_ticker = AsyncMock(return_value=[live_trade])
-
-        result = await service.check_live_orders(ticker="MES1")
-
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_trade_without_order_id_skipped(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Trade without broker_order_id should be skipped."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
-        service.schwab_clients = {"Schwab": MagicMock()}
-
-        live_trade = {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "trading_account": "Schwab",
-            "broker_order_id": None,  # No order ID
-        }
-        mock_repos.trades.get_live_trades_by_ticker = AsyncMock(return_value=[live_trade])
-
-        result = await service.check_live_orders(ticker="MES1")
-
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_filled_order_closes_trade(self, mock_db_pool, mock_system_config, mock_repos):
-        """Filled broker order should close the trade."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
-
-        # Setup mock Schwab client
-        mock_schwab = AsyncMock()
-        # SchwabClient.get_order_status is synchronous and returns OrderResult dataclass
-        from brokers.schwab.client import OrderResult
-
-        mock_order_result = OrderResult(
-            order_id="ORDER123",
-            status="FILLED",
-            symbol="MES1",
-            filled_price=6960.0,
-        )
-        mock_schwab.get_order_status = Mock(return_value=mock_order_result)
-        service.schwab_clients = {"Schwab": mock_schwab}
-
-        live_trade = {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "trading_account": "Schwab",
-            "broker_order_id": "ORDER123",
-            "entry_price": Decimal("6950.00"),
-        }
-        mock_repos.trades.get_live_trades_by_ticker = AsyncMock(return_value=[live_trade])
-
-        closed_trade = {"id": live_trade["id"], "status": "closed"}
-        service.close_trade = AsyncMock(return_value=closed_trade)
-
-        result = await service.check_live_orders(ticker="MES1")
-
-        assert len(result) == 1
-        service.close_trade.assert_called_once_with(
-            live_trade["id"],
-            6960.0,  # Filled price
-            "broker_filled",  # Fixed exit reason (not from order_type anymore)
-        )
-
-    @pytest.mark.asyncio
-    async def test_pending_order_not_closed(self, mock_db_pool, mock_system_config, mock_repos):
-        """Pending broker order should not close the trade."""
-        from services.trading.trade_service import TradeService
-        from brokers.schwab.client import OrderResult
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-        service.trade_repo = mock_repos.trades
-
-        # SchwabClient.get_order_status is synchronous and returns OrderResult dataclass
-        mock_schwab = AsyncMock()
-        mock_order_result = OrderResult(
-            order_id="ORDER123",
-            status="PENDING",
-            symbol="MES1",
-        )
-        mock_schwab.get_order_status = Mock(return_value=mock_order_result)
-        service.schwab_clients = {"Schwab": mock_schwab}
-
-        live_trade = {
-            "id": uuid4(),
-            "ticker": "MES1",
-            "trading_account": "Schwab",
-            "broker_order_id": "ORDER123",
-            "entry_price": Decimal("6950.00"),
-        }
-        mock_repos.trades.get_live_trades_by_ticker = AsyncMock(return_value=[live_trade])
-
-        service.close_trade = AsyncMock()
-
-        result = await service.check_live_orders(ticker="MES1")
-
-        assert result == []
-        service.close_trade.assert_not_called()
 
 
 # =============================================================================

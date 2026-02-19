@@ -1,7 +1,7 @@
 """
 Price Processor Service
 
-Single entry point for processing price updates from any source (TradingView, Schwab API).
+Single entry point for processing price updates from any source (TradingView, IBKR).
 Handles storage, broadcasting, and triggering trade monitoring.
 """
 
@@ -49,7 +49,7 @@ async def process_price_update(
     }
 
     # 1. Store to database (only for fresh prices from broker APIs)
-    if source in ("SCHWAB", "IBKR"):
+    if source in ("IBKR",):
         if db_pool:
             try:
                 price_repo = PriceRepository(db_pool)

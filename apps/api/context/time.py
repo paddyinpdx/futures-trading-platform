@@ -666,7 +666,7 @@ async def _load_historical_prices_direct(
     """
     Load historical prices directly (fallback when PriceService not available).
 
-    Prices must be pre-loaded in DB (via Databento, Schwab, or Yahoo).
+    Prices must be pre-loaded in DB (via IBKR, Databento, or Yahoo).
 
     Args:
         db_pool: asyncpg connection pool
@@ -684,7 +684,7 @@ async def _load_historical_prices_direct(
         FROM prices
         WHERE ticker = $1
           AND DATE(created_at AT TIME ZONE $2) = $3
-          AND source IN ('SCHWAB', 'DATABENTO')
+          AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
         ORDER BY created_at
         """,
         price_ticker,
@@ -733,7 +733,7 @@ async def _load_warmup_prices(
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) BETWEEN $3 AND $4
-              AND source IN ('SCHWAB', 'DATABENTO')
+              AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
         ) sub
         WHERE rn = 1
         ORDER BY timestamp

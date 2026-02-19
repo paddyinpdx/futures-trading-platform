@@ -17,7 +17,7 @@ Test infrastructure (docker-compose.test.yml):
     - API: localhost:8100 (NOT 8000)
     - Postgres: localhost:5441 (NOT 5440)
     - Database: keryx_test (NOT keryx)
-    - No TTS, no Schwab credentials
+    - No TTS, no broker credentials
 
 NEVER run tests against production (port 8000/5440). Production data is sacrosanct.
 """

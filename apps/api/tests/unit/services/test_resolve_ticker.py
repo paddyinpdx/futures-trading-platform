@@ -295,7 +295,7 @@ class TestResolveTicker:
         Simulates a setup where the account is configured for a specific instrument.
         """
         position_config = MockPositionSettings(ticker=None)  # Not set in profile
-        account = MockAccount(default_ticker="MNQ1", name="Schwab-Futures")
+        account = MockAccount(default_ticker="MNQ1", name="IBKR-Futures")
         alert = {"ticker": "SPX"}
 
         result = resolver(

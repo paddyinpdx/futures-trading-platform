@@ -104,7 +104,7 @@ class ServiceUnavailableError(KeryxError):
     """
     Service temporarily unavailable.
 
-    Used when a required service (database, Schwab API, etc.) is down.
+    Used when a required service (database, broker API, etc.) is down.
     Maps to HTTP 503 Service Unavailable.
     """
 
@@ -116,7 +116,7 @@ class ExternalServiceError(KeryxError):
     """
     External service error.
 
-    Used when an external service (Schwab, TradingView) returns an error.
+    Used when an external service (IBKR, TradingView) returns an error.
     Maps to HTTP 502 Bad Gateway.
     """
 

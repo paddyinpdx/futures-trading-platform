@@ -33,7 +33,7 @@ class AccountConfig(BaseModel):
     )
     account_hash: str | None = Field(
         default=None,
-        description="Schwab account hash (from env var). None means demo mode.",
+        description="Broker account identifier (from env var). None means demo mode.",
     )
     default_ticker: str = Field(default="SPX", description="Default ticker for this account")
     enabled: bool = Field(default=True, description="Whether account is active")
@@ -43,7 +43,7 @@ class AccountConfig(BaseModel):
         return self.type == "demo" or self.account_hash is None
 
     def can_place_orders(self) -> bool:
-        """Check if this account can place real Schwab orders."""
+        """Check if this account can place real broker orders."""
         return not self.is_demo() and self.enabled
 
 
@@ -61,7 +61,7 @@ class SystemConfig(BaseModel):
 
     # Core settings
     live_trading: bool = Field(
-        default=False, description="If true, place real orders via Schwab API"
+        default=False, description="If true, place real orders via broker API"
     )
 
     # Market timing (all in Pacific Time)

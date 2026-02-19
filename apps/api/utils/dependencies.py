@@ -64,11 +64,6 @@ def get_config(request: Request) -> SystemConfigDict:
     return cast(SystemConfigDict, getattr(request.app.state, "config", {}))
 
 
-def get_schwab_clients(request: Request) -> dict[str, Any]:
-    """Dependency that provides the Schwab clients dict."""
-    return getattr(request.app.state, "schwab_clients", {})
-
-
 def get_price_cache(request: Request) -> dict[str, Any]:
     """Dependency that provides the price cache."""
     return getattr(request.app.state, "price_cache", {})

@@ -4,7 +4,7 @@ Historical Price Service
 Single-responsibility module for fetching historical prices.
 Used by backtester and data availability checker.
 
-Prices must be pre-loaded in DB (via Databento or Schwab).
+Prices must be pre-loaded in DB (via IBKR or Databento).
 No implicit ticker mapping - caller specifies exactly what ticker it wants.
 """
 
@@ -241,7 +241,7 @@ async def get_historical_prices(
     """
     Fetch historical prices for a ticker on a specific date.
 
-    Prices must be pre-loaded in DB (via Databento or Schwab).
+    Prices must be pre-loaded in DB (via IBKR or Databento).
 
     Returns prices at PRICE_GRANULARITY_SECONDS intervals from
     start_time (or market open) to close, plus gap analysis.

@@ -3,7 +3,7 @@ Unit tests for PriceService IBKR integration.
 
 Tests the IBKR-specific price fetching and fallback chain.
 Mock IBKRClient at the accessor boundary (get_ibkr_client callback) —
-same pattern as the existing Schwab approach.
+mock IBKRClient at the accessor boundary.
 """
 
 import asyncio

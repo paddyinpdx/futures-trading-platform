@@ -58,10 +58,6 @@ services:
       - DEBUG=false
       - LOG_LEVEL=WARNING
       - DISABLE_TTS=true  # No TTS/voice alerts during tests
-      # No Schwab credentials - tests use mocked data
-      - SCHWAB_CLIENT_ID=
-      - SCHWAB_CLIENT_SECRET=
-      - SCHWAB_CALLBACK_URL=
     volumes:
       - ./apps/api:/app
       - ./config:/config

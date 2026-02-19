@@ -75,7 +75,7 @@ class TradingConfig:
 
         for acc in config.accounts:
             # Create new AccountConfig with resolved account_hash
-            # (env vars like ${SCHWAB_HASH} are resolved here)
+            # (env vars are resolved here)
             account = AccountConfig(
                 name=acc.name,
                 type=acc.type,

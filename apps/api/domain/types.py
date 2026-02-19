@@ -41,13 +41,6 @@ JsonValue = Union[str, int, float, bool, None, list["JsonValue"], dict[str, "Jso
 # =============================================================================
 
 
-class SchwabClientProtocol(Protocol):
-    """Protocol for Schwab broker client interface."""
-
-    def get_underlying_price(self, symbol: str) -> Optional[float]: ...
-    def get_underlying_open_price(self, symbol: str) -> Optional[float]: ...
-
-
 class TradingEngineProtocol(Protocol):
     """Protocol for trading engine interface used by price monitoring and backtesting."""
 
@@ -873,7 +866,7 @@ class PriceRow(TypedDict):
     created_at: datetime
     ticker: str
     price: Decimal
-    source: str  # "TV" or "Schwab"
+    source: str  # "TV" or "IBKR"
 
 
 class PriceDict(TypedDict):
@@ -1192,35 +1185,6 @@ class ExitSettingsDict(TypedDict, total=False):
 
     # HLS-internal: scale-out for HLS strategy only
     scale_out: Optional[ScaleOutSettingsDict]
-
-
-# =============================================================================
-# Schwab/Broker TypedDicts
-# =============================================================================
-
-
-class TokensDict(TypedDict):
-    """OAuth tokens for Schwab API."""
-
-    access_token: str
-    refresh_token: str
-    token_type: str
-    expires_in: int
-    scope: str
-    expires_at: float
-
-
-class QuoteDict(TypedDict, total=False):
-    """Quote data from broker API."""
-
-    symbol: str
-    lastPrice: float
-    bidPrice: float
-    askPrice: float
-    bidSize: int
-    askSize: int
-    totalVolume: int
-    quoteTime: int
 
 
 # =============================================================================

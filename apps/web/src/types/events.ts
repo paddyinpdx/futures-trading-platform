@@ -38,8 +38,6 @@ export type WebSocketEventType =
   | 'ProfileConfigChangedEvent'
   // Error Events
   | 'TradeErrorEvent'
-  // Auth Events
-  | 'SchwabAuthStatus'
 
 export interface WebSocketMessage<T = unknown> {
   type: WebSocketEventType
@@ -310,16 +308,6 @@ export interface TradeErrorEventData {
 }
 
 // =============================================================================
-// Auth Events
-// =============================================================================
-
-export interface SchwabAuthStatusData {
-  authenticated: boolean
-  message: string
-  timestamp: string
-}
-
-// =============================================================================
 // Audio Message (Binary)
 // =============================================================================
 
@@ -360,8 +348,6 @@ export interface WebSocketMessageHandlers {
   ProfileConfigChangedEvent?: (data: ProfileConfigChangedEventData) => void
   // Error Events
   TradeErrorEvent?: (data: TradeErrorEventData) => void
-  // Auth Events
-  SchwabAuthStatus?: (data: SchwabAuthStatusData) => void
   // Audio/Connection
   onAudio?: (message: AudioMessage) => void
   onConnect?: () => void

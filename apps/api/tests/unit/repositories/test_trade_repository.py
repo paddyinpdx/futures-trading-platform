@@ -1915,7 +1915,7 @@ class TestCreateTrade:
             "entry_order_id": "12345",
             "live": True,
             "tags": "reversal,key-level",
-            "price_source": "schwab",
+            "price_source": "IBKR",
             "config_snapshot": '{"tighter_stop": true}',
             "exit_settings": {
                 "stop_loss_points": 20.0,

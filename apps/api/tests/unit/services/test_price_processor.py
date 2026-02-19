@@ -62,7 +62,7 @@ class TestPriceProcessorBasics:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
         )
 
@@ -72,7 +72,7 @@ class TestPriceProcessorBasics:
         assert "INSERT INTO prices" in call_args[0][0]
         assert call_args[0][1] == "MES1"
         assert call_args[0][2] == 6000.50
-        assert call_args[0][3] == "SCHWAB"
+        assert call_args[0][3] == "IBKR"
 
     @pytest.mark.asyncio
     @patch("services.price_processor.get_event_bus")
@@ -85,7 +85,7 @@ class TestPriceProcessorBasics:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
         )
 
@@ -97,27 +97,15 @@ class TestPriceProcessorBasics:
         event = call_args[0][1]
         assert event.ticker == "MES1"
         assert event.price == 6000.50
-        assert event.source == "SCHWAB"
+        assert event.source == "IBKR"
 
     @pytest.mark.asyncio
     async def test_only_stores_broker_source_prices(self, mock_db_pool):
-        """Only broker sources (SCHWAB, IBKR) should be stored to DB."""
-        # Test SCHWAB source - should store
-        result = await process_price_update(
-            ticker="MES1",
-            price=6000.50,
-            source="SCHWAB",
-            db_pool=mock_db_pool,
-        )
-        assert result["stored"] is True
-
-        # Reset mock
-        mock_db_pool.execute.reset_mock()
-
+        """Only broker source (IBKR) should be stored to DB."""
         # Test IBKR source - should store
         result = await process_price_update(
             ticker="MES1",
-            price=6050.25,
+            price=6000.50,
             source="IBKR",
             db_pool=mock_db_pool,
         )
@@ -177,7 +165,7 @@ class TestPriceProcessorTradeMonitoring:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
@@ -201,7 +189,7 @@ class TestPriceProcessorTradeMonitoring:
         result = await process_price_update(
             ticker="SPX",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
@@ -224,7 +212,7 @@ class TestPriceProcessorTradeMonitoring:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
             trading_engine=None,
         )
@@ -249,7 +237,7 @@ class TestPriceProcessorTradeMonitoring:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
@@ -272,7 +260,7 @@ class TestPriceProcessorTradeMonitoring:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
@@ -302,7 +290,7 @@ class TestMarketHoursTickerAware:
         await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
@@ -326,7 +314,7 @@ class TestPriceProcessorErrorHandling:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
         )
 
@@ -344,7 +332,7 @@ class TestPriceProcessorErrorHandling:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
         )
 
@@ -366,7 +354,7 @@ class TestPriceProcessorErrorHandling:
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
-            source="SCHWAB",
+            source="IBKR",
             db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )

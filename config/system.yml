@@ -8,22 +8,14 @@ trading:
   live_trading: false
 
   # Multi-account configuration
-  # Each account has its own default ticker and Schwab account hash
   accounts:
-    - name: "Brokerage"
-      type: "brokerage"
-      account_hash: "${SCHWAB_ACCOUNT_BROKERAGE}"  # From environment variable
-      default_ticker: "SPY"
-      enabled: true
-
-    - name: "Roth IRA"
-      type: "rothira"
-      account_hash: "${SCHWAB_ACCOUNT_ROTHIRA}"  # From environment variable
-      default_ticker: "SPY"
+    - name: "Demo"
+      type: "demo"
+      default_ticker: "MES1"
       enabled: true
 
   # Active account for auto-trading (webhook alerts use this account)
-  active_account: "Brokerage"
+  active_account: "Demo"
 
   # Timing
   timezone: "America/Los_Angeles"
@@ -35,4 +27,3 @@ broker:
   gateway_host: ib-gateway
   paper_port: 4002
   live_port: 4001
-
