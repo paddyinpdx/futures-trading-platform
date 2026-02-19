@@ -593,406 +593,6 @@ export function TradingProfiles() {
                   gates disabled by default.
                 </p>
                 <div className='space-y-3'>
-                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-1'>
-                    Market Regime
-                  </p>
-                  {/* Choppiness */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.choppiness?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            choppiness: {
-                              ...editedSettings.qualification?.gates?.choppiness,
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      Choppiness
-                    </span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Choppiness Gate</p>
-                          <p>
-                            Blocks when Choppiness Index is too high (choppy, non-directional
-                            market). Scale 0–100: 0–38 directional, 38–61.8 transitional, 61.8–100
-                            choppy. Uses COND indicator's choppiness value. Missing data = pass.
-                          </p>
-                          <p className='mt-1 text-blue-200'>
-                            Setting: max_choppiness threshold (default 61.8).
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-
-                    {editedSettings.qualification?.gates?.choppiness?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Max</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.choppiness
-                            ?.max_choppiness ?? 61.8}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                choppiness: {
-                                  ...editedSettings.qualification?.gates?.choppiness,
-                                  enabled: true,
-                                  max_choppiness: parseFloat(e.target.value) || 61.8,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='0.1'
-                          min='0'
-                          max='100'
-                        />
-                      </>
-                    )}
-                  </div>
-
-                  {/* Ranging Market */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.ranging_market?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            ranging_market: {
-                              ...editedSettings.qualification?.gates?.ranging_market,
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>Ranging Market</span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Ranging Market Gate</p>
-                          <p className='mb-1'>
-                            Blocks trades when the market is ranging. Uses{' '}
-                            <span className='font-mono text-xs'>price_structure</span> and{' '}
-                            <span className='font-mono text-xs'>momentum_state</span>{' '}
-                            from the COND indicator.
-                          </p>
-                          <p className='mb-1'>
-                            <strong>Block all:</strong>{' '}
-                            Blocks any trade when price_structure = "Ranging".
-                          </p>
-                          <p className='mb-1'>
-                            <strong>Opposing momentum only:</strong>{' '}
-                            Only blocks when ranging AND momentum is accelerating against the trade
-                            direction (e.g., bullish trade + BearAccel = blocked, bullish trade +
-                            BullAccel = pass).
-                          </p>
-                          <p className='text-blue-200 text-xs'>Missing data = pass.</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-
-                    {editedSettings.qualification?.gates?.ranging_market?.enabled && (
-                      <div className='flex items-center gap-3 text-sm'>
-                        <label className='flex items-center gap-1.5 cursor-pointer'>
-                          <input
-                            type='radio'
-                            name='ranging_market_mode'
-                            checked={(editedSettings.qualification?.gates?.ranging_market?.mode
-                              ?? 'block_all') === 'block_all'}
-                            onChange={() =>
-                              updateQualification({
-                                gates: {
-                                  ...editedSettings.qualification?.gates,
-                                  ranging_market: {
-                                    enabled: true,
-                                    mode: 'block_all',
-                                  },
-                                },
-                              })}
-                            className='h-3.5 w-3.5'
-                          />
-                          <span className='text-muted-foreground'>Block all</span>
-                        </label>
-                        <label className='flex items-center gap-1.5 cursor-pointer'>
-                          <input
-                            type='radio'
-                            name='ranging_market_mode'
-                            checked={editedSettings.qualification?.gates?.ranging_market?.mode
-                              === 'block_opposing_momentum_only'}
-                            onChange={() =>
-                              updateQualification({
-                                gates: {
-                                  ...editedSettings.qualification?.gates,
-                                  ranging_market: {
-                                    enabled: true,
-                                    mode: 'block_opposing_momentum_only',
-                                  },
-                                },
-                              })}
-                            className='h-3.5 w-3.5'
-                          />
-                          <span className='text-muted-foreground'>
-                            Block opposing momentum only
-                          </span>
-                        </label>
-                      </div>
-                    )}
-                  </div>
-
-                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
-                    Momentum & Conviction
-                  </p>
-                  {/* Conviction Fading */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            conviction_fading: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      Conviction Fading
-                    </span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Conviction Fading Gate</p>
-                          <p>
-                            Blocks trades when opposing conviction is NOT fading. Bullish trades
-                            require bear_conviction_fading = true (bears losing steam). Bearish
-                            trades require bull_conviction_fading = true. Uses COND indicator's
-                            conviction fading booleans. Missing data = pass.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
-
-                  {/* Freight Train */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.freight_train?.enabled ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            freight_train: { enabled: e.target.checked },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>Freight Train</span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Freight Train Gate</p>
-                          <p>
-                            Blocks trades against accelerating momentum. Bullish trades blocked by
-                            BearAccel; bearish blocked by BullAccel. Uses COND indicator's
-                            momentum_state. Aligned or decelerating momentum passes. Missing data =
-                            pass.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
-
-                  {/* ADX Exhaustion */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.adx_exhaustion?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            adx_exhaustion: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      ADX Exhaustion
-                    </span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>ADX Exhaustion Gate</p>
-                          <p>
-                            Blocks reversals when the prior trend is still strong (NOT exhausted).
-                            ADX (0–100) measures trend strength. When adx_exhausted = false, trend
-                            is still strong — bad for reversals. Only passes when ADX is dropping.
-                            Uses COND indicator's adx_exhausted boolean. Missing data = pass.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
-                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
-                    Trade Stacking
-                  </p>
-                  {/* REV One Per Direction */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.duplicate_rev_direction?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            duplicate_rev_direction: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      REV: One Per Direction
-                    </span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>REV One Per Direction Gate</p>
-                          <p>
-                            Blocks REV/REVM trade alerts when there is already an open trade from a
-                            REV/REVM alert in the same direction. Prevents stacking multiple REV
-                            trades from consecutive candles.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
-
-                  {/* REV Counter-FVGREV */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.rev_counter_fvgrev?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            rev_counter_fvgrev: {
-                              ...editedSettings.qualification?.gates?.rev_counter_fvgrev,
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-white w-40'>
-                      REV Counter-FVGREV
-                    </span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>REV Counter-FVGREV Gate</p>
-                          <p>
-                            Blocks REV/REVM trade alerts that oppose an open FVGREV trade when the
-                            alert prices are close together. Protects FVGREV zone plays from being
-                            contradicted by nearby REV noise.
-                          </p>
-                          <p className='mt-1 text-blue-200'>
-                            Settings: max_distance in pts (default 20).
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-
-                    {editedSettings.qualification?.gates?.rev_counter_fvgrev?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Max distance</span>
-                        <input
-                          type='number'
-                          value={editedSettings.qualification?.gates?.rev_counter_fvgrev
-                            ?.max_distance ?? 20}
-                          onChange={(e) =>
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                rev_counter_fvgrev: {
-                                  ...editedSettings.qualification?.gates?.rev_counter_fvgrev,
-                                  enabled: true,
-                                  max_distance: parseFloat(e.target.value) || 20,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='5'
-                          min='1'
-                        />
-                        <span className='text-sm text-muted-foreground'>pts</span>
-                      </>
-                    )}
-                  </div>
-
-                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
-                    Price Obstacles
-                  </p>
                   {/* Opposing Zone Wall */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
@@ -1116,19 +716,166 @@ export function TradingProfiles() {
                         <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
                           <p className='font-medium mb-1'>Level Congestion Gate</p>
                           <p>
-                            Blocks trades when significant structural levels sit ahead. Uses a
-                            4-tier system: Daily MAs (Tier 1), prior RTH high/low &amp; settlement
-                            (Tier 2), other structural levels &amp; anchored VWAPs (Tier 3), daily
-                            VWAP (Tier 4).
-                          </p>
-                          <p className='mt-1'>
-                            Blocks if any Tier 1/2 level is within 10 pts opposing, or if 2+ Tier
-                            3/4 levels cluster within 5 pts of each other with cluster center within
-                            10 pts.
+                            Blocks trades when significant structural levels (daily MAs, prior RTH
+                            high/low, settlement, FVG zones) are clustered nearby in the opposing
+                            direction. Uses a 4-tier system: Tier 1/2 levels block individually
+                            within 10 pts; Tier 3/4 levels block only when 2+ cluster within 5 pts.
+                            Disabled by default.
                           </p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
+                  </div>
+
+                  {/* Conviction Fading */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            conviction_fading: {
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      Conviction Fading
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Conviction Fading Gate</p>
+                          <p>
+                            Blocks trades when opposing conviction is NOT fading. Bullish trades
+                            require bear_conviction_fading = true (bears losing steam). Bearish
+                            trades require bull_conviction_fading = true. Uses COND indicator's
+                            conviction fading booleans. Missing data = pass.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+
+                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
+                    Trade Stacking
+                  </p>
+                  {/* REV One Per Direction */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.duplicate_rev_direction?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            duplicate_rev_direction: {
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      REV: One Per Direction
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>REV One Per Direction Gate</p>
+                          <p>
+                            Blocks REV/REVM trade alerts when there is already an open trade from a
+                            REV/REVM alert in the same direction. Prevents stacking multiple REV
+                            trades from consecutive candles.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+
+                  {/* REV Counter-FVGREV */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.rev_counter_fvgrev?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            rev_counter_fvgrev: {
+                              ...editedSettings.qualification?.gates?.rev_counter_fvgrev,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <span className='text-sm font-medium text-white w-40'>
+                      REV Counter-FVGREV
+                    </span>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>REV Counter-FVGREV Gate</p>
+                          <p>
+                            Blocks REV/REVM trade alerts that oppose an open FVGREV trade when the
+                            alert prices are close together. Protects FVGREV zone plays from being
+                            contradicted by nearby REV noise.
+                          </p>
+                          <p className='mt-1 text-blue-200'>
+                            Settings: max_distance in pts (default 20).
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+
+                    {editedSettings.qualification?.gates?.rev_counter_fvgrev?.enabled && (
+                      <>
+                        <span className='text-sm text-muted-foreground'>Max distance</span>
+                        <input
+                          type='number'
+                          value={editedSettings.qualification?.gates?.rev_counter_fvgrev
+                            ?.max_distance ?? 20}
+                          onChange={(e) =>
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                rev_counter_fvgrev: {
+                                  ...editedSettings.qualification?.gates?.rev_counter_fvgrev,
+                                  enabled: true,
+                                  max_distance: parseFloat(e.target.value) || 20,
+                                },
+                              },
+                            })}
+                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          step='5'
+                          min='1'
+                        />
+                        <span className='text-sm text-muted-foreground'>pts</span>
+                      </>
+                    )}
                   </div>
                 </div>
               </Section>

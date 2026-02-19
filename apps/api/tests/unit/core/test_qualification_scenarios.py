@@ -5,10 +5,8 @@ These tests verify the trade alert qualification mechanism produces
 sensible results in various market scenarios.
 
 The qualification system evaluates trade alerts through toggleable gates:
-1. Ranging Market: Blocks trades during sideways price action
-2. Opposing Zone Wall: Blocks trades into healthy opposing FVG zones
-3. Freight Train: Blocks trades against strong momentum
-4. Level Congestion: Blocks trades with many opposing levels nearby
+1. Opposing Zone Wall: Blocks trades into healthy opposing FVG zones
+2. Conviction Fading: Blocks REV/REVM trades when opposing conviction is not fading
 
 All gates disabled by default. Missing data = gate passes (permissive).
 """
@@ -78,289 +76,6 @@ class TestNoGatesBaseline:
     def test_alert_always_qualifies_with_no_gates(self):
         q = _make_qualifier()
         result = _qualify(q, direction="bullish")
-        assert result.action == "trade"
-
-    def test_freight_train_conditions_ignored_when_gate_disabled(self):
-        """BearAccel momentum present but freight_train gate is off."""
-        q = _make_qualifier()
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"momentum_state": "BearAccel"},
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_ranging_market_ignored_when_gate_disabled(self):
-        """Ranging price_structure present but ranging_market gate is off."""
-        q = _make_qualifier()
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"price_structure": "Ranging"},
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_ineligible_levels_dont_trigger_congestion(self):
-        """Ineligible level names are ignored by the tier-aware congestion gate."""
-        q = _make_qualifier()
-        levels = {
-            "r1": {"price": 6005.0, "display_name": "R1"},
-            "r2": {"price": 6010.0, "display_name": "R2"},
-            "r3": {"price": 6015.0, "display_name": "R3"},
-        }
-        result = _qualify(q, direction="bullish", levels=levels)
-        assert result.action == "trade"
-
-
-class TestRangingMarketScenarios:
-    """With ranging_market gate enabled, block trades during sideways price action."""
-
-    def test_ranging_blocks_bullish(self):
-        q = _make_qualifier({"ranging_market": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"price_structure": "Ranging"},
-        )
-        assert result.action == "skip"
-        assert result.skip_reason == "ranging_market"
-        assert "gate:ranging_market:blocked" in result.tags
-
-    def test_ranging_blocks_bearish(self):
-        q = _make_qualifier({"ranging_market": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={"price_structure": "Ranging"},
-        )
-        assert result.action == "skip"
-        assert result.skip_reason == "ranging_market"
-
-    def test_trending_up_passes(self):
-        q = _make_qualifier({"ranging_market": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"price_structure": "TrendingUp"},
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_trending_down_passes(self):
-        q = _make_qualifier({"ranging_market": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={"price_structure": "TrendingDn"},
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_no_price_structure_data_passes(self):
-        """Missing price_structure = gate passes (permissive)."""
-        q = _make_qualifier({"ranging_market": {"enabled": True}})
-        result = _qualify(q, direction="bullish", market_conditions={})
-        assert result.action == "trade"
-
-    def test_no_conditions_data_passes(self):
-        """No market_conditions at all = gate passes (permissive)."""
-        q = _make_qualifier({"ranging_market": {"enabled": True}})
-        result = _qualify(q, direction="bullish")
-        assert result.action == "trade"
-
-    def test_opposing_momentum_bullish_trade_bear_accel_blocks(self):
-        """Ranging + BearAccel blocks bullish trade (opposing momentum)."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BearAccel",
-            },
-        )
-        assert result.action == "skip"
-        assert result.skip_reason == "ranging_market:BearAccel"
-
-    def test_opposing_momentum_bearish_trade_bull_accel_blocks(self):
-        """Ranging + BullAccel blocks bearish trade (opposing momentum)."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BullAccel",
-            },
-        )
-        assert result.action == "skip"
-        assert result.skip_reason == "ranging_market:BullAccel"
-
-    def test_opposing_momentum_bullish_trade_bull_accel_passes(self):
-        """Ranging + BullAccel passes bullish trade (aligned momentum)."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BullAccel",
-            },
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_opposing_momentum_bearish_trade_bear_accel_passes(self):
-        """Ranging + BearAccel passes bearish trade (aligned momentum)."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BearAccel",
-            },
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_opposing_momentum_decel_passes(self):
-        """Ranging + BearDecel passes (no acceleration = no block)."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True, "mode": "block_opposing_momentum_only"},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BearDecel",
-            },
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_backward_compat_require_acceleration_maps_to_block_opposing_momentum_only(self):
-        """Old require_acceleration: true config still works via block_opposing_momentum_only mode."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True, "require_acceleration": True},
-            }
-        )
-        # Bullish trade + BearAccel = opposing → blocked
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BearAccel",
-            },
-        )
-        assert result.action == "skip"
-        assert result.skip_reason == "ranging_market:BearAccel"
-
-
-class TestFreightTrainScenarios:
-    """With freight_train gate enabled, block trades against strong momentum."""
-
-    def test_bullish_into_bear_accel_blocks(self):
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"momentum_state": "BearAccel"},
-        )
-        assert result.action == "skip"
-        assert "freight_train" in (result.skip_reason or "")
-        assert "BearAccel" in (result.skip_reason or "")
-
-    def test_bearish_into_bull_accel_blocks(self):
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={"momentum_state": "BullAccel"},
-        )
-        assert result.action == "skip"
-        assert "freight_train" in (result.skip_reason or "")
-        assert "BullAccel" in (result.skip_reason or "")
-
-    def test_bullish_into_bull_accel_passes(self):
-        """Aligned momentum: bullish trade + BullAccel = good."""
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"momentum_state": "BullAccel"},
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_bearish_into_bear_accel_passes(self):
-        """Aligned momentum: bearish trade + BearAccel = good."""
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={"momentum_state": "BearAccel"},
-        )
-        assert result.action == "trade"
-        assert result.skip_reason is None
-
-    def test_bull_decel_passes(self):
-        """Deceleration is not a freight train."""
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bearish",
-            market_conditions={"momentum_state": "BullDecel"},
-        )
-        assert result.action == "trade"
-
-    def test_bear_decel_passes(self):
-        """Deceleration is not a freight train."""
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"momentum_state": "BearDecel"},
-        )
-        assert result.action == "trade"
-
-    def test_no_conditions_data_passes(self):
-        """No market_conditions = gate passes (permissive)."""
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(q, direction="bullish")
-        assert result.action == "trade"
-
-    def test_no_momentum_state_passes(self):
-        """market_conditions present but no momentum_state = gate passes."""
-        q = _make_qualifier({"freight_train": {"enabled": True}})
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={"price_structure": "TrendingUp"},
-        )
         assert result.action == "trade"
 
 
@@ -460,143 +175,51 @@ class TestLevelCongestionScenarios:
 class TestMultipleGatesScenarios:
     """Multiple gates enabled: first failing gate blocks, all pass = trade."""
 
-    def test_first_failing_gate_blocks(self):
-        """Ranging market gate fires before freight train gate."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True},
-                "freight_train": {"enabled": True},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BearAccel",
-            },
-        )
-        assert result.action == "skip"
-        # Ranging market gate is checked first (Gate 1), so it should block
-        assert result.skip_reason == "ranging_market"
-
     def test_all_gates_pass_qualifies(self):
         """All gates enabled but all conditions are favorable."""
         q = _make_qualifier(
             {
-                "ranging_market": {"enabled": True},
-                "freight_train": {"enabled": True},
+                "opposing_zone_wall": {"enabled": True, "min_health": 0.5, "max_distance": 30.0},
+                "conviction_fading": {"enabled": True},
             }
         )
-        levels = {
-            "prior_rth_low": {
-                "price": 5995.0,
-                "display_name": "Prior RTH Low",
-            },  # Support, not opposing for bullish
-        }
         result = _qualify(
             q,
             direction="bullish",
-            levels=levels,
-            market_conditions={
-                "price_structure": "TrendingUp",
-                "momentum_state": "BullAccel",
-            },
         )
         assert result.action == "trade"
         assert result.skip_reason is None
-
-    def test_freight_train_blocks_even_when_ranging_also_true(self):
-        """
-        When ranging gate is NOT enabled but freight_train IS enabled,
-        freight train still blocks even though the market is also ranging.
-        """
-        q = _make_qualifier(
-            {
-                "freight_train": {"enabled": True},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={
-                "price_structure": "Ranging",
-                "momentum_state": "BearAccel",
-            },
-        )
-        assert result.action == "skip"
-        assert "freight_train" in (result.skip_reason or "")
-
-    def test_second_gate_blocks_when_first_passes(self):
-        """Ranging passes (TrendingUp), but freight train blocks."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True},
-                "freight_train": {"enabled": True},
-            }
-        )
-        result = _qualify(
-            q,
-            direction="bullish",
-            market_conditions={
-                "price_structure": "TrendingUp",
-                "momentum_state": "BearAccel",
-            },
-        )
-        assert result.action == "skip"
-        assert "freight_train" in (result.skip_reason or "")
-
-    def test_congestion_blocks_after_other_gates_pass(self):
-        """Ranging and freight train pass, but level congestion blocks (Tier 1 within 10 pts)."""
-        q = _make_qualifier(
-            {
-                "ranging_market": {"enabled": True},
-                "freight_train": {"enabled": True},
-                "level_congestion": {"enabled": True},
-            }
-        )
-        levels = {
-            "D8EMA": {"price": 6005.0, "display_name": "D8EMA"},
-        }
-        result = _qualify(
-            q,
-            direction="bullish",
-            price=6000.0,
-            levels=levels,
-            market_conditions={
-                "price_structure": "TrendingUp",
-                "momentum_state": "BullAccel",
-            },
-        )
-        assert result.action == "skip"
-        assert "level_congestion" in (result.skip_reason or "")
 
     def test_qualification_trace_present_on_trade(self):
         """Successful qualification includes a trace."""
         q = _make_qualifier(
             {
-                "ranging_market": {"enabled": True},
-                "freight_train": {"enabled": True},
+                "opposing_zone_wall": {"enabled": True, "min_health": 0.5, "max_distance": 30.0},
             }
         )
         result = _qualify(
             q,
             direction="bullish",
-            market_conditions={
-                "price_structure": "TrendingUp",
-                "momentum_state": "BullAccel",
-            },
         )
         assert result.action == "trade"
         assert result.qualification_trace is not None
 
     def test_qualification_trace_present_on_skip(self):
         """Blocked qualification includes a trace."""
-        q = _make_qualifier({"freight_train": {"enabled": True}})
+        q = _make_qualifier(
+            {
+                "opposing_zone_wall": {"enabled": True, "min_health": 0.5, "max_distance": 30.0},
+            }
+        )
+        pt_tz = PT
+        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
+        fvg_zones = [
+            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
+        ]
         result = _qualify(
             q,
             direction="bullish",
-            market_conditions={"momentum_state": "BearAccel"},
+            fvg_zones=fvg_zones,
         )
         assert result.action == "skip"
         assert result.qualification_trace is not None

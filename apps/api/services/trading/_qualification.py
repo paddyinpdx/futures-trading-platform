@@ -178,6 +178,7 @@ class TradeAlertQualifier:
 
         # === Qualification Gates (toggleable binary checks) ===
         gates_config: TradeGatesConfigDict = config.get("gates") or {}
+        alert_source = (alert.get("source") or "").upper()
         gate_result = self._apply_qualification_gates(
             direction=direction,
             tags=tags,
@@ -190,6 +191,7 @@ class TradeAlertQualifier:
             trace=trace,
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
+            alert_source=alert_source,
             price_series=price_series,
             alert_time=alert_time,
         )
@@ -279,6 +281,7 @@ class TradeAlertQualifier:
         trace: QualificationTrace,
         nearest_support: Optional[NearestLevelDict],
         nearest_resistance: Optional[NearestLevelDict],
+        alert_source: str,
         price_series: Optional[list[tuple[datetime, float]]],
         alert_time: Optional[datetime],
     ) -> Optional[TradeAlertQualificationResult]:
@@ -308,72 +311,7 @@ class TradeAlertQualifier:
         )
         conditions_reported_at = market_conditions.get("created_at") if market_conditions else None
 
-        # --- Gate 1: Ranging Market ---
-        ranging_cfg = gates_config.get("ranging_market") or {}
-        if ranging_cfg.get("enabled", False):
-            # Resolve mode: "mode" field is primary, fall back to deprecated "require_acceleration"
-            ranging_mode = ranging_cfg.get("mode")
-            if ranging_mode is None:
-                ranging_mode = (
-                    "block_opposing_momentum_only"
-                    if ranging_cfg.get("require_acceleration", False)
-                    else "block_all"
-                )
-
-            price_structure = (
-                market_conditions.get("price_structure") if market_conditions else None
-            )
-            if price_structure is not None:
-                if price_structure == "Ranging":
-                    if ranging_mode == "block_opposing_momentum_only":
-                        mom_state = (
-                            market_conditions.get("momentum_state") if market_conditions else None
-                        )
-                        # Determine if momentum opposes the trade direction
-                        is_opposing = (direction == "bullish" and mom_state == "BearAccel") or (
-                            direction == "bearish" and mom_state == "BullAccel"
-                        )
-                        if is_opposing:
-                            tags.append(f"gate:ranging_market:blocked:{mom_state}")
-                            trace.add_blocker(
-                                "Ranging Market Gate",
-                                f"Ranging + opposing {mom_state}",
-                                against=f"{conditions_ticker}:price_structure",
-                                reported_at=conditions_reported_at,
-                            )
-                            return _make_blocked(f"ranging_market:{mom_state}")
-                        else:
-                            trace.add_step(
-                                "Ranging Market Gate",
-                                f"Ranging but momentum not opposing ({mom_state or 'N/A'})",
-                                against=f"{conditions_ticker}:price_structure",
-                                reported_at=conditions_reported_at,
-                            )
-                    else:
-                        tags.append("gate:ranging_market:blocked")
-                        trace.add_blocker(
-                            "Ranging Market Gate",
-                            "Ranging market",
-                            against=f"{conditions_ticker}:price_structure",
-                            reported_at=conditions_reported_at,
-                        )
-                        return _make_blocked("ranging_market")
-                else:
-                    trace.add_step(
-                        "Ranging Market Gate",
-                        f"Pass ({price_structure})",
-                        against=f"{conditions_ticker}:price_structure",
-                        reported_at=conditions_reported_at,
-                    )
-            else:
-                trace.add_step(
-                    "Ranging Market Gate",
-                    "Pass (no price_structure data)",
-                    against=f"{conditions_ticker}:price_structure",
-                    reported_at=conditions_reported_at,
-                )
-
-        # --- Gate 2: Opposing Zone Wall ---
+        # --- Opposing Zone Wall ---
         zone_wall_cfg = gates_config.get("opposing_zone_wall") or {}
         if zone_wall_cfg.get("enabled", False):
             zone_result = self._check_opposing_zone_wall(
@@ -390,39 +328,7 @@ class TradeAlertQualifier:
                 tags.append(f"gate:opposing_zone_wall:blocked:{zone_result}")
                 return _make_blocked(f"opposing_zone_wall:{zone_result}")
 
-        # --- Gate 3: Freight Train ---
-        freight_cfg = gates_config.get("freight_train") or {}
-        if freight_cfg.get("enabled", False):
-            mom_state = market_conditions.get("momentum_state") if market_conditions else None
-            if mom_state is not None:
-                blocked = (direction == "bullish" and mom_state == "BearAccel") or (
-                    direction == "bearish" and mom_state == "BullAccel"
-                )
-                if blocked:
-                    tags.append(f"gate:freight_train:blocked:{mom_state}")
-                    trace.add_blocker(
-                        "Freight Train Gate",
-                        f"{direction.title()} into {mom_state}",
-                        against=f"{conditions_ticker}:{mom_state}",
-                        reported_at=conditions_reported_at,
-                    )
-                    return _make_blocked(f"freight_train:{mom_state}")
-                else:
-                    trace.add_step(
-                        "Freight Train Gate",
-                        f"Pass ({mom_state})",
-                        against=f"{conditions_ticker}:{mom_state}",
-                        reported_at=conditions_reported_at,
-                    )
-            else:
-                trace.add_step(
-                    "Freight Train Gate",
-                    "Pass (no momentum data)",
-                    against=f"{conditions_ticker}:momentum",
-                    reported_at=conditions_reported_at,
-                )
-
-        # --- Gate 4: Level Congestion (tier-aware) ---
+        # --- Level Congestion (tier-aware) ---
         congestion_cfg = gates_config.get("level_congestion") or {}
         if congestion_cfg.get("enabled", False):
             congestion_date = alert_time.date() if alert_time else datetime.now(self.tz).date()
@@ -447,75 +353,17 @@ class TradeAlertQualifier:
                     against=f"{level_ticker or 'Unknown'}:levels",
                 )
 
-        # --- Gate 5: Choppiness ---
-        choppiness_cfg = gates_config.get("choppiness") or {}
-        if choppiness_cfg.get("enabled", False):
-            chop_value = market_conditions.get("choppiness") if market_conditions else None
-            if chop_value is not None:
-                max_chop = choppiness_cfg.get("max_choppiness", 61.8)
-                if float(chop_value) > max_chop:
-                    tags.append(f"gate:choppiness:blocked:{chop_value}")
-                    trace.add_blocker(
-                        "Choppiness Gate",
-                        f"Choppiness {chop_value:.1f} > {max_chop}",
-                        against=f"{conditions_ticker}:choppiness",
-                        reported_at=conditions_reported_at,
-                    )
-                    return _make_blocked(f"choppiness:{chop_value}")
-                else:
-                    trace.add_step(
-                        "Choppiness Gate",
-                        f"Pass ({chop_value:.1f} <= {max_chop})",
-                        against=f"{conditions_ticker}:choppiness",
-                        reported_at=conditions_reported_at,
-                    )
-            else:
-                trace.add_step(
-                    "Choppiness Gate",
-                    "Pass (no choppiness data)",
-                    against=f"{conditions_ticker}:choppiness",
-                    reported_at=conditions_reported_at,
-                )
-
-        # --- Gate 6: ADX Exhaustion ---
-        adx_cfg = gates_config.get("adx_exhaustion") or {}
-        if adx_cfg.get("enabled", False):
-            adx_exhausted = market_conditions.get("adx_exhausted") if market_conditions else None
-            adx_value = market_conditions.get("adx") if market_conditions else None
-            if adx_exhausted is not None:
-                if not adx_exhausted:
-                    # ADX is strong but NOT exhausting — trend still strong, bad for reversals
-                    tags.append("gate:adx_exhaustion:blocked")
-                    trace.add_blocker(
-                        "ADX Exhaustion Gate",
-                        f"ADX not exhausted (ADX={adx_value})"
-                        if adx_value
-                        else "ADX not exhausted",
-                        against=f"{conditions_ticker}:adx",
-                        reported_at=conditions_reported_at,
-                    )
-                    return _make_blocked("adx_exhaustion:not_exhausted")
-                else:
-                    trace.add_step(
-                        "ADX Exhaustion Gate",
-                        f"Pass (ADX exhausted, ADX={adx_value})"
-                        if adx_value
-                        else "Pass (ADX exhausted)",
-                        against=f"{conditions_ticker}:adx",
-                        reported_at=conditions_reported_at,
-                    )
-            else:
-                trace.add_step(
-                    "ADX Exhaustion Gate",
-                    "Pass (no ADX data)",
-                    against=f"{conditions_ticker}:adx",
-                    reported_at=conditions_reported_at,
-                )
-
-        # --- Gate 7: Conviction Fading ---
+        # --- Conviction Fading (REV/REVM only) ---
         conviction_cfg = gates_config.get("conviction_fading") or {}
         if conviction_cfg.get("enabled", False):
-            if market_conditions:
+            if alert_source not in ("REV", "REVM"):
+                trace.add_step(
+                    "Conviction Fading Gate",
+                    f"N/A (source={alert_source}, REV/REVM only)",
+                    against=f"{conditions_ticker}:conviction",
+                    reported_at=conditions_reported_at,
+                )
+            elif market_conditions:
                 bull_fading = market_conditions.get("bull_conviction_fading")
                 bear_fading = market_conditions.get("bear_conviction_fading")
                 if bull_fading is not None or bear_fading is not None:
@@ -676,7 +524,6 @@ class TradeAlertQualifier:
                 against=f"{zone_ticker}:zones",
             )
         else:
-            # If we got here, zones existed but none were opposing/close/healthy enough
             trace.add_step(
                 "Opposing Zone Wall Gate",
                 "Pass (no blocking opposing zones)",

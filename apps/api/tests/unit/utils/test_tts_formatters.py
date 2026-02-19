@@ -89,23 +89,11 @@ class TestFormatQualificationResultForTts:
         msg = format_qualification_result_for_tts("REV", "bullish", "", qualified=True)
         assert msg == "REV bullish trade alert qualified."
 
-    def test_disqualified_ranging_market(self):
-        msg = format_qualification_result_for_tts(
-            "REV", "bearish", "ranging_market", qualified=False
-        )
-        assert msg == "REV bearish trade alert blocked. Ranging market."
-
     def test_disqualified_outside_window_with_details(self):
         msg = format_qualification_result_for_tts(
             "REV", "bearish", "outside_allowed_window:09:15", qualified=False
         )
         assert msg == "REV bearish trade alert blocked. Outside its allowed trading window."
-
-    def test_disqualified_freight_train(self):
-        msg = format_qualification_result_for_tts(
-            "MAC", "bullish", "freight_train", qualified=False
-        )
-        assert msg == "MAC bullish trade alert blocked. Freight train momentum against it."
 
     def test_disqualified_no_direction(self):
         msg = format_qualification_result_for_tts("REV", None, "max_trades", qualified=False)

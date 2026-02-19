@@ -289,10 +289,9 @@ class TestTradingProfilesDuplication:
         gates = data["settings"]["qualification"].get("gates", {})
         assert gates, "Duplicated profile should include default gate settings"
         for gate_name in (
-            "ranging_market",
             "opposing_zone_wall",
-            "freight_train",
             "level_congestion",
+            "conviction_fading",
         ):
             assert gate_name in gates
             assert gates[gate_name]["enabled"] is False

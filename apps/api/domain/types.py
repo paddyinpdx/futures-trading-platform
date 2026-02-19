@@ -1037,14 +1037,6 @@ class BacktestParamsDict(TypedDict, total=False):
 # but the structure itself documents what fields are expected.
 
 
-class RangingMarketGateConfigDict(TypedDict, total=False):
-    """Ranging market gate configuration."""
-
-    enabled: bool  # Default: False
-    mode: str  # "block_all" (default) | "block_opposing_momentum_only"
-    require_acceleration: bool  # DEPRECATED - old profiles may still have this
-
-
 class OpposingZoneWallGateConfigDict(TypedDict, total=False):
     """Opposing zone wall gate configuration."""
 
@@ -1053,21 +1045,8 @@ class OpposingZoneWallGateConfigDict(TypedDict, total=False):
     max_distance: float  # Default: 30.0 - max distance in points to consider
 
 
-class FreightTrainGateConfigDict(TypedDict, total=False):
-    """Freight train gate configuration."""
-
-    enabled: bool  # Default: False
-
-
-class ChoppinessGateConfigDict(TypedDict, total=False):
-    """Choppiness gate configuration."""
-
-    enabled: bool  # Default: False
-    max_choppiness: float  # Default: 61.8 - block when choppiness > threshold
-
-
-class AdxExhaustionGateConfigDict(TypedDict, total=False):
-    """ADX exhaustion gate configuration."""
+class LevelCongestionGateConfigDict(TypedDict, total=False):
+    """Level congestion gate configuration (tier-aware)."""
 
     enabled: bool  # Default: False
 
@@ -1091,24 +1070,14 @@ class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
     max_distance: float  # Default: 20.0
 
 
-class LevelCongestionGateConfigDict(TypedDict, total=False):
-    """Level congestion gate configuration."""
-
-    enabled: bool  # Default: False
-
-
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
-    ranging_market: RangingMarketGateConfigDict
     opposing_zone_wall: OpposingZoneWallGateConfigDict
-    freight_train: FreightTrainGateConfigDict
-    choppiness: ChoppinessGateConfigDict
-    adx_exhaustion: AdxExhaustionGateConfigDict
+    level_congestion: LevelCongestionGateConfigDict
     conviction_fading: ConvictionFadingGateConfigDict
     duplicate_rev_direction: DuplicateRevDirectionGateConfigDict
     rev_counter_fvgrev: RevCounterFvgrevGateConfigDict
-    level_congestion: LevelCongestionGateConfigDict
 
 
 class QualificationConfigDict(TypedDict, total=False):

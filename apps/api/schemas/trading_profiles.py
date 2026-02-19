@@ -140,17 +140,6 @@ class AlertTypesSettings(BaseModel):
         return self
 
 
-class RangingMarketGateSettings(BaseModel):
-    """Ranging market gate - blocks trades when market structure is Ranging."""
-
-    enabled: bool = Field(False, description="Enable ranging market gate")
-    mode: Literal["block_all", "block_opposing_momentum_only"] = Field(
-        "block_all",
-        description="block_all: block any trade when Ranging. "
-        "block_opposing_momentum_only: only block when Ranging AND momentum accelerates against trade direction.",
-    )
-
-
 class OpposingZoneWallGateSettings(BaseModel):
     """Opposing zone wall gate - blocks trades near healthy opposing FVG zones."""
 
@@ -161,25 +150,10 @@ class OpposingZoneWallGateSettings(BaseModel):
     )
 
 
-class FreightTrainGateSettings(BaseModel):
-    """Freight train gate - blocks trades when momentum accelerates against trade direction."""
+class LevelCongestionGateSettings(BaseModel):
+    """Level congestion gate - blocks trades with clustered structural levels ahead."""
 
-    enabled: bool = Field(False, description="Enable freight train gate")
-
-
-class ChoppinessGateSettings(BaseModel):
-    """Choppiness gate - blocks trades when choppiness index exceeds threshold (choppy markets = reversals fail)."""
-
-    enabled: bool = Field(False, description="Enable choppiness gate")
-    max_choppiness: float = Field(
-        61.8, ge=0.0, le=100.0, description="Block when choppiness exceeds this threshold"
-    )
-
-
-class AdxExhaustionGateSettings(BaseModel):
-    """ADX exhaustion gate - blocks trades when ADX shows strong trend but NOT exhausting (require trend exhaustion for reversals)."""
-
-    enabled: bool = Field(False, description="Enable ADX exhaustion gate")
+    enabled: bool = Field(False, description="Enable level congestion gate (tier-aware)")
 
 
 class ConvictionFadingGateSettings(BaseModel):
@@ -203,41 +177,23 @@ class RevCounterFvgrevGateSettings(BaseModel):
     )
 
 
-class LevelCongestionGateSettings(BaseModel):
-    """Level congestion gate - blocks trades when significant structural levels are nearby.
+class TradeGatesSettings(BaseModel):
+    """Collection of toggleable trade gates. All disabled by default.
 
-    Uses a 4-tier system: Tier 1 (Daily MAs), Tier 2 (prior RTH high/low, settlement),
-    Tier 3 (other structural + VWAPs), Tier 4 (daily VWAP). Blocks if any Tier 1/2
-    within 10 pts opposing, or 2+ Tier 3/4 clustered within 5 pts with center within 10 pts.
+    Uses extra="ignore" so existing profiles with old gate keys (ranging_market,
+    freight_train, choppiness, adx_exhaustion) in JSONB don't break on load —
+    those keys are silently dropped.
     """
 
-    # extra="ignore" allows old profiles with removed fields (min_opposing_levels, etc.) to load
     model_config = ConfigDict(extra="ignore")
 
-    enabled: bool = Field(False, description="Enable level congestion gate")
-
-
-class TradeGatesSettings(BaseModel):
-    """Collection of toggleable trade gates. All disabled by default."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    ranging_market: RangingMarketGateSettings = Field(
-        default_factory=lambda: RangingMarketGateSettings(enabled=False, mode="block_all")
-    )
     opposing_zone_wall: OpposingZoneWallGateSettings = Field(
         default_factory=lambda: OpposingZoneWallGateSettings(
             enabled=False, min_health=0.5, max_distance=30.0
         )
     )
-    freight_train: FreightTrainGateSettings = Field(
-        default_factory=lambda: FreightTrainGateSettings(enabled=False)
-    )
-    choppiness: ChoppinessGateSettings = Field(
-        default_factory=lambda: ChoppinessGateSettings(enabled=False, max_choppiness=61.8)
-    )
-    adx_exhaustion: AdxExhaustionGateSettings = Field(
-        default_factory=lambda: AdxExhaustionGateSettings(enabled=False)
+    level_congestion: LevelCongestionGateSettings = Field(
+        default_factory=lambda: LevelCongestionGateSettings(enabled=False)
     )
     conviction_fading: ConvictionFadingGateSettings = Field(
         default_factory=lambda: ConvictionFadingGateSettings(enabled=False)
@@ -247,9 +203,6 @@ class TradeGatesSettings(BaseModel):
     )
     rev_counter_fvgrev: RevCounterFvgrevGateSettings = Field(
         default_factory=lambda: RevCounterFvgrevGateSettings(enabled=False, max_distance=20.0)
-    )
-    level_congestion: LevelCongestionGateSettings = Field(
-        default_factory=lambda: LevelCongestionGateSettings(enabled=False)
     )
 
 
