@@ -28,6 +28,8 @@ def mock_ib():
     ib.reqMktData = MagicMock()
     ib.disconnect = MagicMock()
     ib.disconnectedEvent = MagicMock()
+    ib.placeOrder = MagicMock()
+    ib.cancelOrder = MagicMock()
     return ib
 
 
@@ -226,3 +228,307 @@ class TestIBKRClientConnectionState:
         client._on_disconnect()
 
         assert client._connected is False
+
+
+# =============================================================================
+# Helper: Connected client with qualified contracts
+# =============================================================================
+
+
+def make_ib_trade(order_id=1, status="Submitted"):
+    """Create a mock ib_async Trade (order tracking) object."""
+    mock_trade = MagicMock()
+    mock_trade.order.orderId = order_id
+    mock_trade.order.auxPrice = 6000.0
+    mock_trade.order.totalQuantity = 1
+    mock_trade.orderStatus.status = status
+    mock_trade.orderStatus.filled = 0
+    mock_trade.orderStatus.remaining = 1
+    mock_trade.orderStatus.avgFillPrice = 0.0
+    mock_trade.contract = MagicMock()
+    return mock_trade
+
+
+@pytest.fixture
+def connected_client(client, mock_ib):
+    """IBKRClient in connected state with qualified MES1 contract."""
+    client._connected = True
+    qualified = MagicMock()
+    client._qualified_contracts["MES1"] = qualified
+    return client
+
+
+# =============================================================================
+# place_market_order() Tests
+# =============================================================================
+
+
+class TestIBKRClientPlaceMarketOrder:
+    """Tests for IBKRClient.place_market_order()."""
+
+    @pytest.mark.asyncio
+    async def test_success(self, connected_client, mock_ib):
+        """Place market order → returns order ID."""
+        ib_trade = make_ib_trade(order_id=42)
+        mock_ib.placeOrder.return_value = ib_trade
+
+        result = await connected_client.place_market_order("MES1", "BUY", 1)
+
+        assert result == 42
+        mock_ib.placeOrder.assert_called_once()
+        assert 42 in connected_client._orders
+
+    @pytest.mark.asyncio
+    async def test_failure_returns_none(self, connected_client, mock_ib):
+        """placeOrder raises → returns None."""
+        mock_ib.placeOrder.side_effect = Exception("Order rejected")
+
+        result = await connected_client.place_market_order("MES1", "BUY", 1)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_not_connected_returns_none(self, client):
+        """Not connected → returns None without calling placeOrder."""
+        client._connected = False
+
+        result = await client.place_market_order("MES1", "BUY", 1)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_no_qualified_contract(self, connected_client, mock_ib):
+        """No qualified contract for ticker → returns None."""
+        result = await connected_client.place_market_order("ES1", "BUY", 1)
+
+        assert result is None
+        mock_ib.placeOrder.assert_not_called()
+
+
+# =============================================================================
+# place_stop_order() Tests
+# =============================================================================
+
+
+class TestIBKRClientPlaceStopOrder:
+    """Tests for IBKRClient.place_stop_order()."""
+
+    @pytest.mark.asyncio
+    async def test_success(self, connected_client, mock_ib):
+        """Place stop order → returns order ID."""
+        ib_trade = make_ib_trade(order_id=43)
+        mock_ib.placeOrder.return_value = ib_trade
+
+        result = await connected_client.place_stop_order("MES1", "SELL", 1, 6000.0)
+
+        assert result == 43
+        assert 43 in connected_client._orders
+
+    @pytest.mark.asyncio
+    async def test_failure_returns_none(self, connected_client, mock_ib):
+        """placeOrder raises → returns None."""
+        mock_ib.placeOrder.side_effect = Exception("Invalid order")
+
+        result = await connected_client.place_stop_order("MES1", "SELL", 1, 6000.0)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_not_connected_returns_none(self, client):
+        """Not connected → returns None."""
+        client._connected = False
+
+        result = await client.place_stop_order("MES1", "SELL", 1, 6000.0)
+
+        assert result is None
+
+
+# =============================================================================
+# modify_stop_order() Tests
+# =============================================================================
+
+
+class TestIBKRClientModifyStopOrder:
+    """Tests for IBKRClient.modify_stop_order()."""
+
+    @pytest.mark.asyncio
+    async def test_success(self, connected_client, mock_ib):
+        """Modify existing stop → returns True, updates order fields."""
+        ib_trade = make_ib_trade(order_id=50)
+        connected_client._orders[50] = ib_trade
+
+        result = await connected_client.modify_stop_order(50, 5990.0)
+
+        assert result is True
+        assert ib_trade.order.auxPrice == 5990.0
+        mock_ib.placeOrder.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_with_new_quantity(self, connected_client, mock_ib):
+        """Modify stop with new quantity → updates both fields."""
+        ib_trade = make_ib_trade(order_id=51)
+        connected_client._orders[51] = ib_trade
+
+        result = await connected_client.modify_stop_order(51, 5990.0, new_quantity=2)
+
+        assert result is True
+        assert ib_trade.order.auxPrice == 5990.0
+        assert ib_trade.order.totalQuantity == 2
+
+    @pytest.mark.asyncio
+    async def test_order_not_found(self, connected_client):
+        """Order ID not in tracked orders → returns False."""
+        result = await connected_client.modify_stop_order(999, 5990.0)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_not_connected(self, client):
+        """Not connected → returns False."""
+        client._connected = False
+
+        result = await client.modify_stop_order(50, 5990.0)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_failure(self, connected_client, mock_ib):
+        """placeOrder raises → returns False."""
+        ib_trade = make_ib_trade(order_id=52)
+        connected_client._orders[52] = ib_trade
+        mock_ib.placeOrder.side_effect = Exception("Modify failed")
+
+        result = await connected_client.modify_stop_order(52, 5990.0)
+
+        assert result is False
+
+
+# =============================================================================
+# cancel_order() Tests
+# =============================================================================
+
+
+class TestIBKRClientCancelOrder:
+    """Tests for IBKRClient.cancel_order()."""
+
+    @pytest.mark.asyncio
+    async def test_success(self, connected_client, mock_ib):
+        """Cancel existing order → returns True."""
+        ib_trade = make_ib_trade(order_id=60)
+        connected_client._orders[60] = ib_trade
+
+        result = await connected_client.cancel_order(60)
+
+        assert result is True
+        mock_ib.cancelOrder.assert_called_once_with(ib_trade.order)
+
+    @pytest.mark.asyncio
+    async def test_order_not_found(self, connected_client):
+        """Order not tracked → returns False."""
+        result = await connected_client.cancel_order(999)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_failure(self, connected_client, mock_ib):
+        """cancelOrder raises → returns False."""
+        ib_trade = make_ib_trade(order_id=61)
+        connected_client._orders[61] = ib_trade
+        mock_ib.cancelOrder.side_effect = Exception("Cancel failed")
+
+        result = await connected_client.cancel_order(61)
+
+        assert result is False
+
+    @pytest.mark.asyncio
+    async def test_not_connected(self, client):
+        """Not connected → returns False."""
+        client._connected = False
+
+        result = await client.cancel_order(60)
+
+        assert result is False
+
+
+# =============================================================================
+# get_order_status() Tests
+# =============================================================================
+
+
+class TestIBKRClientGetOrderStatus:
+    """Tests for IBKRClient.get_order_status()."""
+
+    @pytest.mark.asyncio
+    async def test_success(self, connected_client):
+        """Tracked order → returns status dict."""
+        ib_trade = make_ib_trade(order_id=70, status="Filled")
+        ib_trade.orderStatus.filled = 1
+        ib_trade.orderStatus.remaining = 0
+        ib_trade.orderStatus.avgFillPrice = 6050.25
+        connected_client._orders[70] = ib_trade
+
+        result = await connected_client.get_order_status(70)
+
+        assert result is not None
+        assert result["status"] == "Filled"
+        assert result["filled"] == 1
+        assert result["remaining"] == 0
+        assert result["avgFillPrice"] == 6050.25
+
+    @pytest.mark.asyncio
+    async def test_order_not_found(self, connected_client):
+        """Untracked order → returns None."""
+        result = await connected_client.get_order_status(999)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_not_connected(self, client):
+        """Not connected → returns None."""
+        client._connected = False
+
+        result = await client.get_order_status(70)
+
+        assert result is None
+
+
+# =============================================================================
+# cancel_all_open_orders() Tests
+# =============================================================================
+
+
+class TestIBKRClientCancelAllOpenOrders:
+    """Tests for IBKRClient.cancel_all_open_orders()."""
+
+    @pytest.mark.asyncio
+    async def test_cancels_open_orders(self, connected_client, mock_ib):
+        """Cancels all orders with open status."""
+        submitted = make_ib_trade(order_id=80, status="Submitted")
+        presubmitted = make_ib_trade(order_id=81, status="PreSubmitted")
+        filled = make_ib_trade(order_id=82, status="Filled")
+        connected_client._orders = {80: submitted, 81: presubmitted, 82: filled}
+
+        result = await connected_client.cancel_all_open_orders()
+
+        assert result == 2  # Only submitted + presubmitted
+        assert mock_ib.cancelOrder.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_no_open_orders(self, connected_client, mock_ib):
+        """No open orders → returns 0."""
+        filled = make_ib_trade(order_id=83, status="Filled")
+        connected_client._orders = {83: filled}
+
+        result = await connected_client.cancel_all_open_orders()
+
+        assert result == 0
+        mock_ib.cancelOrder.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_not_connected(self, client):
+        """Not connected → returns 0."""
+        client._connected = False
+
+        result = await client.cancel_all_open_orders()
+
+        assert result == 0

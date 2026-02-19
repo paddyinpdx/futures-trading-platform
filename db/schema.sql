@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict GmPqFKtZuZbmLLzWKssRl5Qa3YvVU7g4dZ5xlcF950ZOjXTquqj3W32lwrH4GHg
+\restrict OwIhrJBvmy3UeflznpNyw1hdwpUq4NubtdTKVeu9uKrMtbNsdhFBfzm6s7KWk6e
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -629,6 +629,7 @@ CREATE TABLE public.trades (
     expires_at timestamp with time zone,
     pnl_points numeric(10,2),
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
+    stop_order_id character varying(50),
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying, 'cancelled'::character varying, 'expired'::character varying, 'invalidated'::character varying])::text[])))
@@ -718,7 +719,7 @@ COMMENT ON COLUMN public.trades.peak_pnl_pts IS '[Performance] Highest P&L in po
 -- Name: COLUMN trades.entry_order_id; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.entry_order_id IS '[Entry] Schwab order ID for live entry orders';
+COMMENT ON COLUMN public.trades.entry_order_id IS '[Entry] IBKR order ID for live entry orders';
 
 
 --
@@ -852,6 +853,13 @@ COMMENT ON COLUMN public.trades.expires_at IS 'When this pending order expires. 
 --
 
 COMMENT ON COLUMN public.trades.pnl_points IS '[Performance] P&L in points per contract (weighted avg across all exits)';
+
+
+--
+-- Name: COLUMN trades.stop_order_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trades.stop_order_id IS '[Stop] IBKR order ID for live stop loss orders';
 
 
 --
@@ -1491,5 +1499,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict GmPqFKtZuZbmLLzWKssRl5Qa3YvVU7g4dZ5xlcF950ZOjXTquqj3W32lwrH4GHg
+\unrestrict OwIhrJBvmy3UeflznpNyw1hdwpUq4NubtdTKVeu9uKrMtbNsdhFBfzm6s7KWk6e
 

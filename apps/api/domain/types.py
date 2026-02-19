@@ -74,6 +74,15 @@ class TradingEngineProtocol(Protocol):
 # =============================================================================
 
 
+class OrderStatusDict(TypedDict):
+    """IBKR order status returned by IBKRClient.get_order_status()."""
+
+    status: str  # e.g. "Submitted", "Filled", "Cancelled"
+    filled: int
+    remaining: int
+    avgFillPrice: float
+
+
 class TradeRow(TypedDict, total=False):
     """Raw database row from trades table."""
 
@@ -95,6 +104,7 @@ class TradeRow(TypedDict, total=False):
     tags: str
     peak_pnl_pts: Decimal
     entry_order_id: Optional[str]
+    stop_order_id: Optional[str]
     live: bool
     price_source: str
     config_snapshot: Optional[JsonValue]
@@ -231,6 +241,9 @@ class TradeUpdateInput(TypedDict, total=False):
     ema_reclaim_start: Optional[datetime]
     approval_required: bool
     status: str
+    entry_order_id: Optional[str]
+    stop_order_id: Optional[str]
+    live: bool
 
 
 class PendingTradeUpdateInput(TypedDict, total=False):

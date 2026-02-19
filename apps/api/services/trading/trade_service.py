@@ -94,6 +94,7 @@ from .trade_monitoring_service import (
 
 # Type checking imports
 if TYPE_CHECKING:
+    from brokers.ibkr.client import IBKRClient
     from schemas.system_config import AccountConfig
 
 
@@ -142,11 +143,13 @@ class TradeService:
         system_config: SystemConfig,
         price_provider: Optional[PriceProvider] = None,
         qualification_config: Optional[QualificationConfigDict] = None,
+        ibkr_client: Optional["IBKRClient"] = None,
     ):
         self.db = db_pool
         self.system_config = system_config
         self.tz = pytz.timezone(system_config.timezone)
         self.live_trading = system_config.live_trading
+        self._ibkr = ibkr_client
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
@@ -746,6 +749,10 @@ class TradeService:
         else:
             peak_pnl_pts = current_peak
 
+        # Cancel broker stop order and place exit order (if live trading)
+        if self.live_trading and self._ibkr and not trade.get("backtest_run_id"):
+            await self._cancel_broker_orders_for_trade(trade)
+
         # Close trade via repository — stores only pnl_points (dollars/pct derived at read time)
         # Note: exit_reason is NOT written to trades table; it's in trade_exits.
         # We inject it into the returned dict below for downstream consumers.
@@ -1069,6 +1076,25 @@ class TradeService:
         for trade_id, stop_points in result.tighter_stop_triggers:
             await self.trade_repo.activate_tighter_stop(trade_id, stop_points)
 
+            # Modify broker stop order if live trading
+            if self.live_trading and self._ibkr:
+                ts_trade = await self.trade_repo.get_trade_by_id(trade_id)
+                if ts_trade:
+                    stop_oid = ts_trade.get("stop_order_id")
+                    if stop_oid:
+                        ts_entry = float(ts_trade["entry_price"])
+                        ts_dir = ts_trade["direction"]
+                        if ts_dir in ("bullish", "long"):
+                            new_stop_price = ts_entry - stop_points
+                        else:
+                            new_stop_price = ts_entry + stop_points
+                        modified = await self._ibkr.modify_stop_order(int(stop_oid), new_stop_price)
+                        if not modified:
+                            log_warning(
+                                f"Failed to modify broker stop order {stop_oid} "
+                                f"for tighter stop on trade {trade_id}"
+                            )
+
         # Execute scale-out partial exits
         for scale_out_decision in result.scale_out_exits:
             partial_result = await self.partial_close_trade(
@@ -1078,6 +1104,45 @@ class TradeService:
                 exit_reason=scale_out_decision.exit_reason,
                 time_context=time_context,
             )
+
+            # Place broker exit order for scale-out and modify stop quantity
+            if self.live_trading and self._ibkr:
+                so_trade = scale_out_decision.trade
+                so_dir = so_trade["direction"]
+                so_exit_action = "SELL" if so_dir in ("bullish", "long") else "BUY"
+                await self._ibkr.place_market_order(
+                    so_trade["ticker"],
+                    so_exit_action,
+                    scale_out_decision.quantity,
+                )
+                # Modify stop order to match reduced quantity
+                so_stop_oid = so_trade.get("stop_order_id")
+                if so_stop_oid and partial_result["remaining_quantity"] > 0:
+                    # Re-read trade to get current stop price
+                    so_trade_fresh = await self.trade_repo.get_trade_by_id(
+                        scale_out_decision.trade_id
+                    )
+                    if so_trade_fresh:
+                        so_exit_raw = so_trade_fresh.get("exit_settings")
+                        if isinstance(so_exit_raw, str):
+                            so_exit_raw = json.loads(so_exit_raw)
+                        so_exit = (
+                            cast(ExitSettingsDict, so_exit_raw)
+                            if isinstance(so_exit_raw, dict)
+                            else None
+                        )
+                        so_stop_pts = so_exit.get("stop_loss_points") if so_exit else None
+                        if so_stop_pts is not None:
+                            so_entry = float(so_trade_fresh["entry_price"])
+                            if so_dir in ("bullish", "long"):
+                                so_stop_price = so_entry - float(so_stop_pts)
+                            else:
+                                so_stop_price = so_entry + float(so_stop_pts)
+                            await self._ibkr.modify_stop_order(
+                                int(so_stop_oid),
+                                so_stop_price,
+                                new_quantity=partial_result["remaining_quantity"],
+                            )
 
             # Publish scale-out event (subscriber handles WebSocket + TTS)
             trade = scale_out_decision.trade
@@ -1351,14 +1416,35 @@ class TradeService:
         """
         Check live broker orders for status updates.
 
+        Safety net: syncs broker order status back to DB. Since we use market
+        orders that fill instantly, the primary integration is in the trade
+        lifecycle methods. This catches edge cases.
+
         Args:
             ticker: Ticker symbol to check
 
         Returns:
             List of trades with updated status (if any broker orders filled)
         """
-        log_debug("Live order checking not implemented — IBKR order management pending")
-        return []
+        if not self.live_trading or not self._ibkr:
+            return []
+
+        open_trades = await self.trade_repo.get_open_trades_by_ticker(ticker)
+        updated: List[TradeRow] = []
+        for trade in open_trades:
+            entry_oid = trade.get("entry_order_id")
+            if not entry_oid:
+                continue
+            status = await self._ibkr.get_order_status(int(entry_oid))
+            if status and status.get("status") == "Filled":
+                fill_price = status.get("avgFillPrice")
+                if fill_price and float(fill_price) != float(trade["entry_price"]):
+                    log_info(
+                        f"Order {entry_oid} fill price ${fill_price} differs from "
+                        f"entry ${trade['entry_price']} — update may be needed"
+                    )
+                    updated.append(trade)
+        return updated
 
     async def close_all_eod(
         self, current_price: float, simulation_timestamp: Optional[datetime] = None
@@ -2016,6 +2102,30 @@ class TradeService:
         # field distinguishes backtest trades - no special upsert logic needed.
         trade = await self.trade_repo.create_trade(trade_data)
 
+        # Place broker orders if live trading is enabled (not backtest, not paper)
+        if self.live_trading and self._ibkr and not backtest_run_id:
+            stop_loss_pts_for_broker = (
+                exit_settings_resolved.get("stop_loss_points") if exit_settings_resolved else None
+            )
+            entry_oid, stop_oid = await self._place_broker_orders_for_trade(
+                trade, stop_loss_pts_for_broker
+            )
+            if entry_oid is None:
+                # Entry order failed — cancel the DB trade to avoid orphaned state
+                log_error(f"Cancelling trade {trade['id']} due to broker entry order failure")
+                await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
+                raise ValueError("Broker entry order failed — trade cancelled")
+
+            # Persist broker order IDs and set live=True
+            updated_trade = await self.trade_repo.update_broker_order_ids(
+                trade["id"],
+                entry_order_id=str(entry_oid),
+                stop_order_id=str(stop_oid) if stop_oid else None,
+                live=True,
+            )
+            if updated_trade:
+                trade = updated_trade
+
         # Log the trade with exit_settings info
         stop_price: Optional[float] = None
         target_price: Optional[float] = None
@@ -2143,6 +2253,96 @@ class TradeService:
             )
 
         return trade
+
+    # =========================================================================
+    # PRIVATE - Broker Order Helpers
+    # =========================================================================
+
+    async def _place_broker_orders_for_trade(
+        self,
+        trade: TradeRow,
+        stop_loss_points: Optional[float],
+    ) -> tuple[Optional[int], Optional[int]]:
+        """
+        Place entry market order + stop order for a live trade.
+
+        Called from _create_trade() and trigger_pending_orders() when
+        live_trading is enabled and IBKR is connected.
+
+        Returns:
+            (entry_order_id, stop_order_id) — either may be None on failure
+        """
+        if not self._ibkr or not self._ibkr.is_connected():
+            log_warning("Cannot place broker orders: IBKR not connected")
+            return None, None
+
+        ticker = trade["ticker"]
+        direction = trade["direction"]
+        entry_price = float(trade["entry_price"])
+        # IMPORTANT: Use remaining_quantity for triggered pending orders that
+        # may have been partially filled; use initial_quantity for new trades
+        qty_val = trade.get("remaining_quantity")
+        quantity: int = qty_val if qty_val is not None else trade["quantity"]
+
+        # Determine order action based on direction
+        entry_action = "BUY" if direction in ("bullish", "long") else "SELL"
+        stop_action = "SELL" if direction in ("bullish", "long") else "BUY"
+
+        # Place entry market order
+        entry_order_id = await self._ibkr.place_market_order(ticker, entry_action, quantity)
+        if entry_order_id is None:
+            log_error(f"IBKR entry order failed for trade {trade['id']}")
+            return None, None
+
+        # Place stop order (if stop loss configured)
+        stop_order_id: Optional[int] = None
+        if stop_loss_points is not None and stop_loss_points > 0:
+            if direction in ("bullish", "long"):
+                stop_price = entry_price - stop_loss_points
+            else:
+                stop_price = entry_price + stop_loss_points
+
+            stop_order_id = await self._ibkr.place_stop_order(
+                ticker, stop_action, quantity, stop_price
+            )
+            if stop_order_id is None:
+                log_error(
+                    f"IBKR stop order failed for trade {trade['id']} — "
+                    f"entry order {entry_order_id} is live without stop protection"
+                )
+
+        return entry_order_id, stop_order_id
+
+    async def _cancel_broker_orders_for_trade(self, trade: TradeRow) -> None:
+        """
+        Cancel stop order and place exit market order for a trade being closed.
+
+        Called from close_trade() when live_trading is enabled.
+        """
+        if not self._ibkr or not self._ibkr.is_connected():
+            return
+
+        ticker = trade["ticker"]
+        direction = trade["direction"]
+        qty_val = trade.get("remaining_quantity")
+        quantity: int = qty_val if qty_val is not None else trade["quantity"]
+
+        # Cancel the stop order first
+        stop_oid = trade.get("stop_order_id")
+        if stop_oid:
+            cancelled = await self._ibkr.cancel_order(int(stop_oid))
+            if not cancelled:
+                log_warning(f"Failed to cancel stop order {stop_oid} for trade {trade['id']}")
+
+        # Place exit market order (opposite action to entry)
+        exit_action = "SELL" if direction in ("bullish", "long") else "BUY"
+        if quantity > 0:
+            exit_oid = await self._ibkr.place_market_order(ticker, exit_action, quantity)
+            if exit_oid is None:
+                log_error(
+                    f"IBKR exit order failed for trade {trade['id']} — "
+                    f"manual intervention may be needed"
+                )
 
     # =========================================================================
     # PRIVATE - Helpers

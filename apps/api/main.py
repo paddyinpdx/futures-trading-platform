@@ -154,24 +154,34 @@ async def get_db_pool():
                 system_config,
                 price_provider,
                 qualification_config,
+                ibkr_client=None,  # Set after IBKRClient is created below
             )
 
-            # Initialize IBKRClient from broker config
-            from brokers.ibkr.client import IBKRClient
+            # Initialize IBKRClient from broker config (optional — app works without IBKR)
+            try:
+                from brokers.ibkr.client import IBKRClient
 
-            broker_config = config.get("broker", {})
-            ibkr_host = os.environ.get(
-                "IBKR_GATEWAY_HOST", broker_config.get("gateway_host", "ib-gateway")
-            )
-            ibkr_mode = os.environ.get("IBKR_TRADING_MODE", broker_config.get("mode", "paper"))
-            ibkr_port = int(
-                os.environ.get(
-                    "IBKR_GATEWAY_PORT",
-                    broker_config.get("paper_port" if ibkr_mode == "paper" else "live_port", 4002),
+                broker_config = config.get("broker", {})
+                ibkr_host = os.environ.get(
+                    "IBKR_GATEWAY_HOST", broker_config.get("gateway_host", "ib-gateway")
                 )
-            )
-            ibkr_client = IBKRClient(host=ibkr_host, port=ibkr_port)
-            log_info(f"IBKRClient configured: {ibkr_host}:{ibkr_port} ({ibkr_mode})")
+                ibkr_mode = os.environ.get("IBKR_TRADING_MODE", broker_config.get("mode", "paper"))
+                ibkr_port = int(
+                    os.environ.get(
+                        "IBKR_GATEWAY_PORT",
+                        broker_config.get(
+                            "paper_port" if ibkr_mode == "paper" else "live_port", 4002
+                        ),
+                    )
+                )
+                ibkr_client = IBKRClient(host=ibkr_host, port=ibkr_port)
+                log_info(f"IBKRClient configured: {ibkr_host}:{ibkr_port} ({ibkr_mode})")
+
+                # Wire IBKRClient into TradeService for order management
+                trading_engine._ibkr = ibkr_client
+            except Exception as e:  # noqa: BLE001 - IBKR is optional
+                log_warning(f"IBKRClient not available: {e}")
+                log_info("Continuing without IBKR — no live price streaming or order management")
 
             # Initialize PriceService (singleton for unified price operations)
             from services.price_service import init_price_service

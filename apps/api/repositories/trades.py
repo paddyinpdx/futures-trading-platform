@@ -632,6 +632,53 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(query, stop_loss_points, trade_id)
         return cast(TradeRow, row) if row else None
 
+    async def update_broker_order_ids(
+        self,
+        trade_id: UUID,
+        entry_order_id: Optional[str] = None,
+        stop_order_id: Optional[str] = None,
+        live: Optional[bool] = None,
+    ) -> Optional[TradeRow]:
+        """
+        Update broker order IDs and live flag on a trade.
+
+        Called after placing entry/stop orders on IBKR to track order IDs.
+
+        Args:
+            trade_id: The trade UUID
+            entry_order_id: IBKR order ID for entry market order
+            stop_order_id: IBKR order ID for stop loss order
+            live: Whether trade has live broker orders
+
+        Returns:
+            Updated trade row, or None if not found
+        """
+        sets: list[str] = []
+        params: list[object] = []
+        idx = 1
+
+        if entry_order_id is not None:
+            sets.append(f"entry_order_id = ${idx}")
+            params.append(entry_order_id)
+            idx += 1
+        if stop_order_id is not None:
+            sets.append(f"stop_order_id = ${idx}")
+            params.append(stop_order_id)
+            idx += 1
+        if live is not None:
+            sets.append(f"live = ${idx}")
+            params.append(live)
+            idx += 1
+
+        if not sets:
+            return await self.get_trade_by_id(trade_id)
+
+        sets_str = ", ".join(sets)
+        params.append(trade_id)
+        query = f"UPDATE trades SET {sets_str} WHERE id = ${idx} RETURNING *"
+        row = await self.fetchrow(query, *params)
+        return cast(TradeRow, row) if row else None
+
     # =========================================================================
     # Trade Monitoring Updates (moved from TradeManager)
     # =========================================================================
