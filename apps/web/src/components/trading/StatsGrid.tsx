@@ -48,10 +48,10 @@ export function StatsGrid({
     <div
       className={`grid gap-4 ${
         circuitBreaker?.triggered
-          ? (showEquity ? 'md:grid-cols-8' : 'md:grid-cols-6')
+          ? (showEquity ? 'md:grid-cols-7' : 'md:grid-cols-5')
           : showEquity
-          ? 'md:grid-cols-7'
-          : 'md:grid-cols-5'
+          ? 'md:grid-cols-6'
+          : 'md:grid-cols-4'
       }`}
     >
       <Card>
@@ -78,10 +78,13 @@ export function StatsGrid({
           <CardTitle className='text-sm font-medium'>Win / Loss</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className='text-xl font-bold'>
-            <span className='text-green-500'>{wins}</span>
-            {' / '}
-            <span className='text-red-500'>{losses}</span>
+          <div className='flex items-baseline gap-2'>
+            <span className='text-2xl font-bold'>
+              <span className='text-green-500'>{wins}</span>
+              {' / '}
+              <span className='text-red-500'>{losses}</span>
+            </span>
+            <span className='text-sm font-medium'>{winRate.toFixed(0)}%</span>
           </div>
         </CardContent>
       </Card>
@@ -134,7 +137,7 @@ export function StatsGrid({
       {maxDrawdown != null && maxDrawdown < 0 && (
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Max Daily DD</CardTitle>
+            <CardTitle className='text-sm font-medium'>Max Daily Drawdown</CardTitle>
           </CardHeader>
           <CardContent>
             <div className='flex items-baseline gap-2 text-red-500'>
@@ -179,15 +182,6 @@ export function StatsGrid({
           </CardContent>
         </Card>
       )}
-
-      <Card>
-        <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-          <CardTitle className='text-sm font-medium'>Win Rate</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className='text-2xl font-bold'>{winRate.toFixed(0)}%</div>
-        </CardContent>
-      </Card>
     </div>
   )
 }

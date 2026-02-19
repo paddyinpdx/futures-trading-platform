@@ -7,6 +7,7 @@ import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { isFuturesSession } from '@/utils/market'
 import { Settings } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
@@ -68,8 +69,8 @@ export function Header() {
           />
         </div>
 
-        {/* Ticker Prices Area - hidden in historical mode */}
-        {!isHistorical && (
+        {/* Ticker Prices Area - shown during futures session (Sun 15:00 PT – Fri 15:00 PT) */}
+        {isFuturesSession() && (
           <div className='ml-6 flex items-center gap-6 border-l pl-6'>
             {tickerPrices['MES'] && (
               <TickerDisplay
