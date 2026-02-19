@@ -55,7 +55,6 @@ class PendingTradeUpdate(BaseModel):
     limit_price: Optional[Decimal] = None
     price_stop_loss: Optional[Decimal] = None
     price_profit_target: Optional[Decimal] = None
-    price_breakeven: Optional[Decimal] = None
 
 
 class ManualTradeRequest(BaseModel):
@@ -71,8 +70,6 @@ class ManualTradeRequest(BaseModel):
     price: float
     price_profit_target: Optional[float] = None
     price_stop_loss: Optional[float] = None
-    breakeven_mode: Literal["price_pct", "price_level"] = "price_pct"
-    price_breakeven: Optional[float] = None
 
     @field_validator("ticker")
     @classmethod
@@ -112,7 +109,7 @@ class ExitConditionsUpdate(BaseModel):
 
     Send the list of exit condition identifiers that should be enabled.
     Conditions NOT in the list that were previously enabled will be disabled.
-    Valid identifiers: ema_exit, trailing, breakeven
+    Valid identifiers: ema_exit
     """
 
     conditions: list[str]

@@ -19,7 +19,6 @@ interface PendingOrderValues {
   limit_price: number
   price_stop_loss?: number | null
   price_profit_target?: number | null
-  price_breakeven?: number | null
   trading_account?: string
 }
 
@@ -57,7 +56,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   // Price management
   const [priceProfitTarget, setPriceProfitTarget] = useState<string>('')
   const [priceStopLoss, setPriceStopLoss] = useState<string>('')
-  const [priceBreakeven, setPriceBreakeven] = useState<string>('')
 
   // Get current price for selected ticker
   const currentPrice = tickerPrices?.[ticker]?.current || null
@@ -93,7 +91,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setLimitPrice(editingOrder.limit_price.toString())
       setPriceStopLoss(editingOrder.price_stop_loss?.toString() || '')
       setPriceProfitTarget(editingOrder.price_profit_target?.toString() || '')
-      setPriceBreakeven(editingOrder.price_breakeven?.toString() || '')
       if (editingOrder.trading_account) {
         setAccount(editingOrder.trading_account)
       }
@@ -161,7 +158,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           limit_price: price,
           price_profit_target: targetVal,
           price_stop_loss: stopVal,
-          price_breakeven: priceBreakeven ? parseFloat(priceBreakeven) : null,
         })
         toast.success('Pending order updated')
       } else {
@@ -175,8 +171,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           target_mode: 'price_level',
           price_profit_target: targetVal || undefined,
           price_stop_loss: stopVal || undefined,
-          breakeven_mode: 'price_level',
-          price_breakeven: priceBreakeven ? parseFloat(priceBreakeven) : undefined,
         })
         toast.success(
           `${direction === 'long' ? 'Long' : 'Short'} position opened on ${ticker} at $${
@@ -191,7 +185,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setTicker('MES1')
       setPriceProfitTarget('')
       setPriceStopLoss('')
-      setPriceBreakeven('')
       setLimitPrice('')
     } catch (error) {
       console.error(
@@ -210,7 +203,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setLimitPrice('')
       setPriceProfitTarget('')
       setPriceStopLoss('')
-      setPriceBreakeven('')
     }
     onOpenChange(open)
   }
@@ -268,14 +260,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                     <span className='text-muted-foreground'>Profit Target</span>
                     <span className='font-mono font-medium text-green-500'>
                       ${parseFloat(priceProfitTarget).toFixed(2)}
-                    </span>
-                  </div>
-                )}
-                {priceBreakeven && (
-                  <div className='flex justify-between'>
-                    <span className='text-muted-foreground'>Breakeven</span>
-                    <span className='font-mono font-medium text-blue-500'>
-                      ${parseFloat(priceBreakeven).toFixed(2)}
                     </span>
                   </div>
                 )}
@@ -451,24 +435,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                   placeholder={direction === 'long'
                     ? 'Above entry (e.g., entry + 25)'
                     : 'Below entry (e.g., entry - 25)'}
-                  className='flex-1 px-3 py-2 border rounded font-mono text-sm'
-                />
-              </div>
-            </div>
-
-            {/* Breakeven */}
-            <div>
-              <label className='text-sm text-muted-foreground mb-1 block'>
-                Breakeven Trigger <span className='text-xs'>(optional)</span>
-              </label>
-              <div className='flex items-center gap-2'>
-                <span className='text-sm'>$</span>
-                <input
-                  type='number'
-                  step='0.25'
-                  value={priceBreakeven}
-                  onChange={(e) => setPriceBreakeven(e.target.value)}
-                  placeholder='Move stop to entry when price reaches this level'
                   className='flex-1 px-3 py-2 border rounded font-mono text-sm'
                 />
               </div>

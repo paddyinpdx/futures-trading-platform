@@ -214,8 +214,6 @@ class TradeOpenedResponse(BaseModel):
     ticker: Optional[str] = None
     price_profit_target: Optional[float] = None
     price_stop_loss: Optional[float] = None
-    breakeven_mode: Optional[str] = None
-    price_breakeven: Optional[float] = None
 
 
 class PendingTradeResponse(BaseModel):
@@ -253,8 +251,6 @@ class ManualTradeOpenedResponse(BaseModel):
     ticker: str
     price_profit_target: Optional[float] = None
     price_stop_loss: Optional[float] = None
-    breakeven_mode: Optional[str] = None
-    price_breakeven: Optional[float] = None
 
     class Config:
         json_schema_extra = {
@@ -266,8 +262,6 @@ class ManualTradeOpenedResponse(BaseModel):
                 "ticker": "MES1",
                 "price_profit_target": 6070.00,
                 "price_stop_loss": 6040.00,
-                "breakeven_mode": "after_target",
-                "price_breakeven": 6055.00,
             }
         }
 
@@ -439,9 +433,9 @@ class TradeItem(BaseModel):
     # Target/stop fields
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
-    price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
-    breakeven_triggered: Optional[bool] = Field(default=None, description="Breakeven triggered")
+    tighter_stop_triggered: Optional[bool] = Field(
+        default=None, description="Whether tighter stop was triggered"
+    )
 
     # EMA tracking
     ema_reclaimed: Optional[bool] = Field(default=None, description="EMA reclaimed status")
@@ -453,7 +447,7 @@ class TradeItem(BaseModel):
     )
     exit_settings: Optional[dict[str, Any]] = Field(
         default=None,
-        description="Resolved exit settings (stop_loss, take_profit, breakeven, trailing, ema_exit)",
+        description="Resolved exit settings (stop_loss_points, take_profit, ema_exit)",
     )
     price_source: Optional[str] = Field(default=None, description="Price source")
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
@@ -659,7 +653,7 @@ class OpenTradesResponse(BaseModel):
                         "quantity": 10,
                         "initial_quantity": 10,
                         "remaining_quantity": 5,
-                        "runner_breakeven_triggered": True,
+                        "tighter_stop_triggered": True,
                         "partial_exits": [
                             {
                                 "sequence": 1,
@@ -759,7 +753,6 @@ class PositionsSummaryResponse(BaseModel):
 
     open_count: int = Field(description="Number of open positions")
     closed_count: int = Field(description="Number of closed positions today")
-    breakeven_count: int = Field(description="Number of positions at breakeven")
     total_pnl_dollars: float = Field(description="Total P&L in dollars")
     exit_breakdown: dict[str, int] = Field(
         default_factory=dict,
@@ -824,7 +817,6 @@ class TradeStatsResponse(BaseModel):
     wins: int = Field(description="Number of winning trades (pnl > 0)")
     losses: int = Field(description="Number of losing trades (pnl < 0)")
     open_count: int = Field(default=0, description="Number of currently open trades (today only)")
-    breakeven_count: int = Field(default=0, description="Open trades at breakeven (today only)")
     carried_over_count: int = Field(
         default=0, description="Trades opened on this date but closed on a later date"
     )
@@ -901,7 +893,6 @@ class TradeStatsResponse(BaseModel):
                 "wins": 5,
                 "losses": 3,
                 "open_count": 0,
-                "breakeven_count": 0,
                 "win_rate": 62.5,
                 "total_pnl_dollars": 533.60,
                 "total_points": 12.5,
@@ -952,9 +943,6 @@ class OpenPosition(BaseModel):
     # Scale-out fields
     initial_quantity: Optional[int] = Field(default=None, description="Original position size")
     remaining_quantity: Optional[int] = Field(default=None, description="Contracts still open")
-    runner_breakeven_triggered: Optional[bool] = Field(
-        default=False, description="Whether runner breakeven was triggered"
-    )
     partial_exits: Optional[list["PartialExitItem"]] = Field(
         default=None, description="Partial exits taken (scale-out)"
     )
@@ -990,15 +978,13 @@ class OpenPosition(BaseModel):
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
-    price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
     scale_out_targets: Optional[list["ScaleOutTargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
 
     # Trade metadata
-    breakeven_triggered: Optional[bool] = Field(
-        default=False, description="Whether breakeven was triggered"
+    tighter_stop_triggered: Optional[bool] = Field(
+        default=False, description="Whether tighter stop was triggered"
     )
     is_live: Optional[bool] = Field(default=False, description="Whether trade is live")
     tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")
@@ -1087,15 +1073,13 @@ class ClosedPosition(BaseModel):
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    breakeven_mode: Optional[str] = Field(default=None, description="Breakeven mode")
-    price_breakeven: Optional[float] = Field(default=None, description="Breakeven price")
     scale_out_targets: Optional[list["ScaleOutTargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
 
     # Trade metadata
-    breakeven_triggered: Optional[bool] = Field(
-        default=False, description="Whether breakeven was triggered"
+    tighter_stop_triggered: Optional[bool] = Field(
+        default=False, description="Whether tighter stop was triggered"
     )
     is_live: Optional[bool] = Field(default=False, description="Whether trade was live")
     tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")

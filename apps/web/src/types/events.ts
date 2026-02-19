@@ -88,7 +88,7 @@ export interface OpenPosition {
   max_drawdown_dollars: number
   profit_target: number | null
   stop_loss: number | null
-  breakeven_triggered: boolean
+  tighter_stop_triggered: boolean
   management_mode: string | null
   is_live: boolean
   tags: string
@@ -98,8 +98,6 @@ export interface OpenPosition {
   target_mode: string
   price_profit_target: number | null
   price_stop_loss: number | null
-  breakeven_mode: string
-  price_breakeven: number | null
   instrument_type: string
   contract_multiplier: number
   quantity: number
@@ -137,8 +135,6 @@ export interface PendingOrder {
   target_mode?: string
   price_profit_target?: number | null
   price_stop_loss?: number | null
-  breakeven_mode?: string | null
-  price_breakeven?: number | null
   is_live?: boolean
   approval_required?: boolean
   /** Why pending order was cancelled (null if still active) */
@@ -149,7 +145,6 @@ export interface PositionsSummary {
   open_count: number
   closed_count: number
   pending_count: number
-  breakeven_count: number
   total_pnl_dollars: number
   total_points?: number
   exit_breakdown?: Record<string, number>

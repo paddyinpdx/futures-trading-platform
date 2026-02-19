@@ -395,20 +395,18 @@ export function PositionCard({
                     <div className='flex items-center justify-end gap-1 text-xs'>
                       <span
                         className={`font-medium ${
-                          position.breakeven_triggered ? 'text-blue-500' : ''
+                          position.tighter_stop_triggered ? 'text-amber-500' : ''
                         }`}
                       >
-                        {position.breakeven_triggered
-                          ? `$${(position.price_breakeven ?? position.entry_price).toFixed(2)}`
-                          : position.price_stop_loss
+                        {position.price_stop_loss
                           ? `$${position.price_stop_loss.toFixed(2)}`
                           : position.stop_loss
                           ? `${position.stop_loss}%`
                           : 'None'}
                       </span>
-                      {position.breakeven_triggered && (
-                        <span className='px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-500 border border-blue-500/20'>
-                          BE
+                      {position.tighter_stop_triggered && (
+                        <span className='px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
+                          TS
                         </span>
                       )}
                     </div>
@@ -447,20 +445,18 @@ export function PositionCard({
                     <div className='flex items-center justify-end gap-1'>
                       <span
                         className={`font-medium ${
-                          !isClosed && position.breakeven_triggered ? 'text-blue-500' : ''
+                          !isClosed && position.tighter_stop_triggered ? 'text-amber-500' : ''
                         }`}
                       >
-                        {position.breakeven_triggered
-                          ? `$${formatPrice(position.price_breakeven ?? position.entry_price)}`
-                          : position.price_stop_loss
+                        {position.price_stop_loss
                           ? `$${formatPrice(position.price_stop_loss)}`
                           : position.stop_loss
                           ? `${position.stop_loss}%`
                           : 'None'}
                       </span>
-                      {!isClosed && position.breakeven_triggered && (
-                        <span className='text-xs px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-500 border border-blue-500/20'>
-                          BE
+                      {!isClosed && position.tighter_stop_triggered && (
+                        <span className='text-xs px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
+                          TS
                         </span>
                       )}
                       {!isClosed && (

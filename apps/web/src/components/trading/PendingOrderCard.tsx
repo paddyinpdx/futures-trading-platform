@@ -209,21 +209,6 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
             </div>
           )}
 
-        {/* Breakeven */}
-        {order.price_breakeven && (
-          <div className='flex justify-between items-center text-sm'>
-            <span className='text-muted-foreground'>Breakeven Price</span>
-            <span
-              className={cn(
-                'font-medium',
-                isCancelled ? 'text-muted-foreground' : 'text-blue-500',
-              )}
-            >
-              {formatPrice(order.price_breakeven)}
-            </span>
-          </div>
-        )}
-
         {/* Action Buttons - only show for active pending orders */}
         {!isCancelled && (
           <div className='pt-2 flex gap-2'>

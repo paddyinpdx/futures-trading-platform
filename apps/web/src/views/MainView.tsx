@@ -41,7 +41,6 @@ export function MainView() {
       limit_price: number
       price_stop_loss?: number | null
       price_profit_target?: number | null
-      price_breakeven?: number | null
       trading_account?: string
     } | null
   >(null)
@@ -80,7 +79,6 @@ export function MainView() {
       limit_price: order.limit_price ?? 0,
       price_stop_loss: order.price_stop_loss,
       price_profit_target: order.price_profit_target,
-      price_breakeven: order.price_breakeven,
       trading_account: order.trading_account,
     })
     setShowManualTrade(true)

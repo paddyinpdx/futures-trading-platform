@@ -5,7 +5,7 @@ Uses testcontainers for real database testing:
 - create_partial_exit
 - get_next_exit_sequence
 - update_remaining_quantity
-- set_runner_breakeven
+- activate_tighter_stop
 - get_exits_for_trade
 - get_trades_with_remaining_quantity
 """
@@ -39,7 +39,7 @@ async def sample_trade(db):
         """
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
-            quantity, initial_quantity, remaining_quantity, runner_breakeven_triggered,
+            quantity, initial_quantity, remaining_quantity, tighter_stop_triggered,
             live, manual, tags, opened_at
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         """,
@@ -52,7 +52,7 @@ async def sample_trade(db):
         10,  # quantity
         10,  # initial_quantity
         10,  # remaining_quantity
-        False,  # runner_breakeven_triggered
+        False,  # tighter_stop_triggered
         False,
         True,
         "test",
@@ -76,7 +76,7 @@ async def sample_trade_with_partial_exits(db, sample_trade):
         1,
         3,
         Decimal("6010.00"),
-        "target_1",
+        "remainder_tp",
         Decimal("10.00"),
         datetime.now(pytz.UTC),
     )
@@ -91,7 +91,7 @@ async def sample_trade_with_partial_exits(db, sample_trade):
         2,
         3,
         Decimal("6020.00"),
-        "target_2",
+        "remainder_tp",
         Decimal("20.00"),
         datetime.now(pytz.UTC),
     )
@@ -119,7 +119,7 @@ class TestCreatePartialExit:
             exit_sequence=1,
             quantity=5,
             exit_price=6010.0,
-            exit_reason="target_1",
+            exit_reason="remainder_tp",
             pnl_points=10.0,
             closed_at=datetime.now(pytz.UTC),
         )
@@ -129,7 +129,7 @@ class TestCreatePartialExit:
         assert result["trade_id"] == sample_trade
         assert result["exit_sequence"] == 1
         assert result["quantity"] == 5
-        assert result["exit_reason"] == "target_1"
+        assert result["exit_reason"] == "remainder_tp"
         assert float(result["pnl_points"]) == 10.0
 
     @pytest.mark.asyncio
@@ -140,7 +140,7 @@ class TestCreatePartialExit:
             exit_sequence=1,
             quantity=3,
             exit_price=6010.0,
-            exit_reason="target_1",
+            exit_reason="remainder_tp",
             pnl_points=10.0,
             closed_at=datetime.now(pytz.UTC),
         )
@@ -149,7 +149,7 @@ class TestCreatePartialExit:
             exit_sequence=2,
             quantity=3,
             exit_price=6020.0,
-            exit_reason="target_2",
+            exit_reason="remainder_tp",
             pnl_points=20.0,
             closed_at=datetime.now(pytz.UTC),
         )
@@ -220,35 +220,58 @@ class TestUpdateRemainingQuantity:
 
 
 # =============================================================================
-# Tests: set_runner_breakeven
+# Tests: activate_tighter_stop
 # =============================================================================
 
 
-class TestSetRunnerBreakeven:
-    """Test setting runner breakeven flag."""
+class TestActivateTighterStop:
+    """Test activating tighter stop."""
 
     @pytest.mark.asyncio
-    async def test_set_runner_breakeven(self, trade_repo, sample_trade, db):
-        """Should set runner_breakeven_triggered to true."""
-        await trade_repo.set_runner_breakeven(sample_trade)
+    async def test_activate_tighter_stop(self, trade_repo, sample_trade, db):
+        """Should set tighter_stop_triggered to true and update stop_loss_points."""
+        import json
 
-        row = await db.fetchrow(
-            "SELECT runner_breakeven_triggered FROM trades WHERE id = $1",
+        # Set up exit_settings with stop_loss_points
+        await db.execute(
+            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            json.dumps({"stop_loss_points": 10.0}),
             sample_trade,
         )
-        assert row["runner_breakeven_triggered"] is True
+
+        await trade_repo.activate_tighter_stop(sample_trade, 3.0)
+
+        row = await db.fetchrow(
+            "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1",
+            sample_trade,
+        )
+        assert row["tighter_stop_triggered"] is True
+        exit_settings = (
+            json.loads(row["exit_settings"])
+            if isinstance(row["exit_settings"], str)
+            else row["exit_settings"]
+        )
+        assert exit_settings["stop_loss_points"] == 3.0
 
     @pytest.mark.asyncio
-    async def test_set_runner_breakeven_idempotent(self, trade_repo, sample_trade, db):
-        """Setting twice should not error."""
-        await trade_repo.set_runner_breakeven(sample_trade)
-        await trade_repo.set_runner_breakeven(sample_trade)
+    async def test_activate_tighter_stop_idempotent(self, trade_repo, sample_trade, db):
+        """Calling twice should not error."""
+        import json
 
-        row = await db.fetchrow(
-            "SELECT runner_breakeven_triggered FROM trades WHERE id = $1",
+        await db.execute(
+            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            json.dumps({"stop_loss_points": 10.0}),
             sample_trade,
         )
-        assert row["runner_breakeven_triggered"] is True
+
+        await trade_repo.activate_tighter_stop(sample_trade, 3.0)
+        await trade_repo.activate_tighter_stop(sample_trade, 3.0)
+
+        row = await db.fetchrow(
+            "SELECT tighter_stop_triggered FROM trades WHERE id = $1",
+            sample_trade,
+        )
+        assert row["tighter_stop_triggered"] is True
 
 
 # =============================================================================
@@ -272,9 +295,9 @@ class TestGetExitsForTrade:
 
         assert len(exits) == 2
         assert exits[0]["exit_sequence"] == 1
-        assert exits[0]["exit_reason"] == "target_1"
+        assert exits[0]["exit_reason"] == "remainder_tp"
         assert exits[1]["exit_sequence"] == 2
-        assert exits[1]["exit_reason"] == "target_2"
+        assert exits[1]["exit_reason"] == "remainder_tp"
 
     @pytest.mark.asyncio
     async def test_nonexistent_trade_returns_empty(self, trade_repo):

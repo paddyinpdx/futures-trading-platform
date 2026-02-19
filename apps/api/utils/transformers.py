@@ -191,7 +191,6 @@ def transform_scale_out_fields(
     result: ScaleOutFieldsDict = {
         "initial_quantity": initial_qty,
         "remaining_quantity": remaining_qty,
-        "runner_breakeven_triggered": trade.get("runner_breakeven_triggered", False),
     }
 
     if partial_exits:
@@ -236,7 +235,7 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "trading_account": trade["trading_account"],
         "direction": get_direction(trade),
         "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
-        "breakeven_triggered": trade.get("breakeven_triggered", False),
+        "tighter_stop_triggered": trade.get("tighter_stop_triggered", False),
         "is_live": trade.get("live", False),
         "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
@@ -286,15 +285,11 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform profit target and stop loss fields.
 
     Extracts stop/target from exit_settings JSONB column.
-    - Stop loss: from stop_loss.static_price
-    - Profit targets: from scale_out.targets (the only mechanism for profit targets)
-
-    Note: take_profit.static_price has been removed. All profit targets use scale_out.
+    - Stop loss: from stop_loss_points
+    - Profit targets: from take_profit.remainder or scale_out.targets (HLS)
     """
     price_stop_loss = None
     price_profit_target = None
-    breakeven_mode = None
-    price_breakeven = None
     scale_out_targets = None
 
     exit_settings = trade.get("exit_settings")
@@ -309,10 +304,9 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 exit_settings = None
 
         if exit_settings and isinstance(exit_settings, dict):
-            # Extract stop_loss_points (new) or stop_loss.static_price (legacy)
+            # Extract stop_loss_points
             stop_loss_pts = safe_float(exit_settings.get("stop_loss_points"))
             if stop_loss_pts is not None:
-                # Convert points to price for display
                 entry_price = safe_float(trade.get("entry_price"))
                 direction = trade.get("direction", "long")
                 if entry_price:
@@ -320,28 +314,27 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                     price_stop_loss = (
                         entry_price - stop_loss_pts if is_long else entry_price + stop_loss_pts
                     )
-            else:
-                # Legacy format: stop_loss.static_price
-                stop_loss = exit_settings.get("stop_loss")
-                if stop_loss and isinstance(stop_loss, dict):
-                    price_stop_loss = safe_float(stop_loss.get("static_price"))
 
-            # Extract breakeven settings
-            breakeven = exit_settings.get("breakeven")
-            if breakeven and isinstance(breakeven, dict):
-                breakeven_mode = breakeven.get("mode", "price_pct")
-                price_breakeven = safe_float(breakeven.get("static_price"))
+            entry_price = safe_float(trade.get("entry_price"))
+            direction = trade.get("direction", "long")
+            is_long = direction in ("long", "bullish")
 
-            # Extract profit targets from scale_out.targets (the only mechanism)
+            # Extract profit target from take_profit.remainder
+            take_profit = exit_settings.get("take_profit")
+            if take_profit and isinstance(take_profit, dict):
+                remainder = take_profit.get("remainder")
+                if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
+                    points = safe_float(remainder.get("points"))
+                    if points and entry_price:
+                        price_profit_target = (
+                            entry_price + points if is_long else entry_price - points
+                        )
+
+            # Extract profit targets from scale_out.targets (HLS)
             scale_out = exit_settings.get("scale_out")
             if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
-                entry_price = safe_float(trade.get("entry_price"))
-                direction = trade.get("direction", "long")
-                is_long = direction in ("long", "bullish")
-
                 targets = scale_out.get("targets", [])
                 if targets and isinstance(targets, list):
-                    # Build scale_out_targets for multi-tier display
                     scale_out_targets = []
                     for target in targets:
                         if isinstance(target, dict):
@@ -358,8 +351,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                                     }
                                 )
 
-                    # Set price_profit_target from first target for backward compatibility
-                    if scale_out_targets:
+                    if scale_out_targets and price_profit_target is None:
                         price_profit_target = scale_out_targets[0]["price"]
 
     return {
@@ -367,9 +359,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
         "stop_loss": None,  # Legacy field removed
         "price_profit_target": price_profit_target,
         "price_stop_loss": price_stop_loss,
-        "breakeven_mode": breakeven_mode,
-        "price_breakeven": price_breakeven,
-        "scale_out_targets": scale_out_targets,  # Full tiered targets for display
+        "scale_out_targets": scale_out_targets,
     }
 
 

@@ -15,12 +15,7 @@ pydantic = pytest.importorskip("pydantic", reason="pydantic required for exit ru
 from services.trading._exit_rules import (
     check_stop_loss,
     check_take_profit,
-    check_breakeven,
-    check_trailing_stop,
-)
-from schemas.trading_profiles import (
-    BreakevenSettings,
-    TrailingSettings,
+    check_tighter_stop,
 )
 
 
@@ -218,38 +213,31 @@ class TestCheckTakeProfitNone:
 
 
 # =============================================================================
-# Tests for check_breakeven (new simplified breakeven)
+# Tests for check_tighter_stop
 # =============================================================================
 
 
-class TestCheckBreakevenPoints:
-    """Tests for breakeven with points-based trigger."""
+class TestCheckTighterStopLong:
+    """Tests for tighter stop on long/bullish trades."""
 
-    def test_long_breakeven_triggers_on_points_threshold(self):
-        """Long trade should trigger breakeven when up by specified points."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="points",
-            trigger_value=10.0,
-        )
-        result = check_breakeven(
-            settings=settings,
+    def test_long_triggers_at_profit_threshold(self):
+        """Long trade triggers tighter stop when up by trigger_points."""
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=5.0,
             current_price=6010.0,  # Up 10 points from entry
             entry_price=6000.0,
             direction="long",
             already_triggered=False,
         )
         assert result.triggered is True
+        assert result.stop_points == 5.0
 
-    def test_long_breakeven_not_triggered_below_threshold(self):
-        """Long trade should not trigger when below points threshold."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="points",
-            trigger_value=10.0,
-        )
-        result = check_breakeven(
-            settings=settings,
+    def test_long_not_triggered_below_threshold(self):
+        """Long trade does not trigger when below profit threshold."""
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=5.0,
             current_price=6008.0,  # Only up 8 points
             entry_price=6000.0,
             direction="long",
@@ -257,31 +245,53 @@ class TestCheckBreakevenPoints:
         )
         assert result.triggered is False
 
-    def test_short_breakeven_triggers_on_points_threshold(self):
-        """Short trade should trigger breakeven when up by specified points."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="points",
-            trigger_value=10.0,
+    def test_long_triggers_above_threshold(self):
+        """Long trade triggers when well above threshold."""
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=3.0,
+            current_price=6020.0,  # Up 20 points
+            entry_price=6000.0,
+            direction="long",
+            already_triggered=False,
         )
-        result = check_breakeven(
-            settings=settings,
+        assert result.triggered is True
+        assert result.stop_points == 3.0
+
+    def test_bullish_direction_same_as_long(self):
+        """'bullish' direction works same as 'long'."""
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=5.0,
+            current_price=6010.0,
+            entry_price=6000.0,
+            direction="bullish",
+            already_triggered=False,
+        )
+        assert result.triggered is True
+
+
+class TestCheckTighterStopShort:
+    """Tests for tighter stop on short/bearish trades."""
+
+    def test_short_triggers_at_profit_threshold(self):
+        """Short trade triggers tighter stop when up by trigger_points."""
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=5.0,
             current_price=5990.0,  # Down 10 points = profit for short
             entry_price=6000.0,
             direction="short",
             already_triggered=False,
         )
         assert result.triggered is True
+        assert result.stop_points == 5.0
 
-    def test_short_breakeven_not_triggered_below_threshold(self):
-        """Short trade should not trigger when below points threshold."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="points",
-            trigger_value=10.0,
-        )
-        result = check_breakeven(
-            settings=settings,
+    def test_short_not_triggered_below_threshold(self):
+        """Short trade does not trigger when below profit threshold."""
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=5.0,
             current_price=5995.0,  # Only down 5 points
             entry_price=6000.0,
             direction="short",
@@ -289,264 +299,47 @@ class TestCheckBreakevenPoints:
         )
         assert result.triggered is False
 
-
-class TestCheckBreakevenPercentage:
-    """Tests for breakeven with percentage-based trigger."""
-
-    def test_long_breakeven_triggers_on_percentage_threshold(self):
-        """Long trade should trigger breakeven when up by specified percentage."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="percentage",
-            trigger_value=0.5,  # 0.5% of entry price
-        )
-        # Entry 6000, 0.5% = 30 points, so price needs to be 6030+
-        result = check_breakeven(
-            settings=settings,
-            current_price=6030.0,
+    def test_bearish_direction_same_as_short(self):
+        """'bearish' direction works same as 'short'."""
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=5.0,
+            current_price=5990.0,
             entry_price=6000.0,
-            direction="long",
-            already_triggered=False,
-        )
-        assert result.triggered is True
-
-    def test_long_breakeven_not_triggered_below_percentage(self):
-        """Long trade should not trigger when below percentage threshold."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="percentage",
-            trigger_value=0.5,  # 0.5% of entry price = 30 points
-        )
-        result = check_breakeven(
-            settings=settings,
-            current_price=6020.0,  # Only 0.33%
-            entry_price=6000.0,
-            direction="long",
-            already_triggered=False,
-        )
-        assert result.triggered is False
-
-    def test_short_breakeven_triggers_on_percentage_threshold(self):
-        """Short trade should trigger breakeven when up by specified percentage."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="percentage",
-            trigger_value=0.5,  # 0.5% of entry price = 30 points
-        )
-        result = check_breakeven(
-            settings=settings,
-            current_price=5970.0,  # Down 30 points = 0.5% profit for short
-            entry_price=6000.0,
-            direction="short",
+            direction="bearish",
             already_triggered=False,
         )
         assert result.triggered is True
 
 
-class TestCheckBreakevenAlreadyTriggered:
-    """Tests for breakeven when already triggered."""
+class TestCheckTighterStopAlreadyTriggered:
+    """Tests for tighter stop when already triggered."""
 
     def test_returns_not_triggered_when_already_triggered(self):
         """Should return triggered=False when already triggered (stop already moved)."""
-        settings = BreakevenSettings(
-            enabled=True,
-            trigger_type="points",
-            trigger_value=10.0,
-        )
-        result = check_breakeven(
-            settings=settings,
-            current_price=6015.0,
+        result = check_tighter_stop(
+            trigger_points=10.0,
+            stop_points=5.0,
+            current_price=6015.0,  # Well above threshold
             entry_price=6000.0,
             direction="long",
             already_triggered=True,
         )
-        assert result.triggered is False  # Already triggered, nothing to do
+        assert result.triggered is False
 
 
-class TestCheckBreakevenDisabled:
-    """Tests for disabled breakeven."""
+class TestCheckTighterStopZeroStopPoints:
+    """Tests for tighter stop with stop_points=0 (equivalent to old breakeven)."""
 
-    def test_disabled_returns_not_triggered(self):
-        """Disabled breakeven should return not triggered."""
-        settings = BreakevenSettings(
-            enabled=False,
-            trigger_type="points",
-            trigger_value=10.0,
-        )
-        result = check_breakeven(
-            settings=settings,
-            current_price=6050.0,  # Way above threshold
+    def test_zero_stop_points_triggers(self):
+        """stop_points=0 means move stop to entry (breakeven behavior)."""
+        result = check_tighter_stop(
+            trigger_points=15.0,
+            stop_points=0.0,
+            current_price=6015.0,  # Up 15 points
             entry_price=6000.0,
             direction="long",
             already_triggered=False,
         )
-        assert result.triggered is False
-
-    def test_none_settings_returns_not_triggered(self):
-        """None settings should return not triggered."""
-        result = check_breakeven(
-            settings=None,
-            current_price=6050.0,
-            entry_price=6000.0,
-            direction="long",
-            already_triggered=False,
-        )
-        assert result.triggered is False
-
-
-# =============================================================================
-# Tests for check_trailing_stop
-# =============================================================================
-
-
-class TestCheckTrailingStopTrigger:
-    """Tests for trailing stop trigger logic."""
-
-    def test_trailing_triggers_when_pnl_drops_below_trail(self):
-        """Trailing stop triggers when P&L drops trail_points below peak."""
-        settings = TrailingSettings(
-            enabled=True,
-            trigger_points=10.0,  # Activate after 10 points profit
-            trail_points=5.0,  # Trail 5 points behind peak
-        )
-        # Peak was 12pts, current is 6pts (dropped 6pts from peak)
-        # Trailing stop level = 12 - 5 = 7pts
-        # 6pts <= 7pts, so should trigger
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=6.0,
-            peak_pnl_points=12.0,
-        )
-        assert result == "trailing_stop"
-
-    def test_trailing_does_not_trigger_above_trail(self):
-        """Trailing stop does not trigger when P&L is above trail level."""
-        settings = TrailingSettings(
-            enabled=True,
-            trigger_points=10.0,
-            trail_points=5.0,
-        )
-        # Peak was 12pts, current is 8pts (dropped 4pts from peak)
-        # Trailing stop level = 12 - 5 = 7pts
-        # 8pts > 7pts, should not trigger
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=8.0,
-            peak_pnl_points=12.0,
-        )
-        assert result is None
-
-    def test_trailing_triggers_at_exact_trail_level(self):
-        """Trailing stop triggers when P&L equals trail level exactly."""
-        settings = TrailingSettings(
-            enabled=True,
-            trigger_points=10.0,
-            trail_points=5.0,
-        )
-        # Peak was 12pts, trail level = 7pts, current is exactly 7pts
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=7.0,
-            peak_pnl_points=12.0,
-        )
-        assert result == "trailing_stop"
-
-
-class TestCheckTrailingStopActivation:
-    """Tests for trailing stop activation threshold."""
-
-    def test_trailing_not_active_below_trigger(self):
-        """Trailing stop does not activate if peak never reached trigger."""
-        settings = TrailingSettings(
-            enabled=True,
-            trigger_points=10.0,
-            trail_points=5.0,
-        )
-        # Peak was only 8pts, hasn't reached trigger_points of 10
-        # Even if P&L dropped a lot, trailing is not active yet
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=3.0,  # Dropped from 8 to 3
-            peak_pnl_points=8.0,
-        )
-        assert result is None
-
-    def test_trailing_activates_at_exact_trigger(self):
-        """Trailing stop activates when peak reaches exactly trigger_points."""
-        settings = TrailingSettings(
-            enabled=True,
-            trigger_points=10.0,
-            trail_points=5.0,
-        )
-        # Peak reached exactly 10pts, trailing is now active
-        # Trail level = 10 - 5 = 5pts
-        # Current 4pts <= 5pts, should trigger
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=4.0,
-            peak_pnl_points=10.0,
-        )
-        assert result == "trailing_stop"
-
-
-class TestCheckTrailingStopDisabled:
-    """Tests for disabled trailing stop."""
-
-    def test_disabled_returns_none(self):
-        """Disabled trailing stop should return None."""
-        settings = TrailingSettings(
-            enabled=False,
-            trigger_points=10.0,
-            trail_points=5.0,
-        )
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=8.0,
-            peak_pnl_points=15.0,  # Would trigger if enabled
-        )
-        assert result is None
-
-    def test_none_settings_returns_none(self):
-        """None settings should return None."""
-        result = check_trailing_stop(
-            settings=None,
-            pnl_points=8.0,
-            peak_pnl_points=15.0,
-        )
-        assert result is None
-
-
-class TestCheckTrailingStopEdgeCases:
-    """Tests for trailing stop edge cases."""
-
-    def test_pnl_at_peak(self):
-        """No trigger when P&L equals peak (hasn't dropped at all)."""
-        settings = TrailingSettings(
-            enabled=True,
-            trigger_points=10.0,
-            trail_points=5.0,
-        )
-        # P&L at peak, no drop yet
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=15.0,
-            peak_pnl_points=15.0,
-        )
-        assert result is None
-
-    def test_negative_pnl_after_activation(self):
-        """Trailing triggers even with negative P&L after peak reached trigger."""
-        settings = TrailingSettings(
-            enabled=True,
-            trigger_points=10.0,
-            trail_points=5.0,
-        )
-        # Peak was 12pts (above trigger), but P&L dropped to -2pts
-        # Trail level = 12 - 5 = 7pts
-        # -2pts <= 7pts, should trigger
-        result = check_trailing_stop(
-            settings=settings,
-            pnl_points=-2.0,
-            peak_pnl_points=12.0,
-        )
-        assert result == "trailing_stop"
+        assert result.triggered is True
+        assert result.stop_points == 0.0

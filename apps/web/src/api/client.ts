@@ -172,7 +172,6 @@ class KeryxAPI {
     const stats = await this.request<{
       open_count: number
       total_trades: number
-      breakeven_count: number
       total_pnl_dollars: number
       total_points: number
       exit_breakdown: Record<string, number>
@@ -180,7 +179,6 @@ class KeryxAPI {
     return {
       open_count: stats.open_count,
       closed_count: stats.total_trades,
-      breakeven_count: stats.breakeven_count,
       total_pnl_dollars: stats.total_pnl_dollars,
       total_points: stats.total_points,
       exit_breakdown: stats.exit_breakdown,
@@ -208,7 +206,6 @@ class KeryxAPI {
     wins: number
     losses: number
     open_count: number
-    breakeven_count: number
     carried_over_count: number
     win_rate: number
     total_pnl_dollars: number
@@ -327,7 +324,6 @@ class KeryxAPI {
     limit_price?: number
     price_profit_target?: number | null
     price_stop_loss?: number | null
-    price_breakeven?: number | null
   }): Promise<void> {
     await this.request(`/trades/${tradeId}/pending`, {
       method: 'PATCH',
@@ -376,8 +372,6 @@ class KeryxAPI {
     target_mode?: string
     price_profit_target?: number
     price_stop_loss?: number
-    breakeven_mode?: string
-    price_breakeven?: number
   }): Promise<Trade> {
     return this.request('/trades/manual', {
       method: 'POST',

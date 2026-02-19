@@ -27,22 +27,19 @@ from context import TimeContext
 from domain.types import ResolvedKeyLevelTargetDict, ScaleOutExitActionDict, TradeRow
 from repositories import Repositories
 from schemas.trading_profiles import (
-    BreakevenSettings,
     EMAExitSettings,
     ExitSettings,
     ScaleOutSettings,
-    TrailingSettings,
 )
 from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 # Import private modules
 from ._exit_rules import (
-    check_breakeven,
     check_ema_exit,
     check_stop_loss,
     check_take_profit,
-    check_trailing_stop,
+    check_tighter_stop,
 )
 
 # Type checking imports
@@ -75,7 +72,6 @@ class ScaleOutExitDecision:
     quantity: int
     exit_price: float
     exit_reason: str
-    trigger_runner_be: bool = False
 
 
 @dataclass
@@ -84,8 +80,7 @@ class TradeMonitoringResult:
 
     exits: List[TradeExitDecision] = field(default_factory=list)
     scale_out_exits: List[ScaleOutExitDecision] = field(default_factory=list)
-    runner_be_triggers: List[UUID] = field(default_factory=list)
-    trailing_activations: List[UUID] = field(default_factory=list)
+    tighter_stop_triggers: List[tuple[UUID, float]] = field(default_factory=list)
     peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     circuit_breaker_triggered: bool = False
@@ -97,8 +92,8 @@ class TradeMonitoringService:
     Monitors open trades for exit conditions.
 
     Responsibilities:
-    - Check price-based exits (stop loss, profit target, breakeven, trailing)
-    - Check condition-based exits (zones, levels, EMA)
+    - Check price-based exits (stop loss, take profit, tighter stop)
+    - Check condition-based exits (EMA)
     - Check EOD close (1 min before market close)
     - Track peak P&L and drawdown
 
@@ -157,9 +152,13 @@ class TradeMonitoringService:
 
         Evaluates exits in priority order:
         0. Daily loss circuit breaker (closes ALL trades when combined P&L exceeds limit)
-        1. Condition-based exits (stop/target, breakeven, trailing)
-        2. EMA loss exits
-        3. EOD close (1 minute before market close) - only if close_trades_at_end_of_rth is True
+        1. EOD close (1 minute before market close)
+        2. Key Level TP (partial close at structural level)
+        3. Remainder TP (close remaining at fixed points)
+        4. Scale-out exits (HLS strategy only)
+        5. Stop loss
+        6. Tighter stop trigger (move stop, no exit)
+        7. EMA loss exit
 
         Args:
             ticker: Ticker symbol to check
@@ -258,7 +257,7 @@ class TradeMonitoringService:
             log_debug(f"EOD close time reached ({check_time_of_day}), will close all open trades")
 
         for trade in open_trades:
-            breakeven_triggered = trade.get("breakeven_triggered", False)
+            tighter_stop_triggered = trade.get("tighter_stop_triggered", False)
             peak_pnl = float(trade.get("peak_pnl_pts", 0) or 0)
 
             # Get trade direction
@@ -272,10 +271,8 @@ class TradeMonitoringService:
 
             # Calculate P&L based on direction
             if direction == "long":
-                pnl_pct = (current_price - entry_price) / entry_price * 100
                 pnl_points = current_price - entry_price
             else:  # short
-                pnl_pct = (entry_price - current_price) / entry_price * 100
                 pnl_points = entry_price - current_price
 
             # Track peak P&L (stored as points)
@@ -290,9 +287,6 @@ class TradeMonitoringService:
 
             # =================================================================
             # EOD CLOSE: Highest priority — force close before market close
-            # Must come BEFORE scale-out/EMA/stop checks because those use
-            # `continue` which would skip the EOD close at the bottom of the
-            # loop. At EOD, we close ALL open trades unconditionally.
             # =================================================================
             if is_eod_close_time:
                 result.exits.append(
@@ -305,27 +299,31 @@ class TradeMonitoringService:
                 )
                 continue
 
-            # =================================================================
-            # KEY LEVEL TAKE PROFIT (partial exit at nearest structural level)
-            # Fires before scale-out since it's market-structure-aware.
-            # =================================================================
+            # Parse exit settings
+            exit_settings_dict = trade.get("exit_settings")
+            if isinstance(exit_settings_dict, str):
+                exit_settings_dict = json.loads(exit_settings_dict)
+            if not isinstance(exit_settings_dict, dict):
+                exit_settings_dict = None
+
             remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
             initial_qty = trade.get("initial_quantity", trade.get("quantity", 1))
-            exit_settings_dict = trade.get("exit_settings")
+
+            # =================================================================
+            # KEY LEVEL TAKE PROFIT (partial exit at nearest structural level)
+            # =================================================================
             if exit_settings_dict and remaining_qty > 0:
-                if isinstance(exit_settings_dict, str):
-                    exit_settings_dict = json.loads(exit_settings_dict)
-                if isinstance(exit_settings_dict, dict):
-                    kl_tp_raw = exit_settings_dict.get("key_level_tp")
-                    if kl_tp_raw and isinstance(kl_tp_raw, dict) and "target_points" in kl_tp_raw:
-                        # This is a resolved target (has target_points), not raw config
-                        kl_tp = cast(ResolvedKeyLevelTargetDict, kl_tp_raw)
+                tp_settings = exit_settings_dict.get("take_profit")
+                if tp_settings and isinstance(tp_settings, dict):
+                    kl_raw = tp_settings.get("key_level")
+                    if kl_raw and isinstance(kl_raw, dict) and "target_points" in kl_raw:
+                        # Resolved target (has target_points)
+                        kl_tp = cast(ResolvedKeyLevelTargetDict, kl_raw)
                         kl_target_points = float(kl_tp["target_points"])
-                        kl_qty_pct = float(kl_tp.get("quantity_pct", 50.0))
-                        kl_qty_to_close = max(1, round(initial_qty * kl_qty_pct / 100))
+                        kl_qty = int(kl_tp.get("quantity", 1))
                         # Guard: already exited enough contracts for KL TP
                         closed_so_far = initial_qty - remaining_qty
-                        if closed_so_far < kl_qty_to_close:
+                        if closed_so_far < kl_qty:
                             tp_result = check_take_profit(
                                 take_profit_points=kl_target_points,
                                 current_price=current_price,
@@ -333,10 +331,9 @@ class TradeMonitoringService:
                                 direction=direction,
                             )
                             if tp_result.triggered:
-                                actual_qty = min(kl_qty_to_close - closed_so_far, remaining_qty)
+                                actual_qty = min(kl_qty - closed_so_far, remaining_qty)
                                 level_name = kl_tp.get("level_name", "key_level")
                                 # Strip trailing price from FVG names for clean aggregation
-                                # fvg_supply_bottom_6831.0 → fvg_supply_bottom
                                 reason_name = level_name
                                 if level_name.startswith("fvg_"):
                                     parts = level_name.rsplit("_", 1)
@@ -358,15 +355,39 @@ class TradeMonitoringService:
                                 remaining_qty -= actual_qty
 
             # =================================================================
-            # SCALE-OUT EXITS (profile-driven partial exits)
+            # REMAINDER TAKE PROFIT (close all remaining at fixed points)
             # =================================================================
-            # Check if this trade has scale-out settings and remaining quantity
             if exit_settings_dict and remaining_qty > 0:
-                if isinstance(exit_settings_dict, str):
-                    exit_settings_dict = json.loads(exit_settings_dict)
-                # JSONB is typed as JsonValue but we know it's a dict after deserialization
-                if not isinstance(exit_settings_dict, dict):
-                    continue
+                tp_settings = exit_settings_dict.get("take_profit")
+                if tp_settings and isinstance(tp_settings, dict):
+                    remainder = tp_settings.get("remainder")
+                    if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
+                        raw_pts = remainder.get("points", 40.0)
+                        remainder_points = (
+                            float(raw_pts) if isinstance(raw_pts, (int, float)) else 40.0
+                        )
+                        tp_result = check_take_profit(
+                            take_profit_points=remainder_points,
+                            current_price=current_price,
+                            entry_price=entry_price,
+                            direction=direction,
+                        )
+                        if tp_result.triggered:
+                            result.scale_out_exits.append(
+                                ScaleOutExitDecision(
+                                    trade_id=trade["id"],
+                                    trade=trade,
+                                    quantity=remaining_qty,
+                                    exit_price=current_price,
+                                    exit_reason="remainder_tp",
+                                )
+                            )
+                            remaining_qty = 0
+
+            # =================================================================
+            # SCALE-OUT EXITS (HLS strategy — internal multi-target exits)
+            # =================================================================
+            if exit_settings_dict and remaining_qty > 0:
                 scale_out = exit_settings_dict.get("scale_out")
                 if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
                     try:
@@ -384,13 +405,19 @@ class TradeMonitoringService:
                                     quantity=exit_action["quantity"],
                                     exit_price=exit_action["exit_price"],
                                     exit_reason=exit_action["exit_reason"],
-                                    trigger_runner_be=exit_action.get("trigger_runner_be", False),
                                 )
                             )
-                            if exit_action.get("trigger_runner_be"):
-                                result.runner_be_triggers.append(trade["id"])
                         # If scale-out handled this trade, skip other exit checks
                         if scale_out_exits:
+                            # Check if tighter stop should be triggered from scale-out
+                            if (
+                                scale_out_settings.tighter_stop_trigger is not None
+                                and not tighter_stop_triggered
+                                and pnl_points >= scale_out_settings.tighter_stop_trigger
+                            ):
+                                result.tighter_stop_triggers.append(
+                                    (trade["id"], scale_out_settings.tighter_stop_points)
+                                )
                             continue
                     except Exception as e:  # noqa: BLE001 - scale-out parse failure
                         log_error(
@@ -398,16 +425,9 @@ class TradeMonitoringService:
                         )
 
             # =================================================================
-            # CONDITION-BASED EXITS (new system)
+            # CONDITION-BASED EXITS
             # =================================================================
-            if trade.get("exit_settings"):
-                exit_settings_dict = trade["exit_settings"]
-                # Handle JSON string from database (asyncpg may return string for JSONB)
-                if isinstance(exit_settings_dict, str):
-                    exit_settings_dict = json.loads(exit_settings_dict)
-                # JSONB is typed as JsonValue but we know it's a dict after deserialization
-                if not isinstance(exit_settings_dict, dict):
-                    continue
+            if exit_settings_dict:
                 try:
                     exit_settings = ExitSettings.model_validate(exit_settings_dict)
                 except Exception as e:  # noqa: BLE001 - exit settings parse failure
@@ -415,11 +435,10 @@ class TradeMonitoringService:
                     exit_settings = None
 
                 if exit_settings:
-                    # Get context time for logging (only used when something noteworthy happens)
                     context_time = current_timestamp
                     trade_logger = TradeLogger(self.repos)
 
-                    # Check stop_loss with simplified float-based function
+                    # Check stop_loss
                     if exit_settings.stop_loss_points is not None:
                         stop_result = check_stop_loss(
                             stop_loss_points=exit_settings.stop_loss_points,
@@ -428,11 +447,10 @@ class TradeMonitoringService:
                             direction=direction,
                         )
                         if stop_result.triggered:
-                            # Use stop level as exit price (simulates broker stop order fill)
                             stop_exit_price = stop_result.exit_price or current_price
-                            # When breakeven was triggered, stop_loss_points was set to 0
-                            # (stop moved to entry). Use "breakeven" reason for frontend styling.
-                            exit_reason = "breakeven" if breakeven_triggered else "stop_loss"
+                            # When tighter stop was triggered, stop_loss_points was reduced.
+                            # Use "tighter_stop" reason for frontend styling.
+                            exit_reason = "tighter_stop" if tighter_stop_triggered else "stop_loss"
                             await trade_logger.log_exit_triggered(
                                 trade_id=trade["id"],
                                 reason=exit_reason,
@@ -449,142 +467,32 @@ class TradeMonitoringService:
                             )
                             continue
 
-                    # Note: take_profit has been removed - profit targets use scale_out.targets
-                    # (handled separately via scale_out exit checking)
-
-                    # Check breakeven TRIGGER — moves stop to entry when profit threshold reached
-                    if exit_settings.breakeven:
-                        try:
-                            be_settings = (
-                                exit_settings.breakeven
-                                if isinstance(exit_settings.breakeven, BreakevenSettings)
-                                else BreakevenSettings(**exit_settings.breakeven)
-                            )
-                            be_result = check_breakeven(
-                                settings=be_settings,
+                    # Check tighter stop TRIGGER — moves stop closer when profit threshold reached
+                    if exit_settings.take_profit:
+                        ts = exit_settings.take_profit.tighter_stop
+                        if ts and ts.enabled:
+                            ts_result = check_tighter_stop(
+                                trigger_points=ts.trigger_points,
+                                stop_points=ts.stop_points,
                                 current_price=current_price,
                                 entry_price=entry_price,
                                 direction=direction,
-                                already_triggered=breakeven_triggered,
+                                already_triggered=tighter_stop_triggered,
                             )
-                            if be_result.triggered:
-                                # Move stop to entry — the existing stop loss check
-                                # will handle the exit naturally on a future tick
-                                await self.repos.trades.move_stop_to_breakeven(trade["id"])
-                                # Log with appropriate message based on trigger type
-                                trigger_type = getattr(be_settings, "trigger_type", "percentage")
-                                trigger_value = getattr(be_settings, "trigger_value", None)
-                                if trigger_type == "points" and trigger_value:
-                                    log_info(
-                                        f"Breakeven triggered: up {trigger_value} pts, stop moved to entry"
-                                    )
-                                else:
-                                    log_info(
-                                        f"Breakeven triggered at {pnl_pct:.1f}%, stop moved to entry"
-                                    )
-                                await trade_logger.log_breakeven_triggered(
-                                    trade_id=trade["id"],
-                                    pnl_pct=pnl_pct,
-                                    lock_pct=0.0,
-                                    context_time=context_time,
-                                    trigger_type=trigger_type,
-                                    trigger_value=trigger_value,
+                            if ts_result.triggered:
+                                result.tighter_stop_triggers.append(
+                                    (trade["id"], ts_result.stop_points)
                                 )
-                        except Exception:  # noqa: BLE001 - breakeven check failure
-                            log_error(
-                                f"Breakeven check failed for trade {trade['id']}: {trade.get('ticker')}"
-                            )
-                            # PROTECTIVE EXIT: If breakeven was already triggered, exit protectively
-                            if breakeven_triggered:
-                                log_warning(
-                                    f"Protective exit for trade {trade['id']} due to breakeven check failure"
-                                )
-                                result.exits.append(
-                                    TradeExitDecision(
-                                        trade_id=trade["id"],
-                                        trade=trade,
-                                        reason="protection_degraded",
-                                        exit_underlying=Decimal(str(current_price)),
-                                    )
-                                )
-                                continue
-
-                    # Check trailing stop (new)
-                    if exit_settings.trailing:
-                        try:
-                            trailing_settings = (
-                                exit_settings.trailing
-                                if isinstance(exit_settings.trailing, TrailingSettings)
-                                else TrailingSettings(**exit_settings.trailing)
-                            )
-                            # peak_pnl is already stored in points
-                            peak_pnl_points = peak_pnl
-
-                            # Log when trailing mode activates (peak reaches trigger)
-                            # Track in result to avoid repeat logging in same monitoring cycle
-                            if (
-                                trailing_settings.enabled
-                                and peak_pnl_points >= trailing_settings.trigger_points
-                                and trade["id"] not in result.trailing_activations
-                            ):
-                                await trade_logger.log_trailing_activated(
-                                    trade_id=trade["id"],
-                                    pnl_points=pnl_points,
-                                    trigger_points=trailing_settings.trigger_points,
-                                    trail_points=trailing_settings.trail_points,
-                                    context_time=context_time,
-                                )
-                                result.trailing_activations.append(trade["id"])
-
-                            trailing_result = check_trailing_stop(
-                                settings=trailing_settings,
-                                pnl_points=pnl_points,
-                                peak_pnl_points=peak_pnl_points,
-                            )
-                            if trailing_result:
                                 log_info(
-                                    f"Trailing stop triggered: P&L {pnl_points:.2f}pts, peak {peak_pnl_points:.2f}pts"
+                                    f"Tighter stop triggered: up {ts.trigger_points} pts, "
+                                    f"stop moved to {ts.stop_points} pts against entry"
                                 )
-                                await trade_logger.log_exit_triggered(
+                                await trade_logger.log_tighter_stop_triggered(
                                     trade_id=trade["id"],
-                                    reason=f"trailing_stop (P&L {pnl_points:.2f}pts, peak was {peak_pnl_points:.2f}pts)",
-                                    exit_price=current_price,
+                                    trigger_points=ts.trigger_points,
+                                    stop_points=ts.stop_points,
                                     context_time=context_time,
                                 )
-                                result.exits.append(
-                                    TradeExitDecision(
-                                        trade_id=trade["id"],
-                                        trade=trade,
-                                        reason="trailing_stop",
-                                        exit_underlying=Decimal(str(current_price)),
-                                    )
-                                )
-                                continue
-                        except Exception:  # noqa: BLE001 - trailing stop check failure
-                            log_error(
-                                f"Trailing stop check failed for trade {trade['id']}: {trade.get('ticker')}"
-                            )
-                            # PROTECTIVE EXIT: If trailing was already activated, exit protectively
-                            # Check if peak_pnl reached trigger (meaning trailing was activated)
-                            # peak_pnl is already in points
-                            trailing_was_activated = (
-                                exit_settings.trailing
-                                and exit_settings.trailing.enabled
-                                and peak_pnl >= exit_settings.trailing.trigger_points
-                            )
-                            if trailing_was_activated:
-                                log_warning(
-                                    f"Protective exit for trade {trade['id']} due to trailing stop check failure"
-                                )
-                                result.exits.append(
-                                    TradeExitDecision(
-                                        trade_id=trade["id"],
-                                        trade=trade,
-                                        reason="protection_degraded",
-                                        exit_underlying=Decimal(str(current_price)),
-                                    )
-                                )
-                                continue
 
                     # Check EMA exit with reclaim window support
                     if exit_settings.ema_exit:
@@ -630,10 +538,7 @@ class TradeMonitoringService:
                                 ema_name = f"{ema_settings.timeframe} {ema_settings.period} EMA"
                                 if ema_level:
                                     is_long = direction in ("long", "bullish")
-                                    # Determine initial state from ema_at_open
-                                    # ema_at_open is now the actual EMA price at trade entry
                                     if ema_at_open is not None:
-                                        # Compare entry price with EMA at open to determine state
                                         if is_long:
                                             has_ema = entry_price >= ema_at_open
                                         else:
@@ -657,7 +562,6 @@ class TradeMonitoringService:
 
                             # Handle EMA state transitions
                             if ema_result.should_exit:
-                                # LOST EMA - exit the trade
                                 loss_buffer = getattr(ema_settings, "loss_buffer_points", 3.0)
                                 log_debug(
                                     f"EMA LOST: trade {trade['id']} price {current_price:.2f} "
@@ -682,7 +586,6 @@ class TradeMonitoringService:
                                 continue
 
                             elif ema_result.start_reclaim_window:
-                                # Price crossed to right side - start reclaim timer
                                 log_debug(
                                     f"EMA reclaim started: trade {trade['id']} price {current_price:.2f} "
                                     f"crossed to right side of EMA {ema_level:.2f}"
@@ -699,7 +602,6 @@ class TradeMonitoringService:
                                 )
 
                             elif ema_result.reclaim_confirmed:
-                                # Successfully held right side for reclaim_minutes
                                 elapsed = 0.0
                                 if ema_reclaim_start:
                                     elapsed = (
@@ -718,7 +620,6 @@ class TradeMonitoringService:
                                 )
 
                             elif ema_result.reclaim_failed:
-                                # Crossed back to wrong side during reclaim window
                                 log_debug(
                                     f"EMA reclaim failed: trade {trade['id']} price {current_price:.2f} "
                                     f"crossed back to wrong side"
@@ -749,9 +650,6 @@ class TradeMonitoringService:
                                 )
                             )
                             continue
-
-                    # No exit triggered from exit_settings
-                    # Fall through to EOD close check below
 
             # Trade has no exit_settings and not EOD time - will exit at EOD
             if not trade.get("exit_settings"):
@@ -884,7 +782,7 @@ class TradeMonitoringService:
         scale_out_settings: ScaleOutSettings,
     ) -> list[ScaleOutExitActionDict]:
         """
-        Check if any scale-out profit targets are hit.
+        Check if any scale-out profit targets are hit (HLS strategy).
 
         Scale-out is purely for taking profits at multiple levels.
         Stop loss is handled separately via exit_settings.stop_loss_points.
@@ -895,7 +793,7 @@ class TradeMonitoringService:
             scale_out_settings: ScaleOutSettings from exit_settings
 
         Returns:
-            List of exit action dicts with quantity, exit_price, exit_reason, trigger_runner_be
+            List of exit action dicts with quantity, exit_price, exit_reason
         """
         if not scale_out_settings.enabled:
             return []
@@ -905,7 +803,7 @@ class TradeMonitoringService:
         remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
         initial = trade.get("initial_quantity", trade.get("quantity", 1))
         direction = trade.get("direction", "long")
-        runner_be = trade.get("runner_breakeven_triggered", False)
+        tighter_stop_triggered = trade.get("tighter_stop_triggered", False)
 
         if remaining <= 0:
             return []
@@ -935,44 +833,32 @@ class TradeMonitoringService:
                     "quantity": qty_to_close,
                     "exit_price": current_price,
                     "exit_reason": f"target_{i + 1}",
-                    "trigger_runner_be": False,
                 }
-
-                # Check if this target triggers runner BE
-                if (
-                    scale_out_settings.runner_breakeven_trigger is not None
-                    and target.points >= scale_out_settings.runner_breakeven_trigger
-                ):
-                    exit_action["trigger_runner_be"] = True
 
                 exits.append(exit_action)
                 # Update closed_so_far for next iteration
                 closed_so_far += qty_to_close
 
-        # Check runner BE exit (if runner BE was triggered and price returns to entry)
-        # This is different from stop loss - it's protecting runners at breakeven
-        if runner_be:
+        # Check tighter stop exit (if triggered and price returns to stop level)
+        if tighter_stop_triggered:
             remaining_after_exits = remaining - sum(e["quantity"] for e in exits)
-            if pnl_points <= 0 and remaining_after_exits > 0:
+            stop_pts = scale_out_settings.tighter_stop_points
+            if pnl_points <= -stop_pts and remaining_after_exits > 0:
                 exits.append(
                     {
                         "quantity": remaining_after_exits,
                         "exit_price": current_price,
-                        "exit_reason": "runner_be_exit",
-                        "trigger_runner_be": False,
+                        "exit_reason": "tighter_stop",
                     }
                 )
 
         # Over-exit guard: ensure total exit quantity never exceeds remaining
-        # This prevents impossible results when remaining_quantity is stale
-        # (e.g., close_trade doesn't update remaining_quantity, only partial_close_trade does)
         total_exit_qty = sum(e["quantity"] for e in exits)
         if total_exit_qty > remaining:
             log_warning(
                 f"Scale-out would exceed remaining qty ({total_exit_qty} > {remaining}), capping"
             )
             overage = total_exit_qty - remaining
-            # Trim from the last exit backwards
             while overage > 0 and exits:
                 last = exits[-1]
                 if last["quantity"] <= overage:

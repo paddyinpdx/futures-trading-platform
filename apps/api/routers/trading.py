@@ -71,7 +71,7 @@ from utils.logger import log_error, log_info
 from services.prices import get_ticker_price
 from services.trading.trade_logger import TradeLogger
 from utils.transformers import transform_pending_trade
-from utils.validation import parse_uuid, safe_float
+from utils.validation import parse_uuid
 
 router = APIRouter(prefix="/trades", tags=["Trades"])
 
@@ -151,7 +151,7 @@ async def get_trade_stats(
     This is the SINGLE SOURCE OF TRUTH for trade statistics.
     Used by both Dashboard and Backtester for on-demand stats.
 
-    For today: includes open_count and breakeven_count for live positions.
+    For today: includes open_count for live positions.
     For historical dates: only closed trade stats (no open positions).
 
     Returns:
@@ -205,7 +205,6 @@ async def get_trade_stats(
     latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
 
     open_count = len(open_trades)
-    breakeven_count = sum(1 for t in open_trades if t.get("breakeven_triggered", False))
 
     # Get alert stats for this date (follows Effective State)
     alert_stats = await repos.get_alert_stats_for_date(target_date, day_start)
@@ -261,7 +260,6 @@ async def get_trade_stats(
         wins=stats["wins"],
         losses=stats["losses"],
         open_count=open_count,
-        breakeven_count=breakeven_count,
         carried_over_count=len(carried_over),
         alerts_total=alert_stats["alerts_total"],
         alerts_traded=alert_stats["alerts_traded"],
@@ -586,39 +584,6 @@ async def cancel_pending_trade(
     return CancelTradeResponse(status="ok", message="Pending order cancelled")
 
 
-def _get_exit_setting_price(trade: TradeRow, setting_path: str) -> Optional[float]:
-    """Extract a price from exit_settings JSONB.
-
-    Args:
-        trade: Trade row with exit_settings
-        setting_path: Path like "stop_loss.static_price" or "take_profit.static_price"
-
-    Returns:
-        The price as float, or None if not found
-    """
-    import json
-
-    exit_settings = trade.get("exit_settings")
-    if not exit_settings:
-        return None
-
-    if isinstance(exit_settings, str):
-        try:
-            exit_settings = json.loads(exit_settings)
-        except (json.JSONDecodeError, TypeError):
-            return None
-
-    parts = setting_path.split(".")
-    value = exit_settings
-    for part in parts:
-        if isinstance(value, dict):
-            value = value.get(part)
-        else:
-            return None
-
-    return safe_float(value)
-
-
 @router.patch(
     "/{trade_id}/price-profit-target",
     response_model=TradeUpdateResponse,
@@ -721,16 +686,39 @@ async def update_trade_price_stop_loss(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
-    old_value = _get_exit_setting_price(trade, "stop_loss.static_price")
+    entry_price = float(trade["entry_price"])
+    new_price = float(body.price_stop_loss)
 
-    updated = await repos.trades.update_trade_price_stop_loss(trade_uuid, body.price_stop_loss)
+    # Compute old stop price from stop_loss_points
+    raw_exit = trade.get("exit_settings")
+    if isinstance(raw_exit, str):
+        import json
+
+        exit_settings_dict = json.loads(raw_exit)
+    elif isinstance(raw_exit, dict):
+        exit_settings_dict = dict(raw_exit)
+    else:
+        exit_settings_dict = {}
+    old_stop_points = exit_settings_dict.get("stop_loss_points")
+    if old_stop_points is not None and isinstance(old_stop_points, (int, float)):
+        if trade["direction"] == "long":
+            old_value: Optional[float] = entry_price - old_stop_points
+        else:
+            old_value = entry_price + old_stop_points
+    else:
+        old_value = None
+
+    # Convert absolute price to points against entry
+    new_stop_points = abs(entry_price - new_price)
+
+    updated = await repos.trades.update_trade_stop_loss_points(trade_uuid, new_stop_points)
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)
     await logger.log_stop_edited(
         trade_id=trade_uuid,
         old_price=old_value,
-        new_price=float(body.price_stop_loss),
+        new_price=new_price,
         context_time=datetime.now(pytz.UTC),
     )
 
@@ -746,12 +734,12 @@ async def update_trade_price_stop_loss(
         status="ok",
         trade_id=trade_id,
         previous=old_value,
-        new_value=float(body.price_stop_loss),
+        new_value=new_price,
     )
 
 
 # Valid exit condition identifiers (keys in ExitSettings that are condition objects)
-_VALID_EXIT_CONDITIONS = {"ema_exit", "trailing", "breakeven"}
+_VALID_EXIT_CONDITIONS = {"ema_exit"}
 
 
 @router.patch(
@@ -771,7 +759,7 @@ async def update_exit_conditions(
     Send the list of condition identifiers to enable. Conditions not in the
     list that were previously enabled will be disabled.
 
-    Valid identifiers: ema_exit, trailing, breakeven
+    Valid identifiers: ema_exit
     """
     # Validate condition identifiers
     invalid = set(body.conditions) - _VALID_EXIT_CONDITIONS
@@ -798,12 +786,6 @@ async def update_exit_conditions(
             "reclaim_minutes": 10,
             "loss_buffer_points": 3.0,
         }
-
-    if "trailing" in body.conditions:
-        patch["trailing"] = {"enabled": True}
-
-    if "breakeven" in body.conditions:
-        patch["breakeven"] = {"enabled": True}
 
     # Disable conditions that were previously enabled but are no longer requested
     import json as _json
@@ -867,7 +849,6 @@ async def update_pending_trade(
         entry_price=body.limit_price,  # Also update entry_price for pending orders
         price_stop_loss=body.price_stop_loss,
         price_profit_target=body.price_profit_target,
-        price_breakeven=body.price_breakeven,
     )
 
     # Check if any updates provided
@@ -877,7 +858,6 @@ async def update_pending_trade(
             body.limit_price is not None,
             body.price_stop_loss is not None,
             body.price_profit_target is not None,
-            body.price_breakeven is not None,
         ]
     )
     if not has_updates:
@@ -988,8 +968,6 @@ async def open_manual_trade(
             ticker=body.ticker,
             price_profit_target=body.price_profit_target,
             price_stop_loss=body.price_stop_loss,
-            breakeven_mode=body.breakeven_mode,
-            price_breakeven=body.price_breakeven,
         )
 
         return PendingTradeResponse(
@@ -1011,8 +989,6 @@ async def open_manual_trade(
             account_name=body.account,
             price_profit_target=body.price_profit_target,
             price_stop_loss=body.price_stop_loss,
-            breakeven_mode=body.breakeven_mode,
-            price_breakeven=body.price_breakeven,
         )
     except ValueError as e:
         raise ValidationError(
@@ -1032,8 +1008,6 @@ async def open_manual_trade(
         ticker=body.ticker,
         price_profit_target=body.price_profit_target,
         price_stop_loss=body.price_stop_loss,
-        breakeven_mode=body.breakeven_mode,
-        price_breakeven=body.price_breakeven,
     )
 
 

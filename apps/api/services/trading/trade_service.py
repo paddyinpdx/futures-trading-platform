@@ -33,13 +33,11 @@ from constants.market import same_source_family
 from context import TimeContext
 from domain import Trade, TradeAlert
 from domain.types import (
-    BreakevenSettingsDict,
     EMAExitSettingsDict,
     ExitSettingsDict,
     FVGZoneDict,
     JsonValue,
     HLSExitSettingsDict,
-    KeyLevelTakeProfitSettingsDict,
     MarketConditionsDict,
     ParsedTradeAlertDict,
     PartialCloseResultDict,
@@ -49,13 +47,13 @@ from domain.types import (
     QualificationConfigDict,
     ScaleOutSettingsDict,
     ScaleOutTargetDict,
+    TakeProfitSettingsDict,
     TickerPriceInfoDict,
     TradeActionResultDict,
     TradeAlertWithQualification,
     TradeCreateInput,
     TradeRow,
     TradeRowWithContext,
-    TrailingSettingsDict,
     ZoneLikeDict,
 )
 from repositories import Repositories
@@ -122,7 +120,6 @@ class ScaleOutExitAction:
     quantity: int
     exit_price: float
     exit_reason: str
-    trigger_runner_be: bool = False
 
 
 class TradeService:
@@ -467,8 +464,6 @@ class TradeService:
         ticker: Optional[str] = None,
         price_profit_target: Optional[float] = None,
         price_stop_loss: Optional[float] = None,
-        breakeven_mode: Optional[str] = None,
-        price_breakeven: Optional[float] = None,
         approval_required: bool = False,
         time_context: Optional[TimeContext] = None,
         position_config: Optional[PositionSettings] = None,
@@ -487,7 +482,7 @@ class TradeService:
             trade_alert_qualification_id: UUID of confidence record
             account_name: Account to use
             ticker: Ticker symbol
-            price_profit_target, price_stop_loss, etc: Trade parameters
+            price_profit_target, price_stop_loss: Trade parameters
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
@@ -519,30 +514,15 @@ class TradeService:
         trade_quantity = position_config.quantity
         direction = alert.get("direction") or "bullish"
 
-        # Determine breakeven_mode - default to "price_pct" if not provided
-        # (Breakeven mode is now specified in profile's exit_settings, not system config)
-        if breakeven_mode is None:
-            breakeven_mode = "price_pct"
-
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
 
         # Build exit_settings: use explicit params if provided, otherwise resolve from profile
         exit_settings: ExitSettingsDict = {}
         if price_stop_loss is not None or price_profit_target is not None:
-            # Explicit params provided - use them
+            # Explicit params provided - convert absolute price to points from entry
             if price_stop_loss is not None:
-                exit_settings["stop_loss"] = {"static_price": price_stop_loss}
-            if price_profit_target is not None:
-                exit_settings["take_profit"] = {"static_price": price_profit_target}
-            if price_breakeven is not None or breakeven_mode:
-                exit_settings["breakeven"] = cast(
-                    BreakevenSettingsDict,
-                    {
-                        "mode": breakeven_mode or "price_pct",
-                        "static_price": price_breakeven,
-                    },
-                )
+                exit_settings["stop_loss_points"] = abs(limit_price - price_stop_loss)
         else:
             # No explicit exit params - resolve from profile
             resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
@@ -605,8 +585,6 @@ class TradeService:
         account_name: Optional[str] = None,
         price_profit_target: Optional[float] = None,
         price_stop_loss: Optional[float] = None,
-        breakeven_mode: Optional[str] = None,
-        price_breakeven: Optional[float] = None,
     ) -> TradeRow:
         """
         Open a manual trade without an alert.
@@ -622,8 +600,6 @@ class TradeService:
             account_name: Account to use (default: active account)
             price_profit_target: Explicit profit target price
             price_stop_loss: Explicit stop loss price
-            breakeven_mode: Breakeven mode ("price_pct", "points", etc.)
-            price_breakeven: Price at which to move stop to breakeven
 
         Returns:
             Trade dict with trade details
@@ -645,22 +621,7 @@ class TradeService:
         exit_settings_dict: ExitSettingsDict = {}
 
         if price_stop_loss is not None:
-            exit_settings_dict["stop_loss"] = {
-                "mode": "price",
-                "static_price": price_stop_loss,
-            }
-
-        if price_profit_target is not None:
-            exit_settings_dict["take_profit"] = {
-                "mode": "price",
-                "static_price": price_profit_target,
-            }
-
-        if breakeven_mode and price_breakeven is not None:
-            exit_settings_dict["breakeven"] = {
-                "mode": breakeven_mode,
-                "trigger_price": price_breakeven,
-            }
+            exit_settings_dict["stop_loss_points"] = abs(price - price_stop_loss)
 
         # If no exit settings specified, use None to trigger profile-based lookup
         exit_settings_resolved: Optional[ExitSettingsDict] = (
@@ -978,7 +939,7 @@ class TradeService:
         remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
         initial = trade.get("initial_quantity", trade.get("quantity", 1))
         direction = trade.get("direction", "long")
-        runner_be = trade.get("runner_breakeven_triggered", False)
+        tighter_stop_triggered = trade.get("tighter_stop_triggered", False)
 
         if remaining <= 0:
             return []
@@ -1008,31 +969,21 @@ class TradeService:
                     quantity=qty_to_close,
                     exit_price=current_price,
                     exit_reason=f"target_{i + 1}",
-                    trigger_runner_be=False,
                 )
 
-                # Check if this target triggers runner BE
-                if (
-                    scale_out_settings.runner_breakeven_trigger is not None
-                    and target.points >= scale_out_settings.runner_breakeven_trigger
-                ):
-                    exit_action.trigger_runner_be = True
-
                 exits.append(exit_action)
-                # Update closed_so_far for next iteration
                 closed_so_far += qty_to_close
 
-        # Check runner BE exit (if runner BE was triggered and price returns to entry)
-        # This is different from stop loss - it's protecting runners at breakeven
-        if runner_be:
+        # Check tighter stop exit (if triggered and price returns to stop level)
+        if tighter_stop_triggered:
             remaining_after_exits = remaining - sum(e.quantity for e in exits)
-            if pnl_points <= 0 and remaining_after_exits > 0:
+            stop_pts = scale_out_settings.tighter_stop_points
+            if pnl_points <= -stop_pts and remaining_after_exits > 0:
                 exits.append(
                     ScaleOutExitAction(
                         quantity=remaining_after_exits,
                         exit_price=current_price,
-                        exit_reason="runner_be_exit",
-                        trigger_runner_be=False,
+                        exit_reason="tighter_stop",
                     )
                 )
 
@@ -1119,9 +1070,9 @@ class TradeService:
         for trade_id, drawdown in result.max_drawdown_updates:
             await self.trade_repo.update_max_drawdown(trade_id, drawdown)
 
-        # Apply runner breakeven triggers (scale-out)
-        for trade_id in result.runner_be_triggers:
-            await self.trade_repo.set_runner_breakeven(trade_id)
+        # Apply tighter stop triggers
+        for trade_id, stop_points in result.tighter_stop_triggers:
+            await self.trade_repo.activate_tighter_stop(trade_id, stop_points)
 
         # Execute scale-out partial exits
         for scale_out_decision in result.scale_out_exits:
@@ -1132,8 +1083,6 @@ class TradeService:
                 exit_reason=scale_out_decision.exit_reason,
                 time_context=time_context,
             )
-            if scale_out_decision.trigger_runner_be:
-                await self.trade_repo.set_runner_breakeven(scale_out_decision.trade_id)
 
             # Publish scale-out event (subscriber handles WebSocket + TTS)
             trade = scale_out_decision.trade
@@ -1984,12 +1933,11 @@ class TradeService:
                     f"(qty={trade_quantity}, targets={len(hls_exit_settings['scale_out'].get('targets', []))})"
                 )
 
-        # Resolve key level take profit target (if enabled in profile)
-        kl_tp_raw = exit_settings_resolved.get("key_level_tp") if exit_settings_resolved else None
-        if isinstance(kl_tp_raw, dict):
-            kl_config = cast(KeyLevelTakeProfitSettingsDict, kl_tp_raw)
-            # Only resolve if it's still a config dict (has 'enabled'), not already resolved
-            if kl_config.get("enabled"):
+        # Resolve key level take profit target (if enabled in take_profit settings)
+        tp_settings = exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
+        if isinstance(tp_settings, dict):
+            kl_config = tp_settings.get("key_level")
+            if kl_config and isinstance(kl_config, dict) and kl_config.get("enabled"):
                 # Get levels and zones: TimeContext for backtest, repository for live
                 if time_context:
                     kl_levels = time_context.get_levels(ticker)
@@ -2016,6 +1964,8 @@ class TradeService:
                             health, _ = calculate_zone_health(zt, zb, zc, bar_closes)
                             zone["health"] = health
 
+                min_distance = float(tp_settings.get("min_level_distance_points", 20.0))
+                kl_quantity = int(kl_config.get("quantity", 1))
                 trading_date = (
                     time_context.current_time.date()
                     if time_context and time_context.current_time
@@ -2025,14 +1975,17 @@ class TradeService:
                     levels=kl_levels,
                     entry_price=float(entry_price),
                     direction=direction,
-                    offset_points=float(kl_config.get("offset_points", 1.0)),
-                    min_profit_points=float(kl_config.get("min_profit_points", 20.0)),
-                    quantity_pct=float(kl_config.get("quantity_pct", 50.0)),
+                    min_profit_points=min_distance,
+                    quantity=kl_quantity,
                     current_date=trading_date,
                     zones=kl_zones,
                 )
-                if kl_target and exit_settings_resolved is not None:
-                    exit_settings_resolved["key_level_tp"] = kl_target
+                tp_dict = (
+                    exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
+                )
+                if kl_target and exit_settings_resolved is not None and tp_dict is not None:
+                    # Store resolved target under take_profit.key_level
+                    tp_dict["key_level"] = kl_target
                     health_str = (
                         f", zone_health={kl_target['zone_health']:.0%}"
                         if "zone_health" in kl_target
@@ -2043,9 +1996,9 @@ class TradeService:
                         f"{kl_target['target_price']:.2f} "
                         f"({kl_target['target_points']:.1f}pts{health_str})"
                     )
-                elif exit_settings_resolved is not None:
-                    # No eligible level found — remove config to keep exit_settings clean
-                    del exit_settings_resolved["key_level_tp"]
+                elif exit_settings_resolved is not None and tp_dict is not None:
+                    # No eligible level found — remove key_level from take_profit
+                    tp_dict.pop("key_level", None)
                     log_debug("Key level TP: no eligible level found ahead of trade")
 
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
@@ -2131,14 +2084,16 @@ class TradeService:
         # Key level TP target for logging
         kl_tp_info = ""
         if exit_settings_resolved:
-            kl_tp_log = exit_settings_resolved.get("key_level_tp")
-            if kl_tp_log and isinstance(kl_tp_log, dict) and "target_price" in kl_tp_log:
-                resolved_kl = cast(ResolvedKeyLevelTargetDict, kl_tp_log)
-                kl_tp_info = (
-                    f", KL TP: ${resolved_kl['target_price']:.2f} "
-                    f"({resolved_kl['level_name']}, {resolved_kl['target_points']:.1f}pts, "
-                    f"{resolved_kl['quantity_pct']:.0f}%)"
-                )
+            tp_log = exit_settings_resolved.get("take_profit")
+            if tp_log and isinstance(tp_log, dict):
+                kl_tp_log = tp_log.get("key_level")
+                if kl_tp_log and isinstance(kl_tp_log, dict) and "target_price" in kl_tp_log:
+                    resolved_kl = cast(ResolvedKeyLevelTargetDict, kl_tp_log)
+                    kl_tp_info = (
+                        f", KL TP: ${resolved_kl['target_price']:.2f} "
+                        f"({resolved_kl['level_name']}, {resolved_kl['target_points']:.1f}pts, "
+                        f"qty={resolved_kl['quantity']})"
+                    )
 
         exit_info = ""
         if stop_price:
@@ -2293,7 +2248,8 @@ class TradeService:
             "scale_out": {
                 "enabled": True,
                 "targets": targets,
-                "runner_breakeven_trigger": exit_strategy.runner_breakeven_trigger,
+                "tighter_stop_trigger": exit_strategy.tighter_stop_trigger,
+                "tighter_stop_points": exit_strategy.tighter_stop_points,
             },
             "stop_loss_points": exit_strategy.stop_loss_points,
         }
@@ -2336,28 +2292,22 @@ class TradeService:
         if exit_settings.stop_loss_points is not None:
             resolved["stop_loss_points"] = exit_settings.stop_loss_points
 
-        # Copy breakeven, trailing, ema_exit as-is (no resolution needed)
-        # Cast model_dump() to matching TypedDicts (structurally equivalent)
-        if exit_settings.breakeven:
-            resolved["breakeven"] = cast(
-                BreakevenSettingsDict, exit_settings.breakeven.model_dump()
+        # Copy take_profit as-is (key_level will be resolved in _create_trade)
+        if exit_settings.take_profit:
+            resolved["take_profit"] = cast(
+                TakeProfitSettingsDict, exit_settings.take_profit.model_dump()
             )
-
-        if exit_settings.trailing:
-            resolved["trailing"] = cast(TrailingSettingsDict, exit_settings.trailing.model_dump())
 
         if exit_settings.ema_exit:
             resolved["ema_exit"] = cast(EMAExitSettingsDict, exit_settings.ema_exit.model_dump())
 
-        # Copy scale_out as-is (no resolution needed - uses points, not prices)
+        # Copy scale_out as-is (HLS strategy only)
         if exit_settings.scale_out:
             resolved["scale_out"] = cast(ScaleOutSettingsDict, exit_settings.scale_out.model_dump())
 
-        # Copy key_level_tp config (will be resolved to target in _create_trade)
-        if exit_settings.key_level_tp and exit_settings.key_level_tp.enabled:
-            resolved["key_level_tp"] = cast(
-                KeyLevelTakeProfitSettingsDict, exit_settings.key_level_tp.model_dump()
-            )
+        # Alert-based stop
+        if exit_settings.use_alert_stop is not None:
+            resolved["use_alert_stop"] = exit_settings.use_alert_stop
 
         return resolved if resolved else None
 
@@ -2389,16 +2339,11 @@ class TradeService:
         # Handle both typed ExitSettings and legacy dicts
         if isinstance(exit_settings, ExitSettings):
             # Typed model - use attribute access
-            # stop_loss_points is a simple float (points against trade)
             if exit_settings.stop_loss_points is not None:
                 resolved["stop_loss_points"] = exit_settings.stop_loss_points
-            if exit_settings.breakeven:
-                resolved["breakeven"] = cast(
-                    BreakevenSettingsDict, exit_settings.breakeven.model_dump()
-                )
-            if exit_settings.trailing:
-                resolved["trailing"] = cast(
-                    TrailingSettingsDict, exit_settings.trailing.model_dump()
+            if exit_settings.take_profit:
+                resolved["take_profit"] = cast(
+                    TakeProfitSettingsDict, exit_settings.take_profit.model_dump()
                 )
             if exit_settings.ema_exit:
                 resolved["ema_exit"] = cast(
@@ -2408,26 +2353,21 @@ class TradeService:
                 resolved["scale_out"] = cast(
                     ScaleOutSettingsDict, exit_settings.scale_out.model_dump()
                 )
-            if exit_settings.key_level_tp and exit_settings.key_level_tp.enabled:
-                resolved["key_level_tp"] = cast(
-                    KeyLevelTakeProfitSettingsDict, exit_settings.key_level_tp.model_dump()
-                )
+            if exit_settings.use_alert_stop is not None:
+                resolved["use_alert_stop"] = exit_settings.use_alert_stop
         else:
             # Raw dict from config_snapshot JSONB
             stop_loss_value = exit_settings.get("stop_loss_points")
             if stop_loss_value is not None:
                 resolved["stop_loss_points"] = float(stop_loss_value)
-            if exit_settings.get("breakeven"):
-                resolved["breakeven"] = exit_settings["breakeven"]
-            if exit_settings.get("trailing"):
-                resolved["trailing"] = exit_settings["trailing"]
+            if exit_settings.get("take_profit"):
+                resolved["take_profit"] = exit_settings["take_profit"]
             if exit_settings.get("ema_exit"):
                 resolved["ema_exit"] = exit_settings["ema_exit"]
             if exit_settings.get("scale_out"):
                 resolved["scale_out"] = exit_settings["scale_out"]
-            kl_tp = exit_settings.get("key_level_tp")
-            if kl_tp and isinstance(kl_tp, dict) and kl_tp.get("enabled"):
-                resolved["key_level_tp"] = kl_tp
+            if exit_settings.get("use_alert_stop") is not None:
+                resolved["use_alert_stop"] = exit_settings["use_alert_stop"]
 
         return resolved if resolved else None
 

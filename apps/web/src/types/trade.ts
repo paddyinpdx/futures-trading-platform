@@ -10,7 +10,7 @@ export interface Trade {
   // Instrument info (derived from ticker)
   instrument_type: 'future' | 'stock'
   contract_multiplier: number
-  breakeven_triggered: boolean
+  tighter_stop_triggered: boolean
   profit_target_pct: number | null
   stop_loss_pct: number
   max_drawdown_pts: number

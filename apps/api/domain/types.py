@@ -97,7 +97,7 @@ class TradeRow(TypedDict, total=False):
     exit_price: Optional[Decimal]
     pnl_points: Optional[Decimal]
     status: str  # "open", "closed", "pending"
-    breakeven_triggered: bool
+    tighter_stop_triggered: bool
     max_drawdown_pts: Decimal
     tags: str
     peak_pnl_pts: Decimal
@@ -120,7 +120,6 @@ class TradeRow(TypedDict, total=False):
     # Scale-out fields
     remaining_quantity: int
     initial_quantity: int
-    runner_breakeven_triggered: bool
 
 
 class TradeRowWithContext(TradeRow):
@@ -182,7 +181,6 @@ class ScaleOutFieldsDict(TypedDict, total=False):
 
     initial_quantity: int
     remaining_quantity: int
-    runner_breakeven_triggered: bool
     partial_exits: list["PartialExitDict"]
     realized_pnl_dollars: float
 
@@ -193,7 +191,6 @@ class ScaleOutExitActionDict(TypedDict):
     quantity: int
     exit_price: float
     exit_reason: str
-    trigger_runner_be: bool
 
 
 class TradeCreateInput(TypedDict, total=False):
@@ -234,7 +231,7 @@ class TradeCloseInput(TypedDict, total=False):
 class TradeUpdateInput(TypedDict, total=False):
     """Input data for updating trade fields."""
 
-    breakeven_triggered: bool
+    tighter_stop_triggered: bool
     max_drawdown_pts: Decimal
     peak_pnl_pts: Decimal
     ema_reclaimed: bool
@@ -251,7 +248,6 @@ class PendingTradeUpdateInput(TypedDict, total=False):
     entry_price: Optional[Decimal]
     price_stop_loss: Optional[Decimal]
     price_profit_target: Optional[Decimal]
-    price_breakeven: Optional[Decimal]
 
 
 class TradeActionResultDict(TypedDict, total=False):
@@ -1023,8 +1019,6 @@ class BacktestParamsDict(TypedDict, total=False):
 
     # Management config
     max_open_trades: int
-    breakeven: JsonValue
-    trailing: JsonValue
     exit_on_loss_of_ema: JsonValue
     # Management settings
     allow_opening_trades_during_extended_hours: bool
@@ -1132,31 +1126,55 @@ class QualificationConfigDict(TypedDict, total=False):
     gates: TradeGatesConfigDict
 
 
-class BreakevenSettingsDict(TypedDict, total=False):
-    """Breakeven stop configuration.
+class KeyLevelSettingsDict(TypedDict, total=False):
+    """Key level sub-settings within TakeProfitSettingsDict."""
 
-    Two formats are supported:
-    1. Profile-based: enabled, trigger_type, trigger_value
-    2. Explicit price: mode, static_price/trigger_price (used in create_pending_trade)
+    enabled: bool
+    quantity: int
+
+
+class RemainderSettingsDict(TypedDict, total=False):
+    """Remainder take profit settings."""
+
+    enabled: bool
+    points: float
+
+
+class TighterStopSettingsDict(TypedDict, total=False):
+    """Tighter stop settings."""
+
+    enabled: bool
+    stop_points: float
+    trigger_points: float
+
+
+class ResolvedKeyLevelTargetDict(TypedDict, total=False):
+    """Resolved target stored in trade's exit_settings JSONB under take_profit.key_level.
+
+    At trade creation, profile config (KeyLevelSettingsDict) is resolved into this
+    concrete target with level name, price, and quantity.
     """
 
-    # Profile-based format
-    enabled: bool
-    trigger_type: str  # "points" or "percentage"
-    trigger_value: float
-
-    # Explicit price format (used when prices are passed directly)
-    mode: str  # "price_pct", "price_level", etc.
-    static_price: Optional[float]
-    trigger_price: Optional[float]
+    level_name: str  # e.g. "prior_rth_high"
+    level_price: float  # e.g. 6045.50 (raw boundary price)
+    target_price: float  # e.g. 6045.50 (after health adjustment, no offset)
+    target_points: float  # e.g. 18.5 (from entry to target)
+    quantity: int  # Exact contracts to close
+    tier: int  # 1, 2, or 3
+    zone_health: float  # 0.0-1.0, present when FVG target was health-adjusted
 
 
-class TrailingSettingsDict(TypedDict, total=False):
-    """Trailing stop configuration (points-based)."""
+class TakeProfitSettingsDict(TypedDict, total=False):
+    """Unified take profit configuration.
 
-    enabled: bool
-    trigger_points: float
-    trail_points: float
+    In profile config, key_level is KeyLevelSettingsDict (enabled + quantity).
+    In trade exit_settings (resolved), key_level is ResolvedKeyLevelTargetDict.
+    """
+
+    min_level_distance_points: float
+    key_level: Optional[KeyLevelSettingsDict | ResolvedKeyLevelTargetDict]
+    remainder: Optional[RemainderSettingsDict]
+    tighter_stop: Optional[TighterStopSettingsDict]
 
 
 class EMAExitSettingsDict(TypedDict, total=False):
@@ -1168,39 +1186,19 @@ class EMAExitSettingsDict(TypedDict, total=False):
 
 
 class ScaleOutTargetDict(TypedDict):
-    """Single exit target in a scale-out sequence."""
+    """Single exit target in a scale-out sequence (HLS strategy)."""
 
     points: float  # Target in points from entry
     quantity: int  # Contracts to close at this target
 
 
 class ScaleOutSettingsDict(TypedDict, total=False):
-    """Scale-out exit configuration."""
+    """Scale-out exit configuration (HLS strategy only)."""
 
     enabled: bool
     targets: list[ScaleOutTargetDict]
-    runner_breakeven_trigger: Optional[float]
-
-
-class KeyLevelTakeProfitSettingsDict(TypedDict, total=False):
-    """Config from profile (before resolution)."""
-
-    enabled: bool
-    offset_points: float
-    min_profit_points: float
-    quantity_pct: float
-
-
-class ResolvedKeyLevelTargetDict(TypedDict, total=False):
-    """Resolved target stored in trade's exit_settings JSONB."""
-
-    level_name: str  # e.g. "prior_rth_high"
-    level_price: float  # e.g. 6045.50 (raw boundary price)
-    target_price: float  # e.g. 6044.50 (after offset + health adjustment)
-    target_points: float  # e.g. 18.5 (from entry to target)
-    quantity_pct: float  # e.g. 50.0
-    tier: int  # 1, 2, or 3
-    zone_health: float  # 0.0-1.0, present when FVG target was health-adjusted
+    tighter_stop_trigger: Optional[float]
+    tighter_stop_points: float
 
 
 class ExitSettingsDict(TypedDict, total=False):
@@ -1213,23 +1211,17 @@ class ExitSettingsDict(TypedDict, total=False):
     # Stop loss in points against the trade (always positive)
     stop_loss_points: Optional[float]
 
-    # Scale-out exits (THE mechanism for profit targets)
-    scale_out: Optional[ScaleOutSettingsDict]
+    # Unified take profit (key level + remainder + tighter stop)
+    take_profit: Optional[TakeProfitSettingsDict]
 
-    # Legacy fields (for backward compatibility with old trades)
-    stop_loss: Optional[JsonValue]
-    take_profit: Optional[JsonValue]
-
-    # Other exit conditions
-    breakeven: Optional[BreakevenSettingsDict]
-    trailing: Optional[TrailingSettingsDict]
+    # EMA-based exit
     ema_exit: Optional[EMAExitSettingsDict]
 
     # Alert-based stop loss (REV opt-in, FVGREV always on)
     use_alert_stop: Optional[bool]
 
-    # Key level take profit (config before resolution, resolved target after)
-    key_level_tp: Optional[ResolvedKeyLevelTargetDict | KeyLevelTakeProfitSettingsDict]
+    # HLS-internal: scale-out for HLS strategy only
+    scale_out: Optional[ScaleOutSettingsDict]
 
 
 # =============================================================================
@@ -1319,7 +1311,6 @@ class TradeStatsDict(TypedDict, total=False):
     total_trades: int
     wins: int
     losses: int
-    breakeven_count: int
     win_rate: float
     total_pnl_dollars: float
     total_points: float
@@ -1705,6 +1696,8 @@ class HLSExitSettingsDict(TypedDict, total=False):
 
     scale_out: ScaleOutSettingsDict
     stop_loss_points: float
+    tighter_stop_trigger: float
+    tighter_stop_points: float
 
 
 # =============================================================================

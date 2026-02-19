@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict BQBmLPG8o28NfZlgfscEm4zVuwNqWrj24VPsKyp7kR5rbm5Q9gUZnt80EtfKmwB
+\restrict GmPqFKtZuZbmLLzWKssRl5Qa3YvVU7g4dZ5xlcF950ZOjXTquqj3W32lwrH4GHg
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -605,7 +605,6 @@ CREATE TABLE public.trades (
     closed_at timestamp with time zone,
     exit_price numeric(10,2),
     status character varying(15) DEFAULT 'open'::character varying,
-    breakeven_triggered boolean DEFAULT false,
     max_drawdown_pts numeric(10,2) DEFAULT 0,
     tags text DEFAULT ''::text,
     peak_pnl_pts numeric(10,2) DEFAULT 0,
@@ -626,10 +625,10 @@ CREATE TABLE public.trades (
     ema_at_open numeric(10,2),
     remaining_quantity integer DEFAULT 1 NOT NULL,
     initial_quantity integer DEFAULT 1 NOT NULL,
-    runner_breakeven_triggered boolean DEFAULT false NOT NULL,
     cancel_pending_price numeric(10,2),
     expires_at timestamp with time zone,
     pnl_points numeric(10,2),
+    tighter_stop_triggered boolean DEFAULT false NOT NULL,
     CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying, 'cancelled'::character varying, 'expired'::character varying, 'invalidated'::character varying])::text[])))
@@ -692,13 +691,6 @@ COMMENT ON COLUMN public.trades.exit_price IS '[Exit] SPX/underlying price at ex
 --
 
 COMMENT ON COLUMN public.trades.status IS '[Performance] Trade status: open, closed, pending';
-
-
---
--- Name: COLUMN trades.breakeven_triggered; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.breakeven_triggered IS '[Performance] Whether breakeven stop was activated';
 
 
 --
@@ -839,13 +831,6 @@ COMMENT ON COLUMN public.trades.remaining_quantity IS 'Contracts still open (dec
 --
 
 COMMENT ON COLUMN public.trades.initial_quantity IS 'Original number of contracts at trade open (immutable)';
-
-
---
--- Name: COLUMN trades.runner_breakeven_triggered; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.runner_breakeven_triggered IS 'True once runner BE is triggered (remaining contracts have stop at entry)';
 
 
 --
@@ -1506,5 +1491,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict BQBmLPG8o28NfZlgfscEm4zVuwNqWrj24VPsKyp7kR5rbm5Q9gUZnt80EtfKmwB
+\unrestrict GmPqFKtZuZbmLLzWKssRl5Qa3YvVU7g4dZ5xlcF950ZOjXTquqj3W32lwrH4GHg
 

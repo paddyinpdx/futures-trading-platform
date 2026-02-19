@@ -80,27 +80,27 @@ class TestProfileWithExitSettings:
         await client.delete("/trading-profiles/test_simple_stop")
 
     @pytest.mark.asyncio
-    async def test_create_profile_with_breakeven(self, client):
-        """Create a profile with stop_loss and breakeven settings."""
+    async def test_create_profile_with_take_profit(self, client):
+        """Create a profile with stop_loss and take_profit settings."""
         profile_data = make_profile_with_exits(
-            "test_with_breakeven",
+            "test_with_take_profit",
             exit_settings={
                 "stop_loss_points": 15.0,  # 15 points against the trade
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [{"points": 20.0, "quantity": 10}],
-                    "stop_loss_points": 15.0,
-                },
-                "breakeven": {
-                    "enabled": True,
-                    "trigger_type": "points",
-                    "trigger_value": 10.0,
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
+                    "remainder": {"enabled": True, "points": 40.0},
+                    "tighter_stop": {
+                        "enabled": True,
+                        "trigger_points": 15.0,
+                        "stop_points": 5.0,
+                    },
                 },
             },
         )
 
         # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_with_breakeven")
+        await client.delete("/trading-profiles/test_with_take_profit")
 
         response = await client.post("/trading-profiles", json=profile_data)
         assert response.status_code in [200, 201], f"Failed: {response.text}"
@@ -109,42 +109,13 @@ class TestProfileWithExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         assert exit_settings["stop_loss_points"] == 15.0
-        assert exit_settings["scale_out"]["targets"][0]["points"] == 20.0
-        assert exit_settings["breakeven"]["enabled"] is True
+        assert exit_settings["take_profit"]["min_level_distance_points"] == 20.0
+        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
+        assert exit_settings["take_profit"]["remainder"]["points"] == 40.0
+        assert exit_settings["take_profit"]["tighter_stop"]["trigger_points"] == 15.0
 
         # Cleanup
-        await client.delete("/trading-profiles/test_with_breakeven")
-
-    @pytest.mark.asyncio
-    async def test_create_profile_with_trailing(self, client):
-        """Create a profile with trailing stop settings."""
-        profile_data = make_profile_with_exits(
-            "test_with_trailing",
-            exit_settings={
-                "stop_loss_points": 10.0,
-                "trailing": {
-                    "enabled": True,
-                    "trigger_points": 10.0,
-                    "trail_points": 5.0,
-                },
-            },
-        )
-
-        # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_with_trailing")
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code in [200, 201], f"Failed: {response.text}"
-
-        data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
-
-        assert exit_settings["stop_loss_points"] == 10.0
-        assert exit_settings["trailing"]["enabled"] is True
-        assert exit_settings["trailing"]["trigger_points"] == 10.0
-
-        # Cleanup
-        await client.delete("/trading-profiles/test_with_trailing")
+        await client.delete("/trading-profiles/test_with_take_profit")
 
     @pytest.mark.asyncio
     async def test_create_profile_with_ema_exit(self, client):
@@ -187,9 +158,9 @@ class TestProfileWithExitSettings:
             "test_update_exits",
             exit_settings={
                 "stop_loss_points": 10,
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [{"points": 15.0, "quantity": 10}],
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "remainder": {"enabled": True, "points": 30.0},
                 },
             },
         )
@@ -209,9 +180,9 @@ class TestProfileWithExitSettings:
                     "max_open_trades": 3,
                     "exit_settings": {
                         "stop_loss_points": 20.0,  # Changed
-                        "scale_out": {
-                            "enabled": True,
-                            "targets": [{"points": 25.0, "quantity": 10}],  # Changed
+                        "take_profit": {
+                            "min_level_distance_points": 25.0,  # Changed
+                            "remainder": {"enabled": True, "points": 50.0},  # Changed
                         },
                     },
                 },
@@ -225,7 +196,8 @@ class TestProfileWithExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         assert exit_settings["stop_loss_points"] == 20.0
-        assert exit_settings["scale_out"]["targets"][0]["points"] == 25.0
+        assert exit_settings["take_profit"]["min_level_distance_points"] == 25.0
+        assert exit_settings["take_profit"]["remainder"]["points"] == 50.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_update_exits")
@@ -271,7 +243,6 @@ class TestExitSettingsSchema:
         # Check that ExitSettings exists
         assert "ExitSettings" in schemas, "ExitSettings schema missing from OpenAPI"
 
-        # ExitCondition has been removed - stop_loss is now a simple float
         # Verify ExitSettings has expected structure
         exit_settings = schemas["ExitSettings"]
         props = exit_settings.get("properties", {})
@@ -309,15 +280,15 @@ class TestExitSettingsIntegration:
             "test_workflow_exits",
             max_open_trades=2,
             exit_settings={
-                "stop_loss_points": 12.0,  # Simple float
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [{"points": 15.0, "quantity": 10}],
-                },
-                "breakeven": {
-                    "enabled": True,
-                    "trigger_type": "points",
-                    "trigger_value": 10.0,
+                "stop_loss_points": 12.0,
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
+                    "tighter_stop": {
+                        "enabled": True,
+                        "trigger_points": 10.0,
+                        "stop_points": 3.0,
+                    },
                 },
             },
         )
@@ -343,7 +314,7 @@ class TestExitSettingsIntegration:
 
         exit_settings = data["settings"]["management"]["exit_settings"]
         assert exit_settings["stop_loss_points"] == 12.0
-        assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0
+        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
 
         # Reactivate DEFAULT and cleanup
         await client.post("/trading-profiles/DEFAULT/activate")
@@ -356,9 +327,9 @@ class TestExitSettingsIntegration:
             "test_original_exits",
             exit_settings={
                 "stop_loss_points": 10.0,
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [{"points": 15.0, "quantity": 5}, {"points": 25.0, "quantity": 5}],
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "remainder": {"enabled": True, "points": 40.0},
                 },
             },
         )
@@ -383,9 +354,8 @@ class TestExitSettingsIntegration:
 
         exit_settings = data["settings"]["management"]["exit_settings"]
         assert exit_settings["stop_loss_points"] == 10.0
-        assert exit_settings["scale_out"]["enabled"] is True
-        assert len(exit_settings["scale_out"]["targets"]) == 2
-        assert exit_settings["scale_out"]["targets"][0]["points"] == 15.0
+        assert exit_settings["take_profit"]["remainder"]["enabled"] is True
+        assert exit_settings["take_profit"]["remainder"]["points"] == 40.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_original_exits")
@@ -404,8 +374,8 @@ class TestShortPositionExitSettings:
     Ensures that exit settings work correctly for short trades, not just long.
     For shorts:
     - stop_loss_points: 10.0 means stop 10 points ABOVE entry (against the trade)
-    - Breakeven trigger moves stop to entry when profitable
-    - Scale-out targets are hit when price moves DOWN (profit for short)
+    - Tighter stop moves stop closer when profitable
+    - Take profit targets are hit when price moves DOWN (profit for short)
     """
 
     @pytest.mark.asyncio
@@ -415,18 +385,15 @@ class TestShortPositionExitSettings:
             "test_short_exits",
             exit_settings={
                 "stop_loss_points": 10.0,  # 10 points against the trade (above entry for shorts)
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [
-                        {"points": 10.0, "quantity": 5},  # 10 pts profit (below entry for short)
-                        {"points": 20.0, "quantity": 5},
-                    ],
-                    "stop_loss_points": 10.0,
-                },
-                "breakeven": {
-                    "enabled": True,
-                    "trigger_type": "points",
-                    "trigger_value": 15.0,  # Move to breakeven at 15 pts profit
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
+                    "remainder": {"enabled": True, "points": 40.0},
+                    "tighter_stop": {
+                        "enabled": True,
+                        "trigger_points": 15.0,
+                        "stop_points": 5.0,
+                    },
                 },
             },
         )
@@ -441,42 +408,10 @@ class TestShortPositionExitSettings:
 
         # Verify settings are stored correctly
         assert exit_settings["stop_loss_points"] == 10.0
-        assert exit_settings["scale_out"]["enabled"] is True
-        assert exit_settings["breakeven"]["enabled"] is True
+        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
+        assert exit_settings["take_profit"]["tighter_stop"]["enabled"] is True
 
         await client.delete("/trading-profiles/test_short_exits")
-
-    @pytest.mark.asyncio
-    async def test_short_profile_with_trailing_stop(self, client):
-        """Create a short trading profile with trailing stop.
-
-        For shorts, trailing stop follows price DOWN and triggers on reversal UP.
-        """
-        profile_data = make_profile_with_exits(
-            "test_short_trailing",
-            exit_settings={
-                "stop_loss_points": 15.0,
-                "trailing": {
-                    "enabled": True,
-                    "trigger_points": 8.0,  # Activate after 8 points profit
-                    "trail_points": 4.0,  # Trail by 4 points
-                },
-            },
-        )
-
-        await client.delete("/trading-profiles/test_short_trailing")
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code in [200, 201], f"Failed: {response.text}"
-
-        data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
-
-        assert exit_settings["trailing"]["enabled"] is True
-        assert exit_settings["trailing"]["trigger_points"] == 8.0
-        assert exit_settings["trailing"]["trail_points"] == 4.0
-
-        await client.delete("/trading-profiles/test_short_trailing")
 
     @pytest.mark.asyncio
     async def test_short_profile_with_ema_exit(self, client):
@@ -514,33 +449,20 @@ class TestShortPositionExitSettings:
 
     @pytest.mark.asyncio
     async def test_short_profile_full_exit_strategy(self, client):
-        """Create a complete short trading profile with all exit types.
-
-        This tests the full workflow for a short trading strategy.
-        """
+        """Create a complete short trading profile with all exit types."""
         profile_data = make_profile_with_exits(
             "test_short_full_strategy",
             exit_settings={
                 "stop_loss_points": 12.0,  # 12 pts above entry
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [
-                        {"points": 8.0, "quantity": 3},
-                        {"points": 16.0, "quantity": 3},
-                        {"points": 24.0, "quantity": 4},
-                    ],
-                    "runner_breakeven_trigger": 16.0,
-                    "stop_loss_points": 12.0,
-                },
-                "breakeven": {
-                    "enabled": True,
-                    "trigger_type": "points",
-                    "trigger_value": 12.0,
-                },
-                "trailing": {
-                    "enabled": True,
-                    "trigger_points": 15.0,
-                    "trail_points": 7.0,
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
+                    "remainder": {"enabled": True, "points": 40.0},
+                    "tighter_stop": {
+                        "enabled": True,
+                        "trigger_points": 15.0,
+                        "stop_points": 5.0,
+                    },
                 },
                 "ema_exit": {
                     "enabled": True,
@@ -561,10 +483,9 @@ class TestShortPositionExitSettings:
 
         # Verify all exit types are present
         assert exit_settings["stop_loss_points"] == 12.0
-        assert exit_settings["scale_out"]["enabled"] is True
-        assert len(exit_settings["scale_out"]["targets"]) == 3
-        assert exit_settings["breakeven"]["enabled"] is True
-        assert exit_settings["trailing"]["enabled"] is True
+        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
+        assert exit_settings["take_profit"]["remainder"]["enabled"] is True
+        assert exit_settings["take_profit"]["tighter_stop"]["enabled"] is True
         assert exit_settings["ema_exit"]["enabled"] is True
 
         # Cleanup
@@ -578,9 +499,9 @@ class TestShortPositionExitSettings:
             "test_long_to_short",
             exit_settings={
                 "stop_loss_points": 10.0,
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [{"points": 15.0, "quantity": 10}],
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "remainder": {"enabled": True, "points": 30.0},
                 },
             },
         )
@@ -599,18 +520,15 @@ class TestShortPositionExitSettings:
                     "max_open_trades": 3,
                     "exit_settings": {
                         "stop_loss_points": 8.0,  # Tighter stop for shorts
-                        "scale_out": {
-                            "enabled": True,
-                            "targets": [
-                                {"points": 8.0, "quantity": 5},
-                                {"points": 12.0, "quantity": 5},
-                            ],
-                            "stop_loss_points": 8.0,
-                        },
-                        "breakeven": {
-                            "enabled": True,
-                            "trigger_type": "points",
-                            "trigger_value": 10.0,
+                        "take_profit": {
+                            "min_level_distance_points": 15.0,
+                            "key_level": {"enabled": True, "quantity": 2},
+                            "remainder": {"enabled": True, "points": 25.0},
+                            "tighter_stop": {
+                                "enabled": True,
+                                "trigger_points": 10.0,
+                                "stop_points": 3.0,
+                            },
                         },
                     },
                 },
@@ -625,8 +543,8 @@ class TestShortPositionExitSettings:
 
         # Verify updated settings
         assert exit_settings["stop_loss_points"] == 8.0
-        assert len(exit_settings["scale_out"]["targets"]) == 2
-        assert exit_settings["scale_out"]["targets"][0]["points"] == 8.0
-        assert exit_settings["breakeven"]["enabled"] is True
+        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
+        assert exit_settings["take_profit"]["remainder"]["points"] == 25.0
+        assert exit_settings["take_profit"]["tighter_stop"]["enabled"] is True
 
         await client.delete("/trading-profiles/test_long_to_short")

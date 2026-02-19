@@ -237,20 +237,15 @@ class TradeLogger:
             parts.append(f"target=${target_price:.2f}")
         return await self.log(trade_id, ", ".join(parts), context_time)
 
-    async def log_breakeven_triggered(
+    async def log_tighter_stop_triggered(
         self,
         trade_id: UUID,
-        pnl_pct: float,
-        lock_pct: float,
+        trigger_points: float,
+        stop_points: float,
         context_time: Optional[datetime] = None,
-        trigger_type: Optional[str] = None,
-        trigger_value: Optional[float] = None,
     ) -> Optional[UUID]:
-        """Log when breakeven is triggered (stop moved to entry)."""
-        if trigger_type == "points" and trigger_value is not None:
-            msg = f"BREAKEVEN TRIGGERED: up {trigger_value:.1f} pts, stop moved to entry"
-        else:
-            msg = f"BREAKEVEN TRIGGERED: P&L hit {pnl_pct:+.1f}%, stop moved to entry"
+        """Log when tighter stop is triggered (stop moved closer to entry)."""
+        msg = f"TIGHTER STOP: at {trigger_points:.1f} pts profit, stop moved to {stop_points:.1f} pts against entry"
         return await self.log(trade_id, msg, context_time)
 
     async def log_ema_tracking(
@@ -371,21 +366,6 @@ class TradeLogger:
         return await self.log(
             trade_id,
             f"EMA LOST: price ${current_price:.2f} crossed {loss_buffer:.1f}pts past EMA ${ema_price:.2f} (threshold: ${loss_threshold:.2f})",
-            context_time,
-        )
-
-    async def log_trailing_activated(
-        self,
-        trade_id: UUID,
-        pnl_points: float,
-        trigger_points: float,
-        trail_points: float,
-        context_time: Optional[datetime] = None,
-    ) -> Optional[UUID]:
-        """Log when trailing stop mode becomes active."""
-        return await self.log(
-            trade_id,
-            f"TRAILING ACTIVATED: P&L hit {pnl_points:+.2f}pts (threshold {trigger_points}pts), trailing by {trail_points}pts",
             context_time,
         )
 

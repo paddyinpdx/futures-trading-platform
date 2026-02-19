@@ -153,12 +153,12 @@ class TestCacheReadWriteRoundTrip:
         assert closed["status"] == "closed"
 
 
-class TestBreakevenCacheMutation:
-    """move_stop_to_breakeven correctly updates cached exit_settings."""
+class TestTighterStopCacheMutation:
+    """activate_tighter_stop correctly updates cached exit_settings."""
 
     @pytest.mark.asyncio
-    async def test_breakeven_updates_cached_exit_settings(self, db):
-        """move_stop_to_breakeven sets stop_loss_points=0 and breakeven_triggered=True in cache."""
+    async def test_tighter_stop_updates_cached_exit_settings(self, db):
+        """activate_tighter_stop sets stop_loss_points and tighter_stop_triggered=True in cache."""
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -172,20 +172,20 @@ class TestBreakevenCacheMutation:
             }
         )
 
-        await repo.move_stop_to_breakeven(trade["id"])
+        await repo.activate_tighter_stop(trade["id"], 3.0)
 
         # Read from cache
         cached = await repo.get_trade_by_id(trade["id"])
         assert cached is not None
-        assert cached["breakeven_triggered"] is True
+        assert cached["tighter_stop_triggered"] is True
 
         exit_settings = cached["exit_settings"]
         assert isinstance(exit_settings, dict)
-        assert exit_settings["stop_loss_points"] == 0
+        assert exit_settings["stop_loss_points"] == 3.0
 
     @pytest.mark.asyncio
-    async def test_breakeven_cache_only_in_backtest(self, db):
-        """In backtest mode, breakeven updates cache but skips DB write."""
+    async def test_tighter_stop_cache_only_in_backtest(self, db):
+        """In backtest mode, tighter stop updates cache but skips DB write."""
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -199,24 +199,24 @@ class TestBreakevenCacheMutation:
             }
         )
 
-        await repo.move_stop_to_breakeven(trade["id"])
+        await repo.activate_tighter_stop(trade["id"], 3.0)
 
         # Cache should be updated
         cached = await repo.get_trade_by_id(trade["id"])
-        assert cached["breakeven_triggered"] is True
+        assert cached["tighter_stop_triggered"] is True
         exit_settings = cached["exit_settings"]
         assert isinstance(exit_settings, dict)
-        assert exit_settings["stop_loss_points"] == 0
+        assert exit_settings["stop_loss_points"] == 3.0
 
         # DB should NOT be updated (cache-only mode)
         disable_backtest_trade_cache()
         from_db = await repo.get_trade_by_id(trade["id"])
         assert from_db is not None
-        assert from_db["breakeven_triggered"] is False  # DB not written
+        assert from_db["tighter_stop_triggered"] is False  # DB not written
 
     @pytest.mark.asyncio
-    async def test_breakeven_writes_db_in_live_mode(self, db):
-        """In live mode (cache disabled), breakeven writes to DB normally."""
+    async def test_tighter_stop_writes_db_in_live_mode(self, db):
+        """In live mode (cache disabled), tighter stop writes to DB normally."""
         repo = TradeRepository(db)
         disable_backtest_trade_cache()
 
@@ -230,16 +230,16 @@ class TestBreakevenCacheMutation:
             }
         )
 
-        await repo.move_stop_to_breakeven(trade["id"])
+        await repo.activate_tighter_stop(trade["id"], 3.0)
 
         from_db = await repo.get_trade_by_id(trade["id"])
         assert from_db is not None
-        assert from_db["breakeven_triggered"] is True
+        assert from_db["tighter_stop_triggered"] is True
 
         db_exit_settings = from_db["exit_settings"]
         if isinstance(db_exit_settings, str):
             db_exit_settings = json.loads(db_exit_settings)
-        assert db_exit_settings["stop_loss_points"] == 0
+        assert db_exit_settings["stop_loss_points"] == 3.0
 
 
 class TestHasOpenOrPendingTrades:

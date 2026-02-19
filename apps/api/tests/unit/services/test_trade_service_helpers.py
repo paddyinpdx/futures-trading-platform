@@ -114,7 +114,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6960.0,  # 10 pts profit
-            exit_reason="target_1",
+            exit_reason="remainder_tp",
             time_context=None,
         )
 
@@ -135,7 +135,7 @@ class TestPartialCloseTrade:
         )
         assert exit_row is not None
         assert exit_row["quantity"] == 2
-        assert exit_row["exit_reason"] == "target_1"
+        assert exit_row["exit_reason"] == "remainder_tp"
         assert exit_row["pnl_points"] == Decimal("10.00")
         assert exit_row["exit_sequence"] == 1
 
@@ -171,7 +171,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6940.0,  # Price dropped = profit for short
-            exit_reason="target_1",
+            exit_reason="remainder_tp",
             time_context=None,
         )
 
@@ -210,7 +210,7 @@ class TestPartialCloseTrade:
                 trade_id=UUID(trade_id),
                 quantity=5,
                 exit_price=6960.0,
-                exit_reason="target_1",
+                exit_reason="remainder_tp",
                 time_context=None,
             )
 
@@ -247,7 +247,7 @@ class TestPartialCloseTrade:
                 trade_id=uuid4(),
                 quantity=1,
                 exit_price=6960.0,
-                exit_reason="target_1",
+                exit_reason="remainder_tp",
                 time_context=None,
             )
 
@@ -267,7 +267,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6960.0,
-            exit_reason="target_1",
+            exit_reason="remainder_tp",
             time_context=time_context,
         )
 
@@ -290,7 +290,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=1,
             exit_price=6955.0,
-            exit_reason="target_1",
+            exit_reason="remainder_tp",
             time_context=None,
         )
         # Second partial close
@@ -298,7 +298,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=1,
             exit_price=6960.0,
-            exit_reason="target_2",
+            exit_reason="remainder_tp",
             time_context=None,
         )
 
@@ -309,10 +309,10 @@ class TestPartialCloseTrade:
         )
         assert len(exits) == 2
         assert exits[0]["exit_sequence"] == 1
-        assert exits[0]["exit_reason"] == "target_1"
+        assert exits[0]["exit_reason"] == "remainder_tp"
         assert exits[0]["pnl_points"] == Decimal("5.00")
         assert exits[1]["exit_sequence"] == 2
-        assert exits[1]["exit_reason"] == "target_2"
+        assert exits[1]["exit_reason"] == "remainder_tp"
         assert exits[1]["pnl_points"] == Decimal("10.00")
 
         # Remaining quantity should be 3 (5 - 1 - 1)
@@ -1184,7 +1184,7 @@ class TestCheckAndApplyExits:
         result.exits = []
         result.peak_pnl_updates = []
         result.max_drawdown_updates = []
-        result.runner_be_triggers = []
+        result.tighter_stop_triggers = []
         result.scale_out_exits = []
         return result
 
@@ -1248,10 +1248,10 @@ class TestCheckAndApplyExits:
         mock_repos.trades.update_max_drawdown.assert_called_once_with(trade_id, -1.5)
 
     @pytest.mark.asyncio
-    async def test_applies_runner_be_triggers(
+    async def test_applies_tighter_stop_triggers(
         self, mock_db_pool, mock_system_config, mock_repos, sample_exit_result
     ):
-        """Runner breakeven triggers should be applied."""
+        """Tighter stop triggers should be applied."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
@@ -1259,12 +1259,12 @@ class TestCheckAndApplyExits:
         service.trade_repo = mock_repos.trades
 
         trade_id = uuid4()
-        sample_exit_result.runner_be_triggers = [trade_id]
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await service.check_and_apply_exits(ticker="MES1", current_price=6950.0)
 
-        mock_repos.trades.set_runner_breakeven.assert_called_once_with(trade_id)
+        mock_repos.trades.activate_tighter_stop.assert_called_once_with(trade_id, 5.0)
 
     @pytest.mark.asyncio
     async def test_executes_scale_out_exits(
@@ -1282,8 +1282,7 @@ class TestCheckAndApplyExits:
         scale_out.trade_id = trade_id
         scale_out.quantity = 2
         scale_out.exit_price = 6960.0
-        scale_out.exit_reason = "target_1"
-        scale_out.trigger_runner_be = False
+        scale_out.exit_reason = "remainder_tp"
         scale_out.trade = {"ticker": "MES1", "direction": "long"}
 
         sample_exit_result.scale_out_exits = [scale_out]
@@ -1308,7 +1307,7 @@ class TestCheckAndApplyExits:
             trade_id=trade_id,
             quantity=2,
             exit_price=6960.0,
-            exit_reason="target_1",
+            exit_reason="remainder_tp",
             time_context=None,
         )
 
@@ -1322,7 +1321,7 @@ class TestCheckAndApplyExits:
         assert event.quantity == 2
         assert event.remaining_quantity == 3
         assert event.exit_price == 6960.0
-        assert event.exit_reason == "target_1"
+        assert event.exit_reason == "remainder_tp"
         assert event.pnl_points == 10.0
         assert event.pnl_dollars == 50.0
         assert event.time_context is None

@@ -41,7 +41,7 @@ export interface Position {
   profit_target?: number | null
   stop_loss?: number
   exit_reason?: string
-  breakeven_triggered: boolean
+  tighter_stop_triggered: boolean
   is_live: boolean
   tags: string
   manual: boolean
@@ -52,12 +52,9 @@ export interface Position {
   // Price-based management fields
   price_profit_target?: number | null
   price_stop_loss?: number | null
-  breakeven_mode: 'price_pct' | 'price_level'
-  price_breakeven?: number | null
   // Scale-out fields
   initial_quantity?: number
   remaining_quantity?: number
-  runner_breakeven_triggered?: boolean
   partial_exits?: PartialExit[] // For open trades with partial closes
   realized_pnl_dollars?: number // Sum of P&L from partial exits
   exits?: PartialExit[] // For closed trades (all exits)
@@ -71,7 +68,6 @@ export interface Position {
 export interface PositionsPnL {
   open_count: number
   closed_count: number
-  breakeven_count: number
   total_pnl_dollars: number
   total_points?: number
   exit_breakdown: Record<string, number>

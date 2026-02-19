@@ -395,10 +395,10 @@ class TestClosedPositionsSanityValidation:
             exit_reason = pos.get("exit_reason", "").lower()
             pnl_dollars = pos["pnl_dollars"]
 
-            if "stop" in exit_reason and "trailing" not in exit_reason:
-                # Stop loss exits should be losses (allowing small positive for breakeven stops)
+            if "stop" in exit_reason:
+                # Stop loss exits should be losses (allowing small positive for tighter stops at entry)
                 assert pnl_dollars < 50, (
-                    f"Stop loss exit should have negative P&L (or small positive for breakeven). "
+                    f"Stop loss exit should have negative P&L (or small positive for tighter stop). "
                     f"Exit reason: {exit_reason}, P&L: ${pnl_dollars}"
                 )
 

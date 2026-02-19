@@ -1,7 +1,7 @@
 """
 API tests for PATCH /trades/{trade_id}/exit-conditions endpoint.
 
-Tests enabling/disabling exit conditions (ema_exit, trailing, breakeven)
+Tests enabling/disabling exit conditions (ema_exit only)
 on open trades, including validation and database state verification.
 """
 
@@ -49,6 +49,24 @@ class TestExitConditionsValidation:
         assert response.status_code == 400
         data = response.json()
         assert "nonexistent_condition" in data.get("message", data.get("detail", ""))
+
+    @pytest.mark.asyncio
+    async def test_trailing_is_invalid_condition(self, client, test_trade):
+        """PATCH trades/{id}/exit-conditions - trailing is no longer a valid condition."""
+        response = await client.patch(
+            f"trades/{test_trade}/exit-conditions",
+            json={"conditions": ["trailing"]},
+        )
+        assert response.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_breakeven_is_invalid_condition(self, client, test_trade):
+        """PATCH trades/{id}/exit-conditions - breakeven is no longer a valid condition."""
+        response = await client.patch(
+            f"trades/{test_trade}/exit-conditions",
+            json={"conditions": ["breakeven"]},
+        )
+        assert response.status_code == 400
 
     @pytest.mark.asyncio
     async def test_missing_conditions_field(self, client, test_trade):
@@ -131,7 +149,7 @@ class TestEnableEmaExit:
         )
         assert row_before is not None
         es_before = _parse_exit_settings(row_before)
-        assert "stop_loss" in es_before
+        assert "stop_loss_points" in es_before
 
         # Enable ema_exit
         response = await client.patch(
@@ -140,14 +158,14 @@ class TestEnableEmaExit:
         )
         assert response.status_code == 200
 
-        # Verify stop_loss is still there
+        # Verify stop_loss_points is still there
         row_after = await db_pool.fetchrow(
             "SELECT exit_settings FROM trades WHERE id = $1::uuid",
             test_trade,
         )
         assert row_after is not None
         exit_settings = _parse_exit_settings(row_after)
-        assert "stop_loss" in exit_settings
+        assert "stop_loss_points" in exit_settings
         assert "ema_exit" in exit_settings
         assert exit_settings["ema_exit"]["enabled"] is True
 

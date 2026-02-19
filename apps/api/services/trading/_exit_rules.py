@@ -6,26 +6,20 @@ DO NOT IMPORT DIRECTLY - use TradeService public API instead.
 Provides consistent exit logic across live trading and backtesting.
 
 Architecture: 1:1 mapping between UI controls and check functions:
-- Stop Loss    → check_stop_loss()
-- Take Profit  → check_take_profit()
-- Breakeven    → check_breakeven()
-- Trailing     → check_trailing_stop()
-- EMA Exit     → check_ema_exit()
+- Stop Loss     → check_stop_loss()
+- Take Profit   → check_take_profit()
+- Tighter Stop  → check_tighter_stop()
+- EMA Exit      → check_ema_exit()
 """
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from schemas.trading_profiles import (
-    BreakevenSettings,
     EMAExitSettings,
-    TrailingSettings,
 )
 from utils.logger import log_debug
-
-if TYPE_CHECKING:
-    pass
 
 
 # =============================================================================
@@ -34,19 +28,11 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class BreakevenResult:
-    """Result of checking breakeven condition."""
+class TighterStopResult:
+    """Result of checking tighter stop condition."""
 
-    triggered: bool  # True if breakeven was just triggered this tick
-
-
-@dataclass
-class ExitConditionResult:
-    """Result of checking condition-based exit triggers."""
-
-    triggered: bool
-    reason: Optional[str] = None  # e.g., "take_profit", "stop_loss", "breakeven"
-    details: Optional[str] = None  # Human-readable description
+    triggered: bool  # True if tighter stop was just triggered this tick
+    stop_points: float = 0.0  # Points against entry to set stop at
 
 
 @dataclass
@@ -86,7 +72,7 @@ class EMAExitResult:
 
 
 # =============================================================================
-# NEW: Focused Exit Check Functions (1:1 with UI controls)
+# Focused Exit Check Functions (1:1 with UI controls)
 # =============================================================================
 
 
@@ -162,9 +148,6 @@ def check_take_profit(
     Returns:
         StopTargetResult with triggered=True and exit_price=target_level if hit,
         otherwise triggered=False
-
-    Note: This is provided for completeness but profit targets are typically
-    handled via scale_out.targets instead.
     """
     if take_profit_points is None:
         return StopTargetResult(triggered=False)
@@ -196,114 +179,49 @@ def check_take_profit(
     return StopTargetResult(triggered=False)
 
 
-def check_breakeven(
-    settings: Optional[BreakevenSettings],
+def check_tighter_stop(
+    trigger_points: float,
+    stop_points: float,
     current_price: float,
     entry_price: float,
     direction: str,
     already_triggered: bool,
-) -> BreakevenResult:
+) -> TighterStopResult:
     """
-    Check if breakeven should be triggered.
+    Check if tighter stop should be triggered.
 
-    Supports two trigger types:
-    - "points": Trigger when profit reaches X points from entry
-    - "percentage": Trigger when profit reaches X% of entry price
+    When profit reaches trigger_points, move the stop to stop_points against entry.
+    stop_points=0 is equivalent to old breakeven behavior (stop at entry).
 
     Args:
-        settings: BreakevenSettings with trigger_type and trigger_value
+        trigger_points: Profit threshold in points to trigger
+        stop_points: Points against entry for the new stop (0 = entry)
         current_price: Current market price
         entry_price: Trade entry price
         direction: "long"/"bullish" or "short"/"bearish"
-        already_triggered: Whether breakeven was previously triggered
+        already_triggered: Whether tighter stop was previously triggered
 
     Returns:
-        BreakevenResult with triggered=True if breakeven should be activated now
+        TighterStopResult with triggered=True if should be activated now
     """
-    # Default: not triggered
-    if settings is None or not settings.enabled:
-        return BreakevenResult(triggered=False)
-
-    # Already triggered — nothing to do (stop was already moved to entry)
     if already_triggered:
-        return BreakevenResult(triggered=False)
+        return TighterStopResult(triggered=False)
 
-    # Calculate current profit
+    # Calculate current profit in points
     is_long = direction in ("long", "bullish")
     if is_long:
         profit_points = current_price - entry_price
     else:
         profit_points = entry_price - current_price
 
-    profit_pct = (profit_points / entry_price) * 100
-
-    # Determine trigger type and value
-    trigger_type = getattr(settings, "trigger_type", None)
-    trigger_value = getattr(settings, "trigger_value", None)
-
-    # Handle legacy settings (backward compatibility)
-    if trigger_type is None or trigger_value is None:
-        # Fall back to legacy trigger_pct if available
-        legacy_trigger_pct = getattr(settings, "trigger_pct", None)
-        if legacy_trigger_pct is not None:
-            trigger_type = "percentage"
-            trigger_value = legacy_trigger_pct
-        else:
-            # No valid trigger configured
-            return BreakevenResult(triggered=False)
-
-    # Check trigger based on type
-    if trigger_type == "points":
-        if profit_points >= trigger_value:
-            log_debug(
-                f"Breakeven triggered: profit {profit_points:.2f} pts >= trigger {trigger_value} pts"
-            )
-            return BreakevenResult(triggered=True)
-    elif trigger_type == "percentage":
-        if profit_pct >= trigger_value:
-            log_debug(f"Breakeven triggered: profit {profit_pct:.2f}% >= trigger {trigger_value}%")
-            return BreakevenResult(triggered=True)
-
-    return BreakevenResult(triggered=False)
-
-
-def check_trailing_stop(
-    settings: Optional[TrailingSettings],
-    pnl_points: float,
-    peak_pnl_points: float,
-) -> Optional[str]:
-    """
-    Check if trailing stop is triggered (points-based).
-
-    Args:
-        settings: TrailingSettings with trigger_points and trail_points
-        pnl_points: Current P&L in points (price difference from entry)
-        peak_pnl_points: Peak P&L in points achieved
-
-    Returns:
-        "trailing_stop" if triggered, None otherwise
-    """
-    if settings is None or not settings.enabled:
-        return None
-
-    trigger_points = settings.trigger_points
-    trail_points = settings.trail_points
-
-    # Only activate trailing after peak reaches trigger
-    if peak_pnl_points < trigger_points:
-        return None
-
-    # Calculate trailing stop level
-    trailing_stop_level = peak_pnl_points - trail_points
-
-    # Check if P&L dropped to trailing stop
-    if pnl_points <= trailing_stop_level:
+    if profit_points >= trigger_points:
         log_debug(
-            f"Trailing stop hit: P&L {pnl_points:.2f}pts <= trailing level {trailing_stop_level:.2f}pts"
+            f"Tighter stop triggered: profit {profit_points:.2f} pts >= trigger {trigger_points} pts, "
+            f"stop moving to {stop_points} pts against entry"
         )
-        return "trailing_stop"
+        return TighterStopResult(triggered=True, stop_points=stop_points)
 
-    return None
+    return TighterStopResult(triggered=False)
 
 
 def check_ema_exit(

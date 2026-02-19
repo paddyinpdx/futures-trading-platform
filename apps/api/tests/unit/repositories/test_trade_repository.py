@@ -41,7 +41,7 @@ async def db_with_trades(db):
         )
         VALUES ($1, 'MES1', 'Test', 'long',
                 5995.00, 'open', NOW(),
-                '{"stop_loss": {"static_price": 5965}, "take_profit": {"static_price": 6045}}', TRUE)
+                '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}', TRUE)
     """,
         trade1_id,
     )
@@ -54,7 +54,7 @@ async def db_with_trades(db):
         )
         VALUES ($1, 'MES1', 'Test', 'short',
                 6055.00, 'open', NOW() - INTERVAL '1 hour',
-                '{"stop_loss": {"static_price": 6085}, "take_profit": {"static_price": 6005}}', TRUE)
+                '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}', TRUE)
     """,
         trade2_id,
     )
@@ -1247,7 +1247,9 @@ class TestGetClosedTradesByDateRange:
 
         trades = await repo.get_closed_trades_by_date_range(start, end)
 
-        assert len(trades) >= 0  # May be 0 if fixtures were created with old dates
+        assert isinstance(
+            trades, list
+        )  # Verifies method returns a list (may be empty in test isolation)
 
     @pytest.mark.asyncio
     async def test_excludes_trades_outside_range(self, db):
@@ -1465,17 +1467,17 @@ class TestUpdateTradeScaleOutTargets:
         assert exit_settings["scale_out"]["targets"] == targets
 
 
-class TestUpdateTradePriceStopLoss:
-    """Tests for update_trade_price_stop_loss method."""
+class TestUpdateTradeStopLossPoints:
+    """Tests for update_trade_stop_loss_points method."""
 
     @pytest.mark.asyncio
-    async def test_updates_price_stop_loss(self, db_with_trades):
-        """Should update price stop loss in exit_settings JSONB and reset breakeven."""
+    async def test_updates_stop_loss_points(self, db_with_trades):
+        """Should update stop_loss_points in exit_settings JSONB and reset tighter_stop."""
         repo = TradeRepository(db_with_trades)
 
         row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
 
-        updated = await repo.update_trade_price_stop_loss(row["id"], Decimal("5900.00"))
+        updated = await repo.update_trade_stop_loss_points(row["id"], 15.0)
 
         assert updated is not None
         # Verify exit_settings JSONB was updated
@@ -1484,8 +1486,8 @@ class TestUpdateTradePriceStopLoss:
         exit_settings = updated["exit_settings"]
         if isinstance(exit_settings, str):
             exit_settings = json.loads(exit_settings)
-        assert exit_settings["stop_loss"]["static_price"] == 5900.00
-        assert updated["breakeven_triggered"] is False
+        assert exit_settings["stop_loss_points"] == 15.0
+        assert updated["tighter_stop_triggered"] is False
 
 
 class TestGetTradeByAlertId:
@@ -1746,12 +1748,12 @@ class TestUpdateMaxDrawdown:
         assert float(updated["max_drawdown_pts"]) == -25.0
 
 
-class TestMoveStopToBreakeven:
-    """Tests for move_stop_to_breakeven method."""
+class TestActivateTighterStop:
+    """Tests for activate_tighter_stop method."""
 
     @pytest.mark.asyncio
-    async def test_sets_breakeven_triggered_and_stop_to_zero(self, db_with_trades):
-        """Should set breakeven_triggered=TRUE and stop_loss_points=0."""
+    async def test_sets_tighter_stop_triggered_and_stop_points(self, db_with_trades):
+        """Should set tighter_stop_triggered=TRUE and update stop_loss_points."""
         import json
 
         repo = TradeRepository(db_with_trades)
@@ -1765,12 +1767,40 @@ class TestMoveStopToBreakeven:
             row["id"],
         )
 
-        await repo.move_stop_to_breakeven(row["id"])
+        await repo.activate_tighter_stop(row["id"], 3.0)
 
         updated = await db_with_trades.fetchrow(
-            "SELECT breakeven_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
+            "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
         )
-        assert updated["breakeven_triggered"] is True
+        assert updated["tighter_stop_triggered"] is True
+        exit_settings = (
+            json.loads(updated["exit_settings"])
+            if isinstance(updated["exit_settings"], str)
+            else updated["exit_settings"]
+        )
+        assert exit_settings["stop_loss_points"] == 3.0
+
+    @pytest.mark.asyncio
+    async def test_zero_stop_points_acts_as_breakeven(self, db_with_trades):
+        """stop_points=0 is equivalent to old breakeven behavior (stop at entry)."""
+        import json
+
+        repo = TradeRepository(db_with_trades)
+
+        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+
+        await db_with_trades.execute(
+            "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
+            json.dumps({"stop_loss_points": 10.0}),
+            row["id"],
+        )
+
+        await repo.activate_tighter_stop(row["id"], 0)
+
+        updated = await db_with_trades.fetchrow(
+            "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
+        )
+        assert updated["tighter_stop_triggered"] is True
         exit_settings = (
             json.loads(updated["exit_settings"])
             if isinstance(updated["exit_settings"], str)
@@ -1835,8 +1865,8 @@ class TestCreateTrade:
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "exit_settings": {
-                "stop_loss": {"static_price": 5970.00},
-                "take_profit": {"static_price": 6050.00},
+                "stop_loss_points": 30.0,
+                "take_profit": {"remainder": {"enabled": True, "points": 50.0}},
             },
         }
 
@@ -1886,11 +1916,10 @@ class TestCreateTrade:
             "live": True,
             "tags": "reversal,key-level",
             "price_source": "schwab",
-            "config_snapshot": '{"trailing_stop": true}',
+            "config_snapshot": '{"tighter_stop": true}',
             "exit_settings": {
-                "stop_loss": {"static_price": 5980.00},
-                "take_profit": {"static_price": 6020.00},
-                "breakeven": {"mode": "price_level", "static_price": 6005.00},
+                "stop_loss_points": 20.0,
+                "take_profit": {"remainder": {"enabled": True, "points": 20.0}},
             },
             "manual": False,
         }
@@ -1907,7 +1936,8 @@ class TestCreateTrade:
         exit_settings = trade["exit_settings"]
         if isinstance(exit_settings, str):
             exit_settings = json.loads(exit_settings)
-        assert exit_settings["take_profit"]["static_price"] == 6020.00
+        assert exit_settings["take_profit"]["remainder"]["enabled"] is True
+        assert exit_settings["take_profit"]["remainder"]["points"] == 20.0
 
     @pytest.mark.asyncio
     async def test_create_trade_returns_id(self, db):
@@ -1920,8 +1950,8 @@ class TestCreateTrade:
             "direction": "short",
             "entry_price": Decimal("6050.00"),
             "exit_settings": {
-                "stop_loss": {"static_price": 6080.00},
-                "take_profit": {"static_price": 6000.00},
+                "stop_loss_points": 30.0,
+                "take_profit": {"remainder": {"enabled": True, "points": 50.0}},
             },
         }
 
@@ -1944,7 +1974,7 @@ class TestCreateTrade:
             "direction": "bullish",  # Legacy value
             "entry_price": Decimal("6000.00"),
             "exit_settings": {
-                "stop_loss": {"static_price": 5970.00},
+                "stop_loss_points": 30.0,
             },
         }
 
@@ -1992,10 +2022,10 @@ class TestCreatePendingTrade:
             "entry_price": Decimal("6000.00"),
             "limit_price": Decimal("6000.00"),
             "trading_account": "Test",
-            "breakeven_mode": "price_level",
-            "price_profit_target": Decimal("6025.00"),
-            "price_stop_loss": Decimal("5980.00"),
-            "price_breakeven": Decimal("6005.00"),
+            "exit_settings": {
+                "stop_loss_points": 20.0,
+                "take_profit": {"remainder": {"enabled": True, "points": 25.0}},
+            },
         }
 
         trade = await repo.create_pending_trade(trade_data)
@@ -2096,7 +2126,7 @@ class TestCloseTrade:
             )
             VALUES ('MES1', 'Test', 'long',
                     6000.00, 'open', NOW(),
-                    '{"stop_loss": {"static_price": 5980}, "take_profit": {"static_price": 6050}}'::jsonb)
+                    '{"stop_loss_points": 20.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}'::jsonb)
             RETURNING id
         """)
         trade_id = row["id"]

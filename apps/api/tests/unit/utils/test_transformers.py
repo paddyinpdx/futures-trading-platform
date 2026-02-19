@@ -137,8 +137,6 @@ class TestTransformPendingTrade:
             "entry_price": Decimal("6940.00"),
             "price_profit_target": Decimal("6905.00"),
             "price_stop_loss": Decimal("6950.00"),
-            "breakeven_mode": "price_pct",
-            "price_breakeven": None,
             "qualification_details": {"boost": 5},
         }
 
@@ -251,19 +249,19 @@ class TestTransformPendingTrade:
 class TestTransformTargetFields:
     """Tests for transform_target_fields - extracts stop/target from exit_settings."""
 
-    def test_extracts_stop_loss_from_static_price_format(self):
-        """Should extract stop_loss from standard stop_loss.static_price format."""
+    def test_extracts_stop_loss_from_stop_loss_points(self):
+        """Should compute stop_loss price from stop_loss_points + entry + direction."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
-                "stop_loss": {"static_price": 5990.0},
+                "stop_loss_points": 10.0,
             },
         }
         result = transform_target_fields(trade)
 
-        assert result["price_stop_loss"] == 5990.0
-        # No profit target without scale_out
+        assert result["price_stop_loss"] == 5990.0  # 6000 - 10
+        # No profit target without take_profit or scale_out
         assert result["price_profit_target"] is None
 
     def test_extracts_from_scale_out_long(self):
@@ -324,12 +322,12 @@ class TestTransformTargetFields:
         assert result["price_stop_loss"] is None
 
     def test_stop_loss_with_scale_out_targets(self):
-        """Should use stop_loss for stop and scale_out for profit targets."""
+        """Should use stop_loss_points for stop and scale_out for profit targets."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
-                "stop_loss": {"static_price": 5985.0},
+                "stop_loss_points": 15.0,
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10, "quantity": 5}],
@@ -338,7 +336,7 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        # Stop loss from stop_loss setting
+        # Stop loss from stop_loss_points: 6000 - 15
         assert result["price_stop_loss"] == 5985.0
         # Profit target from scale_out
         assert result["price_profit_target"] == 6010.0
@@ -409,7 +407,7 @@ class TestTransformPartialExit:
             "exit_sequence": 1,
             "quantity": 5,
             "exit_price": Decimal("6010.25"),
-            "exit_reason": "target_1",
+            "exit_reason": "remainder_tp",
             "pnl_points": Decimal("10.25"),
             "closed_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
             "created_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
@@ -422,7 +420,7 @@ class TestTransformPartialExit:
         assert result["sequence"] == 1
         assert result["quantity"] == 5
         assert result["exit_price"] == 6010.25
-        assert result["exit_reason"] == "target_1"
+        assert result["exit_reason"] == "remainder_tp"
         assert result["points"] == 10.25
         # pnl_dollars computed: pnl_points * contract_multiplier * quantity = 10.25 * 1 * 5
         assert result["pnl_dollars"] == 51.25
@@ -481,7 +479,6 @@ class TestTransformScaleOutFields:
             "quantity": 10,
             "initial_quantity": 10,
             "remaining_quantity": 5,
-            "runner_breakeven_triggered": True,
         }
 
     @pytest.fixture
@@ -497,7 +494,7 @@ class TestTransformScaleOutFields:
                 "exit_sequence": 1,
                 "quantity": 5,
                 "exit_price": Decimal("6010.25"),
-                "exit_reason": "target_1",
+                "exit_reason": "remainder_tp",
                 "pnl_points": Decimal("10.25"),
                 "closed_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
                 "created_at": datetime(2026, 1, 29, 10, 15, 0, tzinfo=pytz.UTC),
@@ -505,12 +502,11 @@ class TestTransformScaleOutFields:
         ]
 
     def test_transforms_basic_fields(self, sample_trade):
-        """Should include initial_quantity, remaining_quantity, runner_breakeven_triggered."""
+        """Should include initial_quantity, remaining_quantity."""
         result = transform_scale_out_fields(sample_trade)
 
         assert result["initial_quantity"] == 10
         assert result["remaining_quantity"] == 5
-        assert result["runner_breakeven_triggered"] is True
 
     def test_includes_partial_exits_when_provided(self, sample_trade, sample_exits):
         """Should include partial_exits and realized_pnl_dollars when exits provided."""
@@ -542,7 +538,7 @@ class TestTransformScaleOutFields:
                 "exit_sequence": 1,
                 "quantity": 3,
                 "exit_price": Decimal("6010.00"),
-                "exit_reason": "target_1",
+                "exit_reason": "remainder_tp",
                 "pnl_points": Decimal("10.00"),
                 "closed_at": datetime.now(pytz.UTC),
                 "created_at": datetime.now(pytz.UTC),
@@ -553,7 +549,7 @@ class TestTransformScaleOutFields:
                 "exit_sequence": 2,
                 "quantity": 3,
                 "exit_price": Decimal("6020.00"),
-                "exit_reason": "target_2",
+                "exit_reason": "remainder_tp",
                 "pnl_points": Decimal("20.00"),
                 "closed_at": datetime.now(pytz.UTC),
                 "created_at": datetime.now(pytz.UTC),
@@ -574,14 +570,6 @@ class TestTransformScaleOutFields:
 
         assert result["initial_quantity"] == 10
         assert result["remaining_quantity"] == 10
-
-    def test_runner_breakeven_defaults_to_false(self):
-        """Should default runner_breakeven_triggered to False."""
-        trade = {"quantity": 10}
-
-        result = transform_scale_out_fields(trade)
-
-        assert result["runner_breakeven_triggered"] is False
 
 
 class TestTransformPendingTradeScaleOut:

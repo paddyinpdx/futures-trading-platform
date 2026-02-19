@@ -31,9 +31,8 @@ class TestStopLossSimplification:
 
     The stop_loss_points field represents points against the trade (always positive).
 
-    Sign convention:
-    - Negative = against the trade (normal stop loss), e.g., -10
-    - Positive = in favor of the trade (profit protection), e.g., +5
+    stop_loss_points is always positive (points against the trade).
+    E.g., stop_loss_points=10.0 means stop at 10 points against entry.
     """
 
     @pytest.mark.asyncio
@@ -221,10 +220,9 @@ class TestAllExitTypesPropagate:
 
         Exit types:
         - stop_loss_points (float, positive = points against trade)
-        - breakeven (BreakevenSettings)
-        - trailing (TrailingSettings)
+        - take_profit (TakeProfitSettings - key level TP, remainder, tighter stop)
         - ema_exit (EMAExitSettings)
-        - scale_out (ScaleOutSettings - purely for profit targets)
+        - scale_out (ScaleOutSettings - HLS strategy only)
         """
         profile_name = f"test_all_exits_{uuid4().hex[:8]}"
         trade_id = uuid4()
@@ -234,15 +232,16 @@ class TestAllExitTypesPropagate:
         # Complete exit settings with all types
         complete_exit_settings = {
             "stop_loss_points": 10.0,
-            "breakeven": {
-                "enabled": True,
-                "trigger_type": "points",
-                "trigger_value": 15.0,
-            },
-            "trailing": {
-                "enabled": True,
-                "trigger_points": 10.0,
-                "trail_points": 5.0,
+            "take_profit": {
+                "min_level_distance_points": 20.0,
+                "remainder": {
+                    "enabled": True,
+                    "points": 15.0,
+                },
+                "tighter_stop": {
+                    "trigger_points": 10.0,
+                    "stop_points": 5.0,
+                },
             },
             "ema_exit": {
                 "enabled": True,
@@ -257,7 +256,7 @@ class TestAllExitTypesPropagate:
                     {"points": 10.0, "quantity": 5},
                     {"points": 20.0, "quantity": 5},
                 ],
-                "runner_breakeven_trigger": 20.0,
+                "tighter_stop_trigger": 20.0,
             },
         }
 
@@ -318,16 +317,15 @@ class TestAllExitTypesPropagate:
 
             # 4. CRITICAL: Verify ALL types are present
             assert "stop_loss_points" in resolved, "stop_loss_points missing"
-            assert "breakeven" in resolved, "breakeven missing"
-            assert "trailing" in resolved, "trailing missing"
+            assert "take_profit" in resolved, "take_profit missing"
             assert "ema_exit" in resolved, "ema_exit missing"
             assert "scale_out" in resolved, "scale_out missing"
 
             # 5. Verify actual values (not just existence)
             assert resolved["stop_loss_points"] == 10.0
-            assert resolved["breakeven"]["enabled"] is True
-            assert resolved["breakeven"]["trigger_value"] == 15.0
-            assert resolved["trailing"]["trigger_points"] == 10.0
+            assert resolved["take_profit"]["min_level_distance_points"] == 20.0
+            assert resolved["take_profit"]["remainder"]["points"] == 15.0
+            assert resolved["take_profit"]["tighter_stop"]["trigger_points"] == 10.0
             assert resolved["ema_exit"]["period"] == 8
             assert resolved["scale_out"]["enabled"] is True
             assert len(resolved["scale_out"]["targets"]) == 2
@@ -365,8 +363,9 @@ class TestAllExitTypesPropagate:
 
             # Verify ALL types persisted correctly
             assert db_exit_settings["stop_loss_points"] == 10.0
-            assert db_exit_settings["breakeven"]["enabled"] is True
-            assert db_exit_settings["trailing"]["enabled"] is True
+            assert db_exit_settings["take_profit"]["min_level_distance_points"] == 20.0
+            assert db_exit_settings["take_profit"]["remainder"]["points"] == 15.0
+            assert db_exit_settings["take_profit"]["tighter_stop"]["trigger_points"] == 10.0
             assert db_exit_settings["ema_exit"]["enabled"] is True
             assert db_exit_settings["scale_out"]["enabled"] is True
             assert len(db_exit_settings["scale_out"]["targets"]) == 2
@@ -396,7 +395,13 @@ class TestExitSettingsSchemaValidation:
         schema_fields = set(ExitSettings.model_fields.keys())
 
         # Fields we test in TestAllExitTypesPropagate
-        tested_fields = {"stop_loss_points", "breakeven", "trailing", "ema_exit", "scale_out"}
+        tested_fields = {
+            "stop_loss_points",
+            "take_profit",
+            "ema_exit",
+            "scale_out",
+            "use_alert_stop",
+        }
 
         missing = schema_fields - tested_fields
         assert not missing, (

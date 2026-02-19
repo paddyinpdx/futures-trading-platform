@@ -4,7 +4,6 @@ export interface BacktestResults {
   total_trades: number
   wins: number
   losses: number
-  breakevens?: number
   win_rate: number
   total_pnl_dollars: number
   total_pnl_pct?: number
@@ -227,7 +226,6 @@ export interface BacktestResult {
     >
     exit_breakdown?: Record<string, number>
     source_breakdown?: Record<string, number>
-    breakeven_count?: number
     trade_summaries?: Array<{
       alert_source: string
       opened_at: string
@@ -239,7 +237,6 @@ export interface BacktestResult {
   trades_detail?: Record<string, unknown>[]
   exit_breakdown?: Record<string, number>
   source_breakdown?: Record<string, number>
-  breakeven_count?: number
   trade_summaries?: Array<{
     alert_source: string
     opened_at: string

@@ -38,12 +38,9 @@ export function StatsGrid({
   maxProfitPoints,
   maxDrawdown,
   maxDrawdownPoints,
-  openCount,
-  carriedOverCount,
   circuitBreaker,
   days,
 }: StatsGridProps) {
-  const breakevens = totalTrades - wins - losses - (openCount ?? 0) - (carriedOverCount ?? 0)
   const showEquity = (maxProfit != null && maxProfit > 0)
     || (maxDrawdown != null && maxDrawdown < 0)
 
@@ -78,15 +75,13 @@ export function StatsGrid({
 
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-          <CardTitle className='text-sm font-medium'>Win / Loss / BE</CardTitle>
+          <CardTitle className='text-sm font-medium'>Win / Loss</CardTitle>
         </CardHeader>
         <CardContent>
           <div className='text-xl font-bold'>
             <span className='text-green-500'>{wins}</span>
             {' / '}
             <span className='text-red-500'>{losses}</span>
-            {' / '}
-            <span className='text-blue-500'>{breakevens}</span>
           </div>
         </CardContent>
       </Card>

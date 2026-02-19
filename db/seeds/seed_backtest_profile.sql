@@ -31,15 +31,11 @@ VALUES (
         "daily_loss_limit": 400,
         "exit_settings": {
           "stop_loss_points": 10.0,
-          "breakeven": {
-            "enabled": true,
-            "trigger_type": "points",
-            "trigger_value": 35.0
-          },
-          "trailing": {
-            "enabled": false,
-            "trigger_points": 10,
-            "trail_points": 5
+          "take_profit": {
+            "min_level_distance_points": 20.0,
+            "key_level": {"enabled": true, "quantity": 1},
+            "remainder": {"enabled": true, "points": 40.0},
+            "tighter_stop": {"enabled": true, "stop_points": 5.0, "trigger_points": 15.0}
           },
           "ema_exit": {
             "enabled": true,

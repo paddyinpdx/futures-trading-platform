@@ -834,7 +834,7 @@ def extract_requirements_from_profile(
     # --- Priority 2: Exit conditions (levels/zones only, not prices) ---
     # NOTE: Prices removed from DA check (2026-02-08). Price gap detection is now
     # done during backtest event replay and reported post-run.
-    # Note: Current ExitSettings (stop_loss_points, breakeven, trailing, ema_exit)
+    # Note: Current ExitSettings (stop_loss_points, take_profit, ema_exit)
     # don't have level/zone-based requirements. This call is a no-op but kept for
     # future extensibility if level-based exits are added.
     _extract_from_exit_settings(
@@ -889,10 +889,9 @@ def _extract_from_exit_settings(
 
     Exit types and their requirements:
     - stop_loss_points: float (no DB requirement)
-    - breakeven: BreakevenSettings (no DB requirement)
-    - trailing: TrailingSettings (no DB requirement)
+    - take_profit: TakeProfitSettings (no DB requirement)
     - ema_exit: EMAExitSettings (DOES require EMA level from DB)
-    - scale_out: ScaleOutSettings (no DB requirement)
+    - scale_out: ScaleOutSettings (HLS only, no DB requirement)
     """
     # EMA exit requires the EMA level from the database
     if exit_settings.ema_exit and exit_settings.ema_exit.enabled:

@@ -164,7 +164,7 @@ class TestBuildHlsScaleOutSettings:
                 HLSExitTarget(points=10.0, quantity_pct=50),
                 HLSExitTarget(points=20.0, quantity_pct=50),
             ],
-            runner_breakeven_trigger=15.0,
+            tighter_stop_trigger=15.0,
             stop_loss_points=10.0,
         )
         profile_settings = make_profile_settings()
@@ -186,7 +186,7 @@ class TestBuildHlsScaleOutSettings:
         assert result["scale_out"]["targets"][0]["quantity"] == 5  # 50% of 10
         assert result["scale_out"]["targets"][1]["points"] == 20.0
         assert result["scale_out"]["targets"][1]["quantity"] == 5  # 50% of 10
-        assert result["scale_out"]["runner_breakeven_trigger"] == 15.0
+        assert result["scale_out"]["tighter_stop_trigger"] == 15.0
         assert result["stop_loss_points"] == 10.0
 
     @pytest.mark.asyncio
@@ -204,7 +204,7 @@ class TestBuildHlsScaleOutSettings:
                 HLSExitTarget(points=10.0, quantity_pct=50),
                 HLSExitTarget(points=20.0, quantity_pct=50),
             ],
-            runner_breakeven_trigger=20.0,
+            tighter_stop_trigger=20.0,
             stop_loss_points=10.0,
         )
         profile_settings = make_profile_settings()
@@ -258,7 +258,7 @@ class TestBuildHlsScaleOutSettings:
                 HLSExitTarget(points=10.0, quantity_pct=30),
                 HLSExitTarget(points=20.0, quantity_pct=70),
             ],
-            runner_breakeven_trigger=20.0,
+            tighter_stop_trigger=20.0,
             stop_loss_points=10.0,
         )
         profile_settings = make_profile_settings()

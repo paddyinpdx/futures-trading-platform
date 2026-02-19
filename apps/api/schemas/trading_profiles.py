@@ -270,26 +270,43 @@ class QualificationSettings(BaseModel):
     gates: TradeGatesSettings = Field(default_factory=TradeGatesSettings)
 
 
-class BreakevenSettings(BaseModel):
-    """Breakeven stop configuration - move stop to entry when trigger condition met."""
-
-    enabled: bool = True
-    trigger_type: Literal["points", "percentage"] = Field(
-        "points", description="Type of trigger: 'points' (from entry) or 'percentage' (gain)"
-    )
-    trigger_value: float = Field(
-        10.0, description="Trigger value: points if type=points, percentage if type=percentage"
-    )
-
-
-class TrailingSettings(BaseModel):
-    """Trailing stop configuration (points-based)."""
+class KeyLevelSettings(BaseModel):
+    """Key level take profit sub-settings within TakeProfitSettings."""
 
     enabled: bool = False
-    trigger_points: float = Field(
-        10.0, description="Activate trailing after this many points of profit"
+    quantity: int = Field(1, ge=1, description="Exact contracts to close at key level")
+
+
+class RemainderSettings(BaseModel):
+    """Remainder take profit — close all remaining contracts at fixed points from entry."""
+
+    enabled: bool = False
+    points: float = Field(40.0, ge=1, description="Close remaining at X pts from open")
+
+
+class TighterStopSettings(BaseModel):
+    """Tighter stop — move stop closer when profit threshold reached."""
+
+    enabled: bool = False
+    stop_points: float = Field(5.0, ge=0, description="Move stop to X pts against entry")
+    trigger_points: float = Field(15.0, ge=1, description="When profit reaches this, tighten stop")
+
+
+class TakeProfitSettings(BaseModel):
+    """Unified take profit configuration — replaces old scale_out, breakeven, trailing."""
+
+    min_level_distance_points: float = Field(
+        20.0, ge=1, description="Only consider levels at least this far from entry"
     )
-    trail_points: float = Field(5.0, description="Trail this many points behind peak")
+    key_level: Optional[KeyLevelSettings] = Field(
+        None, description="Partial close at nearest structural key level"
+    )
+    remainder: Optional[RemainderSettings] = Field(
+        None, description="Close remaining contracts at fixed points from entry"
+    )
+    tighter_stop: Optional[TighterStopSettings] = Field(
+        None, description="Move stop closer when profit threshold reached"
+    )
 
 
 # === HLS (Prior RTH High/Low Scalp) Strategy Settings ===
@@ -314,7 +331,7 @@ class HLSExitStrategy(BaseModel):
     Defaults based on backtest analysis (8 trades, +750 pts):
     - Target 1: +10 pts (50%)
     - Target 2: +20 pts (50%)
-    - Runner BE at +20 pts
+    - Tighter stop at +20 pts (stop moves to 0 = entry)
     - Stop: -10 pts
     """
 
@@ -325,14 +342,27 @@ class HLSExitStrategy(BaseModel):
         ],
         description="Exit targets. Defaults: 50% at +10, 50% at +20 (backtest-optimized)",
     )
-    runner_breakeven_trigger: float = Field(
+    tighter_stop_trigger: float = Field(
         default=20.0,
         ge=1,
-        description="Move remaining to BE after this profit. Default: 20 (backtest-optimized)",
+        description="Move remaining to tighter stop after this profit. Default: 20 (backtest-optimized)",
+    )
+    tighter_stop_points: float = Field(
+        default=0.0,
+        ge=0,
+        description="Move stop to X pts against entry. Default: 0 (=breakeven, preserves old behavior)",
     )
     stop_loss_points: float = Field(
         default=10.0, ge=1, description="Stop loss in points. Default: 10 (backtest-optimized)"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_runner_breakeven(cls, data: Any) -> Any:
+        """Migrate old runner_breakeven_trigger to tighter_stop_trigger."""
+        if isinstance(data, dict) and "runner_breakeven_trigger" in data:
+            data.setdefault("tighter_stop_trigger", data.pop("runner_breakeven_trigger"))
+        return data
 
     @model_validator(mode="after")
     def validate_percentages(self) -> "HLSExitStrategy":
@@ -374,11 +404,11 @@ class HLSStrategySettings(BaseModel):
     )
 
 
-# === Scale-Out Settings (for user-configurable trades) ===
+# === Scale-Out Settings (HLS-only — internal alert strategy) ===
 
 
 class ScaleOutTarget(BaseModel):
-    """Single exit target in a scale-out sequence."""
+    """Single exit target in a scale-out sequence (used by HLS strategy)."""
 
     points: float = Field(..., ge=1, description="Target in points from entry")
     quantity: int = Field(..., ge=0, description="Contracts to close at this target (0 = skip)")
@@ -386,14 +416,9 @@ class ScaleOutTarget(BaseModel):
 
 class ScaleOutSettings(BaseModel):
     """
-    Scale-out exit configuration - purely for taking profits at multiple levels.
+    Scale-out exit configuration — used internally by HLS strategy only.
 
-    Enables partial exits at multiple profit targets with optional runner breakeven.
-    Stop loss is configured separately via exit_settings.stop_loss_points.
-
-    Example:
-        targets: [{points: 10, quantity: 5}, {points: 20, quantity: 5}]
-        runner_breakeven_trigger: 20  # After +20, remaining contracts move to BE
+    For user-configurable trades, use TakeProfitSettings instead.
     """
 
     enabled: bool = Field(default=False, description="Whether scale-out is enabled")
@@ -401,11 +426,24 @@ class ScaleOutSettings(BaseModel):
         default_factory=list,
         description="Scale-out targets in order. Each target specifies points and quantity.",
     )
-    runner_breakeven_trigger: Optional[float] = Field(
+    tighter_stop_trigger: Optional[float] = Field(
         default=None,
         ge=1,
-        description="Move remaining contracts to BE after this many points profit. None = no runner BE.",
+        description="Move remaining to tighter stop after this many points profit.",
     )
+    tighter_stop_points: float = Field(
+        default=0.0,
+        ge=0,
+        description="Move stop to X pts against entry (0 = breakeven). Only used with tighter_stop_trigger.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_runner_breakeven(cls, data: Any) -> Any:
+        """Migrate old runner_breakeven_trigger to tighter_stop_trigger."""
+        if isinstance(data, dict) and "runner_breakeven_trigger" in data:
+            data.setdefault("tighter_stop_trigger", data.pop("runner_breakeven_trigger"))
+        return data
 
 
 class EMAExitSettings(BaseModel):
@@ -453,38 +491,16 @@ class RestrictionCriterion(BaseModel):
     )
 
 
-class KeyLevelTakeProfitSettings(BaseModel):
-    """Take profit at nearest key level ahead of trade direction."""
-
-    enabled: bool = Field(default=False, description="Enable key level take profit")
-    offset_points: float = Field(
-        default=1.0, ge=0, description="Exit N pts before the level (buffer)"
-    )
-    min_profit_points: float = Field(
-        default=20.0, ge=1, description="Skip levels closer than this to entry"
-    )
-    quantity_pct: float = Field(
-        default=50.0,
-        ge=1,
-        le=100,
-        description="Percentage of position to close at key level",
-    )
-
-
 class ExitSettings(BaseModel):
     """
     Exit configuration for a trade or profile.
 
-    All exit conditions in one place with 1:1 mapping to UI controls and monitoring functions:
+    Three main exit mechanisms:
     - stop_loss_points: float → check_stop_loss() - points against trade
-    - scale_out: ScaleOutSettings → check_scale_out_exits() - profit targets only
-    - breakeven: BreakevenSettings → check_breakeven()
-    - trailing: TrailingSettings → check_trailing_stop()
+    - take_profit: TakeProfitSettings → key level TP, remainder TP, tighter stop
     - ema_exit: EMAExitSettings → check_ema_exit()
-    - key_level_tp: KeyLevelTakeProfitSettings → key level take profit (partial exit)
 
-    Note: take_profit as a separate ExitCondition has been removed. All profit targets
-    use scale_out.targets. A "single target" is just [{points: X, quantity: ALL}].
+    Plus HLS-internal: scale_out (ScaleOutSettings) for HLS strategy only.
 
     Stop loss convention: Always positive, always means "points against the trade".
     e.g., stop_loss_points: 10 = exit if trade goes 10 points against you.
@@ -500,21 +516,10 @@ class ExitSettings(BaseModel):
         "Direction handling is automatic.",
     )
 
-    # Scale-out exits (THE mechanism for profit targets)
-    scale_out: Optional[ScaleOutSettings] = Field(
+    # Unified take profit (key level + remainder + tighter stop)
+    take_profit: Optional[TakeProfitSettings] = Field(
         None,
-        description="Scale-out configuration for profit targets. "
-        "A single target is just one entry with full quantity.",
-    )
-
-    # Breakeven
-    breakeven: Optional[BreakevenSettings] = Field(
-        None, description="Move stop to breakeven after reaching trigger profit"
-    )
-
-    # Trailing stop
-    trailing: Optional[TrailingSettings] = Field(
-        None, description="Trail stop behind peak P&L after trigger % reached"
+        description="Unified take profit: key level TP, remainder target, tighter stop.",
     )
 
     # EMA-based exit
@@ -531,12 +536,33 @@ class ExitSettings(BaseModel):
         "FVGREV always uses alert stop regardless of this setting.",
     )
 
-    # Key level take profit (partial exit at nearest structural level)
-    key_level_tp: Optional[KeyLevelTakeProfitSettings] = Field(
+    # HLS-internal: scale-out for HLS strategy only
+    scale_out: Optional[ScaleOutSettings] = Field(
         None,
-        description="Take profit at nearest key level ahead of trade direction. "
-        "Resolves the target at trade entry time and stores it in exit_settings.",
+        description="Scale-out configuration (HLS strategy only). "
+        "For user-configurable trades, use take_profit instead.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_exit_settings(cls, data: Any) -> Any:
+        """Silently drop old keys from stored JSONB to avoid validation errors."""
+        if isinstance(data, dict):
+            data.pop("breakeven", None)
+            data.pop("trailing", None)
+            # Migrate old key_level_tp to take_profit.key_level if not already migrated
+            old_kl = data.pop("key_level_tp", None)
+            if old_kl and isinstance(old_kl, dict) and "take_profit" not in data:
+                # Only migrate config-style (has 'enabled'), not resolved targets
+                if old_kl.get("enabled") and "target_points" not in old_kl:
+                    data["take_profit"] = {
+                        "min_level_distance_points": old_kl.get("min_profit_points", 20.0),
+                        "key_level": {
+                            "enabled": True,
+                            "quantity": max(1, round(old_kl.get("quantity_pct", 50.0) / 100 * 2)),
+                        },
+                    }
+        return data
 
 
 class ManagementSettings(BaseModel):

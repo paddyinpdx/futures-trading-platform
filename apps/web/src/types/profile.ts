@@ -9,23 +9,6 @@ export interface PositionSettings {
 // e.g., stop_loss_points: 10 = exit if price moves 10 points against position.
 // Direction handling is automatic (code calculates correct stop price for longs/shorts).
 
-// Breakeven settings - move stop to entry when trigger condition met
-export interface BreakevenSettings {
-  enabled: boolean
-  trigger_type: 'points' | 'percentage' // Type of trigger
-  trigger_value: number // Trigger value: points if type=points, percentage if type=percentage
-  // Legacy fields (deprecated, for backward compat only)
-  trigger_pct?: number
-  lock_pct?: number
-}
-
-// Trailing stop settings (points-based)
-export interface TrailingSettings {
-  enabled: boolean
-  trigger_points: number // Points of profit to activate trailing (e.g., 10)
-  trail_points: number // Points behind peak to trail (e.g., 5)
-}
-
 // EMA exit settings
 export interface EMAExitSettings {
   enabled: boolean
@@ -35,34 +18,48 @@ export interface EMAExitSettings {
   loss_buffer_points?: number // Points buffer before EMA exit triggers
 }
 
-// Scale-out settings for tiered profit taking
+// Scale-out settings for tiered profit taking (HLS only)
 export interface ScaleOutSettings {
   enabled: boolean
   targets: Array<{ points: number; quantity: number }>
-  runner_breakeven_trigger?: number | null
+  tighter_stop_trigger?: number | null
+  tighter_stop_points?: number
 }
 
-// Key level take profit - partial exit at nearest structural level
-export interface KeyLevelTakeProfitSettings {
+// Unified take profit settings
+export interface KeyLevelSettings {
   enabled: boolean
-  offset_points: number // Exit N pts before the level (buffer)
-  min_profit_points: number // Skip levels closer than this to entry
-  quantity_pct: number // Percentage of position to close (1-100)
+  quantity: number // Exact contracts to close at key level
+}
+
+export interface RemainderSettings {
+  enabled: boolean
+  points: number // Close remaining at X pts from open
+}
+
+export interface TighterStopSettings {
+  enabled: boolean
+  stop_points: number // Move stop to X pts against entry
+  trigger_points: number // When profit reaches this, tighten stop
+}
+
+export interface TakeProfitSettings {
+  min_level_distance_points: number
+  key_level?: KeyLevelSettings
+  remainder?: RemainderSettings
+  tighter_stop?: TighterStopSettings
 }
 
 // Consolidated exit settings - 1:1 with UI controls
 export interface ExitSettings {
   // Stop loss in points against the trade (always positive)
   stop_loss_points?: number
-  // Percentage-based exits
-  breakeven?: BreakevenSettings
-  trailing?: TrailingSettings
+  // Unified take profit
+  take_profit?: TakeProfitSettings
   // EMA-based exit
   ema_exit?: EMAExitSettings
-  // Scale-out (tiered profit taking)
+  // Scale-out (HLS only)
   scale_out?: ScaleOutSettings
-  // Key level take profit (partial exit at nearest structural level)
-  key_level_tp?: KeyLevelTakeProfitSettings
 }
 
 export interface RestrictionCriterion {

@@ -163,15 +163,14 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
     reason_map = {
         "target": "target hit",
         "stop_loss": "stop loss",
-        "breakeven": "break even stop",
-        "trailing_stop": "trailing stop",
+        "tighter_stop": "tighter stop",
+        "remainder_tp": "remainder take profit",
         "eod_close": "end of day",
         "settlement": "settlement",
         "direction_change": "direction change",
         "manual": "manually closed",
         "price_target": "price target hit",
         "price_stop": "price stop loss",
-        "price_breakeven": "price break even stop",
     }
     # exit_reason is injected into the trade dict by trade_service.close_trade()
     # (not part of TradeRow TypedDict since column was dropped)

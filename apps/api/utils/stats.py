@@ -480,8 +480,7 @@ def compute_full_trade_stats(
     This is the SINGLE SOURCE OF TRUTH for all trade statistics.
     Used by backtest results, dashboard, and any other view needing trade stats.
 
-    Breakeven trades (pnl = 0) are counted separately, not as losses.
-    Win rate = wins / (wins + losses), excluding breakeven trades.
+    Win rate = wins / (wins + losses). Trades with 0 P&L don't count either way.
 
     Args:
         trades: List of trade dicts (from trades table)
@@ -494,7 +493,6 @@ def compute_full_trade_stats(
             "total_trades": 0,
             "wins": 0,
             "losses": 0,
-            "breakeven_count": 0,
             "win_rate": 0.0,
             "total_pnl_dollars": 0.0,
             "total_points": 0.0,
@@ -508,10 +506,9 @@ def compute_full_trade_stats(
             "time_of_day_analysis": {},
         }
 
-    # Categorize: wins (pnl > 0), losses (pnl < 0), breakeven (pnl = 0)
+    # Categorize: wins (pnl > 0), losses (pnl < 0)
     wins = [t for t in trades if float(t.get("pnl_points") or 0) > 0]
     losses = [t for t in trades if float(t.get("pnl_points") or 0) < 0]
-    breakeven = [t for t in trades if float(t.get("pnl_points") or 0) == 0]
 
     total_pnl = sum(get_trade_pnl_dollars(t) for t in trades)
     gross_wins = sum(get_trade_pnl_dollars(t) for t in wins)
@@ -519,7 +516,7 @@ def compute_full_trade_stats(
 
     total_points = sum(calc_points_for_trade(t) for t in trades)
 
-    # Win rate excludes breakeven trades (only wins vs losses)
+    # Win rate: wins vs losses (0 P&L trades don't count either way)
     decided_trades = len(wins) + len(losses)
     win_rate = round(100 * len(wins) / decided_trades, 1) if decided_trades > 0 else 0.0
 
@@ -527,7 +524,6 @@ def compute_full_trade_stats(
         "total_trades": len(trades),
         "wins": len(wins),
         "losses": len(losses),
-        "breakeven_count": len(breakeven),
         "win_rate": win_rate,
         "total_pnl_dollars": round(total_pnl, 2),
         "total_points": round(total_points, 2),

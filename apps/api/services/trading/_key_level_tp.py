@@ -24,9 +24,8 @@ def resolve_key_level_target(
     levels: LevelsDict,
     entry_price: float,
     direction: str,
-    offset_points: float,
     min_profit_points: float,
-    quantity_pct: float,
+    quantity: int,
     current_date: date,
     zones: Sequence[ZoneLikeDict] | None = None,
 ) -> ResolvedKeyLevelTargetDict | None:
@@ -37,9 +36,8 @@ def resolve_key_level_target(
         levels: Dict of level_name → LevelLookupDict (price, display_name, created_at, ticker)
         entry_price: Trade entry price
         direction: "long"/"bullish" or "short"/"bearish"
-        offset_points: Exit N pts before the level (buffer)
         min_profit_points: Skip levels closer than this to entry
-        quantity_pct: Percentage of position to close
+        quantity: Exact contracts to close at the key level
         current_date: Current trading date (for MPL freshness check)
         zones: Optional list of active FVG zones (boundaries added as Tier 2)
 
@@ -110,15 +108,14 @@ def resolve_key_level_target(
                     level_price -= adjustment
                 result_health = zone_health
 
-    # Apply offset: exit before the level
+    # No offset — target is at the level itself (health-adjusted if FVG)
+    target_price = level_price
     if is_long:
-        target_price = level_price - offset_points
         target_points = target_price - entry_price
     else:
-        target_price = level_price + offset_points
         target_points = entry_price - target_price
 
-    # Sanity: target_points must still be positive after offset
+    # Sanity: target_points must still be positive
     if target_points <= 0:
         return None
 
@@ -127,7 +124,7 @@ def resolve_key_level_target(
         level_price=level_price,
         target_price=target_price,
         target_points=target_points,
-        quantity_pct=quantity_pct,
+        quantity=quantity,
         tier=tier,
     )
     if result_health is not None:

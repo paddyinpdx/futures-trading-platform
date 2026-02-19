@@ -76,54 +76,17 @@ export function TradingProfiles() {
       migrated = true
     }
 
-    // Migrate legacy breakeven settings (trigger_pct/lock_pct -> trigger_type/trigger_value)
-    const breakeven = settings.management?.exit_settings?.breakeven
-    if (
-      breakeven?.enabled && breakeven?.trigger_pct !== undefined
-      && breakeven?.trigger_type === undefined
-    ) {
-      settings.management.exit_settings.breakeven = {
-        enabled: true,
-        trigger_type: 'percentage',
-        trigger_value: breakeven.trigger_pct,
-      }
-      migrated = true
-    }
-
-    // Initialize scale_out with defaults if not present, or migrate enabled field
-    const positionQty = settings.position?.quantity || 1
-    const existingScaleOut = settings.management?.exit_settings?.scale_out
-    if (!existingScaleOut) {
-      // No scale_out at all - create with enabled: false (user must enable)
+    // Initialize take_profit with defaults if not present
+    if (!settings.management?.exit_settings?.take_profit) {
       settings.management = {
         ...settings.management,
         exit_settings: {
           ...settings.management?.exit_settings,
-          scale_out: {
-            enabled: false,
-            targets: [
-              { points: 20, quantity: positionQty },
-              { points: 30, quantity: 0 },
-            ],
-            runner_breakeven_trigger: null,
+          take_profit: {
+            min_level_distance_points: 20,
           },
         },
       }
-      migrated = true
-    } else if (existingScaleOut.enabled === undefined) {
-      // scale_out exists but no enabled field - default to true for backwards compat
-      settings.management.exit_settings.scale_out.enabled = existingScaleOut.targets?.length > 0
-      migrated = true
-    }
-    // Migrate old quantity_pct to quantity if needed
-    const scaleOutTargets = settings.management?.exit_settings?.scale_out?.targets
-    if (scaleOutTargets?.some((t: { quantity_pct?: number }) => 'quantity_pct' in t)) {
-      settings.management.exit_settings.scale_out.targets = scaleOutTargets.map(
-        (t: { points: number; quantity_pct?: number; quantity?: number }) => ({
-          points: t.points,
-          quantity: t.quantity ?? Math.round(positionQty * (t.quantity_pct || 0) / 100),
-        }),
-      )
       migrated = true
     }
 
@@ -147,17 +110,13 @@ export function TradingProfiles() {
   const handleSave = async () => {
     if (!selectedProfile || !editedSettings) return
 
-    // Validate scale_out quantities sum to position quantity
-    const scaleOut = editedSettings.management?.exit_settings?.scale_out
-    if (scaleOut?.enabled) {
+    // Validate take_profit.key_level.quantity < position.quantity when remainder is also enabled
+    const takeProfit = editedSettings.management?.exit_settings?.take_profit
+    if (takeProfit?.key_level?.enabled && takeProfit?.remainder?.enabled) {
       const positionQty = editedSettings.position?.quantity || 1
-      const totalScaleOutQty = (scaleOut.targets || []).reduce(
-        (sum: number, t: { quantity?: number }) => sum + (t.quantity || 0),
-        0,
-      )
-      if (totalScaleOutQty !== positionQty) {
+      if ((takeProfit.key_level.quantity ?? 1) >= positionQty) {
         toast.error(
-          `Take Profit quantities (${totalScaleOutQty}) must equal position quantity (${positionQty})`,
+          `Key level quantity (${takeProfit.key_level.quantity}) must be less than position quantity (${positionQty}) when remainder is enabled`,
         )
         return
       }
@@ -177,10 +136,7 @@ export function TradingProfiles() {
         management: {
           ...editedSettings.management,
           restrictions,
-          exit_settings: {
-            ...editedSettings.management?.exit_settings,
-            scale_out: scaleOut,
-          },
+          exit_settings: editedSettings.management?.exit_settings,
         },
       }
       const updated = await api.updateTradingProfile(selectedProfile.name, {
@@ -1273,7 +1229,7 @@ export function TradingProfiles() {
 
               {/* Exit Settings */}
               <Section title='Exit Settings'>
-                <div className='space-y-3'>
+                <div className='space-y-2'>
                   <div
                     className='flex items-center gap-2'
                     title='When enabled, direction changes only close trades from the same source (e.g., REV only closes REV/REVM, not FVGREV). Disable to close all opposite-direction trades.'
@@ -1328,519 +1284,6 @@ export function TradingProfiles() {
                     )}
                   </div>
 
-                  {/* Trailing Stop (immediately below Stop Loss, no border) */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.management.exit_settings?.trailing?.enabled ?? false}
-                      onChange={(e) =>
-                        updateManagement({
-                          exit_settings: {
-                            ...editedSettings.management.exit_settings,
-                            trailing: {
-                              ...editedSettings.management.exit_settings?.trailing,
-                              enabled: e.target.checked,
-                              trigger_points:
-                                editedSettings.management.exit_settings?.trailing?.trigger_points
-                                  ?? 10,
-                              trail_points:
-                                editedSettings.management.exit_settings?.trailing?.trail_points
-                                  ?? 5,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-purple-600 w-24'>Trailing Stop</span>
-
-                    {editedSettings.management.exit_settings?.trailing?.enabled && (
-                      <>
-                        <span className='text-sm text-muted-foreground'>Trigger at</span>
-                        <input
-                          type='number'
-                          value={editedSettings.management.exit_settings?.trailing?.trigger_points
-                            ?? 10}
-                          onChange={(e) =>
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                trailing: {
-                                  ...editedSettings.management.exit_settings?.trailing,
-                                  enabled: true,
-                                  trigger_points: parseFloat(e.target.value) || 10,
-                                  trail_points:
-                                    editedSettings.management.exit_settings?.trailing?.trail_points
-                                      ?? 5,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='1'
-                        />
-                        <span className='text-sm text-muted-foreground w-8 -mr-[7px]'>pts</span>
-                        <span className='text-sm text-muted-foreground'>Trail by</span>
-                        <input
-                          type='number'
-                          value={editedSettings.management.exit_settings?.trailing?.trail_points
-                            ?? 5}
-                          onChange={(e) =>
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                trailing: {
-                                  ...editedSettings.management.exit_settings?.trailing,
-                                  enabled: true,
-                                  trigger_points: editedSettings.management.exit_settings?.trailing
-                                    ?.trigger_points
-                                    ?? 10,
-                                  trail_points: parseFloat(e.target.value) || 5,
-                                },
-                              },
-                            })}
-                          className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='1'
-                        />
-                        <span className='text-sm text-muted-foreground w-8'>pts</span>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Breakeven */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.management.exit_settings?.breakeven?.enabled ?? false}
-                      onChange={(e) =>
-                        updateManagement({
-                          exit_settings: {
-                            ...editedSettings.management.exit_settings,
-                            breakeven: {
-                              ...editedSettings.management.exit_settings?.breakeven,
-                              enabled: e.target.checked,
-                              trigger_type:
-                                editedSettings.management.exit_settings?.breakeven?.trigger_type
-                                  ?? 'points',
-                              trigger_value:
-                                editedSettings.management.exit_settings?.breakeven?.trigger_value
-                                  ?? 10,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <span className='text-sm font-medium text-amber-600 w-24'>Breakeven</span>
-
-                    {editedSettings.management.exit_settings?.breakeven?.enabled && (
-                      <>
-                        <select
-                          value={editedSettings.management.exit_settings?.breakeven?.trigger_type
-                            ?? 'points'}
-                          onChange={(e) =>
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                breakeven: {
-                                  enabled: true,
-                                  trigger_type: e.target.value as 'points' | 'percentage',
-                                  trigger_value: e.target.value === 'points' ? 10 : 35,
-                                },
-                              },
-                            })}
-                          className='px-2 py-1.5 border rounded bg-background text-sm'
-                        >
-                          <option value='points'>Points from Entry</option>
-                          <option value='percentage'>Percentage Gain</option>
-                        </select>
-                        <input
-                          type='number'
-                          value={editedSettings.management.exit_settings?.breakeven?.trigger_value
-                            ?? 10}
-                          onChange={(e) =>
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                breakeven: {
-                                  enabled: true,
-                                  trigger_type:
-                                    editedSettings.management.exit_settings?.breakeven?.trigger_type
-                                      ?? 'points',
-                                  trigger_value: parseFloat(e.target.value) || 10,
-                                },
-                              },
-                            })}
-                          className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
-                          step={editedSettings.management.exit_settings?.breakeven?.trigger_type
-                              === 'percentage'
-                            ? '5'
-                            : '1'}
-                        />
-                        <span className='text-sm text-muted-foreground w-8'>
-                          {editedSettings.management.exit_settings?.breakeven?.trigger_type
-                              === 'percentage'
-                            ? '%'
-                            : 'pts'}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Tiered Profit Taking (Scale-Out) */}
-                  <div>
-                    <div className='flex items-center gap-3 mb-2'>
-                      <input
-                        type='checkbox'
-                        checked={editedSettings.management.exit_settings?.scale_out?.enabled
-                          ?? false}
-                        onChange={(e) => {
-                          const currentScaleOut = editedSettings.management.exit_settings?.scale_out
-                          const positionQty = editedSettings.position?.quantity || 1
-                          updateManagement({
-                            exit_settings: {
-                              ...editedSettings.management.exit_settings,
-                              scale_out: e.target.checked
-                                ? {
-                                  enabled: true,
-                                  targets: currentScaleOut?.targets || [
-                                    { points: 20, quantity: positionQty },
-                                    { points: 30, quantity: 0 },
-                                  ],
-                                  runner_breakeven_trigger:
-                                    currentScaleOut?.runner_breakeven_trigger ?? null,
-                                }
-                                : {
-                                  ...currentScaleOut,
-                                  enabled: false,
-                                  targets: currentScaleOut?.targets ?? [],
-                                },
-                            },
-                          })
-                        }}
-                        className='h-4 w-4'
-                      />
-                      <span className='text-sm font-medium text-green-600 w-24'>Take Profit</span>
-                      <span className='text-xs text-muted-foreground'>
-                        (tiered exits - second row 0 = single exit)
-                      </span>
-                    </div>
-
-                    {editedSettings.management.exit_settings?.scale_out?.enabled && (
-                      <>
-                        {/* Target 1 */}
-                        <div className='flex items-center gap-2 ml-4 mb-1'>
-                          <input
-                            type='number'
-                            min='0'
-                            max={(editedSettings.position?.quantity || 1)
-                              - (editedSettings.management.exit_settings?.scale_out?.targets?.[1]
-                                ?.quantity ?? 0)}
-                            value={Number(
-                              editedSettings.management.exit_settings?.scale_out?.targets?.[0]
-                                ?.quantity ?? editedSettings.position?.quantity ?? 1,
-                            )}
-                            onChange={(e) => {
-                              const positionQty = editedSettings.position?.quantity || 1
-                              const target2Qty =
-                                editedSettings.management.exit_settings?.scale_out?.targets?.[1]
-                                  ?.quantity ?? 0
-                              const maxQty = positionQty - target2Qty
-                              const qty = Math.min(
-                                maxQty,
-                                Math.max(0, parseInt(e.target.value) || 0),
-                              )
-                              const currentScaleOut = editedSettings.management.exit_settings
-                                ?.scale_out
-                              const targets = [...(currentScaleOut?.targets || [])]
-                              if (targets.length === 0) {
-                                targets.push({ points: 20, quantity: qty })
-                              } else {
-                                targets[0] = { ...targets[0], quantity: qty }
-                              }
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  scale_out: { ...currentScaleOut, enabled: true, targets },
-                                },
-                              })
-                            }}
-                            className='w-14 h-7 text-sm px-2 rounded border bg-background'
-                          />
-                          <span className='text-xs text-muted-foreground w-12'>
-                            ({Math.round(
-                              ((editedSettings.management.exit_settings?.scale_out?.targets?.[0]
-                                ?.quantity ?? editedSettings.position?.quantity ?? 1)
-                                / (editedSettings.position?.quantity || 1)) * 100,
-                            )}%)
-                          </span>
-                          <span className='text-sm text-muted-foreground'>@</span>
-                          <input
-                            type='number'
-                            min='1'
-                            value={editedSettings.management.exit_settings?.scale_out?.targets?.[0]
-                              ?.points ?? 20}
-                            onChange={(e) => {
-                              const points = Math.max(1, parseFloat(e.target.value) || 1)
-                              const currentScaleOut = editedSettings.management.exit_settings
-                                ?.scale_out
-                              const targets = [...(currentScaleOut?.targets || [])]
-                              const positionQty = editedSettings.position?.quantity || 1
-                              if (targets.length === 0) {
-                                targets.push({ points, quantity: positionQty })
-                              } else {
-                                targets[0] = { ...targets[0], points }
-                              }
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  scale_out: { ...currentScaleOut, enabled: true, targets },
-                                },
-                              })
-                            }}
-                            className='w-16 h-7 text-sm px-2 rounded border bg-background'
-                          />
-                          <span className='text-sm text-muted-foreground'>pts</span>
-                        </div>
-
-                        {/* Target 2 */}
-                        <div className='flex items-center gap-2 ml-4 mb-2'>
-                          <input
-                            type='number'
-                            min='0'
-                            max={(editedSettings.position?.quantity || 1)
-                              - (editedSettings.management.exit_settings?.scale_out?.targets?.[0]
-                                ?.quantity ?? 0)}
-                            value={Number(
-                              editedSettings.management.exit_settings?.scale_out?.targets?.[1]
-                                ?.quantity ?? 0,
-                            )}
-                            onChange={(e) => {
-                              const positionQty = editedSettings.position?.quantity || 1
-                              const target1Qty =
-                                editedSettings.management.exit_settings?.scale_out?.targets?.[0]
-                                  ?.quantity ?? 0
-                              const maxQty = positionQty - target1Qty
-                              const qty = Math.min(
-                                maxQty,
-                                Math.max(0, parseInt(e.target.value) || 0),
-                              )
-                              const currentScaleOut = editedSettings.management.exit_settings
-                                ?.scale_out
-                              const targets = [...(currentScaleOut?.targets || [])]
-                              // Ensure target 1 exists
-                              if (targets.length === 0) {
-                                targets.push({ points: 20, quantity: positionQty })
-                              }
-                              // Set or update target 2
-                              if (targets.length === 1) {
-                                targets.push({ points: 30, quantity: qty })
-                              } else {
-                                targets[1] = { ...targets[1], quantity: qty }
-                              }
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  scale_out: { ...currentScaleOut, enabled: true, targets },
-                                },
-                              })
-                            }}
-                            className='w-14 h-7 text-sm px-2 rounded border bg-background'
-                          />
-                          <span className='text-xs text-muted-foreground w-12'>
-                            ({Math.round(
-                              ((editedSettings.management.exit_settings?.scale_out?.targets?.[1]
-                                ?.quantity ?? 0) / (editedSettings.position?.quantity || 1)) * 100,
-                            )}%)
-                          </span>
-                          <span className='text-sm text-muted-foreground'>@</span>
-                          <input
-                            type='number'
-                            min='1'
-                            value={editedSettings.management.exit_settings?.scale_out?.targets?.[1]
-                              ?.points ?? 30}
-                            onChange={(e) => {
-                              const points = Math.max(1, parseFloat(e.target.value) || 1)
-                              const currentScaleOut = editedSettings.management.exit_settings
-                                ?.scale_out
-                              const targets = [...(currentScaleOut?.targets || [])]
-                              const positionQty = editedSettings.position?.quantity || 1
-                              // Ensure target 1 exists
-                              if (targets.length === 0) {
-                                targets.push({ points: 20, quantity: positionQty })
-                              }
-                              // Set or update target 2
-                              if (targets.length === 1) {
-                                targets.push({ points, quantity: 0 })
-                              } else {
-                                targets[1] = { ...targets[1], points }
-                              }
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  scale_out: { ...currentScaleOut, enabled: true, targets },
-                                },
-                              })
-                            }}
-                            className='w-16 h-7 text-sm px-2 rounded border bg-background'
-                            disabled={(editedSettings.management.exit_settings?.scale_out?.targets
-                              ?.[1]?.quantity ?? 0) === 0}
-                          />
-                          <span className='text-sm text-muted-foreground'>pts</span>
-                        </div>
-
-                        {/* Validation warning */}
-                        {(() => {
-                          const positionQty = editedSettings.position?.quantity || 1
-                          const targets =
-                            editedSettings.management.exit_settings?.scale_out?.targets || []
-                          const totalQty = targets.reduce(
-                            (sum: number, t: { quantity?: number }) => sum + (t.quantity || 0),
-                            0,
-                          )
-                          if (totalQty !== positionQty) {
-                            return (
-                              <div className='ml-4 text-xs text-red-500 font-medium'>
-                                ⚠ Quantities must equal position size ({totalQty} ≠ {positionQty})
-                              </div>
-                            )
-                          }
-                          return null
-                        })()}
-
-                        {/* Note about MES Prior RTH High/Low Scalp */}
-                        <div className='ml-4 text-xs text-muted-foreground/70 italic'>
-                          Note: Does not apply to Prior RTH High/Low Scalp (HLS) — those use
-                          backtest-optimized settings.
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Key Level Take Profit */}
-                  <div>
-                    <div className='flex items-center gap-3 min-h-[32px]'>
-                      <input
-                        type='checkbox'
-                        checked={editedSettings.management.exit_settings?.key_level_tp?.enabled
-                          ?? false}
-                        onChange={(e) =>
-                          updateManagement({
-                            exit_settings: {
-                              ...editedSettings.management.exit_settings,
-                              key_level_tp: {
-                                ...editedSettings.management.exit_settings?.key_level_tp,
-                                enabled: e.target.checked,
-                                offset_points: editedSettings.management.exit_settings?.key_level_tp
-                                  ?.offset_points ?? 1.0,
-                                min_profit_points:
-                                  editedSettings.management.exit_settings?.key_level_tp
-                                    ?.min_profit_points ?? 20.0,
-                                quantity_pct: editedSettings.management.exit_settings?.key_level_tp
-                                  ?.quantity_pct ?? 50,
-                              },
-                            },
-                          })}
-                        className='h-4 w-4'
-                      />
-                      <span className='text-sm font-medium text-teal-600 w-24'>Key Level TP</span>
-                      <span className='text-xs text-muted-foreground'>
-                        (partial exit at nearest structural level)
-                      </span>
-                    </div>
-
-                    {editedSettings.management.exit_settings?.key_level_tp?.enabled && (
-                      <div className='flex items-center gap-2 ml-4 mt-1 flex-wrap'>
-                        <input
-                          type='number'
-                          min='1'
-                          max='100'
-                          value={editedSettings.management.exit_settings?.key_level_tp?.quantity_pct
-                            ?? 50}
-                          onChange={(e) => {
-                            const pct = Math.min(100, Math.max(1, parseInt(e.target.value) || 50))
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                key_level_tp: {
-                                  ...editedSettings.management.exit_settings?.key_level_tp,
-                                  enabled: true,
-                                  offset_points:
-                                    editedSettings.management.exit_settings?.key_level_tp
-                                      ?.offset_points ?? 1.0,
-                                  min_profit_points:
-                                    editedSettings.management.exit_settings?.key_level_tp
-                                      ?.min_profit_points ?? 20.0,
-                                  quantity_pct: pct,
-                                },
-                              },
-                            })
-                          }}
-                          className='w-14 h-7 text-sm px-2 rounded border bg-background'
-                        />
-                        <span className='text-xs text-muted-foreground'>%</span>
-
-                        <span className='text-xs text-muted-foreground ml-2'>offset</span>
-                        <input
-                          type='number'
-                          min='0'
-                          step='0.5'
-                          value={editedSettings.management.exit_settings?.key_level_tp
-                            ?.offset_points
-                            ?? 1.0}
-                          onChange={(e) => {
-                            const offset = Math.max(0, parseFloat(e.target.value) || 0)
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                key_level_tp: {
-                                  ...editedSettings.management.exit_settings?.key_level_tp,
-                                  enabled: true,
-                                  offset_points: offset,
-                                  min_profit_points:
-                                    editedSettings.management.exit_settings?.key_level_tp
-                                      ?.min_profit_points ?? 20.0,
-                                  quantity_pct:
-                                    editedSettings.management.exit_settings?.key_level_tp
-                                      ?.quantity_pct ?? 50,
-                                },
-                              },
-                            })
-                          }}
-                          className='w-16 h-7 text-sm px-2 rounded border bg-background'
-                        />
-                        <span className='text-xs text-muted-foreground'>pts</span>
-
-                        <span className='text-xs text-muted-foreground ml-2'>min</span>
-                        <input
-                          type='number'
-                          min='1'
-                          step='1'
-                          value={editedSettings.management.exit_settings?.key_level_tp
-                            ?.min_profit_points ?? 5.0}
-                          onChange={(e) => {
-                            const min = Math.max(1, parseFloat(e.target.value) || 5)
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                key_level_tp: {
-                                  ...editedSettings.management.exit_settings?.key_level_tp,
-                                  enabled: true,
-                                  offset_points:
-                                    editedSettings.management.exit_settings?.key_level_tp
-                                      ?.offset_points ?? 1.0,
-                                  min_profit_points: min,
-                                  quantity_pct:
-                                    editedSettings.management.exit_settings?.key_level_tp
-                                      ?.quantity_pct ?? 50,
-                                },
-                              },
-                            })
-                          }}
-                          className='w-16 h-7 text-sm px-2 rounded border bg-background'
-                        />
-                        <span className='text-xs text-muted-foreground'>pts</span>
-                      </div>
-                    )}
-                  </div>
-
                   {/* Loss of EMA */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
@@ -1853,9 +1296,7 @@ export function TradingProfiles() {
                             ema_exit: {
                               ...editedSettings.management.exit_settings?.ema_exit,
                               enabled: e.target.checked,
-                              timeframe:
-                                editedSettings.management.exit_settings?.ema_exit?.timeframe
-                                  ?? '5m',
+                              timeframe: '5m',
                               period: editedSettings.management.exit_settings?.ema_exit?.period
                                 ?? 8,
                               reclaim_minutes:
@@ -1869,7 +1310,350 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-cyan-600'>Loss of EMA</span>
+                    <span className='text-sm font-medium text-cyan-600 w-24'>Loss of EMA</span>
+
+                    {editedSettings.management.exit_settings?.ema_exit?.enabled && (
+                      <div className='flex items-center gap-3 text-sm'>
+                        <label className='flex items-center gap-1.5 cursor-pointer'>
+                          <input
+                            type='radio'
+                            name='ema_period'
+                            checked={(editedSettings.management.exit_settings?.ema_exit?.period
+                              ?? 8) === 8}
+                            onChange={() =>
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  ema_exit: {
+                                    ...editedSettings.management.exit_settings?.ema_exit,
+                                    enabled: true,
+                                    timeframe: '5m',
+                                    period: 8,
+                                  },
+                                },
+                              })}
+                            className='h-3.5 w-3.5'
+                          />
+                          <span className='text-muted-foreground'>5m 8 EMA</span>
+                        </label>
+                        <label className='flex items-center gap-1.5 cursor-pointer'>
+                          <input
+                            type='radio'
+                            name='ema_period'
+                            checked={editedSettings.management.exit_settings?.ema_exit?.period
+                              === 21}
+                            onChange={() =>
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  ema_exit: {
+                                    ...editedSettings.management.exit_settings?.ema_exit,
+                                    enabled: true,
+                                    timeframe: '5m',
+                                    period: 21,
+                                  },
+                                },
+                              })}
+                            className='h-3.5 w-3.5'
+                          />
+                          <span className='text-muted-foreground'>5m 21 EMA</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Take Profit (unified: key level + remainder + tighter stop) */}
+                  <div>
+                    <div className='flex items-center gap-3 mb-2'>
+                      <input
+                        type='checkbox'
+                        checked={editedSettings.management.exit_settings?.take_profit != null}
+                        onChange={(e) =>
+                          updateManagement({
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              take_profit: e.target.checked
+                                ? {
+                                  min_level_distance_points: editedSettings.management.exit_settings
+                                    ?.take_profit?.min_level_distance_points ?? 20,
+                                  key_level: editedSettings.management.exit_settings?.take_profit
+                                    ?.key_level ?? { enabled: true, quantity: 1 },
+                                  remainder: editedSettings.management.exit_settings?.take_profit
+                                    ?.remainder ?? { enabled: true, points: 40 },
+                                  tighter_stop: editedSettings.management.exit_settings?.take_profit
+                                    ?.tighter_stop
+                                    ?? { enabled: true, stop_points: 5, trigger_points: 15 },
+                                }
+                                : undefined,
+                            },
+                          })}
+                        className='h-4 w-4'
+                      />
+                      <span className='text-sm font-medium text-green-600 w-24'>Take Profit</span>
+                    </div>
+
+                    {editedSettings.management.exit_settings?.take_profit != null && (
+                      <div className='ml-7 space-y-2'>
+                        {/* Min level distance */}
+                        <div className='flex items-center gap-2'>
+                          <span className='text-sm text-muted-foreground'>
+                            Consider levels at least
+                          </span>
+                          <input
+                            type='number'
+                            min='1'
+                            step='1'
+                            value={editedSettings.management.exit_settings.take_profit
+                              .min_level_distance_points ?? 20}
+                            onChange={(e) => {
+                              const val = Math.max(1, parseFloat(e.target.value) || 20)
+                              const tp = editedSettings.management.exit_settings!.take_profit!
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  take_profit: {
+                                    ...tp,
+                                    min_level_distance_points: val,
+                                  },
+                                },
+                              })
+                            }}
+                            className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                          />
+                          <span className='text-sm text-muted-foreground'>pts away</span>
+                        </div>
+
+                        {/* Key Level */}
+                        <div className='flex items-center gap-2'>
+                          <input
+                            type='checkbox'
+                            checked={editedSettings.management.exit_settings.take_profit.key_level
+                              ?.enabled ?? false}
+                            onChange={(e) => {
+                              const tp = editedSettings.management.exit_settings!.take_profit!
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  take_profit: {
+                                    ...tp,
+                                    key_level: {
+                                      enabled: e.target.checked,
+                                      quantity: tp.key_level?.quantity ?? 1,
+                                    },
+                                  },
+                                },
+                              })
+                            }}
+                            className='h-4 w-4'
+                          />
+                          {editedSettings.management.exit_settings.take_profit.key_level?.enabled
+                            ? (
+                              <>
+                                <span className='text-sm text-muted-foreground'>Sell</span>
+                                <input
+                                  type='number'
+                                  min='1'
+                                  value={editedSettings.management.exit_settings.take_profit
+                                    .key_level?.quantity ?? 1}
+                                  onChange={(e) => {
+                                    const qty = Math.max(1, parseInt(e.target.value) || 1)
+                                    const tp = editedSettings.management.exit_settings!.take_profit!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        take_profit: {
+                                          ...tp,
+                                          key_level: {
+                                            enabled: true,
+                                            quantity: qty,
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>
+                                  at key level(s)
+                                </span>
+                              </>
+                            )
+                            : (
+                              <span className='text-sm text-muted-foreground/50'>
+                                Sell partial at nearest structural level
+                              </span>
+                            )}
+                        </div>
+
+                        {/* Remainder */}
+                        <div className='flex items-center gap-2'>
+                          <input
+                            type='checkbox'
+                            checked={editedSettings.management.exit_settings.take_profit.remainder
+                              ?.enabled ?? false}
+                            onChange={(e) => {
+                              const tp = editedSettings.management.exit_settings!.take_profit!
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  take_profit: {
+                                    ...tp,
+                                    remainder: {
+                                      enabled: e.target.checked,
+                                      points: tp.remainder?.points ?? 40,
+                                    },
+                                  },
+                                },
+                              })
+                            }}
+                            className='h-4 w-4'
+                          />
+                          {editedSettings.management.exit_settings.take_profit.remainder?.enabled
+                            ? (
+                              <>
+                                <span className='text-sm text-muted-foreground'>
+                                  Sell remainder at
+                                </span>
+                                <input
+                                  type='number'
+                                  min='1'
+                                  step='1'
+                                  value={editedSettings.management.exit_settings.take_profit
+                                    .remainder?.points ?? 40}
+                                  onChange={(e) => {
+                                    const pts = Math.max(1, parseFloat(e.target.value) || 40)
+                                    const tp = editedSettings.management.exit_settings!.take_profit!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        take_profit: {
+                                          ...tp,
+                                          remainder: {
+                                            enabled: true,
+                                            points: pts,
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>pts from open</span>
+                              </>
+                            )
+                            : (
+                              <span className='text-sm text-muted-foreground/50'>
+                                Close remaining position at fixed profit target
+                              </span>
+                            )}
+                        </div>
+
+                        {/* Tighter Stop */}
+                        <div className='flex items-center gap-2'>
+                          <input
+                            type='checkbox'
+                            checked={editedSettings.management.exit_settings.take_profit
+                              .tighter_stop?.enabled ?? false}
+                            onChange={(e) => {
+                              const tp = editedSettings.management.exit_settings!.take_profit!
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  take_profit: {
+                                    ...tp,
+                                    tighter_stop: {
+                                      enabled: e.target.checked,
+                                      stop_points: tp.tighter_stop?.stop_points ?? 5,
+                                      trigger_points: tp.tighter_stop?.trigger_points ?? 15,
+                                    },
+                                  },
+                                },
+                              })
+                            }}
+                            className='h-4 w-4'
+                          />
+                          {editedSettings.management.exit_settings.take_profit.tighter_stop?.enabled
+                            ? (
+                              <>
+                                <span className='text-sm text-muted-foreground'>Move stop to</span>
+                                <input
+                                  type='number'
+                                  min='0'
+                                  step='1'
+                                  value={editedSettings.management.exit_settings.take_profit
+                                    .tighter_stop?.stop_points ?? 5}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, parseFloat(e.target.value) || 5)
+                                    const tp = editedSettings.management.exit_settings!.take_profit!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        take_profit: {
+                                          ...tp,
+                                          tighter_stop: {
+                                            ...tp.tighter_stop!,
+                                            stop_points: val,
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>pts at</span>
+                                <input
+                                  type='number'
+                                  min='1'
+                                  step='1'
+                                  value={editedSettings.management.exit_settings.take_profit
+                                    .tighter_stop?.trigger_points ?? 15}
+                                  onChange={(e) => {
+                                    const val = Math.max(1, parseFloat(e.target.value) || 15)
+                                    const tp = editedSettings.management.exit_settings!.take_profit!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        take_profit: {
+                                          ...tp,
+                                          tighter_stop: {
+                                            ...tp.tighter_stop!,
+                                            trigger_points: val,
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>pts profit</span>
+                              </>
+                            )
+                            : (
+                              <span className='text-sm text-muted-foreground/50'>
+                                Tighten stop loss after reaching profit threshold
+                              </span>
+                            )}
+                        </div>
+
+                        {/* Validation: key_level.quantity must be < position.quantity when remainder enabled */}
+                        {(() => {
+                          const tp = editedSettings.management.exit_settings.take_profit
+                          const posQty = editedSettings.position?.quantity || 1
+                          if (
+                            tp.key_level?.enabled && tp.remainder?.enabled
+                            && (tp.key_level.quantity ?? 1) >= posQty
+                          ) {
+                            return (
+                              <div className='text-xs text-red-500 font-medium'>
+                                Key level quantity must be less than position size (
+                                {tp.key_level.quantity} {'>='} {posQty})
+                              </div>
+                            )
+                          }
+                          return null
+                        })()}
+                      </div>
+                    )}
                   </div>
                 </div>
               </Section>

@@ -53,13 +53,13 @@ class TestOpenTradesScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12,
-                $13, $14, $15, $16
+                $13, $14, $15
             )
             """,
             trade_id,
@@ -68,15 +68,14 @@ class TestOpenTradesScaleOut:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss": {"static_price": 5990}, "take_profit": {"static_price": 6020}}',
+            '{"stop_loss_points": 10.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "open",
             10,  # quantity
             10,  # initial_quantity
             5,  # remaining_quantity (5 closed via partial exit)
-            True,  # runner_breakeven_triggered
+            True,  # tighter_stop_triggered
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -94,14 +93,12 @@ class TestOpenTradesScaleOut:
             # Verify scale-out fields are present
             assert "initial_quantity" in test_trade, "Missing initial_quantity field"
             assert "remaining_quantity" in test_trade, "Missing remaining_quantity field"
-            assert "runner_breakeven_triggered" in test_trade, (
-                "Missing runner_breakeven_triggered field"
-            )
+            assert "tighter_stop_triggered" in test_trade, "Missing tighter_stop_triggered field"
 
             # Verify values
             assert test_trade["initial_quantity"] == 10
             assert test_trade["remaining_quantity"] == 5
-            assert test_trade["runner_breakeven_triggered"] is True
+            assert test_trade["tighter_stop_triggered"] is True
 
         finally:
             # Cleanup
@@ -146,13 +143,13 @@ class TestOpenTradesScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12,
-                $13, $14, $15, $16
+                $13, $14, $15
             )
             """,
             trade_id,
@@ -161,7 +158,7 @@ class TestOpenTradesScaleOut:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss": {"static_price": 5990}}',
+            '{"stop_loss_points": 10.0}',
             "open",
             10,
             10,  # initial
@@ -169,7 +166,6 @@ class TestOpenTradesScaleOut:
             False,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -187,7 +183,7 @@ class TestOpenTradesScaleOut:
             1,  # exit_sequence
             5,  # quantity
             Decimal("6010.00"),  # exit_price
-            "target_1",  # exit_reason
+            "remainder_tp",  # exit_reason
             Decimal("10.00"),  # pnl_points
             exit_time,
         )
@@ -212,7 +208,7 @@ class TestOpenTradesScaleOut:
             assert exit["sequence"] == 1
             assert exit["quantity"] == 5
             assert exit["exit_price"] == 6010.00
-            assert exit["exit_reason"] == "target_1"
+            assert exit["exit_reason"] == "remainder_tp"
             assert exit["points"] == 10.00
             assert exit["pnl_dollars"] == 250.00
             assert "closed_at" in exit
@@ -261,13 +257,13 @@ class TestOpenTradesScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12,
-                $13, $14, $15, $16
+                $13, $14, $15
             )
             """,
             trade_id,
@@ -276,7 +272,7 @@ class TestOpenTradesScaleOut:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss": {"static_price": 5990}}',
+            '{"stop_loss_points": 10.0}',
             "open",
             1,
             1,  # initial = remaining = 1 (no partial exits)
@@ -284,7 +280,6 @@ class TestOpenTradesScaleOut:
             False,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -355,17 +350,17 @@ class TestClosedTradesScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source,
+                peak_pnl_pts, max_drawdown_pts, price_source,
                 closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14,
-                $15, $16, $17, $18,
-                $19
+                $15, $16, $17,
+                $18
             )
             """,
             trade_id,
@@ -375,16 +370,15 @@ class TestClosedTradesScaleOut:
             "long",
             Decimal("6000.00"),
             Decimal("6020.00"),  # final exit price
-            '{"stop_loss": {"static_price": 5990}}',
+            '{"stop_loss_points": 10.0}',
             "closed",
             10,
             10,  # initial
             0,  # remaining (fully closed)
-            True,  # runner_be triggered during trade
+            True,  # tighter_stop triggered during trade
             Decimal("15.00"),  # pnl_points (750 / (5 * 10))
             Decimal("0.30"),
             Decimal("0.05"),
-            True,
             "test",
             close_time,
         )
@@ -405,7 +399,7 @@ class TestClosedTradesScaleOut:
             1,
             5,
             Decimal("6010.00"),
-            "target_1",
+            "remainder_tp",
             Decimal("10.00"),
             exit1_time,
         )
@@ -422,7 +416,7 @@ class TestClosedTradesScaleOut:
             2,
             5,
             Decimal("6020.00"),
-            "target_2",
+            "remainder_tp",
             Decimal("20.00"),
             exit2_time,
         )
@@ -450,14 +444,14 @@ class TestClosedTradesScaleOut:
             assert exits[0]["sequence"] == 1
             assert exits[0]["quantity"] == 5
             assert exits[0]["exit_price"] == 6010.00
-            assert exits[0]["exit_reason"] == "target_1"
+            assert exits[0]["exit_reason"] == "remainder_tp"
             assert exits[0]["points"] == 10.00
             assert exits[0]["pnl_dollars"] == 250.00
 
             assert exits[1]["sequence"] == 2
             assert exits[1]["quantity"] == 5
             assert exits[1]["exit_price"] == 6020.00
-            assert exits[1]["exit_reason"] == "target_2"
+            assert exits[1]["exit_reason"] == "remainder_tp"
             assert exits[1]["points"] == 20.00
             assert exits[1]["pnl_dollars"] == 500.00
 
@@ -503,17 +497,17 @@ class TestClosedTradesScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source,
+                peak_pnl_pts, max_drawdown_pts, price_source,
                 closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14,
-                $15, $16, $17, $18,
-                $19
+                $15, $16, $17,
+                $18
             )
             """,
             trade_id,
@@ -523,7 +517,7 @@ class TestClosedTradesScaleOut:
             "long",
             Decimal("6000.00"),
             Decimal("6015.00"),
-            '{"stop_loss": {"static_price": 5990}}',
+            '{"stop_loss_points": 10.0}',
             "closed",
             1,
             1,  # initial = 1 (single contract)
@@ -532,7 +526,6 @@ class TestClosedTradesScaleOut:
             Decimal("15.00"),  # pnl_points (75 / (5 * 1))
             Decimal("0.30"),
             Decimal("0.05"),
-            False,
             "test",
             close_time,
         )
@@ -600,13 +593,13 @@ class TestPendingTradesScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, limit_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
-                $14, $15, $16, $17
+                $14, $15, $16
             )
             """,
             trade_id,
@@ -616,7 +609,7 @@ class TestPendingTradesScaleOut:
             "long",
             Decimal("6000.00"),
             Decimal("5995.00"),  # limit price below current
-            '{"stop_loss": {"static_price": 5980}, "take_profit": {"static_price": 6020}}',
+            '{"stop_loss_points": 20.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "pending",
             10,
             10,  # initial_quantity
@@ -624,7 +617,6 @@ class TestPendingTradesScaleOut:
             False,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -686,13 +678,13 @@ class TestScaleOutDataTypes:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12,
-                $13, $14, $15, $16
+                $13, $14, $15
             )
             """,
             trade_id,
@@ -701,7 +693,7 @@ class TestScaleOutDataTypes:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss": {"static_price": 5990}}',
+            '{"stop_loss_points": 10.0}',
             "open",
             10,
             10,
@@ -709,7 +701,6 @@ class TestScaleOutDataTypes:
             False,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -725,7 +716,7 @@ class TestScaleOutDataTypes:
             1,
             5,
             Decimal("6010.50"),  # Use decimal to ensure proper conversion
-            "target_1",
+            "remainder_tp",
             Decimal("10.50"),
             datetime.utcnow(),
         )
@@ -819,13 +810,13 @@ class TestShortPositionScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12,
-                $13, $14, $15, $16
+                $13, $14, $15
             )
             """,
             trade_id,
@@ -834,7 +825,7 @@ class TestShortPositionScaleOut:
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
-            '{"stop_loss": {"static_price": 6010}, "take_profit": {"static_price": 5980}}',
+            '{"stop_loss_points": 10.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "open",
             10,
             10,  # initial_quantity
@@ -842,7 +833,6 @@ class TestShortPositionScaleOut:
             True,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -860,7 +850,7 @@ class TestShortPositionScaleOut:
             assert test_trade["direction"] == "short", "Direction should be short"
             assert test_trade["initial_quantity"] == 10
             assert test_trade["remaining_quantity"] == 5
-            assert test_trade["runner_breakeven_triggered"] is True
+            assert test_trade["tighter_stop_triggered"] is True
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
@@ -906,13 +896,13 @@ class TestShortPositionScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12,
-                $13, $14, $15, $16
+                $13, $14, $15
             )
             """,
             trade_id,
@@ -921,7 +911,7 @@ class TestShortPositionScaleOut:
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
-            '{"stop_loss": {"static_price": 6010}}',
+            '{"stop_loss_points": 10.0}',
             "open",
             10,
             10,
@@ -929,7 +919,6 @@ class TestShortPositionScaleOut:
             False,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -947,7 +936,7 @@ class TestShortPositionScaleOut:
             1,
             5,
             Decimal("5990.00"),  # Exit BELOW entry = profit for short
-            "target_1",
+            "remainder_tp",
             Decimal("10.00"),  # +10 points profit
             exit_time,
         )
@@ -1021,17 +1010,17 @@ class TestShortPositionScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source,
+                peak_pnl_pts, max_drawdown_pts, price_source,
                 closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14,
-                $15, $16, $17, $18,
-                $19
+                $15, $16, $17,
+                $18
             )
             """,
             trade_id,
@@ -1041,7 +1030,7 @@ class TestShortPositionScaleOut:
             "short",  # SHORT position
             Decimal("6000.00"),
             Decimal("5980.00"),  # Exit below entry = profit for short
-            '{"stop_loss": {"static_price": 6010}}',
+            '{"stop_loss_points": 10.0}',
             "closed",
             10,
             10,
@@ -1050,7 +1039,6 @@ class TestShortPositionScaleOut:
             Decimal("15.00"),  # pnl_points (750 / (5 * 10))
             Decimal("0.30"),
             Decimal("0.05"),
-            True,
             "test",
             close_time,
         )
@@ -1071,7 +1059,7 @@ class TestShortPositionScaleOut:
             1,
             5,
             Decimal("5990.00"),
-            "target_1",
+            "remainder_tp",
             Decimal("10.00"),
             exit1_time,
         )
@@ -1089,7 +1077,7 @@ class TestShortPositionScaleOut:
             2,
             5,
             Decimal("5980.00"),
-            "target_2",
+            "remainder_tp",
             Decimal("20.00"),
             exit2_time,
         )
@@ -1163,13 +1151,13 @@ class TestShortPositionScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, limit_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
-                $14, $15, $16, $17
+                $14, $15, $16
             )
             """,
             trade_id,
@@ -1179,7 +1167,7 @@ class TestShortPositionScaleOut:
             "short",  # SHORT position
             Decimal("6000.00"),
             Decimal("6005.00"),  # Limit above current for short entry
-            '{"stop_loss": {"static_price": 6020}, "take_profit": {"static_price": 5980}}',
+            '{"stop_loss_points": 20.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "pending",
             10,
             10,
@@ -1187,7 +1175,6 @@ class TestShortPositionScaleOut:
             False,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 
@@ -1248,13 +1235,13 @@ class TestShortPositionScaleOut:
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, exit_settings, status, quantity,
-                initial_quantity, remaining_quantity, runner_breakeven_triggered,
-                peak_pnl_pts, max_drawdown_pts, breakeven_triggered, price_source
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12,
-                $13, $14, $15, $16
+                $13, $14, $15
             )
             """,
             trade_id,
@@ -1263,7 +1250,7 @@ class TestShortPositionScaleOut:
             "Test",
             "short",
             Decimal("6000.00"),
-            '{"stop_loss": {"static_price": 6020}}',
+            '{"stop_loss_points": 20.0}',
             "open",
             10,
             10,
@@ -1271,7 +1258,6 @@ class TestShortPositionScaleOut:
             False,
             Decimal("0"),
             Decimal("0"),
-            False,
             "test",
         )
 

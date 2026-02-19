@@ -177,7 +177,7 @@ class BrokerInterface(ABC):
         account_hash: Optional[str] = None,
     ) -> OrderResult:
         """
-        Replace/modify an existing order (for breakeven/trailing stops).
+        Replace/modify an existing order (for tighter stops).
 
         Args:
             order_id: Order to modify

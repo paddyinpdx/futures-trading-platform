@@ -33,7 +33,6 @@ class TestManualTradeValidation:
                 "price": 6000.0,
                 "price_stop_loss": 5950.0,
                 "price_profit_target": 6050.0,
-                "breakeven_mode": "price_pct",
             },
         )
         # Valid request passes validation (200), returns 400 if market closed,

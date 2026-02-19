@@ -71,7 +71,7 @@ def _normalize_for_cache(row: TradeRowWithContext) -> TradeRowWithContext:
     """Ensure exit_settings is a dict in cached rows.
 
     asyncpg may return JSONB as a string depending on how the value was
-    passed.  Downstream cache mutations (e.g. move_stop_to_breakeven)
+    passed.  Downstream cache mutations (e.g. activate_tighter_stop)
     assume exit_settings is a dict, so we normalize here.
     """
     es = row.get("exit_settings")
@@ -603,32 +603,33 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(query, json.dumps(scale_out), trade_id)
         return cast(TradeRow, row) if row else None
 
-    async def update_trade_price_stop_loss(
-        self, trade_id: UUID, price_stop_loss: Decimal
+    async def update_trade_stop_loss_points(
+        self, trade_id: UUID, stop_loss_points: float
     ) -> Optional[TradeRow]:
         """
-        Update a trade's price-based stop loss in exit_settings JSONB.
+        Update a trade's stop_loss_points in exit_settings JSONB.
+
+        Also resets tighter_stop_triggered since the stop was manually moved.
 
         Args:
             trade_id: The trade UUID
-            price_stop_loss: New stop loss price
+            stop_loss_points: Points against entry (always positive)
 
         Returns:
             Updated trade row
         """
-        # Update the stop_loss.static_price in exit_settings JSONB
         query = """
             UPDATE trades
             SET exit_settings = jsonb_set(
                 COALESCE(exit_settings, '{}'),
-                '{stop_loss,static_price}',
+                '{stop_loss_points}',
                 to_jsonb($1::numeric)
             ),
-            breakeven_triggered = false
+            tighter_stop_triggered = false
             WHERE id = $2
             RETURNING *
         """
-        row = await self.fetchrow(query, price_stop_loss, trade_id)
+        row = await self.fetchrow(query, stop_loss_points, trade_id)
         return cast(TradeRow, row) if row else None
 
     # =========================================================================
@@ -818,33 +819,37 @@ class TradeRepository(BaseRepository):
             "UPDATE trades SET max_drawdown_pts = $1 WHERE id = $2", max_drawdown_pts, trade_id
         )
 
-    async def move_stop_to_breakeven(self, trade_id: UUID) -> None:
+    async def activate_tighter_stop(self, trade_id: UUID, stop_points: float) -> None:
         """
-        Move stop loss to entry (breakeven). Sets stop_loss_points to 0 in exit_settings
-        and marks breakeven_triggered = TRUE in a single atomic update.
+        Activate tighter stop — sets tighter_stop_triggered = TRUE and updates
+        stop_loss_points to the specified value in exit_settings JSONB.
+
+        stop_points=0 is equivalent to old breakeven behavior (stop at entry).
 
         In backtest mode, only updates cache (final state written at trade close).
 
         Args:
             trade_id: The trade UUID
+            stop_points: Points against entry for the new stop (0 = entry)
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
             if cached:
-                cached["breakeven_triggered"] = True
+                cached["tighter_stop_triggered"] = True
                 exit_settings = cached.get("exit_settings")
                 if isinstance(exit_settings, dict):
-                    exit_settings["stop_loss_points"] = 0
+                    exit_settings["stop_loss_points"] = stop_points
             return
 
         await self.execute(
             """
             UPDATE trades
-            SET breakeven_triggered = TRUE,
-                exit_settings = jsonb_set(exit_settings, '{stop_loss_points}', '0')
+            SET tighter_stop_triggered = TRUE,
+                exit_settings = jsonb_set(exit_settings, '{stop_loss_points}', $2::jsonb)
             WHERE id = $1
             """,
             trade_id,
+            str(stop_points),
         )
 
     async def start_ema_reclaim_window(self, trade_id: UUID, start_time: datetime) -> None:
@@ -945,7 +950,7 @@ class TradeRepository(BaseRepository):
         Args:
             trade_data: Dict with trade fields:
                 - ticker, trading_account, direction, entry_price, quantity
-                - exit_settings: JSONB with stop_loss, take_profit, breakeven config
+                - exit_settings: JSONB with stop_loss_points, take_profit, ema_exit config
                 - And optional: trade_alert_qualification_id, entry_order_id,
                   live, tags, price_source, config_snapshot, manual
 
@@ -1024,7 +1029,7 @@ class TradeRepository(BaseRepository):
                 - trade_alert_qualification_id, ticker, direction, quantity
                 - entry_price, limit_price
                 - trading_account
-                - exit_settings: JSONB with stop_loss, take_profit, breakeven config
+                - exit_settings: JSONB with stop_loss_points, take_profit, ema_exit config
                 - And optional: opened_at (for backtesting with simulation timestamp)
 
         Returns:
@@ -1210,7 +1215,7 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
             updates: Dict of field -> value to update. Supported fields:
                 - direction, limit_price, entry_price (direct columns)
-                - price_stop_loss, price_profit_target, price_breakeven (stored in exit_settings)
+                - price_stop_loss, price_profit_target (stored in exit_settings)
 
         Returns:
             Updated trade as dict, or None if not found
@@ -1231,7 +1236,6 @@ class TradeRepository(BaseRepository):
         exit_settings_paths = {
             "price_stop_loss": "{stop_loss,static_price}",
             "price_profit_target": "{take_profit,static_price}",
-            "price_breakeven": "{breakeven,static_price}",
         }
 
         for field, value in updates.items():
@@ -1347,26 +1351,6 @@ class TradeRepository(BaseRepository):
             cached = _bt_cache.get(str(trade_id))
             if cached:
                 cached["remaining_quantity"] = quantity
-
-    async def set_runner_breakeven(self, trade_id: UUID) -> None:
-        """
-        Mark that runner breakeven has been triggered for a trade.
-
-        In backtest mode, only updates cache (final state written at trade close).
-
-        Args:
-            trade_id: The trade UUID
-        """
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["runner_breakeven_triggered"] = True
-            return
-
-        await self.execute(
-            "UPDATE trades SET runner_breakeven_triggered = TRUE WHERE id = $1",
-            trade_id,
-        )
 
     async def get_exits_for_trade(self, trade_id: UUID) -> List[TradeExitRow]:
         """

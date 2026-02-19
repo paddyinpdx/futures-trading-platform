@@ -266,7 +266,7 @@ async def insert_test_trade(
     closed_at: datetime | None = None,
     opened_at: datetime | None = None,
     backtest_run_id=None,
-    exit_settings: str = '{"stop_loss": {"static_price": 5900}}',
+    exit_settings: str = '{"stop_loss_points": 100.0}',
     quantity: int = 1,
     remaining_quantity: int | None = None,
     initial_quantity: int | None = None,

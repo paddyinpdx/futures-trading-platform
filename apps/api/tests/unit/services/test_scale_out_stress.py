@@ -89,8 +89,8 @@ class TestMissingTradeData:
 
         assert len(exits) == 1
 
-    def test_missing_runner_breakeven_triggered(self, monitoring_service):
-        """If runner_breakeven_triggered missing, should default to False."""
+    def test_missing_tighter_stop_triggered_defaults_false(self, monitoring_service):
+        """If tighter_stop_triggered missing, should default to False."""
         settings = ScaleOutSettings(
             enabled=True,
             targets=[ScaleOutTarget(points=10.0, quantity=5)],
@@ -102,7 +102,7 @@ class TestMissingTradeData:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            # runner_breakeven_triggered missing
+            # tighter_stop_triggered missing
         }
         current_price = 6010.0  # At first target
 
@@ -128,7 +128,7 @@ class TestMissingTradeData:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6010.0  # +10 pts
 
@@ -154,7 +154,7 @@ class TestMissingTradeData:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 5990.0  # +10 pts profit for short
 
@@ -189,7 +189,7 @@ class TestBoundaryConditions:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6009.99  # Just below +10
 
@@ -214,7 +214,7 @@ class TestBoundaryConditions:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6010.00  # Exactly +10
 
@@ -227,8 +227,8 @@ class TestBoundaryConditions:
         assert len(exits) == 1
         assert exits[0]["exit_reason"] == "target_1"
 
-    def test_exactly_at_runner_breakeven(self, monitoring_service):
-        """With runner BE active, price exactly at entry should trigger."""
+    def test_exactly_at_tighter_stop(self, monitoring_service):
+        """With tighter stop active, price exactly at entry should trigger."""
         settings = ScaleOutSettings(
             enabled=True,
             targets=[],
@@ -240,7 +240,7 @@ class TestBoundaryConditions:
             "quantity": 5,
             "remaining_quantity": 5,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": True,
+            "tighter_stop_triggered": True,
         }
         current_price = 6000.00  # Exactly at entry
 
@@ -251,14 +251,14 @@ class TestBoundaryConditions:
         )
 
         assert len(exits) == 1
-        assert exits[0]["exit_reason"] == "runner_be_exit"
+        assert exits[0]["exit_reason"] == "tighter_stop"
 
     def test_remaining_equals_1(self, monitoring_service):
-        """Single contract remaining should still work for runner BE exit."""
+        """Single contract remaining should still work for tighter stop exit."""
         settings = ScaleOutSettings(
             enabled=True,
             targets=[ScaleOutTarget(points=10.0, quantity=5)],
-            runner_breakeven_trigger=10.0,
+            tighter_stop_trigger=10.0,
         )
         trade = {
             "id": uuid4(),
@@ -267,9 +267,9 @@ class TestBoundaryConditions:
             "quantity": 10,
             "remaining_quantity": 1,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": True,  # BE was triggered
+            "tighter_stop_triggered": True,  # Tighter stop was triggered
         }
-        current_price = 6000.00  # At entry (BE exit)
+        current_price = 6000.00  # At entry (tighter stop exit)
 
         exits = monitoring_service._check_scale_out_exits(
             trade=trade,
@@ -279,7 +279,7 @@ class TestBoundaryConditions:
 
         assert len(exits) == 1
         assert exits[0]["quantity"] == 1
-        assert exits[0]["exit_reason"] == "runner_be_exit"
+        assert exits[0]["exit_reason"] == "tighter_stop"
 
 
 # =============================================================================
@@ -308,7 +308,7 @@ class TestExtremePriceMoves:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6100.00  # +100 pts - way past all targets
 
@@ -354,7 +354,7 @@ class TestQuantityMath:
             "quantity": 5,
             "remaining_quantity": 5,
             "initial_quantity": 5,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6010.00
 
@@ -383,7 +383,7 @@ class TestQuantityMath:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6025.00  # Past both targets
 
@@ -413,7 +413,7 @@ class TestQuantityMath:
             "quantity": 10,
             "remaining_quantity": 7,  # 3 already closed (target 1)
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6025.00  # Past targets 2 and partially 3
 
@@ -430,19 +430,19 @@ class TestQuantityMath:
 
 
 # =============================================================================
-# Runner BE State Issues
+# Tighter Stop State Issues
 # =============================================================================
 
 
-class TestRunnerBEStateIssues:
-    """Test runner breakeven state edge cases."""
+class TestTighterStopStateIssues:
+    """Test tighter stop state edge cases."""
 
-    def test_runner_be_true_but_config_none(self, monitoring_service):
-        """Runner BE triggered but config has no runner_breakeven_trigger."""
+    def test_tighter_stop_true_but_config_none(self, monitoring_service):
+        """Tighter stop triggered but config has no tighter_stop_trigger."""
         settings = ScaleOutSettings(
             enabled=True,
             targets=[ScaleOutTarget(points=10.0, quantity=5)],
-            runner_breakeven_trigger=None,  # No trigger configured
+            tighter_stop_trigger=None,  # No tighter stop trigger configured
         )
         trade = {
             "id": uuid4(),
@@ -451,7 +451,7 @@ class TestRunnerBEStateIssues:
             "quantity": 10,
             "remaining_quantity": 5,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": True,  # Somehow triggered anyway
+            "tighter_stop_triggered": True,  # Triggered despite no config
         }
         current_price = 6000.00  # At entry
 
@@ -461,9 +461,9 @@ class TestRunnerBEStateIssues:
             scale_out_settings=settings,
         )
 
-        # Should still respect the runner BE state
+        # Should still respect the tighter stop state
         assert len(exits) == 1
-        assert exits[0]["exit_reason"] == "runner_be_exit"
+        assert exits[0]["exit_reason"] == "tighter_stop"
 
 
 # =============================================================================
@@ -487,7 +487,7 @@ class TestDegenerateConfigs:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6100.00  # Way up, but no targets
 
@@ -521,7 +521,7 @@ class TestDecimalPrecision:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6010.25  # Exactly +10 from entry
 
@@ -547,7 +547,7 @@ class TestDecimalPrecision:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6010.25
 
@@ -578,12 +578,12 @@ class TestSimultaneousExits:
                 targets=[ScaleOutTarget(points=-5.0, quantity=5)],  # Invalid: must be >= 1
             )
 
-    def test_target_hit_with_runner_be(self, monitoring_service):
-        """When target hit with runner BE active, should get target exit."""
+    def test_target_hit_with_tighter_stop(self, monitoring_service):
+        """When target hit with tighter stop active, should get target exit."""
         settings = ScaleOutSettings(
             enabled=True,
             targets=[ScaleOutTarget(points=10.0, quantity=5)],
-            runner_breakeven_trigger=10.0,
+            tighter_stop_trigger=10.0,
         )
         trade = {
             "id": uuid4(),
@@ -592,7 +592,7 @@ class TestSimultaneousExits:
             "quantity": 10,
             "remaining_quantity": 10,
             "initial_quantity": 10,
-            "runner_breakeven_triggered": False,
+            "tighter_stop_triggered": False,
         }
         current_price = 6010.00  # +10 pts (at target)
 
@@ -602,7 +602,7 @@ class TestSimultaneousExits:
             scale_out_settings=settings,
         )
 
-        # Should trigger target and set runner BE
+        # Should trigger target exit
         assert len(exits) == 1
         assert exits[0]["exit_reason"] == "target_1"
         assert exits[0]["quantity"] == 5

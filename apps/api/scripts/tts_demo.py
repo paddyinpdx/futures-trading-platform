@@ -118,7 +118,7 @@ def main() -> None:
     demo_message("Closed MES1 bullish. target hit. 7.0 points. 35 dollar profit.", pause)
     demo_message("Closed MES1 bearish. stop loss. 3.5 points. 18 dollar loss.", pause)
     demo_message(
-        format_scale_out_for_tts("MES1", "long", 2, 3, "target_1", 7.0, 70.0),
+        format_scale_out_for_tts("MES1", "long", 2, 3, "remainder_tp", 7.0, 70.0),
         pause,
         icon="📤",
     )

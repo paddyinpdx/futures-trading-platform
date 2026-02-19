@@ -5,7 +5,7 @@ Uses db fixture (testcontainers) — see test_trade_opening_invariant.py for pat
 
 Tests exit condition checking including:
 - EMA exit with reclaim window (state machine)
-- Breakeven trigger and exit
+- Tighter stop trigger and exit
 - Priority of exits (CB > stop loss > EMA)
 - EOD close with extended hours
 
@@ -59,13 +59,14 @@ _EMA_EXIT_SETTINGS = json.dumps(
     }
 )
 
-_EMA_AND_BREAKEVEN_SETTINGS = json.dumps(
+_EMA_AND_TIGHTER_STOP_SETTINGS = json.dumps(
     {
-        "stop_loss_points": 0,  # Stop moved to entry (breakeven)
-        "breakeven": {
-            "enabled": True,
-            "trigger_type": "points",
-            "trigger_value": 10.0,
+        "stop_loss_points": 0,  # Stop moved to entry (tighter stop)
+        "take_profit": {
+            "tighter_stop": {
+                "trigger_points": 10.0,
+                "stop_points": 0.0,
+            },
         },
         "ema_exit": {
             "enabled": True,
@@ -87,7 +88,7 @@ async def _insert_ema_trade(
     exit_settings: str = _EMA_EXIT_SETTINGS,
     ema_reclaim_start: datetime | None = None,
     ema_reclaimed: bool = False,
-    breakeven_triggered: bool = False,
+    tighter_stop_triggered: bool = False,
 ) -> str:
     """Insert an open trade with EMA exit settings. Returns trade_id string."""
     trade_id = uuid4()
@@ -96,7 +97,7 @@ async def _insert_ema_trade(
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account,
             status, opened_at, exit_settings, ema_at_open,
-            ema_reclaim_start, ema_reclaimed, breakeven_triggered,
+            ema_reclaim_start, ema_reclaimed, tighter_stop_triggered,
             peak_pnl_pts, max_drawdown_pts
         ) VALUES ($1, 'MES1', $2, $3, 'Test', 'open', $4, $5, $6, $7, $8, $9, 0, 0)
         """,
@@ -108,7 +109,7 @@ async def _insert_ema_trade(
         Decimal(str(ema_at_open)),
         ema_reclaim_start,
         ema_reclaimed,
-        breakeven_triggered,
+        tighter_stop_triggered,
     )
     return str(trade_id)
 
@@ -295,29 +296,29 @@ class TestEmaExitNeedsReclaim:
 
 
 # =============================================================================
-# Test: Breakeven + EMA interaction
+# Test: Tighter Stop + EMA interaction
 # =============================================================================
 
 
-class TestBreakevenStopAndEmaInteraction:
+class TestTighterStopAndEmaInteraction:
     """
-    Test interaction between breakeven stop (at entry) and EMA exit.
-    When breakeven is active (stop_loss_points=0), the stop fires before EMA check.
+    Test interaction between tighter stop (at entry) and EMA exit.
+    When tighter stop is active (stop_loss_points=0), the stop fires before EMA check.
     """
 
     @pytest.mark.asyncio
-    async def test_stop_loss_at_breakeven_fires_before_ema(self, db):
-        """When breakeven stop (at entry) is hit, it fires before EMA check."""
+    async def test_stop_loss_at_tighter_stop_fires_before_ema(self, db):
+        """When tighter stop (at entry) is hit, it fires before EMA check."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
 
-        # Long at 6949, EMA at 6945, breakeven triggered (stop at entry)
+        # Long at 6949, EMA at 6945, tighter stop triggered (stop at entry)
         await _insert_ema_trade(
             db,
             entry_price=6949.0,
             ema_at_open=6945.0,
-            exit_settings=_EMA_AND_BREAKEVEN_SETTINGS,
-            breakeven_triggered=True,
+            exit_settings=_EMA_AND_TIGHTER_STOP_SETTINGS,
+            tighter_stop_triggered=True,
         )
         await insert_test_level(db, name="5m8EMA", price=6950.0)
 
@@ -330,11 +331,11 @@ class TestBreakevenStopAndEmaInteraction:
         )
 
         assert len(result.exits) == 1
-        assert result.exits[0].reason == "breakeven"
+        assert result.exits[0].reason == "tighter_stop"
 
     @pytest.mark.asyncio
-    async def test_breakeven_exit_when_ema_ok(self, db):
-        """Stop loss at entry (breakeven) should trigger even when price is above EMA."""
+    async def test_tighter_stop_exit_when_ema_ok(self, db):
+        """Stop loss at entry (tighter stop) should trigger even when price is above EMA."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
 
@@ -342,8 +343,8 @@ class TestBreakevenStopAndEmaInteraction:
             db,
             entry_price=6949.0,
             ema_at_open=6945.0,
-            exit_settings=_EMA_AND_BREAKEVEN_SETTINGS,
-            breakeven_triggered=True,
+            exit_settings=_EMA_AND_TIGHTER_STOP_SETTINGS,
+            tighter_stop_triggered=True,
         )
         await insert_test_level(db, name="5m8EMA", price=6945.0)
 
@@ -354,7 +355,7 @@ class TestBreakevenStopAndEmaInteraction:
         result = await service.check_exits(ticker="MES1", current_price=6949.0, time_context=tc)
 
         assert len(result.exits) == 1
-        assert result.exits[0].reason == "breakeven"
+        assert result.exits[0].reason == "tighter_stop"
 
 
 # =============================================================================

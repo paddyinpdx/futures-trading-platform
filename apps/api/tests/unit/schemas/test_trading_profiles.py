@@ -334,7 +334,7 @@ class TestScaleOutSettings:
 
         assert settings.enabled is False
         assert settings.targets == []
-        assert settings.runner_breakeven_trigger is None
+        assert settings.tighter_stop_trigger is None
 
     def test_valid_settings(self):
         """Valid scale-out settings should work."""
@@ -344,32 +344,32 @@ class TestScaleOutSettings:
                 ScaleOutTarget(points=10.0, quantity=5),
                 ScaleOutTarget(points=20.0, quantity=5),
             ],
-            runner_breakeven_trigger=20.0,
+            tighter_stop_trigger=20.0,
         )
 
         assert settings.enabled is True
         assert len(settings.targets) == 2
         assert settings.targets[0].points == 10.0
         assert settings.targets[1].points == 20.0
-        assert settings.runner_breakeven_trigger == 20.0
+        assert settings.tighter_stop_trigger == 20.0
 
-    def test_runner_be_trigger_optional(self):
-        """Runner breakeven trigger can be None."""
+    def test_tighter_stop_trigger_optional(self):
+        """Tighter stop trigger can be None."""
         settings = ScaleOutSettings(
             enabled=True,
             targets=[ScaleOutTarget(points=10.0, quantity=5)],
-            runner_breakeven_trigger=None,
+            tighter_stop_trigger=None,
         )
 
-        assert settings.runner_breakeven_trigger is None
+        assert settings.tighter_stop_trigger is None
 
-    def test_runner_be_trigger_must_be_positive_if_set(self):
-        """If set, runner BE trigger must be >= 1."""
+    def test_tighter_stop_trigger_must_be_positive_if_set(self):
+        """If set, tighter stop trigger must be >= 1."""
         with pytest.raises(ValidationError):
             ScaleOutSettings(
                 enabled=True,
                 targets=[],
-                runner_breakeven_trigger=0.5,
+                tighter_stop_trigger=0.5,
             )
 
     def test_from_dict(self):
@@ -380,14 +380,26 @@ class TestScaleOutSettings:
                 {"points": 10, "quantity": 5},
                 {"points": 20, "quantity": 5},
             ],
-            "runner_breakeven_trigger": 20,
+            "tighter_stop_trigger": 20,
         }
 
         settings = ScaleOutSettings(**data)
 
         assert settings.enabled is True
         assert len(settings.targets) == 2
-        assert settings.runner_breakeven_trigger == 20.0
+        assert settings.tighter_stop_trigger == 20.0
+
+    def test_migrates_runner_breakeven_trigger(self):
+        """Old runner_breakeven_trigger key should be migrated to tighter_stop_trigger."""
+        data = {
+            "enabled": True,
+            "targets": [],
+            "runner_breakeven_trigger": 20,
+        }
+
+        settings = ScaleOutSettings(**data)
+
+        assert settings.tighter_stop_trigger == 20.0
 
 
 class TestExitSettingsWithScaleOut:
@@ -412,7 +424,7 @@ class TestExitSettingsWithScaleOut:
                     ScaleOutTarget(points=10.0, quantity=5),
                     ScaleOutTarget(points=20.0, quantity=5),
                 ],
-                runner_breakeven_trigger=20.0,
+                tighter_stop_trigger=20.0,
             ),
         )
 
@@ -431,7 +443,7 @@ class TestExitSettingsWithScaleOut:
                     {"points": 10, "quantity": 5},
                     {"points": 20, "quantity": 5},
                 ],
-                "runner_breakeven_trigger": 20,
+                "tighter_stop_trigger": 20,
             },
         }
 
@@ -448,7 +460,7 @@ class TestExitSettingsWithScaleOut:
             scale_out=ScaleOutSettings(
                 enabled=True,
                 targets=[ScaleOutTarget(points=10.0, quantity=5)],
-                runner_breakeven_trigger=10.0,
+                tighter_stop_trigger=10.0,
             ),
         )
 
@@ -461,10 +473,7 @@ class TestExitSettingsWithScaleOut:
         assert restored.stop_loss_points == original.stop_loss_points
         assert restored.scale_out.enabled == original.scale_out.enabled
         assert restored.scale_out.targets[0].points == original.scale_out.targets[0].points
-        assert (
-            restored.scale_out.runner_breakeven_trigger
-            == original.scale_out.runner_breakeven_trigger
-        )
+        assert restored.scale_out.tighter_stop_trigger == original.scale_out.tighter_stop_trigger
 
 
 # =============================================================================
@@ -518,8 +527,8 @@ class TestHLSExitStrategy:
         assert strategy.targets[1].points == 20.0
         assert strategy.targets[1].quantity_pct == 50
 
-        # Runner BE at +20, stop at -10
-        assert strategy.runner_breakeven_trigger == 20.0
+        # Tighter stop at +20, stop at -10
+        assert strategy.tighter_stop_trigger == 20.0
         assert strategy.stop_loss_points == 10.0
 
     def test_percentages_sum_to_100(self):
@@ -541,7 +550,7 @@ class TestHLSExitStrategy:
                 HLSExitTarget(points=10.0, quantity_pct=33),
                 HLSExitTarget(points=15.0, quantity_pct=34),
             ],
-            runner_breakeven_trigger=15.0,
+            tighter_stop_trigger=15.0,
             stop_loss_points=5.0,
         )
 

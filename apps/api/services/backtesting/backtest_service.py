@@ -19,7 +19,7 @@ ARCHITECTURAL PRINCIPLES
    The backtester should not know:
    - How alerts are qualified
    - How exits are checked
-   - What triggers breakeven/trailing/EMA exits
+   - What triggers stop/take-profit/EMA exits
 
    It only knows how to replay historical events in chronological order.
 
@@ -870,7 +870,7 @@ async def _run_single_day_impl(
 
             # ===================================================================
             # PRICE EVENT: Publish PriceUpdatedEvent (event-driven architecture)
-            # Subscribers handle all trade logic: exits, breakeven, trailing, EMA
+            # Subscribers handle all trade logic: exits, tighter stop, EMA
             # ===================================================================
             if event_type == "price":
                 # OPTIMIZATION: Skip price events before first trade alert

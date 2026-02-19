@@ -180,7 +180,6 @@ class BacktestDailyResult(BaseModel):
         default_factory=dict, description="Tag performance breakdown"
     )
     exit_breakdown: dict[str, int] = Field(default_factory=dict, description="Exit type breakdown")
-    breakeven_count: int = Field(default=0, description="Trades that triggered breakeven")
 
     class Config:
         extra = "allow"

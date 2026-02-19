@@ -172,7 +172,7 @@ class TradeScaleOutEvent:
 @dataclass
 class TradeSettingsChangedEvent:
     """
-    Trade settings changed - stop/target/breakeven settings modified on open trade.
+    Trade settings changed - stop/target/exit settings modified on open trade.
 
     Publishers:
         - routers/trading.py (PATCH endpoints)

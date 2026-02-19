@@ -39,12 +39,10 @@ class Trade:
     # Price-based exits (extracted from exit_settings JSONB)
     price_profit_target: Optional[Decimal] = None
     price_stop_loss: Optional[Decimal] = None
-    breakeven_mode: str = "price_pct"  # "price_pct" or "price_level"
-    price_breakeven: Optional[Decimal] = None
 
     # Trade state
     status: str = "open"  # "open", "closed", "pending"
-    breakeven_triggered: bool = False
+    tighter_stop_triggered: bool = False
     max_drawdown_pts: Decimal = field(default_factory=lambda: Decimal("0"))
     peak_pnl_pts: Decimal = field(default_factory=lambda: Decimal("0"))
 
@@ -235,13 +233,9 @@ class Trade:
                 exit_settings, "take_profit.static_price"
             ),
             price_stop_loss=cls._extract_exit_setting(exit_settings, "stop_loss.static_price"),
-            breakeven_mode=exit_settings.get("breakeven", {}).get("mode", "price_pct")
-            if exit_settings
-            else "price_pct",
-            price_breakeven=cls._extract_exit_setting(exit_settings, "breakeven.static_price"),
             # Trade state
             status=data.get("status", "open"),
-            breakeven_triggered=data.get("breakeven_triggered", False),
+            tighter_stop_triggered=data.get("tighter_stop_triggered", False),
             max_drawdown_pts=Decimal(str(data.get("max_drawdown_pts", 0) or 0)),
             peak_pnl_pts=Decimal(str(data.get("peak_pnl_pts", 0) or 0)),
             # Exit fields
@@ -284,11 +278,9 @@ class Trade:
             if self.price_profit_target
             else None,
             "price_stop_loss": float(self.price_stop_loss) if self.price_stop_loss else None,
-            "breakeven_mode": self.breakeven_mode,
-            "price_breakeven": float(self.price_breakeven) if self.price_breakeven else None,
             # Trade state
             "status": self.status,
-            "breakeven_triggered": self.breakeven_triggered,
+            "tighter_stop_triggered": self.tighter_stop_triggered,
             "max_drawdown_pts": float(self.max_drawdown_pts),
             "peak_pnl_pts": float(self.peak_pnl_pts),
             # Exit fields

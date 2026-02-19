@@ -190,17 +190,16 @@ class TestResolveLongTrade:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
         assert result["level_name"] == "prior_rth_high"
         assert result["level_price"] == 6050.0
-        assert result["target_price"] == 6049.0  # 6050 - 1 offset
-        assert result["target_points"] == 19.0  # 6049 - 6030
-        assert result["quantity_pct"] == 50.0
+        assert result["target_price"] == 6050.0
+        assert result["target_points"] == 20.0
+        assert result["quantity"] == 1
         assert result["tier"] == 2  # prior_rth_high is Tier 2
 
     def test_ignores_levels_below_entry(self):
@@ -212,9 +211,8 @@ class TestResolveLongTrade:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is None
@@ -229,9 +227,8 @@ class TestResolveLongTrade:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -247,9 +244,8 @@ class TestResolveLongTrade:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
@@ -275,16 +271,15 @@ class TestResolveShortTrade:
             levels=levels,
             entry_price=6030.0,
             direction="short",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
         assert result["level_name"] == "prior_rth_low"
         assert result["level_price"] == 6010.0
-        assert result["target_price"] == 6011.0  # 6010 + 1 offset
-        assert result["target_points"] == 19.0  # 6030 - 6011
+        assert result["target_price"] == 6010.0
+        assert result["target_points"] == 20.0
 
     def test_ignores_levels_above_entry(self):
         levels = {
@@ -294,9 +289,8 @@ class TestResolveShortTrade:
             levels=levels,
             entry_price=6030.0,
             direction="short",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is None
@@ -310,9 +304,8 @@ class TestResolveShortTrade:
             levels=levels,
             entry_price=6030.0,
             direction="bearish",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -337,9 +330,8 @@ class TestTierOverride:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -356,9 +348,8 @@ class TestTierOverride:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -375,9 +366,8 @@ class TestTierOverride:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -402,9 +392,8 @@ class TestMPLFreshness:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is None
@@ -418,9 +407,8 @@ class TestMPLFreshness:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -437,9 +425,8 @@ class TestMPLFreshness:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -459,9 +446,8 @@ class TestEdgeCases:
             levels={},
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is None
@@ -475,25 +461,8 @@ class TestEdgeCases:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
-            current_date=TODAY,
-        )
-        assert result is None
-
-    def test_offset_eliminates_profit_returns_none(self):
-        """If offset makes target_points <= 0, return None."""
-        levels = {
-            "prior_rth_high": _make_level(6036.0),  # 6 pts away
-        }
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6030.0,
-            direction="long",
-            offset_points=7.0,  # Offset larger than distance
-            min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is None
@@ -508,48 +477,11 @@ class TestEdgeCases:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is None
-
-    def test_offset_applied_correctly_for_short(self):
-        """For shorts, offset should be added to level price (exit above level)."""
-        levels = {
-            "prior_rth_low": _make_level(6010.0),
-        }
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6030.0,
-            direction="short",
-            offset_points=2.0,
-            min_profit_points=5.0,
-            quantity_pct=50.0,
-            current_date=TODAY,
-        )
-        assert result is not None
-        assert result["target_price"] == 6012.0  # 6010 + 2
-        assert result["target_points"] == 18.0  # 6030 - 6012
-
-    def test_zero_offset(self):
-        """Zero offset should target the level price exactly."""
-        levels = {
-            "prior_rth_high": _make_level(6050.0),
-        }
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6030.0,
-            direction="long",
-            offset_points=0.0,
-            min_profit_points=5.0,
-            quantity_pct=50.0,
-            current_date=TODAY,
-        )
-        assert result is not None
-        assert result["target_price"] == 6050.0
-        assert result["target_points"] == 20.0
 
     def test_level_at_exact_entry_price_excluded(self):
         """Level at exactly entry price should not be considered 'ahead'."""
@@ -560,9 +492,8 @@ class TestEdgeCases:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is None
@@ -576,9 +507,8 @@ class TestEdgeCases:
             levels=levels,
             entry_price=6030.0,
             direction="bullish",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -594,35 +524,34 @@ class TestZoneHealthAdjustment:
     """Tests for KL TP health adjustment on FVG zone boundaries.
 
     When a damaged FVG zone boundary is the TP target, the target price is
-    moved deeper into the zone: TP = boundary + (1 - health) × zone_depth.
+    moved deeper into the zone: TP = boundary + (1 - health) x zone_depth.
     Only applies to the near edge of opposing zones.
     """
 
     def test_long_supply_zone_50pct_health(self):
-        """Long trade, supply zone at 50% health → target moves half-depth into zone."""
+        """Long trade, supply zone at 50% health -> target moves half-depth into zone."""
         levels = {"prior_rth_high": _make_level(6100.0)}
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
-        zone["health"] = 0.5  # 50% health → adjustment = 10 * 0.5 = 5 pts
+        zone["health"] = 0.5  # 50% health -> adjustment = 10 * 0.5 = 5 pts
 
         result = resolve_key_level_target(
             levels=levels,
             entry_price=6000.0,
             direction="long",
-            offset_points=0.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
         assert result is not None
         assert result["level_name"] == "fvg_supply_bottom_6010.0"
-        # target = 6010 + (1 - 0.5) * 10 = 6015, no offset
+        # target = 6010 + (1 - 0.5) * 10 = 6015
         assert result["target_price"] == 6015.0
         assert result["target_points"] == 15.0
         assert result["zone_health"] == 0.5
 
     def test_short_demand_zone_50pct_health(self):
-        """Short trade, demand zone at 50% health → target moves half-depth into zone."""
+        """Short trade, demand zone at 50% health -> target moves half-depth into zone."""
         levels = {"prior_rth_low": _make_level(5900.0)}
         zone = _make_zone("demand", top=5990.0, bottom=5980.0)
         zone["health"] = 0.5
@@ -631,32 +560,30 @@ class TestZoneHealthAdjustment:
             levels=levels,
             entry_price=6000.0,
             direction="short",
-            offset_points=0.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
         assert result is not None
         assert result["level_name"] == "fvg_demand_top_5990.0"
-        # target = 5990 - (1 - 0.5) * 10 = 5985, no offset
+        # target = 5990 - (1 - 0.5) * 10 = 5985
         assert result["target_price"] == 5985.0
         assert result["target_points"] == 15.0
         assert result["zone_health"] == 0.5
 
     def test_full_health_no_adjustment(self):
-        """Zone at 100% health → no adjustment, target stays at boundary."""
+        """Zone at 100% health -> no adjustment, target stays at boundary."""
         levels = {"prior_rth_high": _make_level(6100.0)}
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
-        zone["health"] = 1.0  # Full health → no adjustment
+        zone["health"] = 1.0  # Full health -> no adjustment
 
         result = resolve_key_level_target(
             levels=levels,
             entry_price=6000.0,
             direction="long",
-            offset_points=0.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
@@ -666,7 +593,7 @@ class TestZoneHealthAdjustment:
         assert "zone_health" not in result  # No health key when no adjustment
 
     def test_zero_health_full_depth_adjustment(self):
-        """Zone at 0% health → target moves full zone depth past boundary."""
+        """Zone at 0% health -> target moves full zone depth past boundary."""
         levels = {"prior_rth_high": _make_level(6100.0)}
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
         zone["health"] = 0.0
@@ -675,9 +602,8 @@ class TestZoneHealthAdjustment:
             levels=levels,
             entry_price=6000.0,
             direction="long",
-            offset_points=0.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
@@ -687,29 +613,8 @@ class TestZoneHealthAdjustment:
         assert result["target_points"] == 20.0
         assert result["zone_health"] == 0.0
 
-    def test_health_adjustment_with_offset(self):
-        """Health adjustment and offset both applied: adjust first, then offset."""
-        levels = {"prior_rth_high": _make_level(6100.0)}
-        zone = _make_zone("supply", top=6020.0, bottom=6010.0)
-        zone["health"] = 0.5
-
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6000.0,
-            direction="long",
-            offset_points=1.0,
-            min_profit_points=5.0,
-            quantity_pct=50.0,
-            current_date=TODAY,
-            zones=[zone],
-        )
-        assert result is not None
-        # adjusted level = 6010 + 5 = 6015, then offset: 6015 - 1 = 6014
-        assert result["target_price"] == 6014.0
-        assert result["target_points"] == 14.0
-
     def test_far_edge_no_adjustment(self):
-        """Supply zone top boundary (far edge) for long → no health adjustment."""
+        """Supply zone top boundary (far edge) for long -> no health adjustment."""
         # Only bottom levels near, top further away; if top is picked, no adjustment
         levels: dict[str, LevelLookupDict] = {}
         zone = _make_zone("supply", top=6015.0, bottom=6002.0)
@@ -719,20 +624,19 @@ class TestZoneHealthAdjustment:
             levels=levels,
             entry_price=6000.0,
             direction="long",
-            offset_points=0.0,
             min_profit_points=1.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
         assert result is not None
         # bottom_6002 is 2pts away, top_6015 is 15pts away
-        # Bottom is near edge (supply+bottom+long=opposing near) → adjusts
+        # Bottom is near edge (supply+bottom+long=opposing near) -> adjusts
         assert result["level_name"] == "fvg_supply_bottom_6002.0"
         assert result["zone_health"] == 0.3
 
     def test_demand_zone_for_long_no_adjustment(self):
-        """Demand zone boundaries for a long trade are not opposing → no adjustment."""
+        """Demand zone boundaries for a long trade are not opposing -> no adjustment."""
         levels: dict[str, LevelLookupDict] = {}
         zone = _make_zone("demand", top=6020.0, bottom=6010.0)
         zone["health"] = 0.3  # Would be adjusted if opposing, but demand isn't opposing for long
@@ -741,30 +645,28 @@ class TestZoneHealthAdjustment:
             levels=levels,
             entry_price=6000.0,
             direction="long",
-            offset_points=0.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
         assert result is not None
-        # Demand zone boundaries above for long: not opposing → no health adjustment
+        # Demand zone boundaries above for long: not opposing -> no health adjustment
         assert result["target_price"] == 6010.0  # Stays at boundary
         assert "zone_health" not in result
 
     def test_no_health_key_no_adjustment(self):
-        """Zones without 'health' key → no adjustment (live mode fallback)."""
+        """Zones without 'health' key -> no adjustment (live mode fallback)."""
         levels: dict[str, LevelLookupDict] = {}
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
-        # No zone["health"] = ... → no adjustment
+        # No zone["health"] = ... -> no adjustment
 
         result = resolve_key_level_target(
             levels=levels,
             entry_price=6000.0,
             direction="long",
-            offset_points=0.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
@@ -772,29 +674,8 @@ class TestZoneHealthAdjustment:
         assert result["target_price"] == 6010.0
         assert "zone_health" not in result
 
-    def test_health_adjustment_sanity_check(self):
-        """After health adjustment + offset, target_points must still be positive."""
-        levels: dict[str, LevelLookupDict] = {}
-        # Zone very close to entry (3pts), big offset (5pts) → should return None
-        zone = _make_zone("supply", top=6010.0, bottom=6003.0)
-        zone["health"] = 0.5  # adjustment = 7 * 0.5 = 3.5 → adjusted to 6006.5
-
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6000.0,
-            direction="long",
-            offset_points=8.0,
-            min_profit_points=1.0,
-            quantity_pct=50.0,
-            current_date=TODAY,
-            zones=[zone],
-        )
-        # adjusted level = 6003 + 3.5 = 6006.5, offset = 6006.5 - 8 = 5998.5
-        # target_points = 5998.5 - 6000 = -1.5 → negative → returns None
-        assert result is None
-
     def test_short_supply_zone_no_adjustment(self):
-        """Supply zone for short trade is not opposing → no health adjustment."""
+        """Supply zone for short trade is not opposing -> no health adjustment."""
         levels: dict[str, LevelLookupDict] = {}
         zone = _make_zone("supply", top=5990.0, bottom=5980.0)
         zone["health"] = 0.3
@@ -803,9 +684,8 @@ class TestZoneHealthAdjustment:
             levels=levels,
             entry_price=6000.0,
             direction="short",
-            offset_points=0.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
@@ -880,7 +760,7 @@ class TestCongestion:
         assert reason is None
 
     def test_tier3_cluster_within_10pts_blocks(self):
-        """2+ Tier 3/4 levels clustered (within 5 pts) with center within 10 pts → block."""
+        """2+ Tier 3/4 levels clustered (within 5 pts) with center within 10 pts -> block."""
         levels = {
             "on_high": _make_level(6036.0),  # 6 pts above
             "rvw_w": _make_level(6039.0),  # 9 pts above, 3 pts from on_high
@@ -1347,9 +1227,9 @@ class TestFindClusters:
         """Two groups of Tier 3/4 that are far from each other."""
         candidates = [
             ("on_high", 6034.0, 3, 4.0),
-            ("rvw_w", 6037.0, 3, 7.0),  # 3 pts from on_high → cluster 1
+            ("rvw_w", 6037.0, 3, 7.0),  # 3 pts from on_high -> cluster 1
             ("on_low", 6055.0, 3, 25.0),
-            ("rvw_d", 6058.0, 4, 28.0),  # 3 pts from on_low → cluster 2
+            ("rvw_d", 6058.0, 4, 28.0),  # 3 pts from on_low -> cluster 2
         ]
         clusters = find_clusters(candidates)
         assert len(clusters) == 2
@@ -1518,18 +1398,17 @@ class TestResolveComplexScenarios:
     """Complex resolution scenarios combining multiple features."""
 
     def test_cluster_promoted_level_used_as_target(self):
-        """Two Tier 3 levels cluster → promoted to Tier 2, nearest picked."""
+        """Two Tier 3 levels cluster -> promoted to Tier 2, nearest picked."""
         levels = {
             "on_high": _make_level(6050.0),  # Tier 3
-            "rvw_w": _make_level(6053.0),  # Tier 3, 3 pts from on_high → cluster
+            "rvw_w": _make_level(6053.0),  # Tier 3, 3 pts from on_high -> cluster
         }
         result = resolve_key_level_target(
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -1540,16 +1419,15 @@ class TestResolveComplexScenarios:
         """Tier 1 within 5 pts of nearest should override promoted cluster."""
         levels = {
             "on_high": _make_level(6048.0),  # Tier 3
-            "rvw_w": _make_level(6051.0),  # Tier 3, 3 pts from on_high → cluster → Tier 2
+            "rvw_w": _make_level(6051.0),  # Tier 3, 3 pts from on_high -> cluster -> Tier 2
             "D8EMA": _make_level(6052.0),  # Tier 1, within 5 pts of nearest (4 pts)
         }
         result = resolve_key_level_target(
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -1568,9 +1446,8 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -1580,12 +1457,12 @@ class TestResolveComplexScenarios:
     def test_all_four_tiers_tier1_too_far(self):
         """Tier 1 too far — cluster promotion determines winner.
 
-        on_high (T3) and rvw_d (T4) are 1 pt apart → cluster → promoted to T2.
+        on_high (T3) and rvw_d (T4) are 1 pt apart -> cluster -> promoted to T2.
         on_high is nearest promoted T2, so it wins.
         """
         levels = {
-            "on_high": _make_level(6045.0),  # Tier 3 → promoted to T2 via cluster
-            "rvw_d": _make_level(6046.0),  # Tier 4 → promoted to T2 via cluster
+            "on_high": _make_level(6045.0),  # Tier 3 -> promoted to T2 via cluster
+            "rvw_d": _make_level(6046.0),  # Tier 4 -> promoted to T2 via cluster
             "prior_rth_high": _make_level(6048.0),  # Tier 2
             "D8EMA": _make_level(6060.0),  # Tier 1, 15 pts from nearest — too far
         }
@@ -1593,9 +1470,8 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -1613,9 +1489,8 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
@@ -1631,9 +1506,8 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="short",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
@@ -1649,29 +1523,12 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
         assert result is None
-
-    def test_offset_barely_positive(self):
-        """Target points barely positive after offset should resolve."""
-        levels = {"prior_rth_high": _make_level(6042.0)}  # 12 pts away
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6030.0,
-            direction="long",
-            offset_points=11.5,  # leaves 0.5 pts
-            min_profit_points=5.0,
-            quantity_pct=50.0,
-            current_date=TODAY,
-        )
-        assert result is not None
-        assert result["target_points"] == 0.5
-        assert result["target_price"] == 6030.5
 
     def test_tier_override_exactly_at_5pts(self):
         """Tier override at exactly 5.0 pts from nearest should NOT trigger.
@@ -1687,9 +1544,8 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -1706,9 +1562,8 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
@@ -1729,28 +1584,26 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
         )
         assert result is not None
         assert result["level_name"] == "vah"
 
-    def test_quantity_pct_passed_through(self):
-        """quantity_pct should be stored in the resolved target."""
+    def test_quantity_passed_through(self):
+        """quantity should be stored in the resolved target."""
         levels = {"prior_rth_high": _make_level(6050.0)}
         result = resolve_key_level_target(
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=75.0,
+            quantity=3,
             current_date=TODAY,
         )
         assert result is not None
-        assert result["quantity_pct"] == 75.0
+        assert result["quantity"] == 3
 
     def test_multiple_fvg_zones_nearest_picked(self):
         """With multiple FVG zones, nearest boundary should be picked."""
@@ -1763,28 +1616,10 @@ class TestResolveComplexScenarios:
             levels=levels,
             entry_price=6030.0,
             direction="long",
-            offset_points=1.0,
             min_profit_points=5.0,
-            quantity_pct=50.0,
+            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
         assert result is not None
         assert result["level_price"] == 6040.0  # bottom of nearer zone
-
-    def test_short_offset_direction(self):
-        """Short trade offset should add to level price (exit above level)."""
-        levels = {"prior_rth_low": _make_level(6000.0)}
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6030.0,
-            direction="short",
-            offset_points=3.0,
-            min_profit_points=5.0,
-            quantity_pct=50.0,
-            current_date=TODAY,
-        )
-        assert result is not None
-        assert result["level_price"] == 6000.0
-        assert result["target_price"] == 6003.0  # 6000 + 3
-        assert result["target_points"] == 27.0  # 6030 - 6003

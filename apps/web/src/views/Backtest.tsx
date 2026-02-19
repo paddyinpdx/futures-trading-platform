@@ -116,7 +116,6 @@ export function Backtest() {
         timeOfDayAnalysis: result.time_of_day_analysis || {},
         exitBreakdown: result.exit_breakdown || {},
         sourceBreakdown: result.source_breakdown || {},
-        breakevenCount: result.breakeven_count || 0,
         tradeSummaries: result.trade_summaries || [],
         maxProfit: aggMaxProfit,
         maxProfitPoints: aggregate?.max_profit_points ?? null,
@@ -142,7 +141,7 @@ export function Backtest() {
       openCount: dayResult.open_count || 0,
       wins: dayResult.wins,
       losses: dayResult.losses,
-      winRate: dayResult.win_rate ?? 0,  // Use API value (excludes breakeven)
+      winRate: dayResult.win_rate ?? 0,
       points: dayResult.points || 0,
       pnl: dayResult.pnl_dollars,
       tagAnalysis: dayResult.tag_analysis || {},
@@ -150,7 +149,6 @@ export function Backtest() {
       timeOfDayAnalysis: dayResult.time_of_day_analysis || {},
       exitBreakdown: dayResult.exit_breakdown || {},
       sourceBreakdown: dayResult.source_breakdown || {},
-      breakevenCount: dayResult.breakeven_count || 0,
       tradeSummaries: dayResult.trade_summaries || [],
       maxProfit: dayEquity?.max_profit ?? null,
       maxProfitPoints: dayEquity?.max_profit_points ?? null,
@@ -299,8 +297,7 @@ export function Backtest() {
               tag_analysis: stats.tag_analysis,
               source_performance: stats.source_performance,
               time_of_day_analysis: stats.time_of_day_analysis,
-              breakeven_count: stats.breakeven_count,
-              alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
+                alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
               open_count: stats.open_count || 0,
               trade_summaries: stats.trade_summaries || [],
             }))
@@ -311,7 +308,6 @@ export function Backtest() {
           const totalLosses = dailyResults.reduce((sum, d) => sum + d.losses, 0)
           const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
           const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
-          const totalBreakeven = dailyResults.reduce((sum, d) => sum + (d.breakeven_count || 0), 0)
           const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
           // Open count: use max (each day reports total open for the run, not per-day)
           const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
@@ -388,7 +384,7 @@ export function Backtest() {
             s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
           })
 
-          // Win rate excludes breakeven (only wins vs losses) - matches API formula
+          // Win rate = wins / (wins + losses)
           const decidedTrades = totalWins + totalLosses
           const results: BacktestResult = {
             run_id: latestRun.id,
@@ -405,7 +401,6 @@ export function Backtest() {
             source_performance: sourcePerformance,
             time_of_day_analysis: timeOfDayAnalysis,
             tag_analysis: tagAnalysis,
-            breakeven_count: totalBreakeven,
             daily_results: dailyResults,
             trade_summaries: allTradeSummaries,
             date_range: latestRun.date_range_start !== latestRun.date_range_end ? {
@@ -599,7 +594,6 @@ export function Backtest() {
             tag_analysis: stats.tag_analysis,
             source_performance: stats.source_performance,
             time_of_day_analysis: stats.time_of_day_analysis,
-            breakeven_count: stats.breakeven_count,
             alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
             open_count: stats.open_count || 0,
             trade_summaries: stats.trade_summaries || [],
@@ -611,7 +605,6 @@ export function Backtest() {
         const totalLosses = dailyResults.reduce((sum, d) => sum + d.losses, 0)
         const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
         const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
-        const totalBreakeven = dailyResults.reduce((sum, d) => sum + (d.breakeven_count || 0), 0)
         const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
         // Open count: use max (each day reports total open for the run, not per-day)
         const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
@@ -688,7 +681,7 @@ export function Backtest() {
           s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
         })
 
-        // Calculate win rate properly (exclude breakeven)
+        // Win rate = wins / (wins + losses)
         const decidedTrades = totalWins + totalLosses
         const winRate = decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0
 
@@ -707,7 +700,6 @@ export function Backtest() {
           source_performance: sourcePerformance,
           time_of_day_analysis: timeOfDayAnalysis,
           tag_analysis: tagAnalysis,
-          breakeven_count: totalBreakeven,
           daily_results: dailyResults,
           trade_summaries: allTradeSummaries,
           date_range: dateStart !== dateEnd ? {

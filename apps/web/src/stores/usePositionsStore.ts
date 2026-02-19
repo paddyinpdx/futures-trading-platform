@@ -16,8 +16,6 @@ export interface PendingOrder {
   target_mode?: string | null
   price_profit_target?: number | null
   price_stop_loss?: number | null
-  breakeven_mode?: string | null
-  price_breakeven?: number | null
   is_live?: boolean
   approval_required?: boolean
   /** Why pending order was cancelled (null if still active) */
@@ -28,7 +26,8 @@ export interface PendingOrder {
     scale_out?: {
       enabled: boolean
       targets: Array<{ points: number; quantity: number }>
-      runner_breakeven_trigger?: number | null
+      tighter_stop_trigger?: number | null
+      tighter_stop_points?: number
     }
   } | null
 }
