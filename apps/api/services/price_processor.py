@@ -2,40 +2,37 @@
 Price Processor Service
 
 Single entry point for processing price updates from any source (TradingView, IBKR).
-Handles storage, broadcasting, and triggering trade monitoring.
+Handles broadcasting and triggering trade monitoring. DB writes are handled by
+PriceService's batch flush loop.
 """
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 import pytz
 
 from domain.types import PriceUpdateResultDict, TradeRow, TradingEngineProtocol
 from events import PriceUpdatedEvent, get_event_bus
-from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info
 from services.tts_service import announce
 from utils.tts_formatters import format_trade_close_for_tts, format_trade_open_for_tts
-
-if TYPE_CHECKING:
-    import asyncpg
 
 
 async def process_price_update(
     ticker: str,
     price: float,
     source: str,
-    db_pool: Optional["asyncpg.Pool[asyncpg.Record]"],
     trading_engine: Optional[TradingEngineProtocol] = None,
 ) -> PriceUpdateResultDict:
     """
     Process a price update from any source.
 
     This is the single entry point for all price updates. It handles:
-    1. Store to database (prices table)
-    2. Broadcast to WebSocket clients
-    3. Trigger trade monitoring (if market hours for this ticker)
+    1. Broadcast to WebSocket clients
+    2. Trigger trade monitoring (if market hours for this ticker)
+
+    DB writes are handled separately by PriceService's batch flush loop.
     """
     result: PriceUpdateResultDict = {
         "ticker": ticker,
@@ -48,29 +45,7 @@ async def process_price_update(
         "trades_closed": 0,
     }
 
-    # 1. Store to database (only for fresh prices from broker APIs)
-    if source in ("IBKR",):
-        if db_pool:
-            try:
-                price_repo = PriceRepository(db_pool)
-                stored = await price_repo.insert_underlying_price(
-                    ticker=ticker,
-                    price=price,
-                    source=source,
-                )
-                result["stored"] = stored
-                if stored:
-                    log_debug(f"Stored price to DB: {ticker} @ {price} (source={source})")
-                else:
-                    log_error(
-                        f"Failed to store price to DB: {ticker} @ {price} - insert returned False"
-                    )
-            except Exception as e:  # noqa: BLE001 - DB storage failure
-                log_error(f"Failed to store price to DB: {e}")
-        else:
-            log_error("CRITICAL: db_pool is None - cannot store prices to database!")
-
-    # 2. Publish price event (subscriber handles WebSocket broadcast)
+    # 1. Publish price event (subscriber handles WebSocket broadcast)
     try:
         price_event = PriceUpdatedEvent(
             ticker=ticker,
@@ -83,7 +58,7 @@ async def process_price_update(
     except Exception as e:  # noqa: BLE001 - event publish failure
         log_error(f"Failed to publish price event: {e}")
 
-    # 3. Trigger trade monitoring (if market hours for this ticker)
+    # 2. Trigger trade monitoring (if market hours for this ticker)
     # Note: allow_extended_hours not checked here (legacy path).
     # The primary live path uses TradeMonitoringSubscriber which reads the profile setting.
     if trading_engine and is_market_hours_for_ticker(ticker):

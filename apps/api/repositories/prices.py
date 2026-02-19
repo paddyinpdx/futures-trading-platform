@@ -238,7 +238,7 @@ class PriceRepository(BaseRepository):
         source: str = "DATABENTO",
     ) -> int:
         """
-        Batch insert prices with ON CONFLICT handling.
+        Batch insert prices for a single ticker using executemany.
 
         Args:
             ticker: Ticker symbol
@@ -246,33 +246,55 @@ class PriceRepository(BaseRepository):
             source: Price source identifier
 
         Returns:
-            Count of prices inserted (approximate)
+            Count of prices inserted (len of input; ON CONFLICT skips are silent)
         """
         ticker = self.normalize_ticker(ticker)
 
         if not prices:
             return 0
 
-        inserted = 0
-        for price_data in prices:
-            try:
-                result = await self.execute(
-                    """
-                    INSERT INTO prices (ticker, price, created_at, source)
-                    VALUES ($1, $2, $3, $4)
-                    ON CONFLICT (ticker, created_at, source) DO NOTHING
-                    """,
-                    ticker,
-                    price_data["price"],
-                    price_data["timestamp"],
-                    source,
-                )
-                if result == "INSERT 0 1":
-                    inserted += 1
-            except asyncpg.PostgresError:
-                pass
+        args = [(ticker, p["price"], p["timestamp"], source) for p in prices]
+        await self.db.executemany(
+            """
+            INSERT INTO prices (ticker, price, created_at, source)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (ticker, created_at, source) DO NOTHING
+            """,
+            args,
+        )
+        return len(prices)
 
-        return inserted
+    async def insert_prices_batch(
+        self,
+        prices: list[tuple[str, float, str, datetime]],
+    ) -> int:
+        """
+        Batch insert prices from mixed tickers using executemany.
+
+        Used by PriceService's flush loop to write buffered prices.
+
+        Args:
+            prices: List of (ticker, price, source, timestamp) tuples
+
+        Returns:
+            Count of prices inserted (len of input; ON CONFLICT skips are silent)
+        """
+        if not prices:
+            return 0
+
+        args = [
+            (self.normalize_ticker(ticker), price, ts, source)
+            for ticker, price, source, ts in prices
+        ]
+        await self.db.executemany(
+            """
+            INSERT INTO prices (ticker, price, created_at, source)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (ticker, created_at, source) DO NOTHING
+            """,
+            args,
+        )
+        return len(prices)
 
     async def get_previous_close(self, ticker: str, as_of_date: date) -> Optional[float]:
         """

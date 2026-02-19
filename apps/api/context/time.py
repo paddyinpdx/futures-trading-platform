@@ -512,7 +512,7 @@ async def load_time_context(
             warmup_prices=cached.warmup_prices,
         )
 
-    from services.price_service import PRICE_POLLING_INTERVAL_SECONDS, get_price_service
+    from services.price_service import get_price_service
 
     # Use PriceService if available, otherwise fall back to direct loading
     price_service = get_price_service()
@@ -522,7 +522,6 @@ async def load_time_context(
         price_data = await price_service.get_historical_prices(
             ticker=ticker,
             target_date=backtest_date,
-            interval_ms=PRICE_POLLING_INTERVAL_SECONDS * 1000,
         )
         prices = [(p["timestamp"], p["price"]) for p in price_data]
     else:

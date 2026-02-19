@@ -1,9 +1,8 @@
 """
 Unit tests for PriceService IBKR integration.
 
-Tests the IBKR-specific price fetching and fallback chain.
-Mock IBKRClient at the accessor boundary (get_ibkr_client callback) —
-mock IBKRClient at the accessor boundary.
+Tests the IBKR-specific price fetching, polling, and reconnection.
+Mock IBKRClient at the accessor boundary (get_ibkr_client callback).
 """
 
 import asyncio
@@ -71,60 +70,6 @@ class TestPriceServiceIBKRPrice:
         result = svc._get_ibkr_price("MES1")
 
         assert result is None
-
-
-# =============================================================================
-# Fallback Chain
-# =============================================================================
-
-
-class TestPriceServiceFallbackChain:
-    """Tests for PriceService._fetch_price_with_source() fallback chain."""
-
-    @pytest.mark.asyncio
-    async def test_fetch_returns_db_price_first(self, mock_ibkr_client, mock_db_pool):
-        """DB has price → returns (price, "DB"), IBKR not called."""
-        svc = PriceService(
-            get_db_pool=lambda: mock_db_pool,
-            get_ibkr_client=lambda: mock_ibkr_client,
-        )
-        # Mock DB returning a price
-        with patch.object(svc, "_get_db_price", new_callable=AsyncMock, return_value=6045.0):
-            price, source = await svc._fetch_price_with_source("MES1")
-
-        assert price == 6045.0
-        assert source == "DB"
-        mock_ibkr_client.get_price.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_fetch_falls_back_to_ibkr(self, mock_ibkr_client, mock_db_pool):
-        """DB returns None → returns (ibkr_price, "IBKR")."""
-        svc = PriceService(
-            get_db_pool=lambda: mock_db_pool,
-            get_ibkr_client=lambda: mock_ibkr_client,
-        )
-        with patch.object(svc, "_get_db_price", new_callable=AsyncMock, return_value=None):
-            price, source = await svc._fetch_price_with_source("MES1")
-
-        assert price == 6050.25
-        assert source == "IBKR"
-
-    @pytest.mark.asyncio
-    async def test_fetch_returns_none_when_all_fail(self, mock_db_pool):
-        """Both DB and IBKR return None → returns (None, "NONE")."""
-        mock_client = MagicMock()
-        mock_client.is_connected.return_value = True
-        mock_client.get_price.return_value = None
-
-        svc = PriceService(
-            get_db_pool=lambda: mock_db_pool,
-            get_ibkr_client=lambda: mock_client,
-        )
-        with patch.object(svc, "_get_db_price", new_callable=AsyncMock, return_value=None):
-            price, source = await svc._fetch_price_with_source("MES1")
-
-        assert price is None
-        assert source == "NONE"
 
 
 # =============================================================================

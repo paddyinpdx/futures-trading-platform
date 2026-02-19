@@ -15,7 +15,6 @@ from .price_service import (
     PriceFetcher,
     init_price_service,
     get_price_service,
-    PRICE_INTERVAL_SECONDS,
 )
 
-__all__ = ["PriceFetcher", "init_price_service", "get_price_service", "PRICE_INTERVAL_SECONDS"]
+__all__ = ["PriceFetcher", "init_price_service", "get_price_service"]

@@ -2,7 +2,7 @@
 Price Provider Interface
 
 Provides an abstraction for accessing prices from the database.
-All price lookups are async since they hit the DB (updated every 5s by polling).
+All price lookups are async since they hit the DB (batch-written by polling loop).
 """
 
 from abc import ABC, abstractmethod
@@ -34,7 +34,7 @@ class DbPriceProvider(PriceProvider):
     """
     Price provider backed by database lookups.
 
-    Queries the prices table which is updated every 5 seconds by the
+    Queries the prices table which is batch-updated by the
     IBKR polling loop. No in-memory cache needed.
     """
 

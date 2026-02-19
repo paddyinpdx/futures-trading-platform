@@ -191,7 +191,9 @@ class PriceGapDetail(BaseModel):
     start: str = Field(description="Gap start time (HH:MM:SS PT)")
     end: str = Field(description="Gap end time (HH:MM:SS PT)")
     duration: str = Field(description="Gap duration (e.g. '150s')")
-    missing_points: int = Field(description="Number of missing 5-second price points")
+    missing_points: int = Field(
+        description="Number of missing price points (at backtest granularity)"
+    )
     trades_open: list[str] = Field(
         default_factory=list,
         description="Trades open during this gap (e.g., 'long @ 5942.50')",
@@ -202,7 +204,9 @@ class PriceCoverageDay(BaseModel):
     """Price data coverage summary for a single backtest day."""
 
     date: str = Field(description="Date (YYYY-MM-DD)")
-    expected_points: int = Field(description="Total expected 5-second price points")
+    expected_points: int = Field(
+        description="Total expected price points (at backtest granularity)"
+    )
     covered_points: int = Field(description="Number of price points present")
     coverage_pct: float = Field(description="Coverage percentage")
     check_range: str = Field(description="Time range checked (e.g. '06:30–13:00 PT')")

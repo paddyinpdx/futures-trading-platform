@@ -2,9 +2,10 @@
 Unit tests for Price Processor Service.
 
 Tests the price processing pipeline including:
-- Database storage
 - WebSocket broadcasts
 - Trade monitoring triggers (ticker-aware market hours)
+
+DB writes are handled by PriceService's batch flush loop, not the processor.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,14 +21,6 @@ from services.price_processor import process_price_update
 # =============================================================================
 # Fixtures
 # =============================================================================
-
-
-@pytest.fixture
-def mock_db_pool():
-    """Mock database pool with async execute."""
-    pool = AsyncMock()
-    pool.execute = AsyncMock()
-    return pool
 
 
 @pytest.fixture
@@ -57,26 +50,8 @@ class TestPriceProcessorBasics:
     """Tests for basic price processing functionality."""
 
     @pytest.mark.asyncio
-    async def test_stores_price_to_database(self, mock_db_pool):
-        """Price updates should be stored in the database."""
-        result = await process_price_update(
-            ticker="MES1",
-            price=6000.50,
-            source="IBKR",
-            db_pool=mock_db_pool,
-        )
-
-        assert result["stored"] is True
-        mock_db_pool.execute.assert_called_once()
-        call_args = mock_db_pool.execute.call_args
-        assert "INSERT INTO prices" in call_args[0][0]
-        assert call_args[0][1] == "MES1"
-        assert call_args[0][2] == 6000.50
-        assert call_args[0][3] == "IBKR"
-
-    @pytest.mark.asyncio
     @patch("services.price_processor.get_event_bus")
-    async def test_broadcasts_to_websocket(self, mock_get_bus, mock_db_pool):
+    async def test_broadcasts_to_websocket(self, mock_get_bus):
         """Price updates should publish events to the event bus."""
         mock_bus = MagicMock()
         mock_bus.publish = AsyncMock()
@@ -86,7 +61,6 @@ class TestPriceProcessorBasics:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
         )
 
         assert result["broadcast"] is True
@@ -98,49 +72,6 @@ class TestPriceProcessorBasics:
         assert event.ticker == "MES1"
         assert event.price == 6000.50
         assert event.source == "IBKR"
-
-    @pytest.mark.asyncio
-    async def test_only_stores_broker_source_prices(self, mock_db_pool):
-        """Only broker source (IBKR) should be stored to DB."""
-        # Test IBKR source - should store
-        result = await process_price_update(
-            ticker="MES1",
-            price=6000.50,
-            source="IBKR",
-            db_pool=mock_db_pool,
-        )
-        assert result["stored"] is True
-
-        # Reset mock
-        mock_db_pool.execute.reset_mock()
-
-        # Test non-broker source - should NOT store
-        result = await process_price_update(
-            ticker="MES1",
-            price=6000.50,
-            source="CACHE",
-            db_pool=mock_db_pool,
-        )
-        assert result["stored"] is False
-        mock_db_pool.execute.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_stores_ibkr_source_prices(self, mock_db_pool):
-        """source="IBKR" → stored=True, DB insert called with source="IBKR"."""
-        result = await process_price_update(
-            ticker="MES1",
-            price=6050.25,
-            source="IBKR",
-            db_pool=mock_db_pool,
-        )
-
-        assert result["stored"] is True
-        mock_db_pool.execute.assert_called_once()
-        call_args = mock_db_pool.execute.call_args
-        assert "INSERT INTO prices" in call_args[0][0]
-        assert call_args[0][1] == "MES1"
-        assert call_args[0][2] == 6050.25
-        assert call_args[0][3] == "IBKR"
 
 
 # =============================================================================
@@ -156,7 +87,6 @@ class TestPriceProcessorTradeMonitoring:
     async def test_triggers_trade_monitoring_during_market_hours(
         self,
         mock_market_hours,
-        mock_db_pool,
         mock_trading_engine,
     ):
         """Trade monitoring should be triggered during market hours."""
@@ -166,7 +96,6 @@ class TestPriceProcessorTradeMonitoring:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
 
@@ -180,7 +109,6 @@ class TestPriceProcessorTradeMonitoring:
     async def test_skips_trade_monitoring_outside_market_hours(
         self,
         mock_market_hours,
-        mock_db_pool,
         mock_trading_engine,
     ):
         """Trade monitoring should be skipped outside market hours."""
@@ -190,7 +118,6 @@ class TestPriceProcessorTradeMonitoring:
             ticker="SPX",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
 
@@ -204,7 +131,6 @@ class TestPriceProcessorTradeMonitoring:
     async def test_skips_trade_monitoring_without_engine(
         self,
         mock_market_hours,
-        mock_db_pool,
     ):
         """Trade monitoring should be skipped when no trading engine provided."""
         mock_market_hours.return_value = True
@@ -213,7 +139,6 @@ class TestPriceProcessorTradeMonitoring:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
             trading_engine=None,
         )
 
@@ -224,7 +149,6 @@ class TestPriceProcessorTradeMonitoring:
     async def test_counts_triggered_pending_orders(
         self,
         mock_market_hours,
-        mock_db_pool,
         mock_trading_engine,
     ):
         """Should count triggered pending orders."""
@@ -238,7 +162,6 @@ class TestPriceProcessorTradeMonitoring:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
 
@@ -249,7 +172,6 @@ class TestPriceProcessorTradeMonitoring:
     async def test_counts_closed_trades(
         self,
         mock_market_hours,
-        mock_db_pool,
         mock_trading_engine,
     ):
         """Should count closed trades from both sim and live."""
@@ -261,7 +183,6 @@ class TestPriceProcessorTradeMonitoring:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
 
@@ -281,7 +202,6 @@ class TestMarketHoursTickerAware:
     async def test_checks_market_hours_with_correct_ticker(
         self,
         mock_market_hours,
-        mock_db_pool,
         mock_trading_engine,
     ):
         """Market hours check should use the specific ticker."""
@@ -291,7 +211,6 @@ class TestMarketHoursTickerAware:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
 
@@ -307,23 +226,8 @@ class TestPriceProcessorErrorHandling:
     """Tests for error handling in price processing."""
 
     @pytest.mark.asyncio
-    async def test_handles_db_error_gracefully(self, mock_db_pool):
-        """Database errors should be handled gracefully."""
-        mock_db_pool.execute.side_effect = Exception("DB connection error")
-
-        result = await process_price_update(
-            ticker="MES1",
-            price=6000.50,
-            source="IBKR",
-            db_pool=mock_db_pool,
-        )
-
-        # Should not raise, but stored should be False
-        assert result["stored"] is False
-
-    @pytest.mark.asyncio
     @patch("services.price_processor.get_event_bus")
-    async def test_handles_broadcast_error_gracefully(self, mock_get_bus, mock_db_pool):
+    async def test_handles_broadcast_error_gracefully(self, mock_get_bus):
         """Broadcast errors should be handled gracefully."""
         mock_bus = MagicMock()
         mock_bus.publish = AsyncMock(side_effect=Exception("Broadcast error"))
@@ -333,7 +237,6 @@ class TestPriceProcessorErrorHandling:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
         )
 
         # Should not raise, but broadcast should be False
@@ -344,7 +247,6 @@ class TestPriceProcessorErrorHandling:
     async def test_handles_trade_monitoring_error_gracefully(
         self,
         mock_market_hours,
-        mock_db_pool,
         mock_trading_engine,
     ):
         """Trade monitoring errors should be handled gracefully."""
@@ -355,7 +257,6 @@ class TestPriceProcessorErrorHandling:
             ticker="MES1",
             price=6000.50,
             source="IBKR",
-            db_pool=mock_db_pool,
             trading_engine=mock_trading_engine,
         )
 

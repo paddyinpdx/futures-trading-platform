@@ -24,9 +24,6 @@ if TYPE_CHECKING:
     import asyncpg
 from utils.logger import log_debug, log_error, log_info, log_warning
 
-# Single source of truth for price polling interval (5 seconds)
-PRICE_INTERVAL_SECONDS = 5
-
 
 class PriceFetcher:
     """
@@ -75,7 +72,6 @@ class PriceFetcher:
         self,
         ticker: str,
         target_date: date,
-        interval_ms: Optional[int] = None,
     ) -> list[PriceTimestampRow]:
         """
         Get all prices for a date (for backtesting).
@@ -85,14 +81,10 @@ class PriceFetcher:
         Args:
             ticker: Ticker symbol (e.g., "MES1")
             target_date: Date to fetch prices for
-            interval_ms: Interval in milliseconds (default: PRICE_INTERVAL_SECONDS * 1000)
 
         Returns:
             List of price dicts: [{"timestamp": datetime, "price": float}, ...]
         """
-        if interval_ms is None:
-            interval_ms = PRICE_INTERVAL_SECONDS * 1000
-
         tz = PT_TZ
 
         prices = await self._get_db_historical_prices(ticker, target_date, tz)
@@ -183,5 +175,5 @@ def init_price_service(
     _price_service = PriceFetcher(
         get_db_pool=get_db_pool,
     )
-    log_info(f"PriceFetcher initialized (interval={PRICE_INTERVAL_SECONDS}s)")
+    log_info("PriceFetcher initialized")
     return _price_service
