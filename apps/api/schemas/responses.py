@@ -30,6 +30,9 @@ class HealthResponse(BaseModel):
     database_connected: bool = Field(description="Database connection active")
     trading_enabled: bool = Field(description="Trading is enabled")
     connected_clients: int = Field(description="WebSocket clients connected")
+    ibkr_connected: Optional[bool] = Field(
+        default=None, description="IBKR Gateway connection status"
+    )
     tunnel: Optional[TunnelHealth] = Field(default=None, description="Cloudflare tunnel status")
 
 

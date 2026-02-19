@@ -100,8 +100,8 @@ class TestPriceProcessorBasics:
         assert event.source == "SCHWAB"
 
     @pytest.mark.asyncio
-    async def test_only_stores_schwab_source(self, mock_db_pool):
-        """Only SCHWAB source prices should be stored to DB."""
+    async def test_only_stores_broker_source_prices(self, mock_db_pool):
+        """Only broker sources (SCHWAB, IBKR) should be stored to DB."""
         # Test SCHWAB source - should store
         result = await process_price_update(
             ticker="MES1",
@@ -114,7 +114,19 @@ class TestPriceProcessorBasics:
         # Reset mock
         mock_db_pool.execute.reset_mock()
 
-        # Test non-SCHWAB source - should not store
+        # Test IBKR source - should store
+        result = await process_price_update(
+            ticker="MES1",
+            price=6050.25,
+            source="IBKR",
+            db_pool=mock_db_pool,
+        )
+        assert result["stored"] is True
+
+        # Reset mock
+        mock_db_pool.execute.reset_mock()
+
+        # Test non-broker source - should NOT store
         result = await process_price_update(
             ticker="MES1",
             price=6000.50,
@@ -123,6 +135,24 @@ class TestPriceProcessorBasics:
         )
         assert result["stored"] is False
         mock_db_pool.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_stores_ibkr_source_prices(self, mock_db_pool):
+        """source="IBKR" → stored=True, DB insert called with source="IBKR"."""
+        result = await process_price_update(
+            ticker="MES1",
+            price=6050.25,
+            source="IBKR",
+            db_pool=mock_db_pool,
+        )
+
+        assert result["stored"] is True
+        mock_db_pool.execute.assert_called_once()
+        call_args = mock_db_pool.execute.call_args
+        assert "INSERT INTO prices" in call_args[0][0]
+        assert call_args[0][1] == "MES1"
+        assert call_args[0][2] == 6050.25
+        assert call_args[0][3] == "IBKR"
 
 
 # =============================================================================

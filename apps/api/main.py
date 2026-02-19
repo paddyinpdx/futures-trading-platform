@@ -2,7 +2,10 @@ import asyncio
 import logging
 import os
 import traceback
-from typing import Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
+
+if TYPE_CHECKING:
+    from brokers.ibkr.client import IBKRClient
 
 import asyncpg
 import uvicorn
@@ -44,6 +47,7 @@ DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 
 db_pool: Optional[asyncpg.Pool] = None
 trading_engine: Optional[TradeService] = None
+ibkr_client: Optional["IBKRClient"] = None
 
 # --- Configuration ---
 WS_PORT = 8001
@@ -80,7 +84,7 @@ _init_lock = asyncio.Lock()
 
 async def get_db_pool():
     """Lazy database connection - connects on first use."""
-    global db_pool, trading_engine, schwab_client, schwab_clients
+    global db_pool, trading_engine, schwab_client, schwab_clients, ibkr_client
 
     if db_pool is not None:
         return db_pool
@@ -195,12 +199,29 @@ async def get_db_pool():
                 qualification_config,
             )
 
+            # Initialize IBKRClient from broker config
+            from brokers.ibkr.client import IBKRClient
+
+            broker_config = config.get("broker", {})
+            ibkr_host = os.environ.get(
+                "IBKR_GATEWAY_HOST", broker_config.get("gateway_host", "ib-gateway")
+            )
+            ibkr_mode = os.environ.get("IBKR_TRADING_MODE", broker_config.get("mode", "paper"))
+            ibkr_port = int(
+                os.environ.get(
+                    "IBKR_GATEWAY_PORT",
+                    broker_config.get("paper_port" if ibkr_mode == "paper" else "live_port", 4002),
+                )
+            )
+            ibkr_client = IBKRClient(host=ibkr_host, port=ibkr_port)
+            log_info(f"IBKRClient configured: {ibkr_host}:{ibkr_port} ({ibkr_mode})")
+
             # Initialize PriceService (singleton for unified price operations)
             from services.price_service import init_price_service
 
             init_price_service(
                 get_db_pool=_get_db_pool,
-                get_schwab_client=_get_schwab_client,
+                get_ibkr_client=_get_ibkr_client,
                 get_trading_engine=_get_trading_engine,
             )
 
@@ -350,6 +371,10 @@ def _get_schwab_client():
     return schwab_client
 
 
+def _get_ibkr_client() -> Optional["IBKRClient"]:
+    return ibkr_client
+
+
 def _get_db_pool():
     return db_pool
 
@@ -357,7 +382,7 @@ def _get_db_pool():
 @app.on_event("startup")
 async def startup_event():
     """Start background tasks on startup."""
-    global schwab_monitor_task, ws_server_task, schwab_client, schwab_clients
+    global schwab_monitor_task, ws_server_task, schwab_client, schwab_clients, ibkr_client
 
     log_debug("startup_event starting")
 
@@ -396,6 +421,14 @@ async def startup_event():
     log_info("Schwab auth monitor started", "🔐")
 
     await get_db_pool()
+
+    # Connect to IBKR Gateway (non-blocking — polling loop will retry if this fails)
+    if ibkr_client is not None:
+        try:
+            await ibkr_client.connect()
+        except Exception as e:  # noqa: BLE001 - IBKR connection failure at startup
+            log_warning(f"IBKR Gateway not available at startup: {e}")
+            log_info("Price polling will retry IBKR connection automatically")
 
     # Initialize event bus and register subscribers
     from events import init_event_bus
@@ -449,6 +482,10 @@ async def startup_event():
 async def shutdown_event():
     """Cleanup on shutdown."""
     log_info("Shutdown initiated...")
+
+    # Disconnect IBKR
+    if ibkr_client is not None:
+        await ibkr_client.disconnect()
 
     # Stop alert consumers
     from consumers import stop_alert_consumers

@@ -59,6 +59,9 @@ services:
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-west-2}
+      - IBKR_GATEWAY_HOST=ib-gateway
+      - IBKR_GATEWAY_PORT=${IBKR_GATEWAY_PORT:-4002}
+      - IBKR_TRADING_MODE=${IBKR_TRADING_MODE:-paper}
     volumes:
       - ./apps/api:/app
       - ./data/csv_imports:/app/csv_imports # For TradingView CSV file imports
@@ -98,6 +101,24 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
+    logging: *default-logging
+
+  ib-gateway:
+    image: ghcr.io/gnzsnz/ib-gateway:stable
+    container_name: keryx-ib-gateway
+    environment:
+      TWS_USERID: ${IBKR_USERNAME}
+      TWS_PASSWORD: ${IBKR_PASSWORD}
+      TRADING_MODE: ${IBKR_TRADING_MODE:-paper}
+      TWS_ACCEPT_INCOMING: "accept"
+      TWOFA_TIMEOUT_ACTION: restart
+      AUTO_RESTART_TIME: "11:59 PM"
+      VNC_SERVER_PASSWORD: ${IBKR_VNC_PASSWORD:-}
+    ports:
+      - "127.0.0.1:4001:4003"  # Live API
+      - "127.0.0.1:4002:4004"  # Paper API
+      - "127.0.0.1:5900:5900"  # VNC
+    restart: unless-stopped
     logging: *default-logging
 
   cloudflared:

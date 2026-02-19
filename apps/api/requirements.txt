@@ -14,6 +14,7 @@ pytz>=2024.1
 websockets>=10.4
 requests>=2.31.0
 schwab-py>=1.5.0
+ib_async>=1.0.0
 
 # Authentication (Cognito JWT validation)
 PyJWT>=2.8.0

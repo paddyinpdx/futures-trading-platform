@@ -2,12 +2,12 @@
 Unified Price Service - Single source of truth for all price operations.
 
 Two modes of operation:
-1. start_polling(): Always fetches fresh from Schwab every 5 seconds (no cache/DB fallback)
-2. get_price(): Uses fallback chain for one-off lookups (cache → DB → Schwab)
+1. start_polling(): Always fetches fresh from IBKR every 5 seconds (no cache/DB fallback)
+2. get_price(): Uses fallback chain for one-off lookups (DB → IBKR)
 
 The polling loop intentionally bypasses the cache because we want fresh live data
 every 5 seconds. The fallback chain is only useful for one-off lookups where
-hitting Schwab unnecessarily would be wasteful.
+hitting the broker unnecessarily would be wasteful.
 
 When a price update arrives (from polling or webhook), triggers downstream events:
 - Store to database
@@ -26,12 +26,13 @@ from constants.market import PT_TZ
 from domain.types import (
     PriceTimestampRow,
     PriceUpdateResultDict,
-    SchwabClientProtocol,
     TradingEngineProtocol,
 )
 
 if TYPE_CHECKING:
     import asyncpg
+
+    from brokers.ibkr.client import IBKRClient
 
 from repositories.prices import PriceRepository
 from utils.instruments import is_market_hours_for_ticker
@@ -40,8 +41,8 @@ from utils.logger import log_debug, log_error, log_info, log_warning
 # Polling interval in seconds
 PRICE_POLLING_INTERVAL_SECONDS = 5
 
-# Tickers to poll for prices
-PRICE_POLLING_TICKERS = ["MES1", "MNQ1", "SPX", "SPY", "QQQ"]
+# Tickers to poll for prices (IBKR supports MES1/MNQ1)
+PRICE_POLLING_TICKERS = ["MES1", "MNQ1"]
 
 
 class PriceService:
@@ -57,11 +58,11 @@ class PriceService:
     def __init__(
         self,
         get_db_pool: Optional[Callable[[], "asyncpg.Pool[asyncpg.Record]"]] = None,
-        get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
+        get_ibkr_client: Optional[Callable[[], Optional["IBKRClient"]]] = None,
         get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
     ):
         self.get_db_pool = get_db_pool
-        self.get_schwab_client = get_schwab_client
+        self.get_ibkr_client = get_ibkr_client
         self.get_trading_engine = get_trading_engine
         self._polling_task: Optional[asyncio.Task[None]] = None
 
@@ -70,7 +71,7 @@ class PriceService:
         Start the price polling loop.
 
         Polls PRICE_POLLING_TICKERS every PRICE_POLLING_INTERVAL_SECONDS during market hours.
-        Always fetches fresh prices from Schwab - no cache/DB fallback (we want live data).
+        Reads prices from IBKR's cached Ticker objects (updated in background by ib_async).
         Stores to DB, broadcasts to WebSocket, triggers trade monitoring.
         """
         log_info(
@@ -86,45 +87,53 @@ class PriceService:
                 await asyncio.sleep(PRICE_POLLING_INTERVAL_SECONDS)
             first_run = False
 
+            # Attempt IBKR reconnection if disconnected
+            ibkr_client = self._get_ibkr_client_instance()
+            if ibkr_client and not ibkr_client.is_connected():
+                try:
+                    log_info("IBKR disconnected, attempting reconnection...")
+                    await ibkr_client.connect()
+                except Exception as e:  # noqa: BLE001 - IBKR reconnection attempt
+                    log_error(f"IBKR reconnection failed: {e}")
+
             for ticker in PRICE_POLLING_TICKERS:
                 try:
                     # Skip if outside market hours for this ticker
                     if not is_market_hours_for_ticker(ticker):
                         continue
 
-                    # Always fetch fresh from Schwab for polling - no cache/DB fallback
-                    # We want live prices every 5 seconds, not stale cached data
-                    price = self._get_schwab_price(ticker)
+                    # Read from IBKR's cached Ticker (non-blocking)
+                    price = self._get_ibkr_price(ticker)
 
                     if price is not None:
                         # Process the price update (store to DB, broadcast, trade monitor)
-                        await self.on_price_update(ticker, price, "SCHWAB")
+                        await self.on_price_update(ticker, price, "IBKR")
                     else:
-                        log_debug(f"No Schwab price available for {ticker}")
+                        log_debug(f"No IBKR price available for {ticker}")
 
-                except Exception as e:  # noqa: BLE001 - Schwab API failure
-                    log_error(f"Schwab price fetch failed for {ticker}: {e}")
+                except Exception as e:  # noqa: BLE001 - IBKR price read failure
+                    log_error(f"IBKR price fetch failed for {ticker}: {e}")
 
     async def _fetch_price_with_source(self, ticker: str) -> tuple[Optional[float], str]:
         """
         Fetch price with source tracking (for one-off lookups, not polling).
 
-        Uses DB → Schwab fallback. No in-memory cache check since:
+        Uses DB → IBKR fallback. No in-memory cache check since:
         1. DB is updated every 5 seconds by polling anyway
         2. Cache adds complexity without benefit for async code
 
         Returns:
-            Tuple of (price, source) where source is "DB", "SCHWAB", or "NONE"
+            Tuple of (price, source) where source is "DB", "IBKR", or "NONE"
         """
         # 1. Try database (updated every 5s by polling)
         price = await self._get_db_price(ticker)
         if price is not None:
             return price, "DB"
 
-        # 2. Try Schwab API
-        price = self._get_schwab_price(ticker)
+        # 2. Try IBKR (non-blocking read from cached Ticker)
+        price = self._get_ibkr_price(ticker)
         if price is not None:
-            return price, "SCHWAB"
+            return price, "IBKR"
 
         # 3. No price available
         log_warning(f"No price available for {ticker} from any source")
@@ -132,19 +141,13 @@ class PriceService:
 
     async def get_price(self, ticker: str) -> Optional[float]:
         """
-        Get current price with fallback chain.
-
-        Fallback order:
-        1. Memory cache (if fresh, < PRICE_CACHE_TTL_SECONDS old)
-        2. Database (most recent price from last minute)
-        3. Schwab API
-        4. None (graceful failure)
+        Get current price with fallback chain (DB → IBKR → None).
 
         Note: This method only FETCHES the price. It does NOT store or broadcast.
         Use start_polling() for the full fetch-store-broadcast cycle.
 
         Args:
-            ticker: Ticker symbol (e.g., "SPX", "MES1")
+            ticker: Ticker symbol (e.g., "MES1", "MNQ1")
 
         Returns:
             Price as float, or None if unavailable from all sources
@@ -246,36 +249,19 @@ class PriceService:
 
         return None
 
-    def _get_schwab_price(self, ticker: str) -> Optional[float]:
-        """Get price from Schwab API."""
-        if not self.get_schwab_client:
+    def _get_ibkr_client_instance(self) -> Optional["IBKRClient"]:
+        """Get the IBKRClient instance (if available)."""
+        if not self.get_ibkr_client:
+            return None
+        return self.get_ibkr_client()
+
+    def _get_ibkr_price(self, ticker: str) -> Optional[float]:
+        """Get price from IBKR (non-blocking read from cached Ticker)."""
+        ibkr_client = self._get_ibkr_client_instance()
+        if not ibkr_client or not ibkr_client.is_connected():
             return None
 
-        schwab_client = self.get_schwab_client()
-        if not schwab_client:
-            return None
-
-        # Map ticker to Schwab symbol
-        schwab_symbol = self._get_schwab_symbol(ticker)
-        if not schwab_symbol:
-            return None
-
-        # Let exceptions propagate to caller for proper async error handling
-        price = schwab_client.get_underlying_price(schwab_symbol)
-        return float(price) if price is not None else None
-
-    def _get_schwab_symbol(self, ticker: str) -> Optional[str]:
-        """Map internal ticker to Schwab symbol."""
-        mappings = {
-            "SPX": "$SPX",
-            "SPY": "SPY",
-            "QQQ": "QQQ",
-            "MES1": "/MES",
-            "MNQ1": "/MNQ",
-            "ES1": "/ES",
-            "NQ1": "/NQ",
-        }
-        return mappings.get(ticker)
+        return ibkr_client.get_price(ticker)
 
     async def _get_db_historical_prices(
         self,
@@ -307,14 +293,14 @@ def get_price_service() -> Optional[PriceService]:
 
 def init_price_service(
     get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
-    get_schwab_client: Optional[Callable[[], SchwabClientProtocol]] = None,
+    get_ibkr_client: Optional[Callable[[], Optional["IBKRClient"]]] = None,
     get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
 ) -> PriceService:
     """Initialize global PriceService instance."""
     global _price_service
     _price_service = PriceService(
         get_db_pool=get_db_pool,
-        get_schwab_client=get_schwab_client,
+        get_ibkr_client=get_ibkr_client,
         get_trading_engine=get_trading_engine,
     )
     log_info(f"PriceService initialized (interval={PRICE_POLLING_INTERVAL_SECONDS}s)")

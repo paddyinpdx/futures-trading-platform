@@ -48,8 +48,8 @@ async def process_price_update(
         "trades_closed": 0,
     }
 
-    # 1. Store to database (only for fresh prices from Schwab API)
-    if source == "SCHWAB":
+    # 1. Store to database (only for fresh prices from broker APIs)
+    if source in ("SCHWAB", "IBKR"):
         if db_pool:
             try:
                 price_repo = PriceRepository(db_pool)

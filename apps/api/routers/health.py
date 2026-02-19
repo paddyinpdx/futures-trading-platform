@@ -63,12 +63,19 @@ async def health(
     internal: bool = Query(False, description="Internal call - skip tunnel check"),
 ):
     """Get the current service status and health information."""
+    # Check IBKR connection
+    from main import _get_ibkr_client
+
+    _ibkr_client = _get_ibkr_client()
+    ibkr_connected = _ibkr_client.is_connected() if _ibkr_client is not None else None
+
     result = {
         "status": "running",
         "tts_available": getattr(request.app.state, "polly_client", None) is not None,
         "database_connected": repos is not None,
         "trading_enabled": engine.is_trading_enabled() if engine else False,
         "connected_clients": websocket_count(),
+        "ibkr_connected": ibkr_connected,
     }
 
     # Check tunnel health (skip if this is an internal call to avoid infinite loop)
