@@ -1041,8 +1041,9 @@ class OpposingZoneWallGateConfigDict(TypedDict, total=False):
     """Opposing zone wall gate configuration."""
 
     enabled: bool  # Default: False
-    min_health: float  # Default: 0.5 - minimum zone health (0-1) to block
+    min_health: float  # Default: 0.7 - minimum zone health (0-1) to block
     max_distance: float  # Default: 30.0 - max distance in points to consider
+    stop_loss_points: float  # Injected at runtime from exit settings (caps effective distance)
 
 
 class LevelCongestionGateConfigDict(TypedDict, total=False):

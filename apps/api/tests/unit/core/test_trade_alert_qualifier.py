@@ -280,6 +280,103 @@ class TestQualificationGates:
 
         assert result.action == "trade"
 
+    def test_opposing_zone_wall_passes_zone_beyond_stop_loss(self):
+        """Zone within max_distance but beyond stop_loss_points should pass."""
+        config = {
+            "gates": {
+                "opposing_zone_wall": {
+                    "enabled": True,
+                    "min_health": 0.5,
+                    "max_distance": 30.0,
+                    "stop_loss_points": 8.0,
+                }
+            }
+        }
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish"}
+        pt_tz = PT_TZ
+        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        # Supply zone 10 pts away — within max_distance (30) but beyond stop_loss (8)
+        fvg_zones = [
+            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
+        ]
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            fvg_zones=fvg_zones,
+            alert_time=alert_time,
+        )
+
+        assert result.action == "trade"
+
+    def test_opposing_zone_wall_blocks_zone_within_stop_loss(self):
+        """Zone within stop_loss_points should still block."""
+        config = {
+            "gates": {
+                "opposing_zone_wall": {
+                    "enabled": True,
+                    "min_health": 0.5,
+                    "max_distance": 30.0,
+                    "stop_loss_points": 20.0,
+                }
+            }
+        }
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish"}
+        pt_tz = PT_TZ
+        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        # Supply zone 10 pts away — within stop_loss (20)
+        fvg_zones = [
+            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
+        ]
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            fvg_zones=fvg_zones,
+            alert_time=alert_time,
+        )
+
+        assert result.action == "skip"
+        assert "opposing_zone_wall" in result.skip_reason
+
+    def test_opposing_zone_wall_no_stop_loss_uses_max_distance(self):
+        """Without stop_loss_points, falls back to max_distance."""
+        config = {
+            "gates": {
+                "opposing_zone_wall": {
+                    "enabled": True,
+                    "min_health": 0.5,
+                    "max_distance": 30.0,
+                }
+            }
+        }
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish"}
+        pt_tz = PT_TZ
+        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        # Supply zone 25 pts away — within max_distance (30), no stop_loss to cap
+        fvg_zones = [
+            {"direction": "supply", "top": 6035.0, "bottom": 6025.0, "created_at": zone_created},
+        ]
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            fvg_zones=fvg_zones,
+            alert_time=alert_time,
+        )
+
+        assert result.action == "skip"
+        assert "opposing_zone_wall" in result.skip_reason
+
 
 class TestBasicQualification:
     """Basic process() tests without gates."""

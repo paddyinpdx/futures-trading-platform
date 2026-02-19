@@ -446,8 +446,15 @@ class TradeAlertQualifier:
             )
             return None
 
-        min_health = float(zone_wall_cfg.get("min_health", 0.5))
+        min_health = float(zone_wall_cfg.get("min_health", 0.7))
         max_distance = float(zone_wall_cfg.get("max_distance", 30.0))
+
+        # Cap effective distance at stop_loss_points — zones beyond the stop are unreachable
+        stop_loss_points = zone_wall_cfg.get("stop_loss_points")
+        if stop_loss_points is not None:
+            effective_max_distance = min(max_distance, float(stop_loss_points))
+        else:
+            effective_max_distance = max_distance
 
         # Resample price series for zone health calculation
         bar_closes: list[tuple[datetime, float]] = []
@@ -483,8 +490,8 @@ class TradeAlertQualifier:
             else:
                 distance = level_price - zone_top  # Demand below price
 
-            # Skip zones beyond max distance or on wrong side
-            if distance < 0 or distance > max_distance:
+            # Skip zones beyond effective max distance or on wrong side
+            if distance < 0 or distance > effective_max_distance:
                 continue
 
             # Calculate zone health
@@ -497,13 +504,18 @@ class TradeAlertQualifier:
                 health = 1.0
 
             if health >= min_health:
+                dist_note = (
+                    f", max_dist capped {max_distance:.0f}→{effective_max_distance:.0f} by stop_loss"
+                    if effective_max_distance < max_distance
+                    else ""
+                )
                 reason = (
                     f"{zone_dir}_zone_at_{zone_bottom:.1f}-{zone_top:.1f}"
                     f"_health={health:.0%}_dist={distance:.1f}"
                 )
                 trace.add_blocker(
                     "Opposing Zone Wall Gate",
-                    f"Healthy {zone_dir} zone ({health:.0%} HP, {distance:.1f} pts away)",
+                    f"Healthy {zone_dir} zone ({health:.0%} HP, {distance:.1f} pts away{dist_note})",
                     against=f"{zone_ticker}:{zone_dir}_zone",
                     reported_at=zone_created,
                 )
