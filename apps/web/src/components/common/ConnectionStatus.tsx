@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 
 type DataStatus = 'ok' | 'warning' | 'degraded' | 'error' | 'unknown'
 
-function StatusDot({ status }: { status: string }) {
+export function StatusDot({ status }: { status: string }) {
   return (
     <span
       className={cn(
@@ -22,7 +22,7 @@ function StatusDot({ status }: { status: string }) {
   )
 }
 
-function HealthRow({
+export function HealthRow({
   label,
   health,
 }: {

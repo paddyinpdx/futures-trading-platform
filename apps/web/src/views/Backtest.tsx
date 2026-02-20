@@ -15,8 +15,9 @@ import { StatsGrid } from '@/components/trading/StatsGrid'
 import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import { SourcePerformanceCard } from '@/components/trading/SourcePerformanceCard'
 import { TimeOfDayCard } from '@/components/trading/TimeOfDayCard'
+import { StatusDot, HealthRow } from '@/components/common/ConnectionStatus'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
-import type { BacktestResult } from '@/types/backtest'
+import type { BacktestResult, ContextDataDay } from '@/types/backtest'
 
 // Date helpers
 const getTwoYearsAgo = () => {
@@ -415,6 +416,11 @@ export function Backtest() {
             results.price_coverage = latestRun.data_availability.price_coverage
           }
 
+          // Rehydrate context data from stored data_availability
+          if (latestRun.data_availability?.context_data) {
+            results.context_data = latestRun.data_availability.context_data
+          }
+
           // Rehydrate equity metrics from stored run
           if (latestRun.equity_metrics) {
             results.equity_metrics = latestRun.equity_metrics as BacktestResult['equity_metrics']
@@ -708,6 +714,7 @@ export function Backtest() {
             days: dailyResults.length
           } : undefined,
           price_coverage: data.price_coverage,
+          context_data: data.context_data,
         }
 
         // Fetch equity metrics from the completed run record
@@ -1151,6 +1158,68 @@ export function Backtest() {
                     )
                   })()}
 
+                  {/* Context Data Quality */}
+                  {result.context_data && result.context_data.length > 0 && (() => {
+                    const allOk = result.context_data!.every(d => d.overall_status === 'ok')
+                    const issueCount = result.context_data!.filter(d => d.overall_status !== 'ok').length
+                    const borderColor = allOk ? 'border-green-500/30 bg-green-500/5' : 'border-yellow-500/30 bg-yellow-500/5'
+                    const textColor = allOk ? 'text-green-500' : 'text-yellow-500'
+                    const isSingleDay = result.context_data!.length === 1
+
+                    return (
+                      <details className={`p-4 rounded-lg border ${borderColor}`} open={!allOk}>
+                        <summary className={`cursor-pointer text-sm font-medium ${textColor} flex items-center gap-2`}>
+                          {!allOk && <AlertTriangle className="h-4 w-4" />}
+                          {allOk ? 'Context data: all ok' : `Context data: ${issueCount} day${issueCount !== 1 ? 's' : ''} with issues`}
+                        </summary>
+                        <div className="mt-3 space-y-4 text-xs">
+                          {result.context_data!.map((day, di) => (
+                            <div key={di}>
+                              {!isSingleDay && (
+                                <div className="font-medium text-muted-foreground mb-2">{day.date}</div>
+                              )}
+
+                              {/* Levels */}
+                              <div className="space-y-1 mb-2">
+                                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Levels</div>
+                                {Object.entries(day.levels).map(([source, check]) => (
+                                  <div key={source}>
+                                    <HealthRow label={source} health={check} />
+                                    {check.missing && check.missing.length > 0 && (
+                                      <div className="ml-4 text-[10px] text-muted-foreground">
+                                        missing: {check.missing.join(', ')}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+
+                              {/* Conditions */}
+                              <div className="space-y-1 mb-2">
+                                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Conditions</div>
+                                <HealthRow label="COND" health={day.conditions} />
+                              </div>
+
+                              {/* Zones */}
+                              <div className="space-y-1">
+                                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Zones</div>
+                                <div className="flex items-center justify-between gap-3 text-xs">
+                                  <div className="flex items-center gap-1.5">
+                                    <StatusDot status={day.zones.status} />
+                                    <span className="text-muted-foreground">FVG</span>
+                                  </div>
+                                  <span>
+                                    {day.zones.count ?? 0} nearby / {day.zones.total ?? 0} total
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )
+                  })()}
+
                   {/* Stats Grid */}
                   <StatsGrid
                     totalTrades={displayedStats.trades + displayedStats.openCount}
@@ -1241,6 +1310,14 @@ export function Backtest() {
                       }
                     }
 
+                    // Build context data lookup by date for warning indicators
+                    const contextByDate: Record<string, ContextDataDay> = {}
+                    if (result.context_data) {
+                      for (const cd of result.context_data) {
+                        contextByDate[cd.date] = cd
+                      }
+                    }
+
                     return (
                       <Card>
                         <CardHeader className="pb-2">
@@ -1295,6 +1372,13 @@ export function Backtest() {
                                             <span title={`Price coverage: ${coverageByDate[day.date].toFixed(1)}% — data gaps may affect results`}>
                                               <AlertTriangle
                                                 className="w-3.5 h-3.5 text-yellow-500"
+                                              />
+                                            </span>
+                                          )}
+                                          {contextByDate[day.date] && contextByDate[day.date].overall_status !== 'ok' && (
+                                            <span title={`Context data: ${contextByDate[day.date].overall_status} — some qualification data may be missing`}>
+                                              <Database
+                                                className={`w-3.5 h-3.5 ${contextByDate[day.date].overall_status === 'error' ? 'text-red-500' : 'text-yellow-500'}`}
                                               />
                                             </span>
                                           )}

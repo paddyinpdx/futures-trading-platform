@@ -518,6 +518,7 @@ class KeryxAPI {
       minor_gap_count: number
       minor_missing_points: number
     }>
+    context_data?: Array<import('@/types/backtest').ContextDataDay>
   }> {
     return this.request('/backtest', {
       method: 'POST',

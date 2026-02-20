@@ -410,6 +410,23 @@ async def check_day(
     )
 
 
+async def check_day_from_pool(
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    ticker: str,
+    check_date: date,
+    current_price: float | None = None,
+) -> DayCheckResult:
+    """Convenience wrapper that creates Repositories from a db pool.
+
+    Used by backtest_service.py which cannot import repositories directly
+    (architecture contract) but can call through this service facade.
+    """
+    from repositories import Repositories
+
+    repos = Repositories(db_pool)
+    return await check_day(repos, ticker, check_date, current_price=current_price)
+
+
 # =============================================================================
 # Helper Functions for Data Checks
 # =============================================================================

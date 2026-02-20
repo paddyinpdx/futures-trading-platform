@@ -115,7 +115,7 @@ import time
 from context import invalidate_cache_for_date, load_time_context
 from events import PriceUpdatedEvent, get_event_bus
 from services.alerts import TradeAlertService
-from services.data_availability import get_backtest_trade_alerts
+from services.data_availability import check_day_from_pool, get_backtest_trade_alerts
 from services.historical_prices import (
     PriceGap,
     _bucket_timestamp,
@@ -406,6 +406,7 @@ async def _run_backtest_impl(
         # Run each date
         dates_processed = []
         all_price_coverage: list[dict[str, JsonValue]] = []
+        all_context_data: list[dict[str, JsonValue]] = []
         all_equity_metrics: dict[str, JsonValue] = {}
         day_pnl_map: dict[str, float] = {}
         day_points_map: dict[str, float] = {}
@@ -436,6 +437,9 @@ async def _run_backtest_impl(
                 day_coverage = result.get("price_coverage")
                 if isinstance(day_coverage, dict):
                     all_price_coverage.append(day_coverage)
+                day_context = result.get("context_data")
+                if isinstance(day_context, dict):
+                    all_context_data.append(day_context)
                 day_equity = result.get("equity_metrics")
                 if isinstance(day_equity, dict):
                     all_equity_metrics[test_date.isoformat()] = cast(JsonValue, day_equity)
@@ -525,6 +529,7 @@ async def _run_backtest_impl(
         return {
             "status": "completed",
             "price_coverage": cast(JsonValue, all_price_coverage),
+            "context_data": cast(JsonValue, all_context_data) if all_context_data else None,
             "equity_metrics": cast(JsonValue, all_equity_metrics) if all_equity_metrics else None,
         }
     finally:
@@ -657,7 +662,12 @@ async def _run_single_day_impl(
         log_info(f"No trade alerts for {date_str}, skipping")
         timer.stop("total")
         timer.log_summary(date_str, bt_short_id)
-        return {"status": "completed", "date": date_str, "price_coverage": None}
+        return {
+            "status": "completed",
+            "date": date_str,
+            "price_coverage": None,
+            "context_data": None,
+        }
 
     # =======================================================================
     # LOAD SIMULATION CONTEXT
@@ -675,8 +685,26 @@ async def _run_single_day_impl(
     )
     timer.stop("load_time_context")
 
+    # Context data quality check — same centralized mechanism as live health
+    context_data: dict[str, JsonValue] | None = None
+    try:
+        first_price = time_context.prices[0][1] if time_context.prices else None
+        day_check = await check_day_from_pool(
+            db_pool, trade_ticker, backtest_date, current_price=first_price
+        )
+        context_data = day_check.serialize()
+        if day_check.overall_status in ("error", "degraded"):
+            log_warning(f"               {day_check.format_log()}")
+        else:
+            log_info(f"               {day_check.format_log()}")
+    except Exception as e:
+        log_warning(f"Context data check failed for {date_str}: {e}")
+
     if not time_context.prices:
-        return {"error": f"No price data for {trade_ticker} on {date_str}"}
+        return {
+            "error": f"No price data for {trade_ticker} on {date_str}",
+            "context_data": context_data,
+        }
 
     # Price timeline for interleaved processing
     price_timeline = time_context.prices  # List of (timestamp, price) tuples
@@ -1144,6 +1172,7 @@ async def _run_single_day_impl(
         return {
             "status": "cancelled",
             "date": date_str,
+            "context_data": context_data,
         }
 
     # Clean up cancellation tracking
@@ -1270,6 +1299,7 @@ async def _run_single_day_impl(
         "trade_points": round(total_points, 1) if closed_trades else 0.0,
         "exit_breakdown": cast(JsonValue, exit_breakdown) if exit_breakdown else None,
         "price_coverage": price_coverage if price_coverage else None,
+        "context_data": context_data,
         "equity_metrics": equity_metrics if equity_metrics else None,
     }
 

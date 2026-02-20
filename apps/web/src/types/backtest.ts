@@ -1,3 +1,5 @@
+import type { DataHealthCheck } from './system'
+
 // Backtest Run Types
 
 export interface BacktestResults {
@@ -63,6 +65,14 @@ export interface EquityDayMetrics {
   circuit_breaker_count?: number
 }
 
+export interface ContextDataDay {
+  date: string
+  overall_status: 'ok' | 'warning' | 'degraded' | 'error'
+  levels: Record<string, DataHealthCheck>
+  conditions: DataHealthCheck
+  zones: DataHealthCheck
+}
+
 export interface BacktestRun {
   id: string
   profile_name: string | null
@@ -77,7 +87,7 @@ export interface BacktestRun {
   completed_at: string | null
   error_message: string | null
   results: BacktestResults | null
-  data_availability: { price_coverage?: PriceCoverageDay[] } | null
+  data_availability: { price_coverage?: PriceCoverageDay[]; context_data?: ContextDataDay[] } | null
   equity_metrics: Record<string, EquityDayMetrics> | null
 }
 
@@ -244,5 +254,6 @@ export interface BacktestResult {
     pnl_points: number
   }>
   price_coverage?: Array<PriceCoverageDay>
+  context_data?: Array<ContextDataDay>
   equity_metrics?: Record<string, EquityDayMetrics>
 }
