@@ -21,9 +21,3 @@ trading:
   timezone: "America/Los_Angeles"
   market_open: "06:30"      # RTH open (PT)
   market_close: "13:00"     # RTH close (PT)
-
-broker:
-  mode: paper     # paper | live
-  gateway_host: ib-gateway
-  paper_port: 4002
-  live_port: 4001

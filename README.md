@@ -72,12 +72,11 @@ git push main ──▶ GitHub Actions (build.yml) ──▶ Build images ──
 
 | Secret | Dev (Laptop) | CI (GitHub) | Prod (Linode) |
 |--------|---|---|---|
-| Schwab API credentials | `.envrc` | - | `/opt/keryx/.env` |
 | Cloudflare tunnel token | `.envrc` | - | `/opt/keryx/.env` |
 | Database password | Hardcoded `keryx_dev` (fine for dev) | - | `/opt/keryx/.env` |
+| IB Gateway credentials | `.envrc` | - | `/opt/keryx/.env` |
 | AWS Cognito (auth) | - | - | `/opt/keryx/.env` |
 | AWS credentials (backups) | - | - | `/opt/keryx/.env` |
-| IB Gateway credentials | - | - | `/opt/keryx/.env` |
 | SSH key to server | `~/.ssh/` (your key) | - | - |
 | Linode API token | `terraform.tfvars` (local only) | - | - |
 | Cloudflare API token | `terraform.tfvars` (local only) | - | - |
@@ -99,7 +98,7 @@ infrastructure/terraform/.terraform/            # Terraform provider binaries
 **Development (laptop):**
 ```bash
 cp .envrc.example .envrc
-# Fill in: SCHWAB_CLIENT_ID, SCHWAB_CLIENT_SECRET, SCHWAB_CALLBACK_URL, CLOUDFLARE_TUNNEL_TOKEN
+# Fill in: CLOUDFLARE_TUNNEL_TOKEN, IBKR_USERNAME, IBKR_PASSWORD
 direnv allow
 ```
 
@@ -107,11 +106,17 @@ direnv allow
 ```bash
 # On the server, create /opt/keryx/.env with:
 POSTGRES_PASSWORD=<generate-strong-password>
-SCHWAB_CLIENT_ID=<your-schwab-client-id>
-SCHWAB_CLIENT_SECRET=<your-schwab-client-secret>
-SCHWAB_CALLBACK_URL=https://alerts.keryx.io/schwab/callback
+CLOUDFLARE_TUNNEL_TOKEN=<your-tunnel-token>
+IB_USERNAME=<your-ibkr-username>
+IB_PASSWORD=<your-ibkr-password>
+IB_USERNAME_PAPER=<your-ibkr-username>
+IB_PASSWORD_PAPER=<your-ibkr-password>
+IB_TRADING_MODE=paper
 AWS_ACCESS_KEY_ID=<for-s3-backups>
 AWS_SECRET_ACCESS_KEY=<for-s3-backups>
+COGNITO_USER_POOL_ID=<from-terraform-output>
+COGNITO_CLIENT_ID=<from-terraform-output>
+COGNITO_REGION=us-west-2
 LOG_LEVEL=INFO
 ```
 
@@ -140,7 +145,7 @@ Nothing special — work in this repo folder as usual:
 4. CI automatically builds new Docker images
 5. You manually trigger a deploy when you want to update production
 
-Claude never needs production credentials. The code references environment variable *names* (e.g., `os.environ["SCHWAB_CLIENT_ID"]`), and each environment provides its own *values* via its own `.env` file.
+Claude never needs production credentials. The code references environment variable *names* (e.g., `os.environ["IB_USERNAME"]`), and each environment provides its own *values* via its own `.env` file.
 
 ### Security: Claude Cannot Access Production
 
@@ -156,11 +161,16 @@ The hook is a guardrail; MFA is the real protection. Even if Claude removed the 
 After pushing code (and CI build is green):
 
 ```bash
-./scripts/deploy.sh              # Full deploy (backup + pull + restart + health check)
-./scripts/deploy.sh --skip-backup  # Skip pre-deploy database backup
+./scripts/deploy.sh              # Deploy (auto-backup only if migrations detected)
+./scripts/deploy.sh --backup     # Force a pre-deploy database backup
 ```
 
-This SSHes to Linode from your laptop (you'll enter your MFA code), pulls the latest images, restarts services, and runs health checks. Requires your IP to be in the Linode firewall SSH rule.
+This SSHes to Linode from your laptop (you'll enter your MFA code), syncs prod scripts, builds and uploads the frontend, pulls the latest images, restarts services, and runs health checks. Requires your IP to be in the Linode firewall SSH rule.
+
+**Note:** The deploy script does not sync `config/system.yml`. If you change system config, sync it manually:
+```bash
+scp config/system.yml deploy@203.0.113.10:/opt/keryx/config/
+```
 
 ### Adding New Secrets to Production
 
@@ -207,6 +217,83 @@ direnv allow
 | Claude says "you'll need to add X to the server" | SSH to Linode, add to `/opt/keryx/.env`, restart service |
 | You want to change a **dev** setting | Edit `.envrc`, `direnv allow`, restart containers |
 | You want to change a **prod** setting | SSH to Linode, edit `.env`, restart containers |
+
+---
+
+## Database Operations
+
+### Backups
+
+Backups run on the production server and upload to Linode Object Storage:
+
+```bash
+# On the server:
+./scripts/backup.sh              # Daily backup (default label)
+./scripts/backup.sh pre-deploy   # Pre-deploy backup (auto-triggered by deploy.sh when migrations detected)
+```
+
+Backups are plain SQL, gzipped, stored at `/opt/keryx/backups/` (3 most recent kept locally) and uploaded to S3-compatible storage.
+
+### Migrations
+
+Production tracks applied migrations via a `schema_migrations` table. The migrate script on the server handles this:
+
+```bash
+# On the server:
+./scripts/migrate.sh
+```
+
+This shows pending migrations, asks for confirmation, takes a backup, then applies them in order. Migration files are synced to `/opt/keryx/migrations/` (not automatic — you need to rsync them):
+
+```bash
+# From your laptop:
+rsync -az -e ssh db/migrations/ deploy@203.0.113.10:/opt/keryx/migrations/
+```
+
+### Full Database Replacement
+
+When there are too many migrations to apply incrementally (e.g., after major schema restructuring), replace the production database with a dump from your local environment:
+
+**Step 1 — Dump local DB:**
+```bash
+PGPASSWORD=keryx_dev pg_dump -h localhost -p 5440 -U keryx --format=plain keryx | gzip > /tmp/keryx_db.sql.gz
+```
+
+Use `--schema-only` if you want the structure without data (no backtest history, trades, etc.).
+
+**Step 2 — Transfer to server:**
+```bash
+scp /tmp/keryx_db.sql.gz deploy@203.0.113.10:/opt/keryx/backups/
+```
+
+**Step 3 — On the server, backup, replace, restart:**
+```bash
+ssh deploy@203.0.113.10
+cd /opt/keryx
+COMPOSE="docker compose -f docker-compose.prod.yml"
+
+# Backup current DB first
+./scripts/backup.sh pre-replace
+
+# Stop services that use the DB
+$COMPOSE stop api webhook
+
+# Drop and recreate
+$COMPOSE exec postgres psql -U keryx -d postgres -c "DROP DATABASE keryx;"
+$COMPOSE exec postgres psql -U keryx -d postgres -c "CREATE DATABASE keryx OWNER keryx;"
+
+# Restore
+gunzip -c /opt/keryx/backups/keryx_db.sql.gz | $COMPOSE exec -T postgres psql -U keryx keryx
+
+# Restart everything
+$COMPOSE up -d
+```
+
+**Step 4 — Verify:**
+```bash
+curl -sf http://localhost:8000/health && echo "API OK"
+curl -sf http://localhost:8002/health && echo "Webhook OK"
+```
 
 ---
 

@@ -166,11 +166,13 @@ async def get_db_pool():
                     "IBKR_GATEWAY_HOST", broker_config.get("gateway_host", "ib-gateway")
                 )
                 ibkr_mode = os.environ.get("IBKR_TRADING_MODE", broker_config.get("mode", "paper"))
+                default_port = 4004 if ibkr_mode == "paper" else 4003
                 ibkr_port = int(
                     os.environ.get(
                         "IBKR_GATEWAY_PORT",
                         broker_config.get(
-                            "paper_port" if ibkr_mode == "paper" else "live_port", 4002
+                            "paper_port" if ibkr_mode == "paper" else "live_port",
+                            default_port,
                         ),
                     )
                 )

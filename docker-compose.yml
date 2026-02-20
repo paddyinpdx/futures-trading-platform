@@ -110,7 +110,6 @@ services:
       TWS_ACCEPT_INCOMING: "accept"
       TWOFA_TIMEOUT_ACTION: restart
       AUTO_RESTART_TIME: "11:59 PM"
-      VNC_SERVER_PASSWORD: ${IBKR_VNC_PASSWORD:-}
     ports:
       - "127.0.0.1:4001:4003"  # Live API
       - "127.0.0.1:4002:4004"  # Paper API
