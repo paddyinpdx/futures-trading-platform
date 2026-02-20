@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from schemas.responses import DataHealthResponse
+
 if TYPE_CHECKING:
     from services.data_availability import BacktestAvailabilityReport
 
@@ -217,6 +219,19 @@ class PriceCoverageDay(BaseModel):
     minor_missing_points: int = Field(default=0, description="Points missing from minor gaps")
 
 
+class ContextDataDay(BaseModel):
+    """Context data quality for a single backtest day.
+
+    Reuses DataHealthResponse — same model as the live Levels Data health indicator.
+    """
+
+    date: str = Field(description="Date (YYYY-MM-DD)")
+    overall_status: str = Field(description="ok, warning, degraded, or error")
+    levels: dict[str, DataHealthResponse] = Field(description="Per-source level availability")
+    conditions: DataHealthResponse = Field(description="Market conditions status")
+    zones: DataHealthResponse = Field(description="FVG zones status")
+
+
 class BacktestResultResponse(BaseModel):
     """Response from POST /backtest.
 
@@ -235,6 +250,9 @@ class BacktestResultResponse(BaseModel):
     error: Optional[str] = Field(default=None, description="Error message if backtest failed")
     price_coverage: list[PriceCoverageDay] = Field(
         default_factory=list, description="Price data coverage per day"
+    )
+    context_data: list[ContextDataDay] = Field(
+        default_factory=list, description="Context data quality per day"
     )
 
     class Config:

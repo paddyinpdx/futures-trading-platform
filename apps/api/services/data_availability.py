@@ -18,7 +18,7 @@ Usage:
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
-from typing import TYPE_CHECKING, Callable, Mapping
+from typing import TYPE_CHECKING, Callable, Mapping, cast
 
 import pytz
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from schemas.responses import AlertsHealthResponse
 
-from domain.types import LevelLookupDict, TradeAlertForBacktest, ZoneSummaryRow
+from domain.types import JsonValue, LevelLookupDict, TradeAlertForBacktest, ZoneSummaryRow
 from repositories.alerts import AlertRepository
 from repositories.conditions import ConditionsRepository
 from repositories.levels import LevelRepository
@@ -156,6 +156,67 @@ class DayCheckResult:
     def has_all_required_data(self) -> bool:
         """True if no errors (warnings are acceptable)."""
         return self.overall_status != "error"
+
+    def serialize(self) -> dict[str, JsonValue]:
+        """Serialize to a dict compatible with ContextDataDay Pydantic model.
+
+        Levels are serialized to DataHealthResponse-compatible shape (same as
+        the live Levels Data indicator), so the frontend can reuse the same
+        DataHealthCheck type and StatusDot/HealthRow components.
+        """
+        levels: dict[str, JsonValue] = {}
+        for source, result in self.levels.items():
+            entry: dict[str, JsonValue] = {
+                "status": result.status,
+                "count": len(result.present),
+                "expected": cast(JsonValue, result.expected),
+            }
+            if result.missing:
+                entry["missing"] = cast(JsonValue, result.missing)
+            if result.stale:
+                entry["stale_minutes"] = result.stale_minutes
+            levels[source] = cast(JsonValue, entry)
+
+        conditions: dict[str, JsonValue] = {
+            "status": self.conditions.status,
+            "count": 1 if self.conditions.has_data else 0,
+        }
+
+        zones: dict[str, JsonValue] = {
+            "status": self.zones.status,
+            "count": self.zones.nearby_count,
+            "total": self.zones.total_count,
+        }
+
+        return {
+            "date": self.date.isoformat(),
+            "overall_status": self.overall_status,
+            "levels": cast(JsonValue, levels),
+            "conditions": cast(JsonValue, conditions),
+            "zones": cast(JsonValue, zones),
+        }
+
+    def format_log(self) -> str:
+        """Compact one-liner for backtest log output."""
+        parts: list[str] = []
+        for source, result in self.levels.items():
+            count = len(result.present)
+            expected = len(result.expected)
+            if result.missing:
+                missing_str = ", ".join(result.missing[:3])
+                if len(result.missing) > 3:
+                    missing_str += "..."
+                parts.append(
+                    f"{source} {result.status} ({count}/{expected}, missing: {missing_str})"
+                )
+            else:
+                parts.append(f"{source} {result.status} ({count}/{expected})")
+
+        cond_str = "ok" if self.conditions.has_data else "missing"
+        parts.append(f"Conditions {cond_str}")
+        parts.append(f"Zones: {self.zones.nearby_count}/{self.zones.total_count}")
+
+        return "Context: " + " | ".join(parts)
 
 
 # =============================================================================
