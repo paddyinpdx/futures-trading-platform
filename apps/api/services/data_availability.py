@@ -288,8 +288,9 @@ async def check_latest(
             stale_minutes=max_stale_minutes,
         )
 
-    # Check conditions - get LATEST conditions
-    conditions_data = await repos.conditions.get_latest(ticker)
+    # Check conditions - get LATEST conditions (use full-day window so
+    # staleness is assessed here, not pre-filtered by the repository)
+    conditions_data = await repos.conditions.get_latest(ticker, max_age_minutes=1440)
     has_conditions = conditions_data is not None
 
     stale_minutes = None

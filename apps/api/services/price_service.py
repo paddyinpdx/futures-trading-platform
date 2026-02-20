@@ -41,6 +41,9 @@ PRICE_POLLING_INTERVAL_SECONDS = 1
 # How often to flush buffered prices to the database (seconds)
 PRICE_DB_FLUSH_INTERVAL_SECONDS = 60
 
+# DB storage granularity: keep one price per ticker per N-second bucket
+PRICE_DB_STORAGE_INTERVAL_SECONDS = 5
+
 # Tickers to poll for prices (IBKR supports MES/MNQ)
 PRICE_POLLING_TICKERS = ["MES", "MNQ"]
 
@@ -229,7 +232,11 @@ class PriceService:
             pass
 
     async def _flush_prices(self) -> None:
-        """Flush buffered prices to DB using batch insert."""
+        """Flush buffered prices to DB using batch insert.
+
+        Downsamples to PRICE_DB_STORAGE_INTERVAL_SECONDS before writing:
+        keeps the latest price per ticker in each N-second bucket.
+        """
         if not self._price_buffer:
             return
 
@@ -242,12 +249,31 @@ class PriceService:
         to_flush = self._price_buffer
         self._price_buffer = []
 
+        # Downsample: keep latest price per (ticker, 5s-bucket)
+        to_flush = self._downsample_prices(to_flush)
+
         try:
             price_repo = PriceRepository(db_pool)
             inserted = await price_repo.insert_prices_batch(to_flush)
             log_info(f"Flushed {inserted}/{len(to_flush)} prices to DB")
         except Exception as e:  # noqa: BLE001 - DB flush failure
             log_error(f"Failed to flush prices to DB: {e}")
+
+    @staticmethod
+    def _downsample_prices(
+        prices: list[tuple[str, float, str, datetime]],
+    ) -> list[tuple[str, float, str, datetime]]:
+        """Keep only the latest price per ticker per PRICE_DB_STORAGE_INTERVAL_SECONDS bucket."""
+        # Key: (ticker, bucket_epoch) → (ticker, price, source, timestamp)
+        buckets: dict[tuple[str, int], tuple[str, float, str, datetime]] = {}
+        interval = PRICE_DB_STORAGE_INTERVAL_SECONDS
+        for entry in prices:
+            ticker, _price, _source, ts = entry
+            bucket = int(ts.timestamp()) // interval
+            key = (ticker, bucket)
+            # Later entries overwrite earlier ones → keeps latest per bucket
+            buckets[key] = entry
+        return list(buckets.values())
 
     # =========================================================================
     # Private methods - Price lookup implementations
