@@ -44,6 +44,7 @@ def _setup_logger() -> logging.Logger:
     logging.getLogger("asyncpg").setLevel(logging.WARNING)
     logging.getLogger("watchfiles").setLevel(logging.WARNING)
     logging.getLogger("websockets").setLevel(logging.ERROR)
+    logging.getLogger("ib_async").setLevel(logging.CRITICAL)
 
     return app_logger
 

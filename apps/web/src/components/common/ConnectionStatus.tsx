@@ -281,28 +281,6 @@ export function ConnectionStatus() {
 
   return (
     <div className='flex items-center gap-4'>
-      {/* API Connection */}
-      <div className='flex items-center gap-2'>
-        <div
-          className={cn(
-            'h-2 w-2 rounded-full',
-            connected ? 'bg-success animate-pulse' : 'bg-destructive',
-          )}
-        />
-        <span className='text-xs text-muted-foreground'>API</span>
-      </div>
-
-      {/* Webhook Connection */}
-      <div className='flex items-center gap-2'>
-        <div
-          className={cn(
-            'h-2 w-2 rounded-full',
-            webhookConnected ? 'bg-success animate-pulse' : 'bg-destructive',
-          )}
-        />
-        <span className='text-xs text-muted-foreground'>Webhook</span>
-      </div>
-
       {/* IBKR Connection */}
       <TooltipProvider delayDuration={200}>
         <Tooltip>
@@ -333,6 +311,28 @@ export function ConnectionStatus() {
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
+
+      {/* API Connection */}
+      <div className='flex items-center gap-2'>
+        <div
+          className={cn(
+            'h-2 w-2 rounded-full',
+            connected ? 'bg-success animate-pulse' : 'bg-destructive',
+          )}
+        />
+        <span className='text-xs text-muted-foreground'>Keryx API</span>
+      </div>
+
+      {/* Webhook Connection */}
+      <div className='flex items-center gap-2'>
+        <div
+          className={cn(
+            'h-2 w-2 rounded-full',
+            webhookConnected ? 'bg-success animate-pulse' : 'bg-destructive',
+          )}
+        />
+        <span className='text-xs text-muted-foreground'>TV Webhook</span>
+      </div>
 
       {/* Qualification Data Availability */}
       <TooltipProvider delayDuration={200}>
