@@ -11,12 +11,9 @@ import { AlertCircle, CheckCircle, FileText, Upload, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-type DataType = 'trade_alerts' | 'levels' | 'zones' | 'conditions' | 'level_alerts'
-
 interface UploadModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  dataType?: DataType
   onSuccess?: (dateRange: { start: string; end: string }) => void
 }
 
@@ -40,15 +37,7 @@ interface UploadResult {
   date_range: { start: string; end: string }
 }
 
-const dataTypeLabels: Record<DataType, string> = {
-  trade_alerts: 'Trade Alerts',
-  levels: 'Levels',
-  zones: 'Zones',
-  conditions: 'Conditions',
-  level_alerts: 'Level Alerts',
-}
-
-export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadModalProps) {
+export function UploadModal({ open, onOpenChange, onSuccess }: UploadModalProps) {
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<PreviewData | null>(null)
   const [result, setResult] = useState<UploadResult | null>(null)
@@ -82,7 +71,7 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
     setLoading(true)
 
     try {
-      const previewData = await api.previewBackfillUpload(selectedFile, dataType)
+      const previewData = await api.previewBackfillUpload(selectedFile)
       setPreview(previewData)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to preview file')
@@ -98,12 +87,9 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
     setError(null)
 
     try {
-      const uploadResult = await api.uploadBackfill(file, dataType)
+      const uploadResult = await api.uploadBackfill(file)
       setResult(uploadResult)
-      const label = dataType
-        ? dataTypeLabels[dataType]
-        : (dataTypeLabels[uploadResult.data_type as DataType] ?? uploadResult.data_type)
-      toast.success(`Imported ${uploadResult.inserted} ${label.toLowerCase()}`)
+      toast.success(`Imported ${uploadResult.inserted} rows (${uploadResult.data_type})`)
       onSuccess?.(uploadResult.date_range)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to upload file')
@@ -134,7 +120,7 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
         <DialogHeader>
           <DialogTitle className='flex items-center gap-2'>
             <Upload className='w-5 h-5' />
-            Upload {dataType ? dataTypeLabels[dataType] : 'CSV'}
+            Upload CSV
           </DialogTitle>
         </DialogHeader>
 
@@ -198,9 +184,13 @@ export function UploadModal({ open, onOpenChange, dataType, onSuccess }: UploadM
           {/* Preview */}
           {preview && !result && (
             <div className='space-y-4'>
-              <div className='grid grid-cols-2 gap-4 text-sm'>
+              <div className='grid grid-cols-3 gap-4 text-sm'>
                 <div>
-                  <span className='text-muted-foreground'>Total rows:</span>
+                  <span className='text-muted-foreground'>Detected:</span>
+                  <span className='ml-2 font-medium'>{preview.data_type}</span>
+                </div>
+                <div>
+                  <span className='text-muted-foreground'>Rows:</span>
                   <span className='ml-2 font-medium'>{preview.total_rows}</span>
                 </div>
                 <div>

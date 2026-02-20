@@ -497,7 +497,7 @@ async def check_live_data_health(
     for source, level_result in result.levels.items():
         reason = None
         if level_result.stale:
-            reason = f"{len(level_result.stale)} stale levels"
+            reason = f"Stale: {', '.join(level_result.stale)}"
         elif level_result.missing:
             if level_result.status == "warning":
                 reason = f"Missing {len(level_result.missing)}: {', '.join(level_result.missing[:3])}{'...' if len(level_result.missing) > 3 else ''}"

@@ -490,7 +490,6 @@ export function Alerts() {
       <UploadModal
         open={showLevelAlertsUpload}
         onOpenChange={setShowLevelAlertsUpload}
-        dataType='level_alerts'
         onSuccess={(dateRange) => {
           // Set the date picker to the start of the uploaded range
           setGlobalDate(dateRange.start)

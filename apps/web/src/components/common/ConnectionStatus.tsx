@@ -174,7 +174,7 @@ export function ConnectionStatus() {
     checkHealth()
 
     // Check every 60 seconds
-    const interval = setInterval(checkHealth, 60000)
+    const interval = setInterval(checkHealth, 15000)
 
     return () => clearInterval(interval)
   }, [])

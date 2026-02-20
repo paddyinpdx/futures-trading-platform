@@ -39,6 +39,12 @@ from utils.exceptions import ValidationError
 
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
+
+def _clean_price(raw: str) -> Decimal:
+    """Parse a price string, stripping currency formatting ($, commas)."""
+    return Decimal(raw.replace("$", "").replace(",", ""))
+
+
 # Type definitions
 DataType = Literal["trade_alerts", "levels", "zones", "conditions", "level_alerts", "auto"]
 
@@ -263,7 +269,7 @@ def parse_row_by_type(
             ticker = parts[1].replace("!", "")
             raw_direction = parts[2]
             try:
-                price = float(Decimal(parts[3]))
+                price = float(_clean_price(parts[3]))
             except (InvalidOperation, ValueError) as e:
                 raise ValueError(f"Invalid number: {e}")
 
@@ -306,7 +312,7 @@ def parse_row_by_type(
             ticker = level_parts[1].replace("!", "")
             level_name = level_parts[2]
             try:
-                price = Decimal(level_parts[3])
+                price = _clean_price(level_parts[3])
             except InvalidOperation as e:
                 raise ValueError(f"Invalid price: {e}")
             display_name = level_parts[4]
@@ -319,7 +325,7 @@ def parse_row_by_type(
             ticker = parts[1].replace("!", "")
             level_name = parts[2]
             try:
-                price = Decimal(parts[3])
+                price = _clean_price(parts[3])
             except InvalidOperation as e:
                 raise ValueError(f"Invalid price: {e}")
             display_name = parts[4]
@@ -350,8 +356,8 @@ def parse_row_by_type(
                 ticker = zone_parts[1].replace("!", "")
                 zone_name = zone_parts[2].lower()  # demand or supply
                 try:
-                    top_price = Decimal(zone_parts[3])
-                    bottom_price = Decimal(zone_parts[4])
+                    top_price = _clean_price(zone_parts[3])
+                    bottom_price = _clean_price(zone_parts[4])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
                 return BackfillZoneRow(
@@ -372,8 +378,8 @@ def parse_row_by_type(
                 ticker = zone_parts[1].replace("!", "")
                 zone_name = zone_parts[2].lower()  # demand or supply
                 try:
-                    top_price = Decimal(zone_parts[3])
-                    bottom_price = Decimal(zone_parts[4])
+                    top_price = _clean_price(zone_parts[3])
+                    bottom_price = _clean_price(zone_parts[4])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
                 return BackfillZoneRow(
@@ -394,8 +400,8 @@ def parse_row_by_type(
                 ticker = zone_parts[1].replace("!", "")
                 zone_name = "support" if source == "SUP" else "resistance"
                 try:
-                    top_price = Decimal(zone_parts[2])
-                    bottom_price = Decimal(zone_parts[3])
+                    top_price = _clean_price(zone_parts[2])
+                    bottom_price = _clean_price(zone_parts[3])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
                 return BackfillZoneRow(
@@ -421,8 +427,8 @@ def parse_row_by_type(
             ticker = zone_parts[1].replace("!", "")
             zone_name = zone_parts[2]
             try:
-                top_price = Decimal(zone_parts[3])
-                bottom_price = Decimal(zone_parts[4])
+                top_price = _clean_price(zone_parts[3])
+                bottom_price = _clean_price(zone_parts[4])
             except InvalidOperation as e:
                 raise ValueError(f"Invalid price: {e}")
         else:
@@ -434,8 +440,8 @@ def parse_row_by_type(
             ticker = parts[1].replace("!", "")
             zone_name = parts[2]
             try:
-                top_price = Decimal(parts[3])
-                bottom_price = Decimal(parts[4])
+                top_price = _clean_price(parts[3])
+                bottom_price = _clean_price(parts[4])
             except InvalidOperation as e:
                 raise ValueError(f"Invalid price: {e}")
             tv_alert_message = message
@@ -509,9 +515,9 @@ def parse_row_by_type(
         ticker = parts[1].replace("!", "")
         level_name = parts[2]
         try:
-            level_price = Decimal(parts[3])
-            current_price = Decimal(parts[4])
-            distance = Decimal(parts[5])
+            level_price = _clean_price(parts[3])
+            current_price = _clean_price(parts[4])
+            distance = _clean_price(parts[5])
         except InvalidOperation as e:
             raise ValueError(f"Invalid number: {e}")
         proximity_type = parts[6]

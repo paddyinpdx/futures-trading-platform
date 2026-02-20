@@ -828,7 +828,6 @@ export function Zones() {
       <UploadModal
         open={showUpload}
         onOpenChange={setShowUpload}
-        dataType='zones'
         onSuccess={(dateRange) => {
           // Set the date picker to the start of the uploaded range
           setGlobalDate(dateRange.start)

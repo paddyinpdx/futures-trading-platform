@@ -25,7 +25,7 @@ CONTEXT_ALERT_SOURCES = {
     "RES",  # S/R consolidation zone (resistance - breakout down)
     "MA",  # Moving Averages
     "RVW",  # Rolling VWAP
-    "DVW",  # Daily VWAP
+    "2DVW",  # 2-Day VWAP
     "PRICE",  # Price updates
     "COND",  # Market conditions
 }
