@@ -11,7 +11,7 @@ Event-driven flow for trade alerts:
     5. TradeOpeningSubscriber → trade opening decision
 
 Alert routing:
-    - TRADE alerts (REV, REVM, MAC, ORB, FVGREV) → TradeAlertService → trade_alerts table
+    - TRADE alerts (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS) → TradeAlertService → trade_alerts table
     - CONTEXT alerts (KDL, MPL, MA, etc.) → ContextAlertService → levels/zones/conditions tables
     - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
 """
@@ -208,7 +208,7 @@ async def handle_trade_alert(
     Handle trade alert - parse and store, triggering event-driven flow.
 
     Routes alerts to appropriate service:
-    - TRADE alerts (REV, REVM, MAC, ORB, FVGREV) → TradeAlertService
+    - TRADE alerts (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS) → TradeAlertService
     - Unknown sources → LevelProximityAlertService
 
     Event-driven flow for TRADE alerts:
@@ -284,7 +284,7 @@ async def handle_trade_alert(
             log_debug(f"Skipping alert with unknown source: {message}")
             result = {"action": "skipped", "reason": "unknown source"}
 
-        elif source.upper() in ("REV", "REVM", "ORB", "FVGREV", "FVGMO"):
+        elif source.upper() in ("REV", "REVM", "ORB", "FVGREV", "FVGMO", "HLS"):
             # Reversal/ORB/FVGREV/FVGMO alerts - store as trade alerts (event-driven flow)
             direction = parsed.get("direction")
             price = parsed.get("price")

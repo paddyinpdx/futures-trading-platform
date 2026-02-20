@@ -113,6 +113,61 @@ class TestRevmVariant:
         assert result["metadata"]["cancel_pending_price"] == pytest.approx(6045.5)
 
 
+class TestHLSFormat:
+    """Test HLS format: HLS|TICKER|DIRECTION|LEVEL_NAME touch at PRICE."""
+
+    def test_bearish_hls_prevhigh(self):
+        result = parse_trade_alert("HLS|MES|bearish|PrevHigh touch at 6050.25")
+        assert result["source"] == "HLS"
+        assert result["ticker"] == "MES"
+        assert result["direction"] == "bearish"
+        assert result["pattern_type"] == "PrevHigh"
+        assert result["price"] == pytest.approx(6050.25)
+
+    def test_bullish_hls_prevlow(self):
+        result = parse_trade_alert("HLS|MES|bullish|PrevLow touch at 5980.00")
+        assert result["source"] == "HLS"
+        assert result["ticker"] == "MES"
+        assert result["direction"] == "bullish"
+        assert result["pattern_type"] == "PrevLow"
+        assert result["price"] == pytest.approx(5980.0)
+
+    def test_hls_priorrthigh(self):
+        result = parse_trade_alert("HLS|SPX|bearish|PriorRTHHigh touch at 6100.50")
+        assert result["source"] == "HLS"
+        assert result["ticker"] == "SPX"
+        assert result["direction"] == "bearish"
+        assert result["pattern_type"] == "PriorRTHHigh"
+        assert result["price"] == pytest.approx(6100.5)
+
+    def test_hls_priorrthlow(self):
+        result = parse_trade_alert("HLS|MES|bullish|PriorRTHLow touch at 5950.75")
+        assert result["source"] == "HLS"
+        assert result["ticker"] == "MES"
+        assert result["direction"] == "bullish"
+        assert result["pattern_type"] == "PriorRTHLow"
+        assert result["price"] == pytest.approx(5950.75)
+
+    def test_hls_ticker_with_bang(self):
+        """Trailing ! on ticker should be stripped."""
+        result = parse_trade_alert("HLS|MES!|bearish|PrevHigh touch at 6050.25")
+        assert result["ticker"] == "MES"
+
+    def test_hls_no_metadata(self):
+        """HLS alerts should not have metadata."""
+        result = parse_trade_alert("HLS|MES|bearish|PrevHigh touch at 6050.25")
+        assert result.get("metadata") is None
+
+    def test_hls_too_few_parts(self):
+        """HLS with < 4 parts falls through to generic parsing."""
+        result = parse_trade_alert("HLS|MES|bearish")
+        assert result["source"] == "HLS"
+        # Falls through to generic direction extraction
+        assert result["direction"] == "bearish"
+        # Price and pattern_type come from fallback parsing
+        assert result["pattern_type"] is None or result["pattern_type"] != "PrevHigh"
+
+
 class TestFVGMOFormat:
     """Test FVGMO format: FVGMO|TICKER|DIRECTION|ENTRY|ZONE_HIGH|ZONE_LOW."""
 

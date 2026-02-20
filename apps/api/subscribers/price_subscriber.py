@@ -642,8 +642,10 @@ class LevelTouchSubscriber:
     """
     Detects level touches on price updates and generates internal trade alerts.
 
-    This subscriber monitors price updates and checks if price has touched any
-    key levels (PrevHigh, PrevLow, etc.) that qualify for the level reversal strategy.
+    This subscriber is ALWAYS-ON — it monitors price updates and generates HLS
+    alerts whenever price touches key levels (PrevHigh, PrevLow, etc.), regardless
+    of whether HLS is enabled in the trading profile. Trade gating happens
+    downstream in AlertQualifierSubscriber (disabled HLS → "Ignored" in UI).
 
     The generated alerts flow through the normal alert pipeline (qualification,
     trade decision). Exit behavior comes from the trading profile's settings.
@@ -728,13 +730,9 @@ class LevelTouchSubscriber:
                 self._logged_not_enabled = True
             return
 
-        # Check if HLS is enabled in the profile
-        alert_types = settings.qualification.alert_types
-        if not alert_types.hls.enabled:
-            if not self._logged_not_enabled:
-                log_debug("Level touch detection not enabled in profile")
-                self._logged_not_enabled = True
-            return
+        # HLS detection is always-on — alerts are always generated and stored.
+        # Trade gating happens downstream: AlertQualifierSubscriber checks hls.enabled
+        # and disqualifies alerts with "alert_type_disabled: HLS" if disabled in profile.
 
         # Build config from profile's hls_strategy
         strategy = settings.hls_strategy

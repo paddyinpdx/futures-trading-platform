@@ -458,6 +458,89 @@ class TestLevelDirectionLogic:
 
 
 # =============================================================================
+# Tests: publish_event Parameter
+# =============================================================================
+
+
+class TestPublishEventParameter:
+    """Test the publish_event parameter controls event publishing."""
+
+    @pytest.mark.asyncio
+    async def test_publish_event_defaults_to_true(self, mock_db_pool):
+        """Default publish_event should be True."""
+        detector = LevelTouchDetector(
+            db_pool=mock_db_pool,
+            ticker="SPX",
+        )
+        assert detector._publish_event is True
+
+    @pytest.mark.asyncio
+    async def test_publish_event_false_for_backfill(self, mock_db_pool):
+        """Backfill detector should have publish_event=False."""
+        detector = LevelTouchDetector(
+            db_pool=mock_db_pool,
+            ticker="SPX",
+            publish_event=False,
+        )
+        assert detector._publish_event is False
+
+    @pytest.mark.asyncio
+    async def test_publish_event_passed_to_store(
+        self, mock_db_pool, basic_config, mock_repos, pt_tz
+    ):
+        """publish_event value should be forwarded to alert_service.store_trade_alert."""
+        detector = LevelTouchDetector(
+            db_pool=mock_db_pool,
+            ticker="SPX",
+            config=basic_config,
+            publish_event=False,
+        )
+        detector.repos = mock_repos
+        detector.alert_service = AsyncMock()
+        detector.alert_service.store_trade_alert = AsyncMock(return_value=("alert-id", True))
+
+        timestamp = pt_tz.localize(datetime(2026, 1, 28, 10, 0, 0))
+        await detector._generate_alert(
+            level_name="PrevHigh",
+            level_price=6025.0,
+            direction="bearish",
+            touch_price=6025.0,
+            timestamp=timestamp,
+        )
+
+        detector.alert_service.store_trade_alert.assert_called_once()
+        call_kwargs = detector.alert_service.store_trade_alert.call_args
+        assert call_kwargs.kwargs["publish_event"] is False
+
+    @pytest.mark.asyncio
+    async def test_publish_event_true_passes_true(
+        self, mock_db_pool, basic_config, mock_repos, pt_tz
+    ):
+        """Live detector (publish_event=True) should forward True to store."""
+        detector = LevelTouchDetector(
+            db_pool=mock_db_pool,
+            ticker="SPX",
+            config=basic_config,
+            publish_event=True,
+        )
+        detector.repos = mock_repos
+        detector.alert_service = AsyncMock()
+        detector.alert_service.store_trade_alert = AsyncMock(return_value=("alert-id", True))
+
+        timestamp = pt_tz.localize(datetime(2026, 1, 28, 10, 0, 0))
+        await detector._generate_alert(
+            level_name="PrevLow",
+            level_price=5975.0,
+            direction="bullish",
+            touch_price=5975.0,
+            timestamp=timestamp,
+        )
+
+        call_kwargs = detector.alert_service.store_trade_alert.call_args
+        assert call_kwargs.kwargs["publish_event"] is True
+
+
+# =============================================================================
 # Tests: Edge Cases
 # =============================================================================
 

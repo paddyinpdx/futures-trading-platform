@@ -2,10 +2,17 @@
 Level Touch Detector Service
 
 Detects when price touches key levels (PrevHigh, PrevLow, etc.) and generates
-internal trade alerts for the level reversal strategy.
+internal HLS trade alerts for the level reversal strategy.
 
 This service acts as an ALERT SOURCE - it generates trade alerts that flow through
 the existing alert pipeline (qualification, trade decision, etc.).
+
+Detection is ALWAYS-ON: alerts are generated and stored regardless of whether HLS
+is enabled in the trading profile. Trade gating happens downstream in
+AlertQualifierSubscriber (disabled HLS → alerts shown as "Ignored" in UI).
+
+For backfill, use publish_event=False to store alerts without triggering live
+qualification/trading.
 
 The exit behavior comes from the trading profile's exit settings, NOT from this service.
 
@@ -79,6 +86,7 @@ class LevelTouchDetector:
         db_pool: "asyncpg.Pool",
         ticker: str,
         config: Optional[LevelTouchConfig] = None,
+        publish_event: bool = True,
     ):
         """
         Initialize level touch detector.
@@ -87,10 +95,14 @@ class LevelTouchDetector:
             db_pool: Database connection pool
             ticker: Ticker to monitor (e.g., "SPX")
             config: Level touch configuration (defaults to LevelTouchConfig())
+            publish_event: Whether to publish TradeAlertStoredEvent on alert creation.
+                          Set to False for backfill (store alerts without triggering
+                          live qualification/trading).
         """
         self.db = db_pool
         self.ticker = ticker
         self.config = config or LevelTouchConfig()
+        self._publish_event = publish_event
         self.repos = Repositories(db_pool)
         self.alert_service = TradeAlertService(db_pool)
         self.tz = PT_TZ
@@ -264,10 +276,10 @@ class LevelTouchDetector:
             f"touch price {touch_price:.2f}, direction {direction}"
         )
 
-        # Store alert and publish event
+        # Store alert (and optionally publish event for live pipeline)
         await self.alert_service.store_trade_alert(
             alert=alert_input,
-            publish_event=True,
+            publish_event=self._publish_event,
             time_context=time_context,
         )
 

@@ -10,6 +10,7 @@ from datetime import date as dt_date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from services import backtesting
 from repositories import Repositories
@@ -19,6 +20,7 @@ from schemas.backtest import (
     BacktestRunConfig,
     BacktestRunListResponse,
     BacktestRunResponse,
+    ContextDataDay,
     DataAvailabilityResponse,
     PositionConfig,
     PriceCoverageDay,
@@ -121,13 +123,26 @@ async def run_backtest(
             else []
         )
 
+        # Parse context data from result
+        raw_context = result.get("context_data", [])
+        context_data = (
+            [ContextDataDay.model_validate(c) for c in raw_context if isinstance(c, dict)]
+            if isinstance(raw_context, list)
+            else []
+        )
+
         if "error" not in result:
-            # Persist price coverage to data_availability column
-            da_data: dict[str, JsonValue] | None = (
-                {"price_coverage": cast(JsonValue, [c.model_dump() for c in price_coverage])}
-                if price_coverage
-                else None
-            )
+            # Persist price coverage + context data to data_availability column
+            da_data: dict[str, JsonValue] | None = None
+            da_parts: dict[str, JsonValue] = {}
+            if price_coverage:
+                da_parts["price_coverage"] = cast(
+                    JsonValue, [c.model_dump() for c in price_coverage]
+                )
+            if context_data:
+                da_parts["context_data"] = cast(JsonValue, [c.model_dump() for c in context_data])
+            if da_parts:
+                da_data = da_parts
             # Persist equity metrics (per-day equity curve + summary)
             raw_equity = result.get("equity_metrics")
             em_data: dict[str, JsonValue] | None = (
@@ -151,6 +166,7 @@ async def run_backtest(
             duration_ms=duration_ms,
             error=error_msg,
             price_coverage=price_coverage,
+            context_data=context_data,
         )
 
         return response
@@ -366,3 +382,124 @@ async def check_availability(
     )
 
     return DataAvailabilityResponse.from_report(da_report)
+
+
+# === HLS Backfill ===
+
+
+class HLSBackfillRequest(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+    """Request to backfill HLS alerts from historical price+level data."""
+
+    ticker: str = Field(..., description="Ticker symbol (e.g., MES)")
+    date_start: dt_date = Field(..., description="Start date (inclusive)")
+    date_end: dt_date = Field(..., description="End date (inclusive)")
+
+
+class HLSBackfillDayResult(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+    """Result for a single day of HLS backfill."""
+
+    date: str
+    alerts: int = 0
+    reason: str | None = None
+
+
+class HLSBackfillResponse(BaseModel):  # type: ignore[explicit-any]  # Pydantic BaseModel
+    """Response from HLS backfill endpoint."""
+
+    ticker: str
+    days_processed: int
+    total_alerts: int
+    results: list[HLSBackfillDayResult]
+
+
+@router.post(
+    "/hls-backfill",
+    response_model=HLSBackfillResponse,
+    summary="Backfill HLS Alerts",
+)
+async def backfill_hls_alerts(
+    body: HLSBackfillRequest,
+    db=Depends(get_db),
+    repos: Repositories = Depends(get_repositories),
+) -> HLSBackfillResponse:
+    """
+    Generate historical HLS alerts from existing price + level data.
+
+    For each trading day in the date range:
+    1. Deletes existing HLS alerts for the day+ticker
+    2. Loads prices for the day
+    3. Runs LevelTouchDetector (with publish_event=False) on each price
+    4. Returns per-day alert counts
+    """
+    from datetime import datetime
+
+    from services.level_touch_detector import LevelTouchConfig, LevelTouchDetector
+    from utils.instruments import get_trading_days
+
+    trading_days = get_trading_days(body.date_start, body.date_end, body.ticker)
+    if not trading_days:
+        raise ValidationError(
+            f"No trading days in range {body.date_start} to {body.date_end}",
+            code="NO_TRADING_DAYS",
+        )
+
+    config = LevelTouchConfig(
+        enabled=True,
+        levels=["PrevHigh", "PrevLow", "PriorRTHHigh", "PriorRTHLow"],
+        min_travel_points=20.0,
+        touch_threshold_points=0.5,
+    )
+
+    results: list[HLSBackfillDayResult] = []
+    total_alerts = 0
+
+    for day in trading_days:
+        # Delete existing HLS alerts for this day+ticker
+        day_start = datetime(day.year, day.month, day.day, 0, 0, 0)
+        day_end = datetime(day.year, day.month, day.day, 23, 59, 59)
+        await repos.alerts.delete_trade_alerts_by_source_and_ticker(
+            sources=["HLS"],
+            tickers=[body.ticker],
+            min_ts=day_start,
+            max_ts=day_end,
+        )
+
+        # Load prices for the day
+        prices = await repos.prices.get_prices_for_date(body.ticker, day)
+        if not prices:
+            results.append(HLSBackfillDayResult(date=str(day), alerts=0, reason="no price data"))
+            continue
+
+        # Create a fresh detector for each day (resets session state)
+        detector = LevelTouchDetector(
+            db_pool=db,
+            ticker=body.ticker,
+            config=config,
+            publish_event=False,
+        )
+
+        # Feed each price chronologically
+        day_alerts = 0
+        for price_row in prices:
+            touched = await detector.handle_price_update(
+                ticker=body.ticker,
+                price=price_row["price"],
+                timestamp=price_row["timestamp"],
+            )
+            if touched:
+                day_alerts += 1
+
+        total_alerts += day_alerts
+        results.append(HLSBackfillDayResult(date=str(day), alerts=day_alerts))
+
+    log_info(
+        f"HLS backfill complete: {body.ticker} {body.date_start}→{body.date_end}, "
+        f"{len(trading_days)} days, {total_alerts} alerts"
+    )
+
+    return HLSBackfillResponse(
+        ticker=body.ticker,
+        days_processed=len(trading_days),
+        total_alerts=total_alerts,
+        results=results,
+    )

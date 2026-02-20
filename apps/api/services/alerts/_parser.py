@@ -6,7 +6,7 @@ Parses incoming TradingView webhook alerts:
 - Trade alerts (pipe-delimited): REV|..., MAC|..., etc.
 
 Alert Categories:
-- TRADE: REV, REVM, MAC, ORB, FVGREV (actionable, may trigger trades)
+- TRADE: REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS (actionable, may trigger trades)
 - CONTEXT: KDL, MPL, MA, RVW, DVW, COND, PRICE, SUP, RES (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
@@ -807,6 +807,24 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     }
                 except (ValueError, TypeError):
                     log_warning(f"FVGMO parse error: could not parse zone data from {parts}")
+                return result  # Fully parsed, no need for fallback parsing
+
+            elif result["source"] == "HLS" and len(parts) >= 4:
+                # HLS format: HLS|TICKER|DIRECTION|LEVEL_NAME touch at PRICE
+                # Example: HLS|MES|bearish|PrevHigh touch at 6050.25
+                result["direction"] = parts[2].lower()
+                # Extract level name and price from parts[3]
+                # Format: "PrevHigh touch at 6050.25"
+                touch_text = parts[3]
+                touch_match = re.match(r"(.+?)\s+touch\s+at\s+([\d.]+)", touch_text)
+                if touch_match:
+                    result["pattern_type"] = touch_match.group(1)
+                    try:
+                        result["price"] = float(touch_match.group(2))
+                    except (ValueError, TypeError):
+                        pass
+                else:
+                    result["pattern_type"] = touch_text
                 return result  # Fully parsed, no need for fallback parsing
 
             # Fallback for other pipe-delimited formats
