@@ -19,7 +19,7 @@ from ib_async import ContFuture, Contract, IB, MarketOrder, StopOrder, Ticker
 from ib_async import Trade as IBTrade
 
 from domain.types import BrokerPositionDict, OrderStatusDict
-from utils.logger import log_error, log_info, log_warning
+from utils.logger import log_debug, log_error, log_info, log_warning
 
 
 # Internal ticker → IBKR contract mapping
@@ -83,7 +83,7 @@ class IBKRClient:
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure
             self._connected = False
-            log_error(f"Failed to connect to IBKR Gateway: {e}")
+            log_debug(f"Failed to connect to IBKR Gateway: {e}")
             raise
 
     def get_price(self, ticker: str) -> Optional[float]:

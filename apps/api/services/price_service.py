@@ -13,6 +13,7 @@ This service provides identical behavior for live trading and backtesting.
 """
 
 import asyncio
+import time
 from datetime import date, datetime, tzinfo
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -67,6 +68,10 @@ class PriceService:
         self._flush_task: Optional[asyncio.Task[None]] = None
         # Buffer: list of (ticker, price, source, timestamp) tuples
         self._price_buffer: list[tuple[str, float, str, datetime]] = []
+        # IBKR reconnection throttling — avoid log spam when gateway is unreachable
+        self._ibkr_reconnect_logged: bool = False
+        self._ibkr_reconnect_interval: int = 30  # seconds between reconnection attempts
+        self._ibkr_last_reconnect_attempt: float = 0.0
 
     async def start_polling(self) -> None:
         """
@@ -95,14 +100,29 @@ class PriceService:
                     await asyncio.sleep(PRICE_POLLING_INTERVAL_SECONDS)
                 first_run = False
 
-                # Attempt IBKR reconnection if disconnected
+                # Attempt IBKR reconnection if disconnected (throttled)
                 ibkr_client = self._get_ibkr_client_instance()
                 if ibkr_client and not ibkr_client.is_connected():
-                    try:
-                        log_info("IBKR disconnected, attempting reconnection...")
-                        await ibkr_client.connect()
-                    except Exception as e:  # noqa: BLE001 - IBKR reconnection attempt
-                        log_error(f"IBKR reconnection failed: {e}")
+                    now = time.monotonic()
+                    if now - self._ibkr_last_reconnect_attempt >= self._ibkr_reconnect_interval:
+                        self._ibkr_last_reconnect_attempt = now
+                        try:
+                            if not self._ibkr_reconnect_logged:
+                                log_info("IBKR disconnected, attempting reconnection...")
+                            await ibkr_client.connect()
+                            # Success — reset throttle state
+                            if self._ibkr_reconnect_logged:
+                                log_info("IBKR reconnected successfully")
+                            self._ibkr_reconnect_logged = False
+                        except Exception as e:  # noqa: BLE001 - IBKR reconnection attempt
+                            if not self._ibkr_reconnect_logged:
+                                log_warning(
+                                    f"IBKR Gateway unreachable: {e} (retrying every {self._ibkr_reconnect_interval}s, suppressing further logs)"
+                                )
+                                self._ibkr_reconnect_logged = True
+                elif ibkr_client and ibkr_client.is_connected() and self._ibkr_reconnect_logged:
+                    # Was disconnected, now reconnected (e.g. connect() succeeded elsewhere)
+                    self._ibkr_reconnect_logged = False
 
                 for ticker in PRICE_POLLING_TICKERS:
                     try:
