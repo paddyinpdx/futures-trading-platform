@@ -22,6 +22,18 @@ class TunnelHealth(BaseModel):
     error: Optional[str] = None
 
 
+class IBKRHealth(BaseModel):
+    """IBKR Gateway health details."""
+
+    connected: bool = Field(description="TCP connection to IB Gateway is alive")
+    tickers: dict[str, Optional[float]] = Field(
+        description="Subscribed tickers and their latest price (None if no data)"
+    )
+    position_synced: Optional[bool] = Field(
+        default=None, description="IBKR positions match DB (None if not connected)"
+    )
+
+
 class HealthResponse(BaseModel):
     """System health and status information."""
 
@@ -33,6 +45,7 @@ class HealthResponse(BaseModel):
     ibkr_connected: Optional[bool] = Field(
         default=None, description="IBKR Gateway connection status"
     )
+    ibkr: Optional[IBKRHealth] = Field(default=None, description="IBKR Gateway health details")
     position_synced: Optional[bool] = Field(
         default=None, description="IBKR positions match DB (None if IBKR not connected)"
     )

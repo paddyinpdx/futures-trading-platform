@@ -21,6 +21,12 @@ export interface MarketStatus {
   reason: string | null
 }
 
+export interface IBKRHealth {
+  connected: boolean
+  tickers: Record<string, number | null>
+  position_synced: boolean | null
+}
+
 export interface SystemStatus {
   status: string
   tts_available: boolean
@@ -29,6 +35,7 @@ export interface SystemStatus {
   connected_clients: number
   tunnel?: TunnelStatus
   ibkr_connected?: boolean | null
+  ibkr?: IBKRHealth | null
 }
 
 /** Health status for a single data category */

@@ -63,7 +63,7 @@ async def health(
     internal: bool = Query(False, description="Internal call - skip tunnel check"),
 ):
     """Get the current service status and health information."""
-    # Check IBKR connection
+    # Check IBKR connection and market data
     from main import _get_ibkr_client
 
     _ibkr_client = _get_ibkr_client()
@@ -83,6 +83,15 @@ async def health(
         except Exception:  # noqa: BLE001 - health check must not fail
             position_synced = None
 
+    # Build IBKR health details
+    ibkr_health = None
+    if _ibkr_client is not None:
+        ibkr_health = {
+            "connected": ibkr_connected or False,
+            "tickers": _ibkr_client.get_market_data_status() if ibkr_connected else {},
+            "position_synced": position_synced,
+        }
+
     result = {
         "status": "running",
         "tts_available": getattr(request.app.state, "polly_client", None) is not None,
@@ -90,6 +99,7 @@ async def health(
         "trading_enabled": engine.is_trading_enabled() if engine else False,
         "connected_clients": websocket_count(),
         "ibkr_connected": ibkr_connected,
+        "ibkr": ibkr_health,
         "position_synced": position_synced,
     }
 

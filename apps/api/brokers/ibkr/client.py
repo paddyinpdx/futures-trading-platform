@@ -384,6 +384,34 @@ class IBKRClient:
         """Check if connected to IB Gateway."""
         return self._connected and self._ib.isConnected()
 
+    def get_market_data_status(self) -> dict[str, Optional[float]]:
+        """Get current price for each subscribed ticker.
+
+        Returns a dict of ticker → price (None if no data available).
+        Non-blocking reads from ib_async's cached Ticker objects.
+        """
+        import math
+
+        result: dict[str, Optional[float]] = {}
+        for ticker in _CONTRACT_MAP:
+            ib_ticker = self._tickers.get(ticker)
+            if ib_ticker is None:
+                result[ticker] = None
+                continue
+
+            price = ib_ticker.last
+            if price is not None and not math.isnan(price):
+                result[ticker] = float(price)
+                continue
+
+            price = ib_ticker.close
+            if price is not None and not math.isnan(price):
+                result[ticker] = float(price)
+                continue
+
+            result[ticker] = None
+        return result
+
     async def disconnect(self) -> None:
         """Disconnect from IB Gateway."""
         if self._ib.isConnected():

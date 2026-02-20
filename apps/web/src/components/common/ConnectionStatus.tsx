@@ -2,7 +2,7 @@ import { api } from '@/api/client'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { AlertsHealth, DataHealthCheck } from '@/types/system'
+import type { AlertsHealth, DataHealthCheck, IBKRHealth } from '@/types/system'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -57,6 +57,103 @@ function HealthRow({
           </span>
         )}
       </div>
+    </div>
+  )
+}
+
+function IBKRHealthTooltip({ health }: { health: IBKRHealth | null }) {
+  if (!health) {
+    return <p className='text-xs text-blue-200'>No IBKR client configured</p>
+  }
+
+  const tickers = Object.entries(health.tickers)
+  const allHaveData = tickers.length > 0 && tickers.every(([, price]) => price != null)
+
+  return (
+    <div className='space-y-2.5'>
+      {/* Connection */}
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          Gateway
+        </div>
+        <div className='flex items-center justify-between gap-3 text-xs'>
+          <div className='flex items-center gap-1.5'>
+            <StatusDot status={health.connected ? 'ok' : 'error'} />
+            <span className='text-blue-200'>Connection</span>
+          </div>
+          <span className={health.connected ? 'text-white' : 'text-destructive'}>
+            {health.connected ? 'Connected' : 'Disconnected'}
+          </span>
+        </div>
+      </div>
+
+      {/* Market Data */}
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          Market Data
+        </div>
+        {tickers.length === 0 ? <div className='text-xs text-blue-200'>No subscriptions</div> : (
+          tickers.map(([ticker, price]) => (
+            <div key={ticker} className='flex items-center justify-between gap-3 text-xs'>
+              <div className='flex items-center gap-1.5'>
+                <StatusDot status={price != null ? 'ok' : 'error'} />
+                <span className='text-blue-200'>{ticker}</span>
+              </div>
+              <span className={price != null ? 'text-white' : 'text-destructive'}>
+                {price != null
+                  ? `$${
+                    price.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })
+                  }`
+                  : 'No data'}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Position Sync */}
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          Positions
+        </div>
+        <div className='flex items-center justify-between gap-3 text-xs'>
+          <div className='flex items-center gap-1.5'>
+            <StatusDot
+              status={health.position_synced == null
+                ? 'warning'
+                : health.position_synced
+                ? 'ok'
+                : 'error'}
+            />
+            <span className='text-blue-200'>Sync</span>
+          </div>
+          <span
+            className={health.position_synced == null
+              ? 'text-blue-200'
+              : health.position_synced
+              ? 'text-white'
+              : 'text-destructive'}
+          >
+            {health.position_synced == null
+              ? 'N/A'
+              : health.position_synced
+              ? 'Synced'
+              : 'Mismatch'}
+          </span>
+        </div>
+      </div>
+
+      {/* Overall status hint */}
+      {health.connected && !allHaveData && (
+        <div className='border-t border-blue-500 pt-2'>
+          <div className='text-[10px] text-warning'>
+            Connected but missing market data for some tickers
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -134,6 +231,7 @@ function DataHealthTooltip({ health }: { health: AlertsHealth | null }) {
 export function ConnectionStatus() {
   const { connected } = useSystemStore()
   const [ibkrConnected, setIbkrConnected] = useState(false)
+  const [ibkrHealth, setIbkrHealth] = useState<IBKRHealth | null>(null)
   const [webhookConnected, setWebhookConnected] = useState(false)
   const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
   const [dataHealth, setDataHealth] = useState<AlertsHealth | null>(null)
@@ -154,9 +252,11 @@ export function ConnectionStatus() {
         const status = await api.getStatus(true)
         setWebhookConnected(status.tunnel?.healthy === true)
         setIbkrConnected(status.ibkr_connected === true)
+        setIbkrHealth(status.ibkr ?? null)
       } catch {
         setWebhookConnected(false)
         setIbkrConnected(false)
+        setIbkrHealth(null)
       }
 
       // Check qualification data availability
@@ -204,15 +304,35 @@ export function ConnectionStatus() {
       </div>
 
       {/* IBKR Connection */}
-      <div className='flex items-center gap-2'>
-        <div
-          className={cn(
-            'h-2 w-2 rounded-full',
-            ibkrConnected ? 'bg-success animate-pulse' : 'bg-destructive',
-          )}
-        />
-        <span className='text-xs text-muted-foreground'>IBKR</span>
-      </div>
+      <TooltipProvider delayDuration={200}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className='flex items-center gap-2 cursor-default'>
+              <div
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  (() => {
+                    if (!ibkrConnected) return 'bg-destructive'
+                    const prices = Object.values(ibkrHealth?.tickers ?? {})
+                    if (prices.length > 0 && prices.every((p) => p != null)) {
+                      return 'bg-success animate-pulse'
+                    }
+                    return 'bg-warning'
+                  })(),
+                )}
+              />
+              <span className='text-xs text-muted-foreground'>IBKR</span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent
+            side='bottom'
+            align='end'
+            className='w-64 p-3 bg-blue-600 text-white border-blue-700'
+          >
+            <IBKRHealthTooltip health={ibkrHealth} />
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
 
       {/* Qualification Data Availability */}
       <TooltipProvider delayDuration={200}>
