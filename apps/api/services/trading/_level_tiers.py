@@ -21,53 +21,14 @@ deeper through damaged zones).
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 
+from constants.levels import (
+    ALL_TIERED_LEVELS,
+    TIER_1_LEVELS,
+    TIER_2_LEVELS,
+    TIER_3_LEVELS,
+    TIER_4_LEVELS,
+)
 from domain.types import EnrichedLevelDict, LevelValue, LevelsDict, ZoneLikeDict
-
-# =============================================================================
-# Tier Definitions (code constants — not user-configurable)
-# =============================================================================
-
-TIER_1_LEVELS: frozenset[str] = frozenset(
-    {
-        "D8EMA",
-        "D21EMA",
-        "D50EMA",
-        "D200EMA",
-    }
-)
-
-TIER_2_LEVELS: frozenset[str] = frozenset(
-    {
-        "prior_rth_high",
-        "prior_rth_low",
-        "settlement",
-    }
-)
-
-TIER_3_LEVELS: frozenset[str] = frozenset(
-    {
-        "on_high",
-        "on_low",
-        "prior_halfback",
-        "poc",
-        "vah",
-        "val",
-        "rvw_w",
-        "rvw_m",
-        "rvw_q",
-        "rvw_y",
-        "dvw_2d",
-    }
-)
-
-TIER_4_LEVELS: frozenset[str] = frozenset(
-    {
-        "rvw_d",
-        "rvw_dalt",
-    }
-)
-
-ALL_ELIGIBLE_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVELS | TIER_4_LEVELS
 
 # FVG zone boundaries injected as synthetic levels use this prefix
 FVG_LEVEL_PREFIX = "fvg_"
@@ -117,7 +78,7 @@ def get_tier(name: str) -> int:
 
 def is_eligible_level(name: str) -> bool:
     """Check if a level name is eligible for tier-based analysis."""
-    return name in ALL_ELIGIBLE_LEVELS or name.startswith(FVG_LEVEL_PREFIX)
+    return name in ALL_TIERED_LEVELS or name.startswith(FVG_LEVEL_PREFIX)
 
 
 def resample_to_5m_closes(

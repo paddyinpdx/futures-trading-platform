@@ -765,7 +765,10 @@ class AlertRepository(BaseRepository):
         tv_alert_message: Optional[str] = None,
     ) -> None:
         """
-        Store a level snapshot only if value changed.
+        Store a level snapshot.
+
+        Always inserts a new row so that created_at reflects when data
+        was last received (used by staleness checks for dynamic sources).
 
         Args:
             ticker: Ticker symbol
@@ -775,19 +778,6 @@ class AlertRepository(BaseRepository):
             display_name: Display name for UI
             tv_alert_message: Original TradingView alert message
         """
-        last = await self.fetchrow(
-            """
-            SELECT price FROM levels
-            WHERE ticker = $1 AND name = $2
-            ORDER BY created_at DESC LIMIT 1
-        """,
-            ticker,
-            name,
-        )
-
-        if last and float(last["price"]) == price:
-            return
-
         await self.execute(
             """
             INSERT INTO levels (ticker, name, price, source, display_name, tv_alert_message)

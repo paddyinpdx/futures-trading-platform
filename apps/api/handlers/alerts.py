@@ -182,7 +182,7 @@ async def handle_context_alert(
             gap_metadata=levels_parsed.get("gap"),
         )
 
-    # Handle single level updates (MA/RVW/DVW)
+    # Handle single level updates (MA/RVW/2DVW)
     if parsed["type"] == "level":
         level_parsed = cast(ParsedSingleLevelAlertDict, parsed)
         return await context_service.store_level(

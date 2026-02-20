@@ -144,7 +144,7 @@ class TestAlertRouting:
         "FVGFILL",
         "MA",
         "RVW",
-        "DVW",
+        "2DVW",
         "PRICE",
         "COND",
     }

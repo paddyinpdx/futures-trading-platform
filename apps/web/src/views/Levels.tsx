@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react'
 
 // Static vs Dynamic source classification
 const STATIC_SOURCES = ['KDL', 'MPL']
-const DYNAMIC_SOURCES = ['MA', 'RVW', 'DVW']
+const DYNAMIC_SOURCES = ['MA', 'RVW', '2DVW']
 
 // Check if viewing today's date
 function isToday(dateStr: string): boolean {
@@ -80,7 +80,7 @@ export function Levels() {
     }
 
     // VWAP levels
-    if (name.includes('vwap') || level.source === 'RVW' || level.source === 'DVW') {
+    if (name.includes('vwap') || level.source === 'RVW' || level.source === '2DVW') {
       return {
         badge: {
           icon: '〰️',

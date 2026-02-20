@@ -21,7 +21,7 @@ def _add_icons(level: LevelDict) -> LevelDict:
     """Add icons based on level name/source."""
     if level["source"] == "MA":
         level["icons"] = "📈"
-    elif level["source"] in ["RVW", "DVW"] or "vwap" in level["name"].lower():
+    elif level["source"] in ["RVW", "2DVW"] or "vwap" in level["name"].lower():
         level["icons"] = "〰️"
     elif level["source"] in ["KDL", "MPL"]:
         level["icons"] = "📏"

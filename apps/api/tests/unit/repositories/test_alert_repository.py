@@ -448,15 +448,15 @@ class TestStoreLevel:
         assert float(row["price"]) == 6000.00
 
     @pytest.mark.asyncio
-    async def test_skips_duplicate_price(self, db):
-        """Should not store duplicate level with same price."""
+    async def test_always_inserts_even_with_same_price(self, db):
+        """Always inserts a new row so created_at tracks last received time (for staleness checks)."""
         repo = AlertRepository(db)
 
         await repo.store_level(ticker="SPX", name="vwap", price=6000.00)
         await repo.store_level(ticker="SPX", name="vwap", price=6000.00)
 
         rows = await db.fetch("SELECT * FROM levels WHERE ticker = 'SPX' AND name = 'vwap'")
-        assert len(rows) == 1
+        assert len(rows) == 2
 
     @pytest.mark.asyncio
     async def test_stores_new_price(self, db):

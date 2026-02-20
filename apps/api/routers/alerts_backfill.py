@@ -56,7 +56,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "KDL": "levels",
     "MPL": "levels",
     "RVW": "levels",
-    "DVW": "levels",
+    "2DVW": "levels",
     # Zones
     "FVGNEW": "zones",
     "FVGFILL": "zones",

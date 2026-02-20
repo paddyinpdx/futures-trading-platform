@@ -27,7 +27,7 @@ class TestBackfillCSVRouting:
     - MAC -> trade_alerts table
     - MA -> levels table
     - REV -> trade_alerts table
-    - KDL, MPL, RVW, DVW -> levels table
+    - KDL, MPL, RVW, 2DVW -> levels table
     - FVG -> zones table
     - COND -> conditions table
     """
@@ -593,7 +593,7 @@ class TestBackfillAllSourcePrefixes:
 
     @pytest.mark.asyncio
     async def test_all_level_sources(self, client, db_pool):
-        """Test all sources that should route to levels: MA, KDL, MPL, RVW, DVW."""
+        """Test all sources that should route to levels: MA, KDL, MPL, RVW, 2DVW."""
         base_time = datetime.now() - timedelta(days=121)
 
         # Test each level source
@@ -602,7 +602,7 @@ class TestBackfillAllSourcePrefixes:
             ("KDL", "KDL,TESTALL2,PrevHigh,6100.00,Previous Day High"),
             ("MPL", "MPL,TESTALL2,POC,6080.00,Point of Control"),
             ("RVW", "RVW,TESTALL2,D,6045.25,Daily RVWAP"),
-            ("DVW", "DVW,TESTALL2,2D,6042.75,2-Day VWAP"),
+            ("2DVW", "2DVW,TESTALL2,2dvw,6042.75,2-Day VWAP"),
         ]
 
         for i, (source, message) in enumerate(sources):

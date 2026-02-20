@@ -80,7 +80,7 @@ class TestTierClassification:
         assert get_tier("rvw_m") == 3
         assert get_tier("rvw_q") == 3
         assert get_tier("rvw_y") == 3
-        assert get_tier("dvw_2d") == 3
+        assert get_tier("2dvw") == 3
 
     def test_tier_4_daily_vwap(self):
         assert get_tier("rvw_d") == 4
@@ -603,10 +603,10 @@ class TestLevelFreshness:
         )
         assert result is None
 
-    def test_stale_dvw_2d_is_skipped(self):
-        """dvw_2d from yesterday should be excluded."""
+    def test_stale_2dvw_is_skipped(self):
+        """2dvw from yesterday should be excluded."""
         levels = {
-            "dvw_2d": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+            "2dvw": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -1486,7 +1486,7 @@ class TestIsEligibleLevel:
             "rvw_m",
             "rvw_q",
             "rvw_y",
-            "dvw_2d",
+            "2dvw",
         ):
             assert is_eligible_level(name), f"{name} should be eligible"
 

@@ -131,9 +131,11 @@ class AlertsHealthResponse(BaseModel):
 
     position_ticker: str = Field(description="Position ticker being checked (MES/MNQ)")
     profile: str = Field(description="Active trading profile name")
-    overall_status: str = Field(description="Overall status: 'ok', 'warning', or 'error'")
+    overall_status: str = Field(
+        description="Overall status: 'ok', 'warning', 'degraded', or 'error'"
+    )
     levels: dict[str, DataHealthResponse] = Field(
-        description="Level availability by source (KDL, MPL, MA)"
+        description="Level availability by source (KDL, MPL, MA, RVW, 2DVW)"
     )
     conditions: DataHealthResponse = Field(description="Market conditions status")
     zones: DataHealthResponse = Field(description="FVG zones status")
@@ -146,9 +148,11 @@ class AlertsHealthResponse(BaseModel):
                 "profile": "aggressive-momentum",
                 "overall_status": "ok",
                 "levels": {
-                    "KDL": {"status": "ok", "count": 5},
+                    "KDL": {"status": "ok", "count": 6},
                     "MPL": {"status": "ok", "count": 3},
                     "MA": {"status": "ok", "count": 6},
+                    "RVW": {"status": "ok", "count": 6},
+                    "2DVW": {"status": "ok", "count": 1},
                 },
                 "conditions": {"status": "ok", "stale_minutes": 2},
                 "zones": {"status": "ok", "count": 11, "total": 30, "threshold": 300},

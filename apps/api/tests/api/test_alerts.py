@@ -213,12 +213,12 @@ class TestAlertsHealthAPI:
         assert "warnings" in data
 
         # Verify overall status is valid
-        assert data["overall_status"] in ["ok", "warning", "error"]
+        assert data["overall_status"] in ["ok", "warning", "degraded", "error"]
 
-        # Verify levels dict has expected sources (KDL, MPL, MA)
+        # Verify levels dict has expected sources (KDL, MPL, MA, RVW, 2DVW)
         levels = data["levels"]
         assert isinstance(levels, dict)
-        for source in ["KDL", "MPL", "MA"]:
+        for source in ["KDL", "MPL", "MA", "RVW", "2DVW"]:
             assert source in levels, f"Missing level source: {source}"
             assert levels[source]["status"] in ["ok", "warning", "error"]
 

@@ -485,7 +485,7 @@ class ParsedZoneFillAlertDict(TypedDict):
 
 class ParsedSingleLevelAlertDict(TypedDict):
     """
-    Output of _parse_ma_alert(), _parse_rvw_alert(), _parse_dvw_alert().
+    Output of _parse_ma_alert(), _parse_rvw_alert(), _parse_2dvw_alert().
 
     Contains a single level from MA/VWAP indicators. type is always "level".
     """
@@ -496,7 +496,7 @@ class ParsedSingleLevelAlertDict(TypedDict):
     name: str  # e.g., "5m8EMA", "rvw_d"
     display_name: str  # e.g., "5m 8 EMA", "Daily VWAP"
     price: float
-    source: str  # "MA", "RVW", "DVW"
+    source: str  # "MA", "RVW", "2DVW"
 
 
 class ParsedPriceAlertDict(TypedDict):

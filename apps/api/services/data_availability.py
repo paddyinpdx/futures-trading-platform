@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Callable, Mapping
 
 import pytz
 
+from constants.levels import DYNAMIC_SOURCES, LEVEL_SOURCES, PRIMARY_SOURCES, SECONDARY_SOURCES
 from constants.market import PT_TZ
 
 if TYPE_CHECKING:
@@ -45,9 +46,8 @@ if TYPE_CHECKING:
 # =============================================================================
 # Qualification Data Requirements
 # =============================================================================
-# This section defines what data the trading engine needs for qualification.
-# Used by both live health checks and backtest availability checks.
-# This is the SINGLE SOURCE OF TRUTH for qualification data requirements.
+# Level sources and tier definitions are in constants/levels.py (centralized registry).
+# This file defines staleness thresholds, conditions fields, and check logic.
 
 # Staleness thresholds (minutes) during market hours
 STALE_THRESHOLD_CONDITIONS = 10  # Conditions should update every ~5 min
@@ -59,60 +59,6 @@ MARKET_CLOSE_PT = time(13, 0)  # 1:00 PM PT
 # Default zone proximity threshold for data availability checks.
 # Matches ZONE_HEALTH_MAX_DISTANCE constant in _qualification.py (50.0).
 ZONE_PROXIMITY_THRESHOLD = 50
-
-# =============================================================================
-# Level Sources and Expected Levels
-# =============================================================================
-# Levels are organized by source (indicator). Each source has expected levels.
-# This allows the UI to show "Levels (KDL)", "Levels (MPL)", "Levels (MA)" separately.
-
-# KDL = Key Daily Levels indicator (static session levels sent once at market open)
-LEVELS_BY_SOURCE_KDL = [
-    "prior_rth_high",
-    "prior_rth_low",
-    "settlement",
-    "on_high",
-    "on_low",
-]
-
-# MPL = Market Profile Levels indicator (value area levels)
-LEVELS_BY_SOURCE_MPL = [
-    "val",
-    "vah",
-    "poc",
-]
-
-# MA = Moving Average indicator (dynamic EMAs updated throughout the day)
-LEVELS_BY_SOURCE_MA = [
-    "5m8EMA",
-    "5m21EMA",
-    "D8EMA",
-    "D21EMA",
-    "D50EMA",
-    "D200EMA",
-]
-
-# RVW = Rolling VWAP indicator (multi-timeframe VWAPs updated throughout the day)
-LEVELS_BY_SOURCE_RVW = [
-    "rvw_d",
-    "rvw_dalt",
-    "rvw_w",
-    "rvw_m",
-    "rvw_q",
-    "rvw_y",
-]
-
-# All level sources with their expected levels
-# Used by both live health checks and backtest availability
-LEVEL_SOURCES = {
-    "KDL": LEVELS_BY_SOURCE_KDL,
-    "MPL": LEVELS_BY_SOURCE_MPL,
-    "MA": LEVELS_BY_SOURCE_MA,
-    "RVW": LEVELS_BY_SOURCE_RVW,
-}
-
-# Significant levels for qualification are from these sources
-SIGNIFICANT_LEVEL_SOURCES = ["KDL", "MPL"]
 
 # Market Conditions fields
 CONDITIONS_FIELDS = [
@@ -184,13 +130,24 @@ class DayCheckResult:
 
     @property
     def overall_status(self) -> str:
-        """Determine overall status (worst of all checks)."""
+        """Determine overall status with source classification awareness.
+
+        - error: Any primary source (KDL, MPL) has error status
+        - degraded: Any secondary source (MA, RVW, 2DVW) entirely missing, or no conditions
+        - warning: Partial data or stale data
+        - ok: Everything present and fresh
+        """
+        for source_name, result in self.levels.items():
+            if source_name in PRIMARY_SOURCES and result.status == "error":
+                return "error"
+        for source_name, result in self.levels.items():
+            if source_name in SECONDARY_SOURCES and result.status == "error":
+                return "degraded"
+        if self.conditions.status == "error":
+            return "degraded"
         all_statuses = [r.status for r in self.levels.values()]
         all_statuses.append(self.conditions.status)
         all_statuses.append(self.zones.status)
-
-        if "error" in all_statuses:
-            return "error"
         if "warning" in all_statuses:
             return "warning"
         return "ok"
@@ -246,7 +203,7 @@ async def check_latest(
         # Check staleness for MA (dynamic) levels only, during market hours
         stale = []
         max_stale_minutes = None
-        if should_check_staleness and source in ("MA", "RVW"):
+        if should_check_staleness and source in DYNAMIC_SOURCES:
             for name in present:
                 level_data = all_levels[name]
                 if isinstance(level_data, dict) and "created_at" in level_data:

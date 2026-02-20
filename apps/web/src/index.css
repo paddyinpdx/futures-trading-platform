@@ -25,6 +25,9 @@
   --color-warning: oklch(75% 0.15 85);
   --color-warning-foreground: oklch(9% 0 0);
 
+  --color-degraded: oklch(65% 0.18 55);
+  --color-degraded-foreground: oklch(98% 0 0);
+
   --color-success: oklch(60% 0.15 145);
   --color-success-foreground: oklch(98% 0 0);
 

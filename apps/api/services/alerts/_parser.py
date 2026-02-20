@@ -15,7 +15,7 @@ Context Alert Prefixes:
 - MPL: Market Profile Levels (VAH, VAL, POC, etc.)
 - MA:  Moving Averages (EMAs, SMAs at various timeframes)
 - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
-- DVW: Daily VWAP (1-3 day anchored VWAPs)
+- 2DVW: 2-Day VWAP
 - SUP: S/R consolidation zone (support - breakout up)
 - RES: S/R consolidation zone (resistance - breakout down)
 """
@@ -72,13 +72,6 @@ RVW_DISPLAY_NAMES = {
     "M": "Monthly VWAP",
     "Q": "Quarterly VWAP",
     "Y": "Yearly VWAP",
-}
-
-# Display names for DVW (Daily VWAP 1-3 day) levels
-DVW_DISPLAY_NAMES = {
-    "1D": "1-Day VWAP",
-    "2D": "2-Day VWAP",
-    "3D": "3-Day VWAP",
 }
 
 # Display names for KDL (Key Daily Levels)
@@ -173,7 +166,7 @@ def is_context_alert(message: str) -> bool:
     if alert_type in trade_alert_sources:
         return False
 
-    # Everything else is a context alert (MA, RVW, DVW, FVG, KDL, MPL, etc.)
+    # Everything else is a context alert (MA, RVW, 2DVW, FVG, KDL, MPL, etc.)
     return True
 
 
@@ -193,7 +186,7 @@ def parse_context_alert(
     - MPL|MES1!|poc:6045|vah:6060|...     (Market Profile Levels)
     - MA|MES1!|5m8EMA|6048.75             (Moving Average)
     - RVW|MES1!|D|6045.25                 (Rolling VWAP)
-    - DVW|MES1!|2D|6042.75                (Daily VWAP)
+    - 2DVW|MES1!|6042.75                  (2-Day VWAP)
     - COND|SPX|Fade Longs|8.5|PRIME|...  (Conditions/Reversal Setup)
 
     Args:
@@ -249,9 +242,9 @@ def parse_context_alert(
     elif alert_type == "RVW":
         result = _parse_rvw_alert(ticker, parts[2:], message)
 
-    # Daily VWAP (single level format)
-    elif alert_type == "DVW":
-        result = _parse_dvw_alert(ticker, parts[2:], message)
+    # 2-Day VWAP (single level format)
+    elif alert_type == "2DVW":
+        result = _parse_2dvw_alert(ticker, parts[2:], message)
 
     # Price update (for trade management)
     elif alert_type == "PRICE":
@@ -537,46 +530,37 @@ def _parse_rvw_alert(
     )
 
 
-def _parse_dvw_alert(
+def _parse_2dvw_alert(
     ticker: str, parts: list[str], message: str = ""
 ) -> Optional[ParsedSingleLevelAlertDict]:
     """
-    Parse DVW (Daily VWAP 1-3 day) alert.
+    Parse 2DVW (2-Day VWAP) alert.
 
-    Two formats supported:
-    1. Level update: DVW|MES1!|2D|6042.75
-    2. Approach alert: DVW|SPX||approaching 2d VWAP|6042
+    Format: 2DVW|MES1!|6042.75
     """
-    if len(parts) < 2:
-        log_warning(f"Skipping invalid DVW alert: missing parts. Message: {message}")
+    if len(parts) < 1:
+        log_warning(f"Skipping invalid 2DVW alert: missing parts. Message: {message}")
         return None
 
     # Check if this is an approach alert (format: ||approaching...)
-    # parts[0] will be empty string (direction field) for approach alerts
     if parts[0] == "" or (parts[0] and "approaching" in parts[0].lower()):
-        # This is an approach alert, not a level update
-        # These are approach alerts, not level updates - skip for now
-        log_debug(f"Skipping DVW approach alert (not a level update): {message}")
+        log_debug(f"Skipping 2DVW approach alert (not a level update): {message}")
         return None
 
-    # Standard level update format
     try:
-        period = parts[0]  # e.g., "1D", "2D", "3D"
-        price = float(parts[1])
+        price = float(parts[0])
     except (ValueError, IndexError) as e:
-        log_warning(f"Skipping invalid DVW alert values: {e}. Message: {message}")
+        log_warning(f"Skipping invalid 2DVW alert values: {e}. Message: {message}")
         return None
-
-    display_name = DVW_DISPLAY_NAMES.get(period, f"{period} VWAP")
 
     return ParsedSingleLevelAlertDict(
         type="level",
         level_type="vwap",
         ticker=ticker,
-        name=f"dvw_{period.lower()}",
-        display_name=display_name,
+        name="2dvw",
+        display_name="2-Day VWAP",
         price=price,
-        source="DVW",
+        source="2DVW",
     )
 
 
