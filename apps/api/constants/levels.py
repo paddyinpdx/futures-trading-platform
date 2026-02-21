@@ -29,6 +29,22 @@ LEVEL_SOURCES: dict[str, list[str]] = {
 # Only intraday MAs; daily MAs are now DB-sourced from TV alerts.
 COMPUTED_MA_LEVELS: frozenset[str] = frozenset({"5m8EMA", "5m21EMA"})
 
+# Computed VWAP levels — derived from price+volume data, replacing stale TV snapshots.
+# Daily VWAP anchors at 21:00 PST (midnight ET), alt at 15:00 PST (Globex open).
+COMPUTED_VWAP_LEVELS: frozenset[str] = frozenset(
+    {
+        "rvw_d",
+        "rvw_dalt",
+        "rvw_dp1",
+        "rvw_dp2",
+        "rvw_dp3",
+        "rvw_dm1",
+        "rvw_dm2",
+        "rvw_dm3",
+        "2dvw",
+    }
+)
+
 # Seed values for daily EMA computation — TV's known values to bootstrap computation.
 # Without these, the 200-day EMA needs years of history to converge.
 # Monthly seeds correct for drift between our 4PM-ET close and TV's settlement price.
@@ -134,10 +150,14 @@ TIER_4_LEVELS: frozenset[str] = frozenset({"rvw_d", "rvw_dalt"})
 ALL_TIERED_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVELS | TIER_4_LEVELS
 
 # Import-time validation: every tiered level must be in a registered source OR computed set
-_all_registered = {name for names in LEVEL_SOURCES.values() for name in names} | COMPUTED_MA_LEVELS
+_all_registered = (
+    {name for names in LEVEL_SOURCES.values() for name in names}
+    | COMPUTED_MA_LEVELS
+    | COMPUTED_VWAP_LEVELS
+)
 _unregistered = ALL_TIERED_LEVELS - _all_registered
 if _unregistered:
     raise RuntimeError(
-        f"Levels in tier system but not in LEVEL_SOURCES or COMPUTED_MA_LEVELS: {_unregistered}. "
+        f"Levels in tier system but not in LEVEL_SOURCES/COMPUTED_*_LEVELS: {_unregistered}. "
         f"Add them to the appropriate source in constants/levels.py"
     )

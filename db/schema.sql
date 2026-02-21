@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict jubyFnoBcR6puR6xwTsiRuoDmtB4gRElmdOlAuHrAPBXkeUoDwxIW5ISMHRSymk
+\restrict dSBMbTX0Cs1udpY8GemSr7O2MnpiOl7Cc6UnFQ2Qb3absYmcXhrxEEbncoGvx2n
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -334,7 +334,8 @@ CREATE TABLE public.prices (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ticker character varying(20) NOT NULL,
     price numeric(10,2) NOT NULL,
-    source character varying(20) NOT NULL
+    source character varying(20) NOT NULL,
+    volume integer
 );
 
 
@@ -1486,5 +1487,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict jubyFnoBcR6puR6xwTsiRuoDmtB4gRElmdOlAuHrAPBXkeUoDwxIW5ISMHRSymk
+\unrestrict dSBMbTX0Cs1udpY8GemSr7O2MnpiOl7Cc6UnFQ2Qb3absYmcXhrxEEbncoGvx2n
 

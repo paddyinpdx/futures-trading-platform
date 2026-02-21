@@ -18,7 +18,15 @@ Naming conventions:
 from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, Literal, Optional, Protocol, TypedDict, Union
+from typing import (
+    TYPE_CHECKING,
+    Literal,
+    NotRequired,
+    Optional,
+    Protocol,
+    TypedDict,
+    Union,
+)
 
 if TYPE_CHECKING:
     from context.time import TimeContext
@@ -911,6 +919,7 @@ class PriceTimestampRow(TypedDict):
 
     timestamp: datetime
     price: float
+    volume: NotRequired[Optional[int]]
 
 
 class ReferencePriceRow(TypedDict):

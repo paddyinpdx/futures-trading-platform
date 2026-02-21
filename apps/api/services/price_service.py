@@ -69,8 +69,8 @@ class PriceService:
         self.get_trading_engine = get_trading_engine
         self._polling_task: Optional[asyncio.Task[None]] = None
         self._flush_task: Optional[asyncio.Task[None]] = None
-        # Buffer: list of (ticker, price, source, timestamp) tuples
-        self._price_buffer: list[tuple[str, float, str, datetime]] = []
+        # Buffer: list of (ticker, price, source, timestamp, cumulative_volume) tuples
+        self._price_buffer: list[tuple[str, float, str, datetime, Optional[int]]] = []
         # IBKR reconnection throttling — avoid log spam when gateway is unreachable
         self._ibkr_reconnect_logged: bool = False
         self._ibkr_reconnect_interval: int = 30  # seconds between reconnection attempts
@@ -137,9 +137,11 @@ class PriceService:
                         price = self._get_ibkr_price(ticker)
 
                         if price is not None:
+                            # Read cumulative volume alongside price
+                            cum_vol = self._get_ibkr_volume(ticker)
                             # Buffer for batch DB write
                             self._price_buffer.append(
-                                (ticker, price, "IBKR", datetime.now(pytz.UTC))
+                                (ticker, price, "IBKR", datetime.now(pytz.UTC), cum_vol)
                             )
                             # Broadcast + trade monitoring (no DB write)
                             await self.on_price_update(ticker, price, "IBKR")
@@ -261,19 +263,40 @@ class PriceService:
 
     @staticmethod
     def _downsample_prices(
-        prices: list[tuple[str, float, str, datetime]],
-    ) -> list[tuple[str, float, str, datetime]]:
-        """Keep only the latest price per ticker per PRICE_DB_STORAGE_INTERVAL_SECONDS bucket."""
-        # Key: (ticker, bucket_epoch) → (ticker, price, source, timestamp)
-        buckets: dict[tuple[str, int], tuple[str, float, str, datetime]] = {}
+        prices: list[tuple[str, float, str, datetime, Optional[int]]],
+    ) -> list[tuple[str, float, str, datetime, Optional[int]]]:
+        """Keep only the latest price per ticker per PRICE_DB_STORAGE_INTERVAL_SECONDS bucket.
+
+        Converts cumulative IBKR volume to per-interval delta volume by diffing
+        consecutive bucket values per ticker. This produces per-bar volume
+        consistent with Databento's per-bar volume.
+        """
+        # Key: (ticker, bucket_epoch) → (ticker, price, source, timestamp, cum_vol)
+        buckets: dict[tuple[str, int], tuple[str, float, str, datetime, Optional[int]]] = {}
         interval = PRICE_DB_STORAGE_INTERVAL_SECONDS
         for entry in prices:
-            ticker, _price, _source, ts = entry
+            ticker, _price, _source, ts, _cum_vol = entry
             bucket = int(ts.timestamp()) // interval
             key = (ticker, bucket)
             # Later entries overwrite earlier ones → keeps latest per bucket
             buckets[key] = entry
-        return list(buckets.values())
+
+        # Sort by (ticker, bucket) to compute delta volume
+        sorted_keys = sorted(buckets.keys())
+
+        result: list[tuple[str, float, str, datetime, Optional[int]]] = []
+        prev_cum: dict[str, int] = {}  # ticker → last cumulative volume
+        for key in sorted_keys:
+            ticker, price, source, ts, cum_vol = buckets[key]
+            delta_vol: Optional[int] = None
+            if cum_vol is not None:
+                prev = prev_cum.get(ticker)
+                if prev is not None and cum_vol >= prev:
+                    delta_vol = cum_vol - prev
+                # else: first bucket or volume reset — no delta
+                prev_cum[ticker] = cum_vol
+            result.append((ticker, price, source, ts, delta_vol))
+        return result
 
     # =========================================================================
     # Private methods - Price lookup implementations
@@ -292,6 +315,14 @@ class PriceService:
             return None
 
         return ibkr_client.get_price(ticker)
+
+    def _get_ibkr_volume(self, ticker: str) -> Optional[int]:
+        """Get cumulative session volume from IBKR (non-blocking read from cached Ticker)."""
+        ibkr_client = self._get_ibkr_client_instance()
+        if not ibkr_client or not ibkr_client.is_connected():
+            return None
+
+        return ibkr_client.get_volume(ticker)
 
     async def _get_db_historical_prices(
         self,

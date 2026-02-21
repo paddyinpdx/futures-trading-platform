@@ -103,6 +103,21 @@ def get_cache_stats() -> CacheStatsDict:
     )
 
 
+# Mapping from VWAP level name → (anchor_type, band_or_None)
+# Used by TimeContext.get_level() and TradeMonitoringService._compute_vwap_from_db_prices()
+_VWAP_LEVEL_MAP: dict[str, tuple[str, Optional[str]]] = {
+    "rvw_d": ("d", None),
+    "rvw_dalt": ("dalt", None),
+    "2dvw": ("2d", None),
+    "rvw_dp1": ("d", "+1"),
+    "rvw_dp2": ("d", "+2"),
+    "rvw_dp3": ("d", "+3"),
+    "rvw_dm1": ("d", "-1"),
+    "rvw_dm2": ("d", "-2"),
+    "rvw_dm3": ("d", "-3"),
+}
+
+
 @dataclass(kw_only=True)
 class TimeContext:
     """
@@ -145,6 +160,11 @@ class TimeContext:
 
     # Pre-loaded daily closes for daily MA computation (date, close_price)
     daily_closes: list[tuple[date, float]] = field(default_factory=list)
+
+    # Volume data parallel to prices and warmup_prices (same length, aligned by index).
+    # None means volume unavailable for that bar.
+    price_volumes: list[Optional[int]] = field(default_factory=list)
+    warmup_price_volumes: list[Optional[int]] = field(default_factory=list)
 
     # Lazily computed indicator cache: key = "5m8EMA" or "1m50SMA", value = [(bar_time, value)]
     _computed_emas: dict[str, list[tuple[datetime, float]]] = field(
@@ -244,9 +264,12 @@ class TimeContext:
         """
         Get a level value (e.g., EMA, support, resistance) at current simulation time.
 
+        For VWAP levels (rvw_d, rvw_dalt, 2dvw, bands), falls back to
+        computed values from price+volume data.
+
         Args:
             ticker: Ticker symbol
-            name: Level name (e.g., "5m8EMA", "prior_rth_high")
+            name: Level name (e.g., "5m8EMA", "prior_rth_high", "rvw_d")
 
         Returns:
             Level price as float, or None if not available
@@ -258,13 +281,21 @@ class TimeContext:
             return None
 
         ts_list = self._levels_by_name_ts.get(name)
-        if not ts_list:
-            return None
+        if ts_list:
+            idx = bisect_right(ts_list, self.current_time) - 1
+            if idx >= 0:
+                return self._levels_by_name[name][idx][1]
 
-        idx = bisect_right(ts_list, self.current_time) - 1
-        if idx < 0:
-            return None
-        return self._levels_by_name[name][idx][1]
+        # Fall back to computed VWAP if this is a VWAP level name
+        vwap_def = _VWAP_LEVEL_MAP.get(name)
+        if vwap_def and self.price_volumes:
+            anchor_type, band = vwap_def
+            if band is None:
+                return self.get_computed_vwap(ticker, anchor_type)
+            else:
+                return self.get_computed_vwap_band(ticker, anchor_type, band)
+
+        return None
 
     def get_level_at(self, ts: datetime, ticker: str, name: str) -> Optional[float]:
         """
@@ -294,6 +325,9 @@ class TimeContext:
         """
         Get all levels as a dictionary at current simulation time.
 
+        Includes computed VWAP levels (rvw_d, rvw_dalt, 2dvw) if volume data
+        is available. These replace stale TV-sourced snapshots.
+
         Args:
             ticker: Ticker symbol
 
@@ -303,7 +337,7 @@ class TimeContext:
         if ticker != self.ticker:
             return {}
 
-        if not self.current_time or not self._levels_by_name:
+        if not self.current_time:
             return {}
 
         result: dict[str, LevelLookupDict] = {}
@@ -318,6 +352,24 @@ class TimeContext:
                     created_at=ts,
                     ticker=ticker,
                 )
+
+        # Inject computed VWAP levels (tiered levels used by KL TP resolution)
+        _VWAP_LEVEL_DEFS: list[tuple[str, str, str]] = [
+            ("rvw_d", "d", "Daily VWAP"),
+            ("rvw_dalt", "dalt", "Daily Alt VWAP"),
+            ("2dvw", "2d", "2-Day VWAP"),
+        ]
+        if self.price_volumes:
+            for level_name, anchor_type, display_name in _VWAP_LEVEL_DEFS:
+                vwap_val = self.get_computed_vwap(ticker, anchor_type)
+                if vwap_val is not None:
+                    result[level_name] = LevelLookupDict(
+                        price=vwap_val,
+                        display_name=display_name,
+                        created_at=self.current_time,
+                        ticker=ticker,
+                    )
+
         return result
 
     def get_levels_at(self, ts: datetime, ticker: str) -> dict[str, LevelLookupDict]:
@@ -650,6 +702,138 @@ class TimeContext:
             return None
         return series[idx][1]
 
+    def get_computed_vwap(self, ticker: str, anchor_type: str) -> Optional[float]:
+        """
+        Compute VWAP from pre-loaded price+volume data and return value at current_time.
+
+        Lazily computes and caches the full VWAP series. Subsequent lookups
+        are a simple bisect-based search in the cached series.
+
+        Args:
+            ticker: Ticker symbol (must match context ticker)
+            anchor_type: "d" (daily), "dalt" (daily alt), "2d" (2-day)
+
+        Returns:
+            VWAP value at current_time, or None if insufficient data
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.current_time or not self.prices or not self.price_volumes:
+            return None
+
+        from utils.indicators import compute_vwap, get_vwap_anchor_resets
+
+        cache_key = f"vwap_{anchor_type}"
+
+        if cache_key not in self._computed_emas:
+            # For 2DVW, include warmup prices (previous session)
+            if anchor_type == "2d" and self.warmup_prices and self.warmup_price_volumes:
+                all_prices = self.warmup_prices + self.prices
+                all_volumes = self.warmup_price_volumes + self.price_volumes
+            else:
+                all_prices = self.prices
+                all_volumes = self.price_volumes
+
+            # Build (timestamp, price, volume) bars
+            bars: list[tuple[datetime, float, int]] = []
+            for i, (ts, price) in enumerate(all_prices):
+                vol = all_volumes[i] if i < len(all_volumes) else None
+                if vol is not None and vol > 0:
+                    bars.append((ts, price, vol))
+
+            if not bars:
+                return None
+
+            # Generate anchor resets for the date range
+            anchor_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], anchor_type)
+
+            vwap_series = compute_vwap(bars, anchor_resets)
+
+            ts_list: list[datetime] = [ts for ts, _ in vwap_series]
+            self._computed_emas[cache_key] = vwap_series
+            self._computed_emas_ts[cache_key] = ts_list
+
+        series = self._computed_emas[cache_key]
+        if not series:
+            return None
+
+        ts_list = self._computed_emas_ts[cache_key]
+        idx = bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None
+        return series[idx][1]
+
+    def get_computed_vwap_band(self, ticker: str, anchor_type: str, band: str) -> Optional[float]:
+        """
+        Get VWAP std dev band value at current_time.
+
+        Args:
+            ticker: Ticker symbol
+            anchor_type: "d" (daily), "dalt" (daily alt)
+            band: Band identifier: "+1", "+2", "+3", "-1", "-2", "-3"
+
+        Returns:
+            Band value at current_time, or None if insufficient data
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.current_time or not self.prices or not self.price_volumes:
+            return None
+
+        # Parse band: "+1" → multiplier=1.0, upper; "-2" → multiplier=2.0, lower
+        try:
+            mult = float(band.lstrip("+-"))
+        except ValueError:
+            return None
+        is_upper = band.startswith("+")
+
+        from utils.indicators import compute_vwap_bands, get_vwap_anchor_resets
+
+        # Cache key per (anchor_type, multiplier, direction)
+        direction = "p" if is_upper else "m"
+        cache_key = f"vwap_{anchor_type}_{direction}{int(mult)}"
+
+        if cache_key not in self._computed_emas:
+            all_prices = self.prices
+            all_volumes = self.price_volumes
+
+            bars: list[tuple[datetime, float, int]] = []
+            for i, (ts, price) in enumerate(all_prices):
+                vol = all_volumes[i] if i < len(all_volumes) else None
+                if vol is not None and vol > 0:
+                    bars.append((ts, price, vol))
+
+            if not bars:
+                return None
+
+            anchor_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], anchor_type)
+            bands = compute_vwap_bands(bars, anchor_resets, [mult])
+
+            if mult not in bands:
+                return None
+
+            band_data = bands[mult]
+            # band_data is [(timestamp, upper, lower)]
+            series: list[tuple[datetime, float]] = [
+                (ts, upper if is_upper else lower) for ts, upper, lower in band_data
+            ]
+            ts_list: list[datetime] = [ts for ts, _ in series]
+
+            self._computed_emas[cache_key] = series
+            self._computed_emas_ts[cache_key] = ts_list
+
+        series = self._computed_emas[cache_key]
+        if not series:
+            return None
+
+        ts_list = self._computed_emas_ts[cache_key]
+        idx = bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None
+        return series[idx][1]
+
 
 # =============================================================================
 # MA Level Definitions — computed from price data, not DB
@@ -781,6 +965,8 @@ async def load_time_context(
             market_conditions=cached.market_conditions,
             warmup_prices=cached.warmup_prices,
             daily_closes=cached.daily_closes,
+            price_volumes=cached.price_volumes,
+            warmup_price_volumes=cached.warmup_price_volumes,
         )
 
     from services.price_service import get_price_service
@@ -788,6 +974,7 @@ async def load_time_context(
     # Use PriceService if available, otherwise fall back to direct loading
     price_service = get_price_service()
 
+    price_volumes: list[Optional[int]]
     if price_service:
         # Use unified PriceService (same fallback chain as live trading)
         price_data = await price_service.get_historical_prices(
@@ -795,12 +982,17 @@ async def load_time_context(
             target_date=backtest_date,
         )
         prices = [(p["timestamp"], p["price"]) for p in price_data]
+        price_volumes = [p.get("volume") for p in price_data]
     else:
         # Fallback: Direct DB loading (for when PriceService not initialized)
         prices = await _load_historical_prices_direct(db_pool, ticker, backtest_date, tz)
+        price_volumes = [None] * len(prices)
 
     # Load warmup prices (previous 45 cal days) for EMA seeding (supports 15m 800 EMA)
-    warmup_prices = await _load_warmup_prices(db_pool, ticker, backtest_date, tz)
+    # Also loads volume for 2-day VWAP computation
+    warmup_prices, warmup_price_volumes = await _load_warmup_prices(
+        db_pool, ticker, backtest_date, tz
+    )
 
     # Load daily closes (~300 cal days) for daily MA computation
     daily_closes = await _load_daily_closes(db_pool, ticker, backtest_date, tz)
@@ -844,6 +1036,12 @@ async def load_time_context(
             levels.extend(daily_ma_levels)
             # Re-sort by timestamp to maintain chronological order
             levels.sort(key=lambda l: l["timestamp"])
+
+    # Remove DB-sourced VWAP levels — computed VWAP values replace stale TV snapshots.
+    # Weekly/monthly/quarterly/yearly VWAPs stay from TV (not computed locally).
+    from constants.levels import COMPUTED_VWAP_LEVELS
+
+    levels = [l for l in levels if l["name"] not in COMPUTED_VWAP_LEVELS]
 
     # Load zones — include zones from prior days that are still active
     # (matches live behavior: all non-invalidated zones are visible)
@@ -939,6 +1137,8 @@ async def load_time_context(
         market_conditions=market_conditions,
         warmup_prices=warmup_prices,
         daily_closes=daily_closes,
+        price_volumes=price_volumes,
+        warmup_price_volumes=warmup_price_volumes,
     )
 
     # Cache for future use
@@ -990,7 +1190,7 @@ async def _load_warmup_prices(
     ticker: str,
     backtest_date: date,
     tz: "pytz.BaseTzInfo",
-) -> list[tuple[datetime, float]]:
+) -> tuple[list[tuple[datetime, float]], list[Optional[int]]]:
     """
     Load downsampled prices from the 45 calendar days before backtest_date for EMA warmup.
 
@@ -1000,6 +1200,7 @@ async def _load_warmup_prices(
     from candle closes (smallest timeframe: 5m).
 
     The 45-day window supports the 15m 800 EMA which needs ~35 trading days of data.
+    Also loads volume for 2-day VWAP computation.
 
     Args:
         db_pool: asyncpg connection pool
@@ -1008,7 +1209,8 @@ async def _load_warmup_prices(
         tz: Timezone
 
     Returns:
-        List of (timestamp, price) tuples sorted chronologically
+        Tuple of (prices, volumes) where prices is [(timestamp, price)] and
+        volumes is [Optional[int]], both sorted chronologically and aligned by index.
     """
     from datetime import timedelta
 
@@ -1017,8 +1219,8 @@ async def _load_warmup_prices(
 
     rows = await db_pool.fetch(
         """
-        SELECT price, timestamp FROM (
-            SELECT price, created_at as timestamp,
+        SELECT price, timestamp, volume FROM (
+            SELECT price, created_at as timestamp, volume,
                    ROW_NUMBER() OVER (
                        PARTITION BY (EXTRACT(EPOCH FROM created_at)::bigint / 300)
                        ORDER BY created_at DESC
@@ -1038,12 +1240,13 @@ async def _load_warmup_prices(
     )
 
     warmup = [(row["timestamp"], float(row["price"])) for row in rows]
+    warmup_volumes: list[Optional[int]] = [row["volume"] for row in rows]
     if warmup:
         log_debug(
             f"[WARMUP] Loaded {len(warmup)} warmup candle closes for {ticker} "
             f"({warmup_start} to {warmup_end})"
         )
-    return warmup
+    return warmup, warmup_volumes
 
 
 async def _load_daily_closes(
@@ -1154,7 +1357,7 @@ async def compute_ma_levels_for_date(
             )
 
     # Load intraday prices (target_date + warmup) for intraday MAs
-    warmup_prices = await _load_warmup_prices(db_pool, ticker, target_date, tz)
+    warmup_prices, _warmup_vols = await _load_warmup_prices(db_pool, ticker, target_date, tz)
     day_prices_raw = await db_pool.fetch(
         """
         SELECT price, created_at as timestamp

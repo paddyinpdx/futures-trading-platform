@@ -117,6 +117,30 @@ class IBKRClient:
 
         return None
 
+    def get_volume(self, ticker: str) -> Optional[int]:
+        """
+        Get cumulative session volume for a ticker (non-blocking read from cache).
+
+        ib_async updates Ticker objects in the background. This just reads
+        the cached volume — no network call.
+
+        Args:
+            ticker: Internal ticker (e.g., "MES", "MNQ")
+
+        Returns:
+            Cumulative session volume as int, or None if not available
+        """
+        ib_ticker = self._tickers.get(ticker)
+        if ib_ticker is None:
+            return None
+
+        import math
+
+        vol = ib_ticker.volume
+        if vol is not None and not math.isnan(vol) and vol > 0:
+            return int(vol)
+        return None
+
     # =========================================================================
     # Order Management
     # =========================================================================

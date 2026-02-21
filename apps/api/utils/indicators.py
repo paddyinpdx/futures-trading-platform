@@ -229,3 +229,160 @@ def build_daily_closes(
         daily[trading_date] = price
 
     return sorted(daily.items())
+
+
+# =============================================================================
+# VWAP Computation
+# =============================================================================
+
+
+def get_vwap_anchor_resets(
+    start: datetime,
+    end: datetime,
+    anchor_type: str,
+) -> list[datetime]:
+    """
+    Generate VWAP anchor reset timestamps for a date range.
+
+    Args:
+        start: Range start (timezone-aware)
+        end: Range end (timezone-aware)
+        anchor_type: "d" (daily, 21:00 PST = midnight ET),
+                     "dalt" (daily alt, 15:00 PST = 6 PM ET / Globex open),
+                     "2d" (2-day, same as daily but every other session)
+
+    Returns:
+        Sorted list of reset timestamps (timezone-aware, US/Pacific)
+    """
+    pacific = pytz.timezone("US/Pacific")
+
+    if anchor_type == "d":
+        anchor_hour = 21  # 21:00 PST = midnight ET
+    elif anchor_type in ("dalt", "2d"):
+        anchor_hour = 15  # 15:00 PST = 6 PM ET (CME Globex open)
+    else:
+        raise ValueError(f"Unknown VWAP anchor type: {anchor_type!r}")
+
+    # Start from the day before range start to catch the anchor before first bar
+    current_date = (start.astimezone(pacific) - timedelta(days=2)).date()
+    end_date = end.astimezone(pacific).date() + timedelta(days=1)
+
+    resets: list[datetime] = []
+    while current_date <= end_date:
+        reset_dt = pacific.localize(
+            datetime(current_date.year, current_date.month, current_date.day, anchor_hour, 0, 0)
+        )
+        if reset_dt <= end:
+            resets.append(reset_dt)
+        current_date += timedelta(days=1)
+
+    resets.sort()
+
+    # For 2-day VWAP: keep every other reset
+    if anchor_type == "2d" and len(resets) > 1:
+        resets = resets[::2]
+
+    return resets
+
+
+def compute_vwap(
+    bars: list[tuple[datetime, float, int]],
+    anchor_resets: list[datetime],
+) -> list[tuple[datetime, float]]:
+    """
+    Compute VWAP from price+volume bars with anchor resets.
+
+    Formula: cumulative SUM(price * volume) / SUM(volume), resetting at each anchor.
+
+    Args:
+        bars: Sorted list of (timestamp, price, volume) tuples.
+              Bars with volume=0 or None are skipped.
+        anchor_resets: Sorted reset timestamps. VWAP cumulatives reset at each anchor.
+
+    Returns:
+        List of (timestamp, vwap_value) for each bar with valid volume.
+    """
+    if not bars:
+        return []
+
+    result: list[tuple[datetime, float]] = []
+    cum_pv = 0.0  # cumulative price * volume
+    cum_v = 0  # cumulative volume
+    reset_idx = 0
+
+    for ts, price, volume in bars:
+        if volume is None or volume <= 0:
+            continue
+
+        # Check if we've passed an anchor reset
+        while reset_idx < len(anchor_resets) and ts >= anchor_resets[reset_idx]:
+            cum_pv = 0.0
+            cum_v = 0
+            reset_idx += 1
+
+        cum_pv += price * volume
+        cum_v += volume
+
+        if cum_v > 0:
+            result.append((ts, cum_pv / cum_v))
+
+    return result
+
+
+def compute_vwap_bands(
+    bars: list[tuple[datetime, float, int]],
+    anchor_resets: list[datetime],
+    multipliers: list[float] | None = None,
+) -> dict[float, list[tuple[datetime, float, float]]]:
+    """
+    Compute VWAP standard deviation bands.
+
+    VWAP std dev = sqrt(SUM(volume * (price - vwap)^2) / SUM(volume))
+
+    Args:
+        bars: Sorted list of (timestamp, price, volume) tuples.
+        anchor_resets: Sorted reset timestamps.
+        multipliers: Band multipliers (default [1.0, 2.0, 3.0]).
+
+    Returns:
+        Dict mapping multiplier → [(timestamp, upper_band, lower_band)]
+    """
+    import math
+
+    if multipliers is None:
+        multipliers = [1.0, 2.0, 3.0]
+
+    if not bars:
+        return {m: [] for m in multipliers}
+
+    result: dict[float, list[tuple[datetime, float, float]]] = {m: [] for m in multipliers}
+    cum_pv = 0.0
+    cum_v = 0
+    cum_pv2 = 0.0  # cumulative price^2 * volume (for variance)
+    reset_idx = 0
+
+    for ts, price, volume in bars:
+        if volume is None or volume <= 0:
+            continue
+
+        # Check if we've passed an anchor reset
+        while reset_idx < len(anchor_resets) and ts >= anchor_resets[reset_idx]:
+            cum_pv = 0.0
+            cum_v = 0
+            cum_pv2 = 0.0
+            reset_idx += 1
+
+        cum_pv += price * volume
+        cum_v += volume
+        cum_pv2 += price * price * volume
+
+        if cum_v > 0:
+            vwap = cum_pv / cum_v
+            # Variance = E[X^2] - E[X]^2 = SUM(v*p^2)/SUM(v) - vwap^2
+            variance = cum_pv2 / cum_v - vwap * vwap
+            stddev = math.sqrt(max(variance, 0.0))
+
+            for mult in multipliers:
+                result[mult].append((ts, vwap + mult * stddev, vwap - mult * stddev))
+
+    return result

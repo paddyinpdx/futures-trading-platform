@@ -12,7 +12,14 @@ from datetime import datetime, timedelta
 import pytest
 
 from constants.market import ET_TZ
-from utils.indicators import build_candles_from_ticks, compute_ema, parse_timeframe_minutes
+from utils.indicators import (
+    build_candles_from_ticks,
+    compute_ema,
+    compute_vwap,
+    compute_vwap_bands,
+    get_vwap_anchor_resets,
+    parse_timeframe_minutes,
+)
 
 ET = ET_TZ
 
@@ -225,3 +232,221 @@ class TestComputeEma:
         for i in range(7):
             assert result[i] is None
         assert result[7] is not None  # SMA at index period-1
+
+
+# =============================================================================
+# Test: get_vwap_anchor_resets
+# =============================================================================
+
+
+class TestGetVwapAnchorResets:
+    def test_daily_anchors_at_21_pst(self):
+        """Daily VWAP anchors at 21:00 PST (midnight ET)."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        start = pacific.localize(datetime(2026, 2, 10, 6, 0, 0))
+        end = pacific.localize(datetime(2026, 2, 10, 13, 0, 0))
+
+        resets = get_vwap_anchor_resets(start, end, "d")
+
+        # Should include resets at 21:00 PST on days leading up to and including start
+        assert len(resets) > 0
+        for r in resets:
+            assert r.hour == 21
+            assert r.minute == 0
+
+    def test_daily_alt_anchors_at_15_pst(self):
+        """Daily alt VWAP anchors at 15:00 PST (Globex open)."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        start = pacific.localize(datetime(2026, 2, 10, 6, 0, 0))
+        end = pacific.localize(datetime(2026, 2, 10, 13, 0, 0))
+
+        resets = get_vwap_anchor_resets(start, end, "dalt")
+
+        assert len(resets) > 0
+        for r in resets:
+            assert r.hour == 15
+            assert r.minute == 0
+
+    def test_2d_anchors_every_other_session(self):
+        """2-day VWAP resets every other session."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        start = pacific.localize(datetime(2026, 2, 8, 6, 0, 0))
+        end = pacific.localize(datetime(2026, 2, 12, 13, 0, 0))
+
+        daily_resets = get_vwap_anchor_resets(start, end, "dalt")
+        two_day_resets = get_vwap_anchor_resets(start, end, "2d")
+
+        # 2-day should have roughly half the resets of daily alt
+        assert len(two_day_resets) < len(daily_resets)
+
+    def test_unknown_anchor_type_raises(self):
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        start = pacific.localize(datetime(2026, 2, 10, 6, 0, 0))
+        end = pacific.localize(datetime(2026, 2, 10, 13, 0, 0))
+
+        with pytest.raises(ValueError, match="Unknown VWAP anchor type"):
+            get_vwap_anchor_resets(start, end, "weekly")
+
+
+# =============================================================================
+# Test: compute_vwap
+# =============================================================================
+
+
+class TestComputeVwap:
+    def _make_bars(
+        self, base_time: datetime, prices: list[float], volumes: list[int]
+    ) -> list[tuple[datetime, float, int]]:
+        """Create bars from prices and volumes starting at base_time, 5s apart."""
+        return [
+            (base_time + timedelta(seconds=i * 5), p, v)
+            for i, (p, v) in enumerate(zip(prices, volumes, strict=True))
+        ]
+
+    def test_empty_bars(self):
+        assert compute_vwap([], []) == []
+
+    def test_single_bar(self):
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = [(base, 6000.0, 100)]
+
+        result = compute_vwap(bars, [])
+
+        assert len(result) == 1
+        assert result[0][1] == pytest.approx(6000.0)
+
+    def test_equal_volume_is_simple_average(self):
+        """With equal volumes, VWAP = simple average of prices."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = self._make_bars(base, [100.0, 102.0, 104.0], [10, 10, 10])
+
+        result = compute_vwap(bars, [])
+
+        # SUM(p*v)/SUM(v) = (100*10 + 102*10 + 104*10) / 30 = 3060/30 = 102
+        assert len(result) == 3
+        assert result[-1][1] == pytest.approx(102.0)
+
+    def test_volume_weighted(self):
+        """Higher volume bar should pull VWAP toward its price."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        # Bar 1: price 100, volume 10. Bar 2: price 200, volume 90.
+        bars = self._make_bars(base, [100.0, 200.0], [10, 90])
+
+        result = compute_vwap(bars, [])
+
+        # SUM(p*v)/SUM(v) = (100*10 + 200*90) / 100 = 19000/100 = 190
+        assert result[-1][1] == pytest.approx(190.0)
+
+    def test_zero_volume_bars_skipped(self):
+        """Bars with zero volume are skipped."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = [
+            (base, 100.0, 10),
+            (base + timedelta(seconds=5), 200.0, 0),  # skipped
+            (base + timedelta(seconds=10), 150.0, 10),
+        ]
+
+        result = compute_vwap(bars, [])
+
+        # Only bars 1 and 3: (100*10 + 150*10) / 20 = 2500/20 = 125
+        assert len(result) == 2
+        assert result[-1][1] == pytest.approx(125.0)
+
+    def test_anchor_reset_restarts_accumulation(self):
+        """VWAP resets at anchor points."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        reset_time = base + timedelta(seconds=10)
+
+        bars = [
+            (base, 100.0, 10),
+            (base + timedelta(seconds=5), 110.0, 10),
+            # Reset happens at +10s
+            (base + timedelta(seconds=10), 200.0, 10),
+            (base + timedelta(seconds=15), 210.0, 10),
+        ]
+
+        result = compute_vwap(bars, [reset_time])
+
+        # Before reset: VWAP = (100*10 + 110*10) / 20 = 105
+        assert result[1][1] == pytest.approx(105.0)
+        # After reset: VWAP = (200*10 + 210*10) / 20 = 205
+        assert result[3][1] == pytest.approx(205.0)
+
+    def test_constant_price_returns_that_price(self):
+        """VWAP of constant price = that price regardless of volume."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = self._make_bars(base, [50.0] * 10, [v * 100 for v in range(1, 11)])
+
+        result = compute_vwap(bars, [])
+
+        for _, vwap in result:
+            assert vwap == pytest.approx(50.0)
+
+
+# =============================================================================
+# Test: compute_vwap_bands
+# =============================================================================
+
+
+class TestComputeVwapBands:
+    def test_empty_bars(self):
+        result = compute_vwap_bands([], [])
+        assert result == {1.0: [], 2.0: [], 3.0: []}
+
+    def test_constant_price_zero_stddev(self):
+        """With constant prices, std dev = 0, so bands = VWAP."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = [(base + timedelta(seconds=i * 5), 100.0, 10) for i in range(5)]
+
+        result = compute_vwap_bands(bars, [], multipliers=[1.0])
+
+        assert len(result[1.0]) == 5
+        for _ts, upper, lower in result[1.0]:
+            # VWAP = 100, stddev = 0 → upper = lower = 100
+            assert upper == pytest.approx(100.0)
+            assert lower == pytest.approx(100.0)
+
+    def test_bands_symmetric_around_vwap(self):
+        """Upper and lower bands are symmetric around VWAP."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = [
+            (base, 100.0, 50),
+            (base + timedelta(seconds=5), 110.0, 50),
+        ]
+
+        result = compute_vwap_bands(bars, [], multipliers=[1.0])
+
+        # After bar 2: VWAP = 105, check symmetry
+        last = result[1.0][-1]
+        ts, upper, lower = last
+        vwap = (upper + lower) / 2
+        assert vwap == pytest.approx(105.0)
+        assert (upper - vwap) == pytest.approx(vwap - lower)
+
+    def test_higher_multiplier_wider_bands(self):
+        """3x band is wider than 1x band."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = [
+            (base, 100.0, 50),
+            (base + timedelta(seconds=5), 110.0, 50),
+            (base + timedelta(seconds=10), 95.0, 50),
+        ]
+
+        result = compute_vwap_bands(bars, [], multipliers=[1.0, 3.0])
+
+        last_1x = result[1.0][-1]
+        last_3x = result[3.0][-1]
+
+        width_1x = last_1x[1] - last_1x[2]
+        width_3x = last_3x[1] - last_3x[2]
+
+        assert width_3x > width_1x
+        assert width_3x == pytest.approx(width_1x * 3, rel=1e-6)

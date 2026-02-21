@@ -215,7 +215,7 @@ class PriceRepository(BaseRepository):
 
         rows = await self.fetch(
             """
-            SELECT price, created_at as timestamp
+            SELECT price, created_at as timestamp, volume
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE $2) = $3
@@ -228,7 +228,12 @@ class PriceRepository(BaseRepository):
         )
 
         return [
-            PriceTimestampRow(timestamp=row["timestamp"], price=float(row["price"])) for row in rows
+            PriceTimestampRow(
+                timestamp=row["timestamp"],
+                price=float(row["price"]),
+                volume=row["volume"],
+            )
+            for row in rows
         ]
 
     async def insert_bulk_prices(
@@ -253,11 +258,11 @@ class PriceRepository(BaseRepository):
         if not prices:
             return 0
 
-        args = [(ticker, p["price"], p["timestamp"], source) for p in prices]
+        args = [(ticker, p["price"], p["timestamp"], source, p.get("volume")) for p in prices]
         await self.db.executemany(
             """
-            INSERT INTO prices (ticker, price, created_at, source)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO prices (ticker, price, created_at, source, volume)
+            VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT (ticker, created_at, source) DO NOTHING
             """,
             args,
@@ -266,7 +271,7 @@ class PriceRepository(BaseRepository):
 
     async def insert_prices_batch(
         self,
-        prices: list[tuple[str, float, str, datetime]],
+        prices: list[tuple[str, float, str, datetime, Optional[int]]],
     ) -> int:
         """
         Batch insert prices from mixed tickers using executemany.
@@ -274,7 +279,7 @@ class PriceRepository(BaseRepository):
         Used by PriceService's flush loop to write buffered prices.
 
         Args:
-            prices: List of (ticker, price, source, timestamp) tuples
+            prices: List of (ticker, price, source, timestamp, volume) tuples
 
         Returns:
             Count of prices inserted (len of input; ON CONFLICT skips are silent)
@@ -283,13 +288,13 @@ class PriceRepository(BaseRepository):
             return 0
 
         args = [
-            (self.normalize_ticker(ticker), price, ts, source)
-            for ticker, price, source, ts in prices
+            (self.normalize_ticker(ticker), price, ts, source, volume)
+            for ticker, price, source, ts, volume in prices
         ]
         await self.db.executemany(
             """
-            INSERT INTO prices (ticker, price, created_at, source)
-            VALUES ($1, $2, $3, $4)
+            INSERT INTO prices (ticker, price, created_at, source, volume)
+            VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT (ticker, created_at, source) DO NOTHING
             """,
             args,
