@@ -158,9 +158,22 @@ function IBKRHealthTooltip({ health }: { health: IBKRHealth | null }) {
   )
 }
 
-function DataHealthTooltip({ health }: { health: AlertsHealth | null }) {
+function DataHealthTooltip(
+  { health, isMarketOpen, status }: {
+    health: AlertsHealth | null
+    isMarketOpen: boolean | null
+    status: DataStatus
+  },
+) {
+  if (isMarketOpen === false) {
+    return <p className='text-xs text-blue-200'>Market closed</p>
+  }
   if (!health) {
-    return <p className='text-xs text-blue-200'>Loading...</p>
+    return (
+      <p className='text-xs text-blue-200'>
+        {status === 'error' ? 'Unavailable — check API logs' : 'Loading...'}
+      </p>
+    )
   }
 
   const levelSources = Object.entries(health.levels)
@@ -234,6 +247,7 @@ export function ConnectionStatus() {
   const [ibkrHealth, setIbkrHealth] = useState<IBKRHealth | null>(null)
   const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
   const [dataHealth, setDataHealth] = useState<AlertsHealth | null>(null)
+  const [isMarketOpen, setIsMarketOpen] = useState<boolean | null>(null)
   const prevConnected = useRef(connected)
 
   // Dismiss all error toasts when API reconnects
@@ -246,17 +260,26 @@ export function ConnectionStatus() {
 
   useEffect(() => {
     const checkHealth = async () => {
-      // Check IBKR health (from /health endpoint)
+      // Check IBKR health + market status (from /health endpoint)
+      let marketOpen = false
       try {
         const status = await api.getStatus(true)
         setIbkrConnected(status.ibkr_connected === true)
         setIbkrHealth(status.ibkr ?? null)
+        marketOpen = status.is_market_open === true
+        setIsMarketOpen(marketOpen)
       } catch {
         setIbkrConnected(false)
         setIbkrHealth(null)
+        setIsMarketOpen(null)
       }
 
-      // Check qualification data availability
+      // Check qualification data availability (only when market is open)
+      if (!marketOpen) {
+        setDataStatus('unknown')
+        setDataHealth(null)
+        return
+      }
       try {
         const qualData = await api.getAlertsQualDataAvailability(true)
         setDataStatus(qualData.overall_status)
@@ -343,7 +366,11 @@ export function ConnectionStatus() {
             align='end'
             className='w-72 p-3 bg-blue-600 text-white border-blue-700'
           >
-            <DataHealthTooltip health={dataHealth} />
+            <DataHealthTooltip
+              health={dataHealth}
+              isMarketOpen={isMarketOpen}
+              status={dataStatus}
+            />
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
