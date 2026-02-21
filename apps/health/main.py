@@ -146,6 +146,19 @@ async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 
 
+async def send_tts(client: httpx.AsyncClient, message: str) -> None:
+    """Announce health transition via TTS. Silently fails if API is unreachable."""
+    try:
+        await client.post(
+            f"{API_INTERNAL_URL}/tts/announce",
+            json={"message": message},
+            timeout=5.0,
+        )
+        log_info(f"TTS sent: {message}", "🔊")
+    except Exception:
+        pass  # API may be down — SMS is the fallback
+
+
 def send_sms(sns_client: Any, message: str) -> None:  # type: ignore[explicit-any]  # boto3 SNS client
     """Send SMS via AWS SNS topic."""
     if not SNS_TOPIC_ARN:
@@ -218,7 +231,7 @@ async def run_checks(
         return_exceptions=True,
     )
 
-    for (name, _fn), result in zip(monitors_to_run.items(), results):
+    for (name, _fn), result in zip(monitors_to_run.items(), results, strict=True):
         state = states[name]
 
         if isinstance(result, BaseException):
@@ -234,19 +247,19 @@ async def run_checks(
                 state.status = Status.HEALTHY
                 if state.last_alerted_status == Status.UNHEALTHY:
                     send_sms(sns_client, f"[Keryx] {name} recovered")
+                    await send_tts(client, f"{name} recovered")
                     state.last_alerted_status = Status.HEALTHY
                 log_info(f"{name}: recovered", "✅")
         else:
             state.consecutive_failures += 1
             state.last_failure_reason = reason
 
-            if (
-                state.consecutive_failures >= FAILURE_THRESHOLD
-                and state.status == Status.HEALTHY
-            ):
+            if state.consecutive_failures >= FAILURE_THRESHOLD and state.status == Status.HEALTHY:
                 # Failure transition
                 state.status = Status.UNHEALTHY
                 send_sms(sns_client, f"[Keryx] {name} is down: {reason}")
+                if name != "Keryx API":
+                    await send_tts(client, f"{name} is down: {reason}")
                 state.last_alerted_status = Status.UNHEALTHY
                 log_warning(f"{name}: UNHEALTHY — {reason}")
             elif state.status == Status.UNHEALTHY:
@@ -254,7 +267,10 @@ async def run_checks(
                 log_warning(f"{name}: still unhealthy ({state.consecutive_failures}) — {reason}")
             else:
                 # Transient failure, not yet at threshold
-                log_info(f"{name}: failure {state.consecutive_failures}/{FAILURE_THRESHOLD} — {reason}", "⏳")
+                log_info(
+                    f"{name}: failure {state.consecutive_failures}/{FAILURE_THRESHOLD} — {reason}",
+                    "⏳",
+                )
 
 
 async def main() -> None:
@@ -262,9 +278,7 @@ async def main() -> None:
     log_info("Keryx Health Monitor starting", "🏥")
     log_info(f"Config: interval={CHECK_INTERVAL}s, threshold={FAILURE_THRESHOLD}")
 
-    states: dict[str, MonitorState] = {
-        name: MonitorState(name=name) for name in ALL_MONITORS
-    }
+    states: dict[str, MonitorState] = {name: MonitorState(name=name) for name in ALL_MONITORS}
 
     # Initialize SNS client (None if no credentials — logs warnings instead)
     sns_client = None
