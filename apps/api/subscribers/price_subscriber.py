@@ -772,88 +772,89 @@ def register_subscribers(
         get_profile_config_service: Function returning ProfileConfigService
     """
     # Price event subscribers
+    # live_only=True: WebSocket broadcast, skipped in backtest (~15k calls/day saved)
     price_updated = PriceUpdatedSubscriber()
-    event_bus.subscribe("PriceUpdatedEvent", price_updated.handle)
+    event_bus.subscribe("PriceUpdatedEvent", price_updated.handle, live_only=True)
 
     if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,
             get_profile_config_service=get_profile_config_service,
         )
-        event_bus.subscribe("PriceUpdatedEvent", monitoring.handle)
+        event_bus.subscribe("PriceUpdatedEvent", monitoring.handle)  # Does work in backtest
 
+    # live_only=True: P&L broadcast + level touch detection, skipped in backtest
     if get_db_pool and get_trading_engine:
         positions_snapshot = PositionsSnapshotSubscriber(
             get_db_pool=get_db_pool,
             get_trading_engine=get_trading_engine,
         )
-        event_bus.subscribe("PriceUpdatedEvent", positions_snapshot.handle)
+        event_bus.subscribe("PriceUpdatedEvent", positions_snapshot.handle, live_only=True)
 
-    # Level touch subscriber (internal alert generation for level reversal strategy)
     if get_db_pool and get_profile_config_service:
         level_touch = LevelTouchSubscriber(
             get_db_pool=get_db_pool,
             get_profile_config_service=get_profile_config_service,
         )
-        event_bus.subscribe("PriceUpdatedEvent", level_touch.handle)
+        event_bus.subscribe("PriceUpdatedEvent", level_touch.handle, live_only=True)
 
-    # Trade lifecycle event subscribers
+    # Trade lifecycle event subscribers (all live_only — WebSocket + TTS)
     trade_pending = TradePendingSubscriber(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
     )
-    event_bus.subscribe("TradePendingEvent", trade_pending.handle)
+    event_bus.subscribe("TradePendingEvent", trade_pending.handle, live_only=True)
 
     trade_triggered = TradeTriggeredSubscriber(
         get_db_pool=get_db_pool,
     )
-    event_bus.subscribe("TradeTriggeredEvent", trade_triggered.handle)
+    event_bus.subscribe("TradeTriggeredEvent", trade_triggered.handle, live_only=True)
 
     trade_opened = TradeOpenedSubscriber(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
     )
-    event_bus.subscribe("TradeOpenedEvent", trade_opened.handle)
+    event_bus.subscribe("TradeOpenedEvent", trade_opened.handle, live_only=True)
 
     trade_closed = TradeClosedSubscriber(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
     )
-    event_bus.subscribe("TradeClosedEvent", trade_closed.handle)
+    event_bus.subscribe("TradeClosedEvent", trade_closed.handle, live_only=True)
 
     trade_scale_out = TradeScaleOutSubscriber(
         get_trading_engine=get_trading_engine,
     )
-    event_bus.subscribe("TradeScaleOutEvent", trade_scale_out.handle)
+    event_bus.subscribe("TradeScaleOutEvent", trade_scale_out.handle, live_only=True)
 
     trade_updated = TradeSettingsChangedSubscriber()
-    event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle)
+    event_bus.subscribe("TradeSettingsChangedEvent", trade_updated.handle, live_only=True)
 
-    # Alert event subscribers - TTS announcement
+    # Alert event subscribers - TTS announcement (live_only)
     alert_tts = TradeAlertTTSSubscriber(
         get_profile_config_service=get_profile_config_service,
     )
-    event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle)
+    event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle, live_only=True)
 
-    # Alert event subscribers - WebSocket broadcast
+    # Alert event subscribers - WebSocket broadcast (live_only — always no-op anyway)
     alert_qualified = TradeAlertQualifiedSubscriber()
-    event_bus.subscribe("TradeAlertQualifiedEvent", alert_qualified.handle)
+    event_bus.subscribe("TradeAlertQualifiedEvent", alert_qualified.handle, live_only=True)
 
     alert_disqualified = TradeAlertDisqualifiedSubscriber()
-    event_bus.subscribe("TradeAlertDisqualifiedEvent", alert_disqualified.handle)
+    event_bus.subscribe("TradeAlertDisqualifiedEvent", alert_disqualified.handle, live_only=True)
 
-    # Config event subscribers
+    # Config event subscribers (live_only — not fired during backtest)
     profile_config = ProfileConfigChangedSubscriber(
         get_profile_config_service=get_profile_config_service,
     )
-    event_bus.subscribe("ProfileConfigChangedEvent", profile_config.handle)
+    event_bus.subscribe("ProfileConfigChangedEvent", profile_config.handle, live_only=True)
 
-    # Market event subscribers
+    # Market event subscribers (live_only — not fired during backtest)
     market_conditions = MarketConditionsChangedSubscriber()
-    event_bus.subscribe("MarketConditionsChangedEvent", market_conditions.handle)
+    event_bus.subscribe("MarketConditionsChangedEvent", market_conditions.handle, live_only=True)
 
     gap_detected = GapDetectedSubscriber()
-    event_bus.subscribe("GapDetectedEvent", gap_detected.handle)
+    event_bus.subscribe("GapDetectedEvent", gap_detected.handle, live_only=True)
 
     log_info(
         "Event subscribers registered: PriceUpdatedEvent, TradePendingEvent, "

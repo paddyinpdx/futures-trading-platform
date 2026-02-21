@@ -107,10 +107,10 @@ async def run_backtest(
         result = await backtesting.run_backtest(backtest_config, db, engine, config)
         duration_ms = int((time.time() - start_time) * 1000)
 
-        # Check for concurrency rejection
-        if result.get("error") and "already running" in str(result.get("error", "")):
+        # Check for concurrency rejection (all worker slots occupied)
+        if result.get("error") and "workers are busy" in str(result.get("error", "")):
             await repos.backtest_runs.fail(run_id, str(result["error"]))
-            raise HTTPException(status_code=409, detail=str(result["error"]))
+            raise HTTPException(status_code=429, detail=str(result["error"]))
 
         # Update run record status
         error_msg: str | None = None
@@ -160,7 +160,8 @@ async def run_backtest(
             await repos.backtest_runs.fail(run_id, error_msg or "Unknown error")
             status = "failed"
 
-        # Build minimal response - frontend fetches stats from /trades/stats
+        # Build response with inline summary stats (computed from cache before flush)
+        raw_summary = result.get("summary")
         response = BacktestResultResponse(
             run_id=str(run_id),
             date_range_start=str(date_start),
@@ -168,6 +169,7 @@ async def run_backtest(
             status=status,
             duration_ms=duration_ms,
             error=error_msg,
+            summary=raw_summary if isinstance(raw_summary, dict) else None,
             price_coverage=price_coverage,
             context_data=context_data,
         )
@@ -298,11 +300,19 @@ def _validate_backtest_request(
 
 
 @router.post("/runs/{run_id}/cancel")
-async def cancel_backtest_run(run_id: UUID) -> dict[str, str]:
-    """Cancel a running backtest."""
-    cancelled = backtesting.cancel_backtest(str(run_id))
-    if not cancelled:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found or already finished")
+async def cancel_backtest_run(
+    run_id: UUID,
+    repos: Repositories = Depends(get_repositories),
+) -> dict[str, str]:
+    """Cancel a running backtest.
+
+    Updates the DB record status to 'cancelled' for cross-process visibility
+    (worker processes poll DB status between days).
+    """
+    # Update DB for cross-process cancellation (worker checks this between days)
+    await repos.backtest_runs.cancel(run_id)
+    # Also update in-process set (legacy compatibility)
+    backtesting.cancel_backtest(str(run_id))
     return {"status": "cancelled", "run_id": str(run_id)}
 
 

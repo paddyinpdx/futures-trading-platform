@@ -64,6 +64,7 @@ services:
       - ./data/csv_imports:/app/csv_imports # For TradingView CSV file imports
       - ./config:/config
       - ./data:/app/data
+      - ./logs:/app/logs # Per-run backtest logs
     depends_on:
       postgres:
         condition: service_healthy

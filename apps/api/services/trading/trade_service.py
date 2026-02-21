@@ -149,7 +149,7 @@ class TradeService:
     ):
         self.db = db_pool
         self.system_config = system_config
-        self.tz = pytz.timezone(system_config.timezone)
+        self.tz: pytz.BaseTzInfo = pytz.timezone(system_config.timezone)
         self.live_trading = system_config.live_trading
         self._ibkr = ibkr_client
 

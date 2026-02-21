@@ -30,42 +30,44 @@ class TestTimeContextCrossTickerLookup:
     def _make_time_context(self) -> TimeContext:
         """Create a TimeContext loaded with MES data."""
         now = datetime(2026, 2, 4, 10, 0, tzinfo=PT)
-        tc = TimeContext(ticker="MES")
-        tc.current_time = now
-        tc.levels = [
-            {
-                "name": "prior_rth_high",
-                "price": 6050.0,
-                "display_name": "Prior RTH High",
-                "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-            },
-            {
-                "name": "vwap",
-                "price": 6000.0,
-                "display_name": "VWAP",
-                "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-            },
-        ]
-        tc.zones = [
-            {
-                "direction": "bullish",
-                "top": 6020.0,
-                "bottom": 6015.0,
-                "created_at": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-                "invalidated_at": None,
-            },
-        ]
-        tc.market_conditions = [
-            {
-                "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-                "ticker": "MES",
-                "volatility_percentile": 50,
-                "opinion_score": 0.8,
-                "momentum_state": "BullAccel",
-                "overextension": None,
-                "price_structure": "TrendingUp",
-            },
-        ]
+        tc = TimeContext(
+            ticker="MES",
+            current_time=now,
+            levels=[
+                {
+                    "name": "prior_rth_high",
+                    "price": 6050.0,
+                    "display_name": "Prior RTH High",
+                    "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
+                },
+                {
+                    "name": "vwap",
+                    "price": 6000.0,
+                    "display_name": "VWAP",
+                    "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
+                },
+            ],
+            zones=[
+                {
+                    "direction": "bullish",
+                    "top": 6020.0,
+                    "bottom": 6015.0,
+                    "created_at": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
+                    "invalidated_at": None,
+                },
+            ],
+            market_conditions=[
+                {
+                    "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
+                    "ticker": "MES",
+                    "volatility_percentile": 50,
+                    "opinion_score": 0.8,
+                    "momentum_state": "BullAccel",
+                    "overextension": None,
+                    "price_structure": "TrendingUp",
+                },
+            ],
+        )
         return tc
 
     def test_get_levels_with_matching_ticker_returns_data(self):
@@ -120,29 +122,28 @@ class TestAlertSubscriberUsesPositionTicker:
     def time_context(self):
         """TimeContext loaded with MES data including levels near alert price."""
         now = datetime(2026, 2, 4, 10, 0, tzinfo=PT)
-        tc = TimeContext(ticker="MES")
-        tc.current_time = now
-        # Level near the alert price (6000) — should produce alignment adjustment
-        tc.levels = [
-            {
-                "name": "vwap",
-                "price": 6005.0,
-                "display_name": "VWAP",
-                "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-            },
-            {
-                "name": "prior_rth_low",
-                "price": 5990.0,
-                "display_name": "Prior RTH Low",
-                "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-            },
-        ]
-        tc.prices = [
-            (datetime(2026, 2, 4, 9, 30, tzinfo=PT), 6000.0),
-            (datetime(2026, 2, 4, 10, 0, tzinfo=PT), 6000.0),
-        ]
-        tc.zones = []
-        tc.market_conditions = []
+        tc = TimeContext(
+            ticker="MES",
+            current_time=now,
+            levels=[
+                {
+                    "name": "vwap",
+                    "price": 6005.0,
+                    "display_name": "VWAP",
+                    "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
+                },
+                {
+                    "name": "prior_rth_low",
+                    "price": 5990.0,
+                    "display_name": "Prior RTH Low",
+                    "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
+                },
+            ],
+            prices=[
+                (datetime(2026, 2, 4, 9, 30, tzinfo=PT), 6000.0),
+                (datetime(2026, 2, 4, 10, 0, tzinfo=PT), 6000.0),
+            ],
+        )
         return tc
 
     @pytest.fixture
@@ -309,12 +310,10 @@ class TestAlertSubscriberUsesPositionTicker:
         """
         # TimeContext with NO prices at the current time — simulates a gap
         # in price data (e.g., data feed issue during RTH)
-        tc = TimeContext(ticker="MES")
-        tc.current_time = datetime(2026, 2, 4, 10, 0, tzinfo=PT)  # During RTH
-        tc.levels = []
-        tc.zones = []
-        tc.market_conditions = []
-        tc.prices = []  # No price data available
+        tc = TimeContext(
+            ticker="MES",
+            current_time=datetime(2026, 2, 4, 10, 0, tzinfo=PT),  # During RTH
+        )
 
         event = TradeAlertStoredEvent(
             alert_id=str(uuid4()),

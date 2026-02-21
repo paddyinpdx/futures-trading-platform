@@ -6,10 +6,10 @@ Handles all database operations for trades (positions).
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Dict, List, Literal, Optional, Union, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from domain.types import (
     PendingOrderSummaryDict,
@@ -30,22 +30,28 @@ CLOSED_STATUSES = ["closed"]
 PENDING_STATUSES = ["pending", "cancelled", "expired", "invalidated"]
 
 # =============================================================================
-# Backtest Trade Cache — Write-through in-memory cache for backtest mode.
-# Reads served from memory (zero DB round-trips), writes always go to DB
-# AND update cache. Enabled by backtest_service before replay, disabled
-# in its finally block.
+# Backtest Trade Cache — Cache-only in-memory store for backtest mode.
+# Reads AND writes served from memory (zero DB round-trips). All trades
+# are flushed to DB in a single batch at the end via flush_backtest_trades().
+# Enabled by backtest_service before replay, disabled in its finally block.
 # =============================================================================
 _bt_cache: dict[str, TradeRowWithContext] | None = None  # trade_id -> trade; None = disabled
 _bt_exits: dict[str, list[TradeExitRow]] | None = None  # trade_id -> [partial exits]
 _bt_cache_generation: int = 0  # Incremented on every cache mutation (for change detection)
+_bt_active_count: int = (
+    0  # Count of open + pending trades (O(1) check for has_open_or_pending_trades)
+)
+_bt_realized_pnl: float = 0.0  # Running total of realized P&L for closed trades (CB fast path)
 
 
 def enable_backtest_trade_cache() -> None:
     """Enable the in-memory trade cache for backtest mode."""
-    global _bt_cache, _bt_exits, _bt_cache_generation
+    global _bt_cache, _bt_exits, _bt_cache_generation, _bt_active_count, _bt_realized_pnl
     _bt_cache = {}
     _bt_exits = {}
     _bt_cache_generation = 0
+    _bt_active_count = 0
+    _bt_realized_pnl = 0.0
 
 
 def get_open_trades_from_cache() -> list[TradeRowWithContext]:
@@ -61,10 +67,163 @@ def get_open_trades_from_cache() -> list[TradeRowWithContext]:
 
 def disable_backtest_trade_cache() -> None:
     """Disable and clear the in-memory trade cache."""
-    global _bt_cache, _bt_exits, _bt_cache_generation
+    global _bt_cache, _bt_exits, _bt_cache_generation, _bt_active_count, _bt_realized_pnl
     _bt_cache = None
     _bt_exits = None
     _bt_cache_generation = 0
+    _bt_active_count = 0
+    _bt_realized_pnl = 0.0
+
+
+async def flush_backtest_trades(db_pool: object) -> int:
+    """Batch-write all cached trades and exits to DB.
+
+    Must be called BEFORE disable_backtest_trade_cache().
+    Trades are inserted first, then exits (FK constraint: trade_exits.trade_id → trades.id).
+
+    Args:
+        db_pool: asyncpg connection pool
+
+    Returns:
+        Number of trades flushed
+    """
+    import json as _json
+
+    if _bt_cache is None:
+        return 0
+
+    trades = list(_bt_cache.values())
+    if not trades:
+        return 0
+
+    # Support both Pool (production) and Connection (tests use bare connection)
+    if hasattr(db_pool, "acquire"):
+        cm = db_pool.acquire()
+    else:
+        # Already a connection — wrap in a no-op async context manager
+        import contextlib
+
+        @contextlib.asynccontextmanager
+        async def _passthrough():
+            yield db_pool
+
+        cm = _passthrough()
+    async with cm as conn:
+        # Batch INSERT trades via COPY protocol (10-50x faster than executemany)
+        trade_records = []
+        for t in trades:
+            es = t.get("exit_settings")
+            cs = t.get("config_snapshot")
+            trade_records.append(
+                (
+                    t["id"],
+                    t.get("ticker"),
+                    t.get("trading_account"),
+                    t.get("direction"),
+                    t.get("entry_price"),
+                    t.get("quantity"),
+                    t.get("initial_quantity"),
+                    t.get("remaining_quantity"),
+                    t.get("trade_alert_qualification_id"),
+                    t.get("manual", False),
+                    t.get("entry_order_id"),
+                    t.get("live", False),
+                    t.get("tags", ""),
+                    t.get("price_source", "live"),
+                    _json.dumps(cs) if isinstance(cs, (dict, list)) else cs,
+                    _json.dumps(es) if isinstance(es, (dict, list)) else es,
+                    t.get("status"),
+                    t.get("opened_at"),
+                    t.get("backtest_run_id"),
+                    t.get("ema_at_open"),
+                    t.get("closed_at"),
+                    t.get("exit_price"),
+                    t.get("pnl_points"),
+                    t.get("tighter_stop_triggered", False),
+                    t.get("max_drawdown_pts"),
+                    t.get("peak_pnl_pts"),
+                    t.get("stop_order_id"),
+                    t.get("ema_reclaimed", False),
+                    t.get("ema_reclaim_start"),
+                    t.get("approval_required", False),
+                    t.get("cancel_pending_price"),
+                    t.get("expires_at"),
+                    t.get("limit_price"),
+                )
+            )
+
+        trade_columns = [
+            "id",
+            "ticker",
+            "trading_account",
+            "direction",
+            "entry_price",
+            "quantity",
+            "initial_quantity",
+            "remaining_quantity",
+            "trade_alert_qualification_id",
+            "manual",
+            "entry_order_id",
+            "live",
+            "tags",
+            "price_source",
+            "config_snapshot",
+            "exit_settings",
+            "status",
+            "opened_at",
+            "backtest_run_id",
+            "ema_at_open",
+            "closed_at",
+            "exit_price",
+            "pnl_points",
+            "tighter_stop_triggered",
+            "max_drawdown_pts",
+            "peak_pnl_pts",
+            "stop_order_id",
+            "ema_reclaimed",
+            "ema_reclaim_start",
+            "approval_required",
+            "cancel_pending_price",
+            "expires_at",
+            "limit_price",
+        ]
+
+        await conn.copy_records_to_table("trades", records=trade_records, columns=trade_columns)
+
+        # Batch INSERT exits via COPY protocol
+        if _bt_exits:
+            exit_records = []
+            for exits in _bt_exits.values():
+                for e in exits:
+                    exit_records.append(
+                        (
+                            e["id"],
+                            e["trade_id"],
+                            e["exit_sequence"],
+                            e["quantity"],
+                            e["exit_price"],
+                            e["exit_reason"],
+                            e["pnl_points"],
+                            e["closed_at"],
+                        )
+                    )
+
+            if exit_records:
+                exit_columns = [
+                    "id",
+                    "trade_id",
+                    "exit_sequence",
+                    "quantity",
+                    "exit_price",
+                    "exit_reason",
+                    "pnl_points",
+                    "closed_at",
+                ]
+                await conn.copy_records_to_table(
+                    "trade_exits", records=exit_records, columns=exit_columns
+                )
+
+    return len(trades)
 
 
 def _normalize_for_cache(row: TradeRowWithContext) -> TradeRowWithContext:
@@ -89,12 +248,13 @@ def _bump_generation() -> None:
 def has_open_or_pending_trades() -> bool:
     """Check if any open or pending trades exist in the cache.
 
+    O(1) via counter maintained at each cache mutation point.
     Only valid when cache is enabled (backtest mode).
     Returns True if cache is disabled (conservative fallback).
     """
     if _bt_cache is None:
         return True  # Conservative: assume trades exist if cache disabled
-    return any(t.get("status") in ("open", "pending") for t in _bt_cache.values())
+    return _bt_active_count > 0
 
 
 @dataclass
@@ -150,6 +310,22 @@ class TradeRepository(BaseRepository):
             date_field: Column to use for day filtering ("opened_at" or "closed_at").
                         Use "closed_at" for closed trades so date matches when trade closed.
         """
+        if _bt_cache is not None:
+            run_id_str = str(run_id)
+            results = []
+            for t in _bt_cache.values():
+                if t.get("status") not in statuses:
+                    continue
+                if str(t.get("backtest_run_id")) != run_id_str:
+                    continue
+                if day_start and day_end:
+                    date_val = t.get(date_field)
+                    if date_val is None or date_val < day_start or date_val >= day_end:
+                        continue
+                results.append(t)
+            results.sort(key=lambda x: x.get("opened_at", datetime.min))
+            return results
+
         date_col = f"t.{date_field}"
         if day_start and day_end:
             query = f"""
@@ -395,6 +571,11 @@ class TradeRepository(BaseRepository):
         from utils.instruments import get_trade_pnl_dollars
 
         if _bt_cache is not None:
+            if not opened_after:
+                # Fast path: running counter maintained by close_trade()
+                return _bt_realized_pnl
+            # opened_after filter requires checking individual trade open times
+            # (handles carryover trades opened before today_start)
             total = 0.0
             for t in _bt_cache.values():
                 if t.get("status") != "closed":
@@ -402,16 +583,15 @@ class TradeRepository(BaseRepository):
                 closed_at = t.get("closed_at")
                 if closed_at is None or closed_at < today_start:
                     continue
-                if opened_after:
-                    opened_at = t.get("opened_at")
-                    if opened_at is None or opened_at < opened_after:
-                        continue
+                opened_at = t.get("opened_at")
+                if opened_at is None or opened_at < opened_after:
+                    continue
                 if backtest_run_id and t.get("backtest_run_id") != backtest_run_id:
                     continue
                 total += get_trade_pnl_dollars(t)
             return total
 
-        # Fetch rows and sum in Python (avoids hardcoding multiplier in SQL)
+        # Live mode: Fetch rows and sum in Python (avoids hardcoding multiplier in SQL)
         opened_filter = "AND opened_at >= $3" if opened_after else ""
         if backtest_run_id:
             query = f"""
@@ -549,6 +729,22 @@ class TradeRepository(BaseRepository):
         Returns:
             Command result string (e.g., 'UPDATE 1')
         """
+        # Backtest fast path: update cache only, skip DB UPDATE
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                old_status = cached.get("status")
+                cached["status"] = status
+                if closed_at is not None:
+                    cached["closed_at"] = closed_at
+                # Decrement counter if transitioning from active status
+                if old_status in ("open", "pending"):
+                    global _bt_active_count
+                    _bt_active_count -= 1
+                _bump_generation()
+            return "UPDATE 1"
+
+        # Live path
         if closed_at is not None:
             query = """
                 UPDATE trades
@@ -563,13 +759,6 @@ class TradeRepository(BaseRepository):
                 WHERE id = $1
             """
             result = await self.execute(query, trade_id, status)
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["status"] = status
-                if closed_at is not None:
-                    cached["closed_at"] = closed_at
-                _bump_generation()
         return result
 
     async def update_trade_scale_out_targets(
@@ -999,10 +1188,15 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID
         """
-        await self.execute("DELETE FROM trades WHERE id = $1", trade_id)
         if _bt_cache is not None:
-            _bt_cache.pop(str(trade_id), None)
+            removed = _bt_cache.pop(str(trade_id), None)
+            if removed and removed.get("status") in ("open", "pending"):
+                global _bt_active_count
+                _bt_active_count -= 1
             _bump_generation()
+            return
+
+        await self.execute("DELETE FROM trades WHERE id = $1", trade_id)
 
     async def get_all_open_trades(self) -> List[TradeRow]:
         """
@@ -1037,12 +1231,67 @@ class TradeRepository(BaseRepository):
         # Normalize direction to long/short (from bullish/bearish)
         direction = _normalize_direction(trade_data.get("direction", "long"))
 
-        # Serialize exit_settings dict to JSON string for asyncpg
+        quantity = trade_data.get("quantity", 1)
+
+        # Backtest fast path: build trade dict locally, skip DB INSERT
+        if _bt_cache is not None:
+            global _bt_active_count
+            trade_id = uuid4()
+            result = cast(
+                TradeRow,
+                {
+                    "id": trade_id,
+                    "ticker": trade_data.get("ticker"),
+                    "trading_account": trade_data.get("trading_account"),
+                    "direction": direction,
+                    "entry_price": Decimal(str(trade_data.get("entry_price", 0))),
+                    "quantity": quantity,
+                    "initial_quantity": quantity,
+                    "remaining_quantity": quantity,
+                    "trade_alert_qualification_id": trade_data.get("trade_alert_qualification_id"),
+                    "manual": trade_data.get("manual", False),
+                    "entry_order_id": trade_data.get("entry_order_id"),
+                    "live": trade_data.get("live", False),
+                    "tags": trade_data.get("tags", ""),
+                    "price_source": trade_data.get("price_source", "live"),
+                    "config_snapshot": trade_data.get("config_snapshot"),
+                    "exit_settings": trade_data.get(
+                        "exit_settings"
+                    ),  # Keep as dict (no JSON serialization)
+                    "status": "open",
+                    "opened_at": opened_at or datetime.now(timezone.utc),
+                    "closed_at": None,
+                    "exit_price": None,
+                    "pnl_points": None,
+                    "tighter_stop_triggered": False,
+                    "max_drawdown_pts": Decimal("0"),
+                    "peak_pnl_pts": Decimal("0"),
+                    "stop_order_id": None,
+                    "ema_reclaimed": False,
+                    "ema_reclaim_start": None,
+                    "backtest_run_id": trade_data.get("backtest_run_id"),
+                    "approval_required": False,
+                    "ema_at_open": trade_data.get("ema_at_open"),
+                    "cancel_pending_price": trade_data.get("cancel_pending_price"),
+                    "expires_at": trade_data.get("expires_at"),
+                    "limit_price": None,
+                },
+            )
+            cached = _normalize_for_cache(cast(TradeRowWithContext, result))
+            # alert_source isn't a DB column — inject it for cache reads
+            # (direction-change logic needs it to filter by source family)
+            if "alert_source" in trade_data:
+                cached["alert_source"] = trade_data["alert_source"]
+            _bt_cache[str(trade_id)] = cached
+            _bt_active_count += 1
+            _bump_generation()
+            return result
+
+        # Live path: serialize exit_settings dict to JSON string for asyncpg
         exit_settings = trade_data.get("exit_settings")
         if isinstance(exit_settings, dict):
             exit_settings = json.dumps(exit_settings)
 
-        quantity = trade_data.get("quantity", 1)
         trade = await self.fetchrow(
             """
             INSERT INTO trades (
@@ -1080,14 +1329,6 @@ class TradeRepository(BaseRepository):
         )
         assert trade is not None  # INSERT RETURNING always returns a row
         result = cast(TradeRow, dict(trade))
-        if _bt_cache is not None:
-            cached = _normalize_for_cache(cast(TradeRowWithContext, result))
-            # alert_source isn't a DB column — inject it for cache reads
-            # (direction-change logic needs it to filter by source family)
-            if "alert_source" in trade_data:
-                cached["alert_source"] = trade_data["alert_source"]
-            _bt_cache[str(result["id"])] = cached
-            _bump_generation()
         return result
 
     async def create_pending_trade(self, trade_data: TradeCreateInput) -> TradeRow:
@@ -1110,12 +1351,64 @@ class TradeRepository(BaseRepository):
         # Normalize direction to long/short (from bullish/bearish)
         direction = _normalize_direction(trade_data.get("direction", "long"))
 
-        # Serialize exit_settings dict to JSON string for asyncpg
+        quantity = trade_data.get("quantity", 1)
+
+        # Backtest fast path: build pending trade dict locally, skip DB INSERT
+        if _bt_cache is not None:
+            global _bt_active_count
+            trade_id = uuid4()
+            result = cast(
+                TradeRow,
+                {
+                    "id": trade_id,
+                    "trade_alert_qualification_id": trade_data.get("trade_alert_qualification_id"),
+                    "ticker": trade_data.get("ticker"),
+                    "direction": direction,
+                    "quantity": quantity,
+                    "initial_quantity": quantity,
+                    "remaining_quantity": quantity,
+                    "entry_price": Decimal(str(trade_data.get("entry_price", 0))),
+                    "status": "pending",
+                    "limit_price": trade_data.get("limit_price"),
+                    "trading_account": trade_data.get("trading_account"),
+                    "exit_settings": trade_data.get("exit_settings"),  # Keep as dict
+                    "approval_required": trade_data.get("approval_required", False),
+                    "opened_at": trade_data.get("opened_at") or datetime.now(timezone.utc),
+                    "cancel_pending_price": trade_data.get("cancel_pending_price"),
+                    "expires_at": trade_data.get("expires_at"),
+                    "backtest_run_id": trade_data.get("backtest_run_id"),
+                    # Defaults for fields not set at pending creation
+                    "closed_at": None,
+                    "exit_price": None,
+                    "pnl_points": None,
+                    "tighter_stop_triggered": False,
+                    "max_drawdown_pts": Decimal("0"),
+                    "peak_pnl_pts": Decimal("0"),
+                    "entry_order_id": None,
+                    "stop_order_id": None,
+                    "live": False,
+                    "tags": "",
+                    "price_source": "live",
+                    "config_snapshot": None,
+                    "manual": False,
+                    "ema_reclaimed": False,
+                    "ema_reclaim_start": None,
+                    "ema_at_open": None,
+                },
+            )
+            cached = _normalize_for_cache(cast(TradeRowWithContext, result))
+            if "alert_source" in trade_data:
+                cached["alert_source"] = trade_data["alert_source"]
+            _bt_cache[str(trade_id)] = cached
+            _bt_active_count += 1
+            _bump_generation()
+            return result
+
+        # Live path: serialize exit_settings dict to JSON string for asyncpg
         exit_settings = trade_data.get("exit_settings")
         if isinstance(exit_settings, dict):
             exit_settings = json.dumps(exit_settings)
 
-        quantity = trade_data.get("quantity", 1)
         trade_id = await self.fetchval(
             """
             INSERT INTO trades (
@@ -1151,12 +1444,6 @@ class TradeRepository(BaseRepository):
         trade = await self.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
         assert trade is not None  # Just inserted, must exist
         result = cast(TradeRow, dict(trade))
-        if _bt_cache is not None:
-            cached = _normalize_for_cache(cast(TradeRowWithContext, result))
-            if "alert_source" in trade_data:
-                cached["alert_source"] = trade_data["alert_source"]
-            _bt_cache[str(result["id"])] = cached
-            _bump_generation()
         return result
 
     async def close_trade(self, trade_id: UUID, exit_data: TradeCloseInput) -> Optional[TradeRow]:
@@ -1177,7 +1464,31 @@ class TradeRepository(BaseRepository):
         Returns:
             Updated trade or None if trade not found
         """
-        # For backtesting, use simulation_timestamp as closed_at; otherwise defaults to NOW()
+        # Backtest fast path: update cache directly, skip DB UPDATE
+        if _bt_cache is not None:
+            from utils.instruments import get_trade_pnl_dollars
+
+            global _bt_active_count, _bt_realized_pnl
+
+            cached = _bt_cache.get(str(trade_id))
+            if cached is None:
+                return None
+
+            cached["status"] = "closed"
+            cached["closed_at"] = exit_data.get("closed_at") or datetime.now(timezone.utc)
+            cached["exit_price"] = exit_data.get("exit_price")
+            cached["pnl_points"] = exit_data.get("pnl_points")
+            cached["max_drawdown_pts"] = exit_data.get("max_drawdown_pts") or Decimal(0)
+            peak = exit_data.get("peak_pnl_pts")
+            if peak is not None:
+                cached["peak_pnl_pts"] = peak
+
+            _bt_active_count -= 1
+            _bt_realized_pnl += get_trade_pnl_dollars(cached)
+            _bump_generation()
+            return cast(TradeRow, cached)
+
+        # Live path
         closed_at = exit_data.get("closed_at")
 
         updated = await self.fetchrow(
@@ -1202,9 +1513,6 @@ class TradeRepository(BaseRepository):
         if updated is None:
             return None
         result = cast(TradeRow, dict(updated))
-        if _bt_cache is not None:
-            _bt_cache[str(result["id"])] = _normalize_for_cache(cast(TradeRowWithContext, result))
-            _bump_generation()
         return result
 
     async def get_trade_by_alert_id(self, alert_id: UUID) -> Optional[TradeRow]:
@@ -1359,6 +1667,30 @@ class TradeRepository(BaseRepository):
         Returns:
             Created trade_exit record
         """
+        # Backtest fast path: build exit dict locally, skip DB INSERT
+        if _bt_exits is not None:
+            result = cast(
+                TradeExitRow,
+                {
+                    "id": uuid4(),
+                    "trade_id": exit_data.trade_id,
+                    "exit_sequence": exit_data.exit_sequence,
+                    "quantity": exit_data.quantity,
+                    "exit_price": Decimal(str(exit_data.exit_price)),
+                    "exit_reason": exit_data.exit_reason,
+                    "pnl_points": Decimal(str(exit_data.pnl_points)),
+                    "closed_at": exit_data.closed_at,
+                    "created_at": exit_data.closed_at,  # Use exit time as creation time
+                },
+            )
+            trade_id_str = str(exit_data.trade_id)
+            if trade_id_str not in _bt_exits:
+                _bt_exits[trade_id_str] = []
+            _bt_exits[trade_id_str].append(result)
+            _bump_generation()
+            return result
+
+        # Live path
         query = """
             INSERT INTO trade_exits (
                 trade_id, exit_sequence, quantity, exit_price,
@@ -1377,14 +1709,7 @@ class TradeRepository(BaseRepository):
             exit_data.closed_at,
         )
         assert row is not None, "INSERT RETURNING always returns a row"
-        result = cast(TradeExitRow, dict(row))
-        if _bt_exits is not None:
-            trade_id_str = str(exit_data.trade_id)
-            if trade_id_str not in _bt_exits:
-                _bt_exits[trade_id_str] = []
-            _bt_exits[trade_id_str].append(result)
-            _bump_generation()
-        return result
+        return cast(TradeExitRow, dict(row))
 
     async def get_next_exit_sequence(self, trade_id: UUID) -> int:
         """
@@ -1414,15 +1739,17 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
             quantity: New remaining quantity
         """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["remaining_quantity"] = quantity
+            return
+
         await self.execute(
             "UPDATE trades SET remaining_quantity = $1 WHERE id = $2",
             quantity,
             trade_id,
         )
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["remaining_quantity"] = quantity
 
     async def get_exits_for_trade(self, trade_id: UUID) -> List[TradeExitRow]:
         """
@@ -1480,6 +1807,13 @@ class TradeRepository(BaseRepository):
         if not trade_ids:
             return {}
 
+        if _bt_exits is not None:
+            result: Dict[UUID, List[TradeExitRow]] = {tid: [] for tid in trade_ids}
+            for tid in trade_ids:
+                exits = _bt_exits.get(str(tid), [])
+                result[tid] = list(exits)
+            return result
+
         rows = await self.fetch(
             """
             SELECT * FROM trade_exits
@@ -1489,11 +1823,11 @@ class TradeRepository(BaseRepository):
             trade_ids,
         )
 
-        result: Dict[UUID, List[TradeExitRow]] = {tid: [] for tid in trade_ids}
+        db_result: Dict[UUID, List[TradeExitRow]] = {tid: [] for tid in trade_ids}
         for row in rows:
-            result[row["trade_id"]].append(cast(TradeExitRow, dict(row)))
+            db_result[row["trade_id"]].append(cast(TradeExitRow, dict(row)))
 
-        return result
+        return db_result
 
     async def get_trades_with_remaining_quantity(
         self, ticker: str, account_name: Optional[str] = None

@@ -22,6 +22,10 @@ forbidden_modules =
     services.trading._qualification
     services.trading.trade_service
     services.trading.trade_monitoring_service
+# worker.py is a subprocess bootstrap (like main.py) — it must create TradeService
+# to build the isolated process environment. Not part of backtester business logic.
+ignore_imports =
+    services.backtesting.worker -> services.trading.trade_service
 
 [importlinter:contract:backtester-no-direct-repos]
 name = Backtester cannot import repositories directly
@@ -40,6 +44,7 @@ ignore_imports =
     services.backtesting.backtest_service -> services.alerts
     services.backtesting.backtest_service -> services.trading.trade_logger
     services.backtesting.backtest_service -> repositories.trades
+    services.backtesting.worker -> services.trading.trade_service
 
 # =============================================================================
 # Router/Handler Encapsulation
@@ -55,6 +60,8 @@ forbidden_modules =
     services.trading._exit_rules
     services.trading._qualification
     services.alert_processing
+ignore_imports =
+    services.backtesting.worker -> services.trading.trade_service
 
 [importlinter:contract:handlers-use-facade]
 name = Handlers cannot import internal trading services
@@ -65,6 +72,8 @@ forbidden_modules =
     services.trading._exit_rules
     services.trading._qualification
     services.alert_processing
+ignore_imports =
+    services.backtesting.worker -> services.trading.trade_service
 
 # =============================================================================
 # Internal Service Boundaries

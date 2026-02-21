@@ -44,6 +44,62 @@ export interface BacktestResults {
   daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
 }
 
+/**
+ * Inline summary returned from the backtest API response.
+ * Mirrors backend TradeStatsDict (all fields optional since total=False)
+ * plus daily_results added by _run_backtest_impl.
+ */
+export interface BacktestSummary {
+  total_trades?: number
+  wins?: number
+  losses?: number
+  win_rate?: number
+  total_pnl_dollars?: number
+  total_points?: number
+  avg_win_dollars?: number
+  avg_loss_dollars?: number
+  profit_factor?: number
+  exit_breakdown?: Record<string, number>
+  source_breakdown?: Record<string, number>
+  source_performance?: Record<
+    string,
+    {
+      count: number
+      wins: number
+      losses: number
+      win_rate: number
+      total_pnl: number
+      avg_pnl: number
+      total_points: number
+      avg_points: number
+    }
+  >
+  tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
+  time_of_day_analysis?: Record<
+    string,
+    {
+      count: number
+      wins: number
+      win_rate: number
+      total_pnl: number
+      avg_pnl: number
+      total_points: number
+      avg_points: number
+    }
+  >
+  daily_results?: Array<
+    BacktestSummary & {
+      date: string
+      trade_summaries?: Array<{
+        alert_source: string
+        opened_at: string
+        pnl_dollars: number
+        pnl_points: number
+      }>
+    }
+  >
+}
+
 export interface CircuitBreakerInfo {
   triggered: boolean
   triggered_at: string

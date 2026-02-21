@@ -49,6 +49,11 @@ import asyncpg
 from domain.types import JsonValue
 from utils.logger import log_debug, log_error
 
+# Event handler type: Callable[..., Awaitable] is the only way to express
+# "any async callable" since handlers take different event types (PriceUpdatedEvent,
+# TradeOpenedEvent, etc.). Python's type system has no way to express this without Any.
+_EventHandler = Callable[..., Awaitable[object]]  # type: ignore[explicit-any]  # Callable[...] requires Any params; no alternative for heterogeneous event handlers
+
 if TYPE_CHECKING:
     from repositories.events import EventRepository
 
@@ -75,11 +80,15 @@ class EventBus:
     """
 
     def __init__(self) -> None:
-        self._subscribers: dict[str, list[Callable[..., Awaitable[object]]]] = {}  # type: ignore[explicit-any]  # Generic event handler
+        self._subscribers: dict[str, list[_EventHandler]] = {}
         self._db_pool: asyncpg.Pool | None = None
         self._event_repo: EventRepository | None = None
         self._redis_enabled = os.environ.get("REDIS_URL") is not None
         self._backtest_mode = False
+        # Handlers that only run in live mode (WebSocket, TTS, etc.)
+        self._live_only_handlers: set[int] = set()
+        # Pre-filtered handler dict for backtest fast path (built on mode switch)
+        self._backtest_handlers: dict[str, list[_EventHandler]] = {}
 
     def set_db_pool(self, db_pool: asyncpg.Pool) -> None:
         """Set the database pool for event persistence."""
@@ -118,10 +127,27 @@ class EventBus:
 
         When enabled, publish() skips serialization, DB persistence, Redis,
         and asyncio task creation — calling handlers directly and sequentially.
+        Also pre-builds a filtered handler dict that excludes live-only handlers
+        (WebSocket broadcasts, TTS, etc.) to avoid ~45k no-op calls per day.
         """
         self._backtest_mode = enabled
+        if enabled:
+            # Pre-build filtered handler list (excludes live-only handlers)
+            self._backtest_handlers = {}
+            for event_type, handlers in self._subscribers.items():
+                filtered = [h for h in handlers if id(h) not in self._live_only_handlers]
+                if filtered:
+                    self._backtest_handlers[event_type] = filtered
+        else:
+            self._backtest_handlers = {}
 
-    def subscribe(self, event_type: str, handler: Callable[..., Awaitable[object]]) -> None:  # type: ignore[explicit-any]  # Generic event handler
+    def subscribe(
+        self,
+        event_type: str,
+        handler: _EventHandler,
+        *,
+        live_only: bool = False,
+    ) -> None:
         """
         Subscribe to an event type.
 
@@ -129,13 +155,17 @@ class EventBus:
             event_type: Event class name (e.g., "PriceUpdatedEvent")
             handler: Async function to call when event is published.
                      Signature: async def handler(event_data) -> None
+            live_only: If True, handler is skipped during backtest mode.
+                       Use for WebSocket broadcasts, TTS, and other UI-only handlers.
         """
         if event_type not in self._subscribers:
             self._subscribers[event_type] = []
         self._subscribers[event_type].append(handler)
-        log_debug(f"Subscribed {handler.__name__} to {event_type}")
+        if live_only:
+            self._live_only_handlers.add(id(handler))
+        log_debug(f"Subscribed {getattr(handler, '__name__', repr(handler))} to {event_type}")
 
-    def unsubscribe(self, event_type: str, handler: Callable[..., Awaitable[object]]) -> None:  # type: ignore[explicit-any]  # Generic event handler
+    def unsubscribe(self, event_type: str, handler: _EventHandler) -> None:
         """Remove a handler from an event type."""
         if event_type in self._subscribers:
             self._subscribers[event_type] = [
@@ -154,9 +184,9 @@ class EventBus:
             data: Event instance (e.g., PriceUpdatedEvent(...))
         """
         # Backtest fast path: skip serialization, persistence, Redis, asyncio tasks.
-        # Handlers are called directly and sequentially.
+        # Uses pre-filtered handler list that excludes live-only handlers.
         if self._backtest_mode:
-            handlers = self._subscribers.get(event_type, [])
+            handlers = self._backtest_handlers.get(event_type, [])
             if not handlers:
                 return
             for handler in handlers:
@@ -202,17 +232,23 @@ class EventBus:
         tasks: list[asyncio.Task[object]] = []
         for handler in handlers:
             try:
-                task: asyncio.Task[object] = asyncio.create_task(handler(data))  # type: ignore[arg-type]  # Handlers are async def (Coroutine)
+                task: asyncio.Task[object] = asyncio.create_task(handler(data))  # type: ignore[arg-type]  # All handlers are async def (coroutines); Awaitable is the broadest we can type
                 tasks.append(task)
             except Exception as e:  # noqa: BLE001 - event bus boundary
-                log_error(f"Error creating task for {handler.__name__}: {e}")
+                log_error(
+                    f"Error creating task for {getattr(handler, '__name__', repr(handler))}: {e}"
+                )
 
         # Wait for all handlers to complete (with error handling)
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
             for i, result in enumerate(results):
                 if isinstance(result, Exception):
-                    handler_name = handlers[i].__name__ if i < len(handlers) else "unknown"
+                    handler_name = (
+                        getattr(handlers[i], "__name__", repr(handlers[i]))
+                        if i < len(handlers)
+                        else "unknown"
+                    )
                     log_error(f"Handler {handler_name} failed: {result}")
 
     async def _publish_to_redis(

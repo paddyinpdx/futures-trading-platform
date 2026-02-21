@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Optional, cast
 from uuid import UUID
 
-from domain.types import ParsedTradeAlertDict, TradeAlertMetadataDict
+from domain.types import ParsedTradeAlertDict, TradeAlertForBacktest, TradeAlertMetadataDict
 
 import asyncpg
 import pytz
@@ -153,6 +153,7 @@ class TradeAlertService:
         time_context: "TimeContext",
         backtest_run_id: str,
         skip_qualification: bool = False,
+        alert_data: Optional[TradeAlertForBacktest | dict[str, object]] = None,
     ) -> bool:
         """
         Publish TradeAlertStoredEvent for an existing historical alert.
@@ -165,31 +166,39 @@ class TradeAlertService:
             alert_id: UUID of the existing alert
             time_context: TimeContext for historical data lookups
             backtest_run_id: ID of the backtest run (used for profile lookup)
+            skip_qualification: Skip full qualification pipeline (fast path)
+            alert_data: Pre-loaded alert dict (avoids DB fetch when backtester
+                        already has the data from get_trade_alerts_for_backtest)
 
         Returns:
             True if event was published, False if alert not found
         """
-        alert = await self.repos.alerts.get_alert_by_id(alert_id)
-        if not alert:
-            log_debug(f"Alert {alert_id} not found, cannot publish historical event")
-            return False
+        alert: TradeAlertForBacktest | dict[str, object]
+        if alert_data is not None:
+            alert = alert_data
+        else:
+            fetched = await self.repos.alerts.get_alert_by_id(alert_id)
+            if not fetched:
+                log_debug(f"Alert {alert_id} not found, cannot publish historical event")
+                return False
+            alert = fetched
 
-        message = alert.get("tv_alert_message", "")
-        source = alert.get("source", "")
+        message = str(alert.get("tv_alert_message", ""))
+        source = str(alert.get("source", ""))
 
         event = TradeAlertStoredEvent(
             alert_id=str(alert_id),
-            ticker=alert.get("ticker", ""),
+            ticker=str(alert.get("ticker", "")),
             source=source,
             message=message,
-            direction=alert.get("direction"),
-            price=float(alert["price"]) if alert.get("price") else None,
-            icons=alert.get("icons", ""),
-            timestamp=alert.get("created_at", datetime.now(pytz.UTC)),
+            direction=alert.get("direction"),  # type: ignore[arg-type]  # Optional[str] from DB row
+            price=float(str(alert["price"])) if alert.get("price") else None,
+            icons=str(alert.get("icons", "")),
+            timestamp=alert.get("created_at") or alert.get("timestamp") or datetime.now(pytz.UTC),  # type: ignore[arg-type]  # datetime from DB row
             time_context=time_context,
             backtest_run_id=backtest_run_id,
             skip_qualification=skip_qualification,
-            metadata=alert.get("metadata"),
+            metadata=alert.get("metadata"),  # type: ignore[arg-type]  # Optional metadata dict
         )
         await get_event_bus().publish("TradeAlertStoredEvent", event)
         log_debug(f"Published historical TradeAlertStoredEvent for alert {alert_id}")

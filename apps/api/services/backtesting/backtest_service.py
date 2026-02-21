@@ -84,6 +84,9 @@ See: plans/backtester-event-driven.md for the full design.
 """
 
 import asyncio
+import json
+import multiprocessing as mp
+from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, time as dt_time, timedelta
 from typing import TYPE_CHECKING, Union, cast
 from uuid import UUID
@@ -135,6 +138,7 @@ from utils.stats import (
     compute_aggregate_equity_metrics,
     compute_equity_snapshot,
     compute_equity_metrics,
+    compute_full_trade_stats,
 )
 
 
@@ -189,14 +193,39 @@ class BacktestTimer:
 # Constants for backtest
 BACKTEST_ACCOUNT = "Backtest"
 
-# Track cancelled backtest run IDs for graceful cancellation
+# =============================================================================
+# Process Pool for Parallel Backtests
+# =============================================================================
+# Each backtest runs in a separate OS process via ProcessPoolExecutor.
+# This provides natural isolation of all module-level globals (trade cache,
+# event bus, profile config override, etc.) — zero changes to trading logic.
+#
+# The 'spawn' start method ensures workers start with a clean Python interpreter
+# (no inherited event loop, file descriptors, or asyncio state from the parent).
+# =============================================================================
+
+MAX_BACKTEST_WORKERS = 4
+
+# Lazy-initialized to avoid creating subprocesses at import time
+_executor: ProcessPoolExecutor | None = None
+
+
+def _get_executor() -> ProcessPoolExecutor:
+    """Get or create the process pool executor (lazy singleton)."""
+    global _executor
+    if _executor is None:
+        _executor = ProcessPoolExecutor(
+            max_workers=MAX_BACKTEST_WORKERS,
+            mp_context=mp.get_context("spawn"),
+        )
+    return _executor
+
+
+# Track cancelled backtest run IDs for graceful cancellation (in-process)
 _cancelled_runs: set[str] = set()
 
 # Track number of active backtests (used to suppress TTS during backtests)
 _active_backtest_count: int = 0
-
-# Concurrency guard — only one backtest at a time to prevent shared singleton corruption
-_backtest_lock = asyncio.Lock()
 
 
 def is_backtest_running() -> bool:
@@ -220,6 +249,10 @@ def cancel_backtest(run_id: str) -> bool:
     """
     Mark a backtest run for cancellation.
 
+    The in-process set is kept for same-process compatibility.
+    Cross-process cancellation is handled by the cancel endpoint
+    updating the DB record status to 'cancelled'.
+
     Args:
         run_id: The backtest run ID to cancel
 
@@ -232,13 +265,26 @@ def cancel_backtest(run_id: str) -> bool:
 
 
 def is_cancelled(run_id: str) -> bool:
-    """Check if a backtest run has been cancelled."""
+    """Check if a backtest run has been cancelled (in-process check only)."""
     return run_id in _cancelled_runs
 
 
 def clear_cancelled(run_id: str) -> None:
     """Remove a run from the cancelled set (cleanup after completion)."""
     _cancelled_runs.discard(run_id)
+
+
+async def _check_cancelled_in_db(db_pool: "asyncpg.Pool[asyncpg.Record]", run_id: str) -> bool:
+    """Check if a backtest run has been cancelled via the database.
+
+    Used for cross-process cancellation: the cancel endpoint updates the DB,
+    and worker processes poll this between days.
+    """
+    status = await db_pool.fetchval(
+        "SELECT status FROM backtest_runs WHERE id = $1",
+        UUID(run_id) if isinstance(run_id, str) else run_id,
+    )
+    return bool(status == "cancelled")
 
 
 # NOTE: _cleanup_backtest_data has been removed.
@@ -316,32 +362,45 @@ async def run_backtest(
     config: SystemConfigDict,
 ) -> dict[str, JsonValue]:
     """
-    Run a backtest with validated configuration.
+    Run a backtest in a separate worker process.
 
-    This is the primary entry point for backtests. The BacktestRunConfig model
-    contains all required parameters - no fallbacks are applied.
+    Each backtest runs in its own OS process via ProcessPoolExecutor, providing
+    natural isolation of all module-level globals (trade cache, event bus,
+    profile config). Up to MAX_BACKTEST_WORKERS backtests can run in parallel.
 
     Args:
         run_config: Validated backtest configuration from router
-        db_pool: Database connection pool
-        trading_engine: Trading engine instance
-        config: Global system config
+        db_pool: Database connection pool (unused — worker creates its own)
+        trading_engine: Trading engine instance (unused — worker creates its own)
+        config: Global system config (unused — worker loads from DB)
 
     Returns:
         Dict with backtest results including trades, win_rate, total_pnl, etc.
     """
+    from services.backtesting.worker import backtest_worker
 
-    # Reject concurrent backtests — they corrupt shared singleton state
-    if _backtest_lock.locked():
-        return {"error": "A backtest is already running. Cancel it first or wait for it to finish."}
+    if _active_backtest_count >= MAX_BACKTEST_WORKERS:
+        return {"error": "All backtest workers are busy. Try again shortly."}
 
-    async with _backtest_lock:
-        # Track active backtest to suppress TTS announcements
-        _increment_backtest_count()
-        try:
-            return await _run_backtest_impl(run_config, db_pool, trading_engine, config)
-        finally:
-            _decrement_backtest_count()
+    _increment_backtest_count()
+    try:
+        loop = asyncio.get_running_loop()
+        verbose = _active_backtest_count == 1  # Solo run = verbose stdout
+
+        result_json = await loop.run_in_executor(
+            _get_executor(),
+            backtest_worker,
+            run_config.model_dump_json(),
+            verbose,
+        )
+        return cast(dict[str, JsonValue], json.loads(result_json))
+    except Exception as e:
+        from utils.logger import log_error
+
+        log_error(f"Backtest worker failed: {e}")
+        return {"error": f"Backtest worker failed: {e}"}
+    finally:
+        _decrement_backtest_count()
 
 
 async def _run_backtest_impl(
@@ -371,7 +430,6 @@ async def _run_backtest_impl(
     from repositories.trades import (
         disable_backtest_trade_cache,
         enable_backtest_trade_cache,
-        get_open_trades_from_cache,
     )
     from services.profile_config import get_profile_config_service
     from subscribers.alert_subscriber import (
@@ -399,7 +457,7 @@ async def _run_backtest_impl(
         f"| profile={run_config.profile_name} | ticker={run_config.position.ticker} @@@@@@@@"
     )
     if run_config.config_settings:
-        log_info(f"               {_format_settings_summary(run_config.config_settings)}")
+        log_info(f"{_format_settings_summary(run_config.config_settings)}")
     run_start_time = time.perf_counter()
 
     try:
@@ -412,9 +470,12 @@ async def _run_backtest_impl(
         day_points_map: dict[str, float] = {}
         run_exit_breakdown: dict[str, int] = {}
         for i, test_date in enumerate(dates_to_test):
-            # Check cancellation between days
+            # Check cancellation between days (in-process set + DB for cross-process)
             if backtest_run_id and is_cancelled(backtest_run_id):
                 log_info(f"Backtest {backtest_run_id} cancelled between days")
+                break
+            if backtest_run_id and await _check_cancelled_in_db(db_pool, backtest_run_id):
+                log_info(f"Backtest {backtest_run_id} cancelled between days (DB)")
                 break
 
             # Modify params in place - it's created fresh from _config_to_params
@@ -462,6 +523,85 @@ async def _run_backtest_impl(
         if not dates_processed:
             return {"error": "No dates successfully processed"}
 
+        # ===================================================================
+        # COMPUTE STATS FROM CACHE (before flush)
+        # The cache has all trade data — compute full stats now so the
+        # response can include them inline, avoiding the /trades/stats fetch.
+        # ===================================================================
+        summary: dict[str, JsonValue] | None = None
+        if backtest_run_id:
+            from repositories.trades import CLOSED_STATUSES, TradeRepository
+
+            run_uuid = (
+                UUID(backtest_run_id) if isinstance(backtest_run_id, str) else backtest_run_id
+            )
+            trade_repo = TradeRepository(db_pool)
+
+            # Get ALL closed trades for this run from cache (zero DB)
+            all_closed = await trade_repo.get_trades_by_run(CLOSED_STATUSES, run_uuid)
+
+            if all_closed:
+                # Get exits from cache (zero DB)
+                all_trade_ids = [t["id"] for t in all_closed]
+                exits_by_trade = await trade_repo.get_exits_for_trades(all_trade_ids)
+
+                # Compute per-day stats for daily_results
+                from collections import defaultdict
+
+                trades_by_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
+                for t in all_closed:
+                    closed_at = t.get("closed_at")
+                    if closed_at:
+                        day_key = closed_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
+                        trades_by_date[day_key].append(t)
+
+                daily_results_list: list[dict[str, JsonValue]] = []
+                for day_str in sorted(trades_by_date.keys()):
+                    day_trades = trades_by_date[day_str]
+                    day_trade_ids = [t["id"] for t in day_trades]
+                    day_trade_exits: dict[UUID, list[TradeExitRow]] = {
+                        tid: exits_by_trade.get(tid, []) for tid in day_trade_ids
+                    }
+                    day_stats = compute_full_trade_stats(
+                        day_trades, day_trade_exits, display_tz=trading_engine.tz
+                    )
+                    # Build trade summaries for this day
+                    day_trade_summaries: list[dict[str, JsonValue]] = []
+                    for t in day_trades:
+                        day_trade_summaries.append(
+                            {
+                                "alert_source": t.get("alert_source", "Manual"),
+                                "opened_at": (
+                                    t["opened_at"].isoformat() if t.get("opened_at") else ""
+                                ),
+                                "pnl_dollars": round(_get_trade_pnl_dollars(t), 2),
+                                "pnl_points": round(float(t.get("pnl_points") or 0), 2),
+                            }
+                        )
+                    daily_results_list.append(
+                        cast(
+                            dict[str, JsonValue],
+                            {
+                                "date": day_str,
+                                **day_stats,
+                                "trade_summaries": day_trade_summaries,
+                            },
+                        )
+                    )
+
+                # Compute aggregate stats
+                agg_stats = compute_full_trade_stats(
+                    all_closed, exits_by_trade, display_tz=trading_engine.tz
+                )
+
+                summary = cast(
+                    dict[str, JsonValue],
+                    {
+                        **agg_stats,
+                        "daily_results": daily_results_list,
+                    },
+                )
+
         # Compute cumulative equity metrics across all days
         if len(all_equity_metrics) > 1:
             # Filter to actual day entries (dicts with curve data)
@@ -505,7 +645,7 @@ async def _run_backtest_impl(
                 f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
             )
             if run_config.config_settings:
-                log_info(f"               {_format_settings_summary(run_config.config_settings)}")
+                log_info(f"{_format_settings_summary(run_config.config_settings)}")
         else:
             log_info(
                 f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
@@ -517,7 +657,7 @@ async def _run_backtest_impl(
             breakdown_parts = [
                 f"{reason}: {count}" for reason, count in sorted(run_exit_breakdown.items())
             ]
-            log_info(f"               Exits: {' | '.join(breakdown_parts)}")
+            log_info(f"Exits: {' | '.join(breakdown_parts)}")
 
         # Strip final_pnl from stored equity metrics — it must never be used for P&L reporting.
         # Equity curves provide peak/drawdown only. Trade P&L comes from the trades table.
@@ -525,25 +665,25 @@ async def _run_backtest_impl(
             if isinstance(metrics, dict):
                 metrics.pop("final_pnl", None)
 
-        # Return minimal info - all stats come from /trades/stats endpoint
+        # Return results with inline summary stats (computed from cache before flush)
         return {
             "status": "completed",
+            "summary": cast(JsonValue, summary),
             "price_coverage": cast(JsonValue, all_price_coverage),
             "context_data": cast(JsonValue, all_context_data) if all_context_data else None,
             "equity_metrics": cast(JsonValue, all_equity_metrics) if all_equity_metrics else None,
         }
     finally:
-        # Flush peak/drawdown for still-open trades before discarding cache
-        open_trades = get_open_trades_from_cache()
-        if open_trades:
-            async with db_pool.acquire() as conn:
-                for t in open_trades:
-                    await conn.execute(
-                        "UPDATE trades SET peak_pnl_pts = $1, max_drawdown_pts = $2 WHERE id = $3",
-                        t.get("peak_pnl_pts", 0),
-                        t.get("max_drawdown_pts", 0),
-                        t["id"],
-                    )
+        # Flush trades/quals to DB (uses COPY protocol for speed), then clean up
+        from repositories.trades import flush_backtest_trades
+        from subscribers.alert_subscriber import flush_qual_batch, get_qual_batch_size
+
+        trade_count = await flush_backtest_trades(db_pool)
+        qual_count = 0
+        if get_qual_batch_size() > 0:
+            qual_count = await flush_qual_batch(db_pool)
+        if trade_count or qual_count:
+            log_info(f"Flushed {trade_count} trades, {qual_count} qualifications")
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
         event_bus.set_backtest_mode(False)
@@ -694,9 +834,9 @@ async def _run_single_day_impl(
         )
         context_data = day_check.serialize()
         if day_check.overall_status in ("error", "degraded"):
-            log_warning(f"               {day_check.format_log()}")
+            log_warning(f"{day_check.format_log()}")
         else:
-            log_info(f"               {day_check.format_log()}")
+            log_info(f"{day_check.format_log()}")
     except Exception as e:
         log_warning(f"Context data check failed for {date_str}: {e}")
 
@@ -1016,6 +1156,7 @@ async def _run_single_day_impl(
 
             # Publish historical alert - subscribers handle qualification and trade opening
             # This is the same path as live trading, ensuring identical code paths
+            # Pass alert_data to avoid N+1 DB fetch (backtester already loaded all alerts)
             timer.start("alert_event")
             alert_service = TradeAlertService(db_pool)
             skip_qual = bool(params.get("skip_qualification", False))
@@ -1024,6 +1165,7 @@ async def _run_single_day_impl(
                 time_context=time_context,
                 backtest_run_id=backtest_run_id or "",
                 skip_qualification=skip_qual,
+                alert_data=trade_alert,
             )
             timer.stop("alert_event")
 
@@ -1146,19 +1288,12 @@ async def _run_single_day_impl(
 
     finally:
         # =======================================================================
-        # CLEANUP: Disable skip mode, flush batched qualifications
+        # CLEANUP: Disable skip mode
+        # Qual batch flush is deferred to the background flush in _run_backtest_impl
         # =======================================================================
         from services.trading.trade_logger import disable_skip_mode
 
         disable_skip_mode()
-
-        timer.start("flush_batches")
-        from subscribers.alert_subscriber import flush_qual_batch, get_qual_batch_size
-
-        if get_qual_batch_size() > 0:
-            flushed_quals = await flush_qual_batch(db_pool)
-            log_debug(f"Flushed {flushed_quals} batched qualification records")
-        timer.stop("flush_batches")
 
     # =======================================================================
     # HANDLE CANCELLATION
@@ -1259,7 +1394,7 @@ async def _run_single_day_impl(
     # Log exit breakdown if there were any exits
     if exit_breakdown:
         breakdown_parts = [f"{reason}: {count}" for reason, count in sorted(exit_breakdown.items())]
-        log_info(f"               Exits: {' | '.join(breakdown_parts)}")
+        log_info(f"Exits: {' | '.join(breakdown_parts)}")
 
     # Derive equity metrics from curve
     equity_metrics: dict[str, JsonValue] = {}

@@ -235,9 +235,9 @@ class ContextDataDay(BaseModel):
 class BacktestResultResponse(BaseModel):
     """Response from POST /backtest.
 
-    Returns minimal info - frontend fetches stats from /trades/stats.
-    The backtester merely orchestrates event replay; stats come from the
-    single source of truth (/trades/stats endpoint).
+    Includes inline summary stats computed from cache before DB flush,
+    so the frontend can display results immediately without waiting for
+    the flush or fetching from /trades/stats.
     """
 
     run_id: Optional[str] = Field(default=None, description="ID of saved run")
@@ -248,6 +248,12 @@ class BacktestResultResponse(BaseModel):
         default=None, description="Time taken to run in milliseconds"
     )
     error: Optional[str] = Field(default=None, description="Error message if backtest failed")
+    summary: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Inline trade stats computed from cache (total_trades, wins, losses, "
+        "win_rate, total_pnl_dollars, total_points, exit_breakdown, source_breakdown, "
+        "source_performance, tag_analysis, time_of_day_analysis, daily_results)",
+    )
     price_coverage: list[PriceCoverageDay] = Field(
         default_factory=list, description="Price data coverage per day"
     )

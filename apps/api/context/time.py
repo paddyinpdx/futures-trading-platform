@@ -11,8 +11,13 @@ historical prices, levels, zones, and market conditions.
 
 Includes caching for backtest data - historical data is immutable so
 once loaded for a (ticker, date) pair, it's cached in memory.
+
+Performance: All lookup methods use bisect-based binary search for
+O(log N) time complexity instead of O(N) linear scans. Indexes are
+built once at construction time in __post_init__.
 """
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Optional
@@ -142,6 +147,52 @@ class TimeContext:
         default_factory=dict, repr=False
     )
 
+    # =========================================================================
+    # Bisect indexes — built once in __post_init__, enable O(log N) lookups
+    # =========================================================================
+    # Timestamps extracted from prices for bisect
+    _price_timestamps: list[datetime] = field(default_factory=list, init=False, repr=False)
+    # Levels grouped by name: {name: [(timestamp, price, display_name), ...]}
+    _levels_by_name: dict[str, list[tuple[datetime, float, str]]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    # Parallel timestamp lists for bisect on levels: {name: [ts1, ts2, ...]}
+    _levels_by_name_ts: dict[str, list[datetime]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    # Timestamps extracted from zones for bisect on created_at
+    _zone_created_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
+    # Timestamps extracted from market_conditions for bisect
+    _condition_timestamps: list[datetime] = field(default_factory=list, init=False, repr=False)
+    # Parallel timestamp lists for computed EMA series
+    _computed_emas_ts: dict[str, list[datetime]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        """Build bisect indexes from pre-loaded data."""
+        # Price timestamps (prices are already sorted chronologically)
+        self._price_timestamps = [ts for ts, _ in self.prices]
+
+        # Level index: group by name, preserving chronological order
+        self._levels_by_name = {}
+        self._levels_by_name_ts = {}
+        for level in self.levels:
+            name = level["name"]
+            if name not in self._levels_by_name:
+                self._levels_by_name[name] = []
+                self._levels_by_name_ts[name] = []
+            self._levels_by_name[name].append(
+                (level["timestamp"], float(level["price"]), level.get("display_name") or name)
+            )
+            self._levels_by_name_ts[name].append(level["timestamp"])
+
+        # Zone created_at timestamps (zones are sorted by created_at)
+        self._zone_created_ts = [z["created_at"] for z in self.zones]
+
+        # Condition timestamps (conditions are sorted by timestamp)
+        self._condition_timestamps = [mc["timestamp"] for mc in self.market_conditions]
+
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
         Get the most recent price at or before current simulation time.
@@ -155,16 +206,13 @@ class TimeContext:
         if ticker and ticker != self.ticker:
             return None
 
-        if not self.current_time or not self.prices:
+        if not self.current_time or not self._price_timestamps:
             return None
 
-        price = None
-        for ts, p in self.prices:
-            if ts <= self.current_time:
-                price = p
-            else:
-                break
-        return price
+        idx = bisect_right(self._price_timestamps, self.current_time) - 1
+        if idx < 0:
+            return None
+        return self.prices[idx][1]
 
     def get_price_at(self, ts: datetime, ticker: Optional[str] = None) -> Optional[float]:
         """
@@ -180,16 +228,13 @@ class TimeContext:
         if ticker and ticker != self.ticker:
             return None
 
-        if not self.prices:
+        if not self._price_timestamps:
             return None
 
-        price = None
-        for pts, p in self.prices:
-            if pts <= ts:
-                price = p
-            else:
-                break
-        return price
+        idx = bisect_right(self._price_timestamps, ts) - 1
+        if idx < 0:
+            return None
+        return self.prices[idx][1]
 
     def get_level(self, ticker: str, name: str) -> Optional[float]:
         """
@@ -205,14 +250,17 @@ class TimeContext:
         if ticker != self.ticker:
             return None
 
-        if not self.current_time or not self.levels:
+        if not self.current_time:
             return None
 
-        level_price = None
-        for level in self.levels:
-            if level["name"] == name and level["timestamp"] <= self.current_time:
-                level_price = float(level["price"])
-        return level_price
+        ts_list = self._levels_by_name_ts.get(name)
+        if not ts_list:
+            return None
+
+        idx = bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None
+        return self._levels_by_name[name][idx][1]
 
     def get_level_at(self, ts: datetime, ticker: str, name: str) -> Optional[float]:
         """
@@ -229,14 +277,14 @@ class TimeContext:
         if ticker != self.ticker:
             return None
 
-        if not self.levels:
+        ts_list = self._levels_by_name_ts.get(name)
+        if not ts_list:
             return None
 
-        level_price = None
-        for level in self.levels:
-            if level["name"] == name and level["timestamp"] <= ts:
-                level_price = float(level["price"])
-        return level_price
+        idx = bisect_right(ts_list, ts) - 1
+        if idx < 0:
+            return None
+        return self._levels_by_name[name][idx][1]
 
     def get_levels(self, ticker: str) -> dict[str, LevelLookupDict]:
         """
@@ -251,17 +299,19 @@ class TimeContext:
         if ticker != self.ticker:
             return {}
 
-        if not self.current_time or not self.levels:
+        if not self.current_time or not self._levels_by_name:
             return {}
 
-        # Get most recent value for each level name
         result: dict[str, LevelLookupDict] = {}
-        for level in self.levels:
-            if level["timestamp"] <= self.current_time:
-                result[level["name"]] = LevelLookupDict(
-                    price=float(level["price"]),
-                    display_name=level.get("display_name") or level["name"],
-                    created_at=level["timestamp"],
+        for name, entries in self._levels_by_name.items():
+            ts_list = self._levels_by_name_ts[name]
+            idx = bisect_right(ts_list, self.current_time) - 1
+            if idx >= 0:
+                ts, price, display_name = entries[idx]
+                result[name] = LevelLookupDict(
+                    price=price,
+                    display_name=display_name,
+                    created_at=ts,
                     ticker=ticker,
                 )
         return result
@@ -280,16 +330,19 @@ class TimeContext:
         if ticker != self.ticker:
             return {}
 
-        if not self.levels:
+        if not self._levels_by_name:
             return {}
 
         result: dict[str, LevelLookupDict] = {}
-        for level in self.levels:
-            if level["timestamp"] <= ts:
-                result[level["name"]] = LevelLookupDict(
-                    price=float(level["price"]),
-                    display_name=level.get("display_name") or level["name"],
-                    created_at=level["timestamp"],
+        for name, entries in self._levels_by_name.items():
+            ts_list = self._levels_by_name_ts[name]
+            idx = bisect_right(ts_list, ts) - 1
+            if idx >= 0:
+                entry_ts, price, display_name = entries[idx]
+                result[name] = LevelLookupDict(
+                    price=price,
+                    display_name=display_name,
+                    created_at=entry_ts,
                     ticker=ticker,
                 )
         return result
@@ -314,21 +367,22 @@ class TimeContext:
         if not self.current_time or not self.zones:
             return []
 
-        active: list[ActiveZoneDict] = []
-        for zone in self.zones:
-            created = zone["created_at"]
-            invalidated = zone["invalidated_at"]
+        # bisect to find how many zones were created at or before current_time
+        cutoff = bisect_right(self._zone_created_ts, self.current_time)
 
-            if created <= self.current_time:
-                if not invalidated or invalidated > self.current_time:
-                    active.append(
-                        ActiveZoneDict(
-                            direction=zone["direction"],
-                            top=zone["top"],
-                            bottom=zone["bottom"],
-                            created_at=created,
-                        )
+        active: list[ActiveZoneDict] = []
+        for i in range(cutoff):
+            zone = self.zones[i]
+            invalidated = zone["invalidated_at"]
+            if not invalidated or invalidated > self.current_time:
+                active.append(
+                    ActiveZoneDict(
+                        direction=zone["direction"],
+                        top=zone["top"],
+                        bottom=zone["bottom"],
+                        created_at=zone["created_at"],
                     )
+                )
         return active
 
     def get_active_zones_at(self, ts: datetime, ticker: str) -> list[ActiveZoneDict]:
@@ -348,21 +402,21 @@ class TimeContext:
         if not self.zones:
             return []
 
-        active: list[ActiveZoneDict] = []
-        for zone in self.zones:
-            created = zone["created_at"]
-            invalidated = zone["invalidated_at"]
+        cutoff = bisect_right(self._zone_created_ts, ts)
 
-            if created <= ts:
-                if not invalidated or invalidated > ts:
-                    active.append(
-                        ActiveZoneDict(
-                            direction=zone["direction"],
-                            top=zone["top"],
-                            bottom=zone["bottom"],
-                            created_at=created,
-                        )
+        active: list[ActiveZoneDict] = []
+        for i in range(cutoff):
+            zone = self.zones[i]
+            invalidated = zone["invalidated_at"]
+            if not invalidated or invalidated > ts:
+                active.append(
+                    ActiveZoneDict(
+                        direction=zone["direction"],
+                        top=zone["top"],
+                        bottom=zone["bottom"],
+                        created_at=zone["created_at"],
                     )
+                )
         return active
 
     def get_market_conditions(self, ticker: str) -> Optional[TimeContextConditionDict]:
@@ -378,14 +432,13 @@ class TimeContext:
         if ticker != self.ticker:
             return None
 
-        if not self.current_time or not self.market_conditions:
+        if not self.current_time or not self._condition_timestamps:
             return None
 
-        conditions: Optional[TimeContextConditionDict] = None
-        for mc in self.market_conditions:
-            if mc["timestamp"] <= self.current_time:
-                conditions = mc
-        return conditions
+        idx = bisect_right(self._condition_timestamps, self.current_time) - 1
+        if idx < 0:
+            return None
+        return self.market_conditions[idx]
 
     def get_market_conditions_at(
         self, ts: datetime, ticker: str
@@ -403,14 +456,13 @@ class TimeContext:
         if ticker != self.ticker:
             return None
 
-        if not self.market_conditions:
+        if not self._condition_timestamps:
             return None
 
-        conditions: Optional[TimeContextConditionDict] = None
-        for mc in self.market_conditions:
-            if mc["timestamp"] <= ts:
-                conditions = mc
-        return conditions
+        idx = bisect_right(self._condition_timestamps, ts) - 1
+        if idx < 0:
+            return None
+        return self.market_conditions[idx]
 
     def get_computed_ema(self, ticker: str, timeframe: str, period: int) -> Optional[float]:
         """
@@ -418,7 +470,7 @@ class TimeContext:
 
         Lazily computes and caches the full EMA series from self.prices the first
         time a (timeframe, period) combination is requested. Subsequent lookups
-        are a simple time-based search in the cached series.
+        are a simple bisect-based search in the cached series.
 
         Args:
             ticker: Ticker symbol (must match context ticker)
@@ -452,25 +504,25 @@ class TimeContext:
 
             # Store only non-None EMA values with their bar close times
             series: list[tuple[datetime, float]] = []
+            ts_list: list[datetime] = []
             for i, ema_val in enumerate(ema_values):
                 if ema_val is not None:
                     series.append((candles[i][0], ema_val))
+                    ts_list.append(candles[i][0])
 
             self._computed_emas[cache_key] = series
+            self._computed_emas_ts[cache_key] = ts_list
 
-        # Look up the most recent EMA value at or before current_time
+        # Bisect lookup for most recent EMA value at or before current_time
         series = self._computed_emas[cache_key]
         if not series:
             return None
 
-        ema_value: Optional[float] = None
-        for bar_time, val in series:
-            if bar_time <= self.current_time:
-                ema_value = val
-            else:
-                break
-
-        return ema_value
+        ts_list = self._computed_emas_ts[cache_key]
+        idx = bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None
+        return series[idx][1]
 
 
 async def load_time_context(

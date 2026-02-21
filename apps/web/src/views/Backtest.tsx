@@ -565,156 +565,192 @@ export function Backtest() {
         setError(data.error)
       } else {
         // run_id and completedAt will be set via store.setResult below
-
-        // Backtest response is minimal - fetch stats from /trades/stats (SINGLE SOURCE OF TRUTH)
         const dateStart = data.date_range_start || startDate
         const dateEnd = data.date_range_end || endDate
 
-        // Generate dates in the range
-        const dates: string[] = []
-        const start = new Date(dateStart)
-        const end = new Date(dateEnd)
-        for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-          dates.push(d.toISOString().split('T')[0])
-        }
+        let results: BacktestResult
 
-        // Fetch stats for each date in parallel
-        const statsPromises = dates.map(date =>
-          api.getTradeStats(date).catch(() => null)
-        )
-        const statsResults = await Promise.all(statsPromises)
-
-        // Build daily results from stats responses
-        const dailyResults = statsResults
-          .filter((s): s is NonNullable<typeof s> => s !== null && (s.total_trades > 0 || (s.open_count ?? 0) > 0))
-          .map(stats => ({
-            date: stats.date,
-            trades: stats.total_trades,
-            wins: stats.wins,
-            losses: stats.losses,
-            pnl_dollars: stats.total_pnl_dollars,
-            points: stats.total_points,
-            win_rate: stats.win_rate,
-            exit_breakdown: stats.exit_breakdown,
-            source_breakdown: stats.source_breakdown,
-            tag_analysis: stats.tag_analysis,
-            source_performance: stats.source_performance,
-            time_of_day_analysis: stats.time_of_day_analysis,
-            alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
-            open_count: stats.open_count || 0,
-            trade_summaries: stats.trade_summaries || [],
+        // Use inline summary from response if available (instant — no DB fetch needed)
+        // Falls back to /trades/stats fetch loop for older API responses
+        if (data.summary) {
+          const s = data.summary
+          const dailyResults = (s.daily_results || []).map((d) => ({
+            date: d.date,
+            trades: d.total_trades || 0,
+            wins: d.wins || 0,
+            losses: d.losses || 0,
+            pnl_dollars: d.total_pnl_dollars || 0,
+            points: d.total_points || 0,
+            win_rate: d.win_rate || 0,
+            exit_breakdown: d.exit_breakdown || {},
+            source_breakdown: d.source_breakdown || {},
+            tag_analysis: d.tag_analysis || {},
+            source_performance: d.source_performance || {},
+            time_of_day_analysis: d.time_of_day_analysis || {},
+            trade_summaries: d.trade_summaries || [],
           }))
 
-        // Aggregate totals from daily stats
-        const totalTrades = dailyResults.reduce((sum, d) => sum + d.trades, 0)
-        const totalWins = dailyResults.reduce((sum, d) => sum + d.wins, 0)
-        const totalLosses = dailyResults.reduce((sum, d) => sum + d.losses, 0)
-        const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
-        const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
-        const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
-        // Open count: use max (each day reports total open for the run, not per-day)
-        const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
+          const allTradeSummaries = dailyResults.flatMap((d) => d.trade_summaries || [])
 
-        // Aggregate trade summaries across all days
-        const allTradeSummaries = dailyResults.flatMap(d => d.trade_summaries || [])
+          results = {
+            run_id: data.run_id,
+            total_trades: s.total_trades || 0,
+            wins: s.wins || 0,
+            losses: s.losses || 0,
+            win_rate: s.win_rate || 0,
+            total_pnl_dollars: s.total_pnl_dollars || 0,
+            total_points: s.total_points || 0,
+            alerts_processed: 0,
+            exit_breakdown: s.exit_breakdown || {},
+            source_breakdown: s.source_breakdown || {},
+            source_performance: s.source_performance || {},
+            time_of_day_analysis: s.time_of_day_analysis || {},
+            tag_analysis: s.tag_analysis || {},
+            daily_results: dailyResults,
+            trade_summaries: allTradeSummaries,
+            date_range: dateStart !== dateEnd ? {
+              start: dateStart,
+              end: dateEnd,
+              days: dailyResults.length,
+            } : undefined,
+            price_coverage: data.price_coverage,
+            context_data: data.context_data,
+          }
+        } else {
+          // Fallback: fetch stats from /trades/stats (for older API without inline summary)
+          const dates: string[] = []
+          const start = new Date(dateStart)
+          const end = new Date(dateEnd)
+          for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+            dates.push(d.toISOString().split('T')[0])
+          }
 
-        // Aggregate exit breakdown
-        const exitBreakdown: Record<string, number> = {}
-        dailyResults.forEach(d => {
-          Object.entries(d.exit_breakdown || {}).forEach(([reason, count]) => {
-            exitBreakdown[reason] = (exitBreakdown[reason] || 0) + count
+          const statsPromises = dates.map(date =>
+            api.getTradeStats(date).catch(() => null)
+          )
+          const statsResults = await Promise.all(statsPromises)
+
+          const dailyResults = statsResults
+            .filter((s): s is NonNullable<typeof s> => s !== null && (s.total_trades > 0 || (s.open_count ?? 0) > 0))
+            .map(stats => ({
+              date: stats.date,
+              trades: stats.total_trades,
+              wins: stats.wins,
+              losses: stats.losses,
+              pnl_dollars: stats.total_pnl_dollars,
+              points: stats.total_points,
+              win_rate: stats.win_rate,
+              exit_breakdown: stats.exit_breakdown,
+              source_breakdown: stats.source_breakdown,
+              tag_analysis: stats.tag_analysis,
+              source_performance: stats.source_performance,
+              time_of_day_analysis: stats.time_of_day_analysis,
+              alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
+              open_count: stats.open_count || 0,
+              trade_summaries: stats.trade_summaries || [],
+            }))
+
+          const totalTrades = dailyResults.reduce((sum, d) => sum + d.trades, 0)
+          const totalWins = dailyResults.reduce((sum, d) => sum + d.wins, 0)
+          const totalLosses = dailyResults.reduce((sum, d) => sum + d.losses, 0)
+          const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
+          const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
+          const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
+          const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
+          const allTradeSummaries = dailyResults.flatMap(d => d.trade_summaries || [])
+
+          const exitBreakdown: Record<string, number> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.exit_breakdown || {}).forEach(([reason, count]) => {
+              exitBreakdown[reason] = (exitBreakdown[reason] || 0) + count
+            })
           })
-        })
 
-        // Aggregate source breakdown
-        const sourceBreakdown: Record<string, number> = {}
-        dailyResults.forEach(d => {
-          Object.entries(d.source_breakdown || {}).forEach(([source, count]) => {
-            sourceBreakdown[source] = (sourceBreakdown[source] || 0) + count
+          const sourceBreakdown: Record<string, number> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.source_breakdown || {}).forEach(([source, count]) => {
+              sourceBreakdown[source] = (sourceBreakdown[source] || 0) + count
+            })
           })
-        })
 
-        // Aggregate tag analysis
-        const tagAnalysis: Record<string, { count: number; wins: number; total_pnl: number }> = {}
-        dailyResults.forEach(d => {
-          Object.entries(d.tag_analysis || {}).forEach(([tag, stats]) => {
-            if (!tagAnalysis[tag]) {
-              tagAnalysis[tag] = { count: 0, wins: 0, total_pnl: 0 }
-            }
-            tagAnalysis[tag].count += stats.count
-            tagAnalysis[tag].wins += stats.wins
-            tagAnalysis[tag].total_pnl += stats.total_pnl
+          const tagAnalysis: Record<string, { count: number; wins: number; total_pnl: number }> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.tag_analysis || {}).forEach(([tag, stats]) => {
+              if (!tagAnalysis[tag]) {
+                tagAnalysis[tag] = { count: 0, wins: 0, total_pnl: 0 }
+              }
+              tagAnalysis[tag].count += stats.count
+              tagAnalysis[tag].wins += stats.wins
+              tagAnalysis[tag].total_pnl += stats.total_pnl
+            })
           })
-        })
 
-        // Aggregate source performance
-        const sourcePerformance: Record<string, { count: number; wins: number; losses: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
-        dailyResults.forEach(d => {
-          Object.entries(d.source_performance || {}).forEach(([source, stats]) => {
-            if (!sourcePerformance[source]) {
-              sourcePerformance[source] = { count: 0, wins: 0, losses: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
-            }
-            sourcePerformance[source].count += stats.count
-            sourcePerformance[source].wins += stats.wins
-            sourcePerformance[source].losses += stats.losses
-            sourcePerformance[source].total_pnl += stats.total_pnl
-            sourcePerformance[source].total_points += stats.total_points
+          const sourcePerformance: Record<string, { count: number; wins: number; losses: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.source_performance || {}).forEach(([source, stats]) => {
+              if (!sourcePerformance[source]) {
+                sourcePerformance[source] = { count: 0, wins: 0, losses: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
+              }
+              sourcePerformance[source].count += stats.count
+              sourcePerformance[source].wins += stats.wins
+              sourcePerformance[source].losses += stats.losses
+              sourcePerformance[source].total_pnl += stats.total_pnl
+              sourcePerformance[source].total_points += stats.total_points
+            })
           })
-        })
-        Object.values(sourcePerformance).forEach(s => {
-          const decided = s.wins + s.losses
-          s.win_rate = decided > 0 ? Math.round(100 * s.wins / decided) : 0
-          s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
-          s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
-        })
-
-        // Aggregate time of day analysis
-        const timeOfDayAnalysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
-        dailyResults.forEach(d => {
-          Object.entries(d.time_of_day_analysis || {}).forEach(([hour, stats]) => {
-            if (!timeOfDayAnalysis[hour]) {
-              timeOfDayAnalysis[hour] = { count: 0, wins: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
-            }
-            timeOfDayAnalysis[hour].count += stats.count
-            timeOfDayAnalysis[hour].wins += stats.wins
-            timeOfDayAnalysis[hour].total_pnl += stats.total_pnl
-            timeOfDayAnalysis[hour].total_points += stats.total_points
+          Object.values(sourcePerformance).forEach(s => {
+            const decided = s.wins + s.losses
+            s.win_rate = decided > 0 ? Math.round(100 * s.wins / decided) : 0
+            s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
+            s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
           })
-        })
-        Object.values(timeOfDayAnalysis).forEach(s => {
-          s.win_rate = s.count > 0 ? Math.round(100 * s.wins / s.count) : 0
-          s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
-          s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
-        })
 
-        // Win rate = wins / (wins + losses)
-        const decidedTrades = totalWins + totalLosses
-        const winRate = decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0
+          const timeOfDayAnalysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+          dailyResults.forEach(d => {
+            Object.entries(d.time_of_day_analysis || {}).forEach(([hour, stats]) => {
+              if (!timeOfDayAnalysis[hour]) {
+                timeOfDayAnalysis[hour] = { count: 0, wins: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
+              }
+              timeOfDayAnalysis[hour].count += stats.count
+              timeOfDayAnalysis[hour].wins += stats.wins
+              timeOfDayAnalysis[hour].total_pnl += stats.total_pnl
+              timeOfDayAnalysis[hour].total_points += stats.total_points
+            })
+          })
+          Object.values(timeOfDayAnalysis).forEach(s => {
+            s.win_rate = s.count > 0 ? Math.round(100 * s.wins / s.count) : 0
+            s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
+            s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
+          })
 
-        const results: BacktestResult = {
-          run_id: data.run_id,
-          total_trades: totalTrades,
-          wins: totalWins,
-          losses: totalLosses,
-          win_rate: winRate,
-          total_pnl_dollars: totalPnl,
-          total_points: totalPoints,
-          alerts_processed: totalAlerts,
-          open_count: totalOpen,
-          exit_breakdown: exitBreakdown,
-          source_breakdown: sourceBreakdown,
-          source_performance: sourcePerformance,
-          time_of_day_analysis: timeOfDayAnalysis,
-          tag_analysis: tagAnalysis,
-          daily_results: dailyResults,
-          trade_summaries: allTradeSummaries,
-          date_range: dateStart !== dateEnd ? {
-            start: dateStart,
-            end: dateEnd,
-            days: dailyResults.length
-          } : undefined,
-          price_coverage: data.price_coverage,
-          context_data: data.context_data,
+          const decidedTrades = totalWins + totalLosses
+          const winRate = decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0
+
+          results = {
+            run_id: data.run_id,
+            total_trades: totalTrades,
+            wins: totalWins,
+            losses: totalLosses,
+            win_rate: winRate,
+            total_pnl_dollars: totalPnl,
+            total_points: totalPoints,
+            alerts_processed: totalAlerts,
+            open_count: totalOpen,
+            exit_breakdown: exitBreakdown,
+            source_breakdown: sourceBreakdown,
+            source_performance: sourcePerformance,
+            time_of_day_analysis: timeOfDayAnalysis,
+            tag_analysis: tagAnalysis,
+            daily_results: dailyResults,
+            trade_summaries: allTradeSummaries,
+            date_range: dateStart !== dateEnd ? {
+              start: dateStart,
+              end: dateEnd,
+              days: dailyResults.length
+            } : undefined,
+            price_coverage: data.price_coverage,
+            context_data: data.context_data,
+          }
         }
 
         // Fetch equity metrics from the completed run record
@@ -732,6 +768,7 @@ export function Backtest() {
         store.setResult(results, data.run_id || null, new Date().toISOString())
 
         // Enter historical mode with first day's P&L
+        const dailyResults = results.daily_results || []
         const firstDayPnL = dailyResults[0]?.pnl_dollars ?? 0
         enterHistoricalMode(startDate, selectedProfile, firstDayPnL)
       }

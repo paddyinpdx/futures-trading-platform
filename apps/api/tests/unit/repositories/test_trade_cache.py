@@ -1,8 +1,9 @@
 """
 Unit tests for the backtest trade cache in TradeRepository.
 
-Tests the write-through in-memory cache that serves reads from memory
-during backtest mode while writing through to DB on all writes.
+Tests the cache-only in-memory cache that serves reads from memory
+during backtest mode. Writes skip DB entirely and are flushed in
+a single batch at the end via flush_backtest_trades().
 
 Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
@@ -17,6 +18,7 @@ from repositories.trades import (
     TradeRepository,
     disable_backtest_trade_cache,
     enable_backtest_trade_cache,
+    flush_backtest_trades,
     has_open_or_pending_trades,
 )
 
@@ -30,7 +32,7 @@ def cleanup_cache():
 
 
 class TestCacheReadWriteRoundTrip:
-    """Cache READ returns same data as DB after WRITE-through."""
+    """Cache READ returns same data as DB after flush."""
 
     @pytest.mark.asyncio
     async def test_create_trade_readable_from_cache(self, db):
@@ -69,7 +71,7 @@ class TestCacheReadWriteRoundTrip:
 
     @pytest.mark.asyncio
     async def test_cache_matches_db(self, db):
-        """Cache data matches what DB has after write-through."""
+        """Cache data matches what DB has after flush."""
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -87,7 +89,8 @@ class TestCacheReadWriteRoundTrip:
         cached = await repo.get_open_trades_by_ticker(ticker="MES")
         assert len(cached) == 1
 
-        # Disable cache, read from DB
+        # Flush to DB, then disable cache and read from DB
+        await flush_backtest_trades(db)
         disable_backtest_trade_cache()
         from_db = await repo.get_open_trades_by_ticker(ticker="MES")
         assert len(from_db) == 1
@@ -199,6 +202,9 @@ class TestTighterStopCacheMutation:
             }
         )
 
+        # Flush the trade to DB so we can compare cache vs DB after tighter stop
+        await flush_backtest_trades(db)
+
         await repo.activate_tighter_stop(trade["id"], 3.0)
 
         # Cache should be updated
@@ -208,7 +214,7 @@ class TestTighterStopCacheMutation:
         assert isinstance(exit_settings, dict)
         assert exit_settings["stop_loss_points"] == 3.0
 
-        # DB should NOT be updated (cache-only mode)
+        # DB should NOT be updated (tighter stop is cache-only)
         disable_backtest_trade_cache()
         from_db = await repo.get_trade_by_id(trade["id"])
         assert from_db is not None
