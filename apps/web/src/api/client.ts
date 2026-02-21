@@ -647,10 +647,18 @@ class KeryxAPI {
   }
 
   // Backtest Runs
-  async getBacktestRuns(limit = 50, offset = 0, status?: string): Promise<BacktestRunListResponse> {
+  async getBacktestRuns(
+    limit = 50,
+    offset = 0,
+    status?: string,
+    lightweight = false,
+  ): Promise<BacktestRunListResponse> {
     let path = `/backtest/runs?limit=${limit}&offset=${offset}`
     if (status) {
       path += `&status=${status}`
+    }
+    if (lightweight) {
+      path += '&lightweight=true'
     }
     return this.request(path)
   }

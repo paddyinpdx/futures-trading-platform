@@ -143,6 +143,7 @@ class BacktestRunResponse(BaseModel):
     """Response model for a backtest run.
 
     Stats are computed on-the-fly from trades table via /runs/{run_id}/daily-stats.
+    Summary is persisted at completion for instant page loads.
     """
 
     id: UUID
@@ -158,6 +159,7 @@ class BacktestRunResponse(BaseModel):
     error_message: Optional[str]
     data_availability: Optional[dict[str, Any]] = None
     equity_metrics: Optional[dict[str, Any]] = None
+    summary: Optional[dict[str, Any]] = None
 
 
 class BacktestRunListResponse(BaseModel):

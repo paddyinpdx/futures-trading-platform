@@ -22,7 +22,7 @@ class BacktestRunRepository(BaseRepository):
         if row is None:
             return None
         row_dict = dict(row)
-        for field in ("config_snapshot", "data_availability", "equity_metrics"):
+        for field in ("config_snapshot", "data_availability", "equity_metrics", "summary"):
             value = row_dict.get(field)
             if value and isinstance(value, str):
                 row_dict[field] = json.loads(value)
@@ -37,6 +37,7 @@ class BacktestRunRepository(BaseRepository):
         limit: int = 50,
         offset: int = 0,
         status: Optional[str] = None,
+        lightweight: bool = False,
     ) -> list[BacktestRunRow]:
         """
         Get backtest runs ordered by most recent first.
@@ -45,6 +46,9 @@ class BacktestRunRepository(BaseRepository):
             limit: Maximum number of runs to return
             offset: Number of runs to skip
             status: Optional status filter ('running', 'completed', 'failed', 'cancelled')
+            lightweight: If True, skip large JSONB columns (data_availability, equity_metrics)
+                and extract only summary.total_points + config_snapshot.qualification.alert_types
+                for fast dropdown rendering.
         """
         conditions: list[str] = []
         params: list[str | int] = []
@@ -57,17 +61,39 @@ class BacktestRunRepository(BaseRepository):
 
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
-        query = f"""
-            SELECT id, profile_name, config_snapshot,
-                   date_range_start, date_range_end,
-                   ticker, quantity,
-                   status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics
-            FROM backtest_runs
-            {where_clause}
-            ORDER BY started_at DESC
-            LIMIT ${param_idx} OFFSET ${param_idx + 1}
-        """
+        if lightweight:
+            # Only fetch scalar columns + tiny JSONB extracts for dropdown
+            query = f"""
+                SELECT id, profile_name,
+                       jsonb_build_object('qualification', jsonb_build_object(
+                           'alert_types', config_snapshot->'qualification'->'alert_types'
+                       )) AS config_snapshot,
+                       date_range_start, date_range_end,
+                       ticker, quantity,
+                       status, started_at, completed_at, error_message,
+                       NULL::jsonb AS data_availability,
+                       NULL::jsonb AS equity_metrics,
+                       jsonb_build_object('total_points',
+                           COALESCE(summary->'total_points',
+                                    equity_metrics->'_aggregate'->'final_pnl')
+                       ) AS summary
+                FROM backtest_runs
+                {where_clause}
+                ORDER BY started_at DESC
+                LIMIT ${param_idx} OFFSET ${param_idx + 1}
+            """
+        else:
+            query = f"""
+                SELECT id, profile_name, config_snapshot,
+                       date_range_start, date_range_end,
+                       ticker, quantity,
+                       status, started_at, completed_at, error_message,
+                       data_availability, equity_metrics, summary
+                FROM backtest_runs
+                {where_clause}
+                ORDER BY started_at DESC
+                LIMIT ${param_idx} OFFSET ${param_idx + 1}
+            """
         params.extend([limit, offset])
         rows = await self.fetch(query, *params)
         return self._parse_runs(cast(list[BacktestRunRow], rows))
@@ -79,7 +105,7 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics
+                   data_availability, equity_metrics, summary
             FROM backtest_runs
             WHERE id = $1
         """
@@ -106,7 +132,7 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics
+                   data_availability, equity_metrics, summary
             FROM backtest_runs
             WHERE date_range_start <= $1
               AND date_range_end >= $1
@@ -135,7 +161,7 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics
+                   data_availability, equity_metrics, summary
             FROM backtest_runs
             WHERE status = 'completed'
               AND date_range_end < $1
@@ -182,7 +208,7 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics
+                      data_availability, equity_metrics, summary
         """
         row = await self.fetchrow(
             query,
@@ -203,16 +229,16 @@ class BacktestRunRepository(BaseRepository):
         run_id: UUID,
         data_availability: Optional[dict[str, JsonValue]] = None,
         equity_metrics: Optional[dict[str, JsonValue]] = None,
+        summary: Optional[dict[str, JsonValue]] = None,
     ) -> Optional[BacktestRunRow]:
         """
         Mark a run as completed.
-
-        Stats are computed on-the-fly from the trades table.
 
         Args:
             run_id: Run ID to update
             data_availability: Optional data quality info (price coverage) to persist
             equity_metrics: Optional per-day equity curve and summary metrics
+            summary: Optional computed summary (daily_results, stats, breakdowns)
 
         Returns:
             Updated BacktestRunRow or None if not found
@@ -222,17 +248,19 @@ class BacktestRunRepository(BaseRepository):
             SET status = 'completed',
                 completed_at = NOW(),
                 data_availability = $2,
-                equity_metrics = $3
+                equity_metrics = $3,
+                summary = $4
             WHERE id = $1
             RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics
+                      data_availability, equity_metrics, summary
         """
         da_json = json.dumps(data_availability) if data_availability else None
         em_json = json.dumps(equity_metrics) if equity_metrics else None
-        row = await self.fetchrow(query, run_id, da_json, em_json)
+        sm_json = json.dumps(summary) if summary else None
+        row = await self.fetchrow(query, run_id, da_json, em_json, sm_json)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
     async def fail(self, run_id: UUID, error_message: str) -> Optional[BacktestRunRow]:
@@ -256,7 +284,7 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics
+                      data_availability, equity_metrics, summary
         """
         row = await self.fetchrow(query, run_id, error_message)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)
@@ -280,7 +308,7 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics
+                      data_availability, equity_metrics, summary
         """
         row = await self.fetchrow(query, run_id)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)

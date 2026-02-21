@@ -131,6 +131,9 @@ async def run_backtest(
             else []
         )
 
+        # Extract summary for both persistence and response
+        raw_summary = result.get("summary")
+
         if result.get("status") == "cancelled":
             await repos.backtest_runs.cancel(run_id)
             status = "cancelled"
@@ -151,8 +154,12 @@ async def run_backtest(
             em_data: dict[str, JsonValue] | None = (
                 raw_equity if isinstance(raw_equity, dict) else None
             )
+            # Persist summary (daily_results, stats, breakdowns) for instant page loads
+            sm_data: dict[str, JsonValue] | None = (
+                raw_summary if isinstance(raw_summary, dict) else None
+            )
             await repos.backtest_runs.complete(
-                run_id, data_availability=da_data, equity_metrics=em_data
+                run_id, data_availability=da_data, equity_metrics=em_data, summary=sm_data
             )
             status = str(result.get("status", "completed"))
         else:
@@ -161,7 +168,6 @@ async def run_backtest(
             status = "failed"
 
         # Build response with inline summary stats (computed from cache before flush)
-        raw_summary = result.get("summary")
         response = BacktestResultResponse(
             run_id=str(run_id),
             date_range_start=str(date_start),
@@ -321,10 +327,16 @@ async def list_backtest_runs(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     status: str = Query(default=None, description="Filter by status"),
+    lightweight: bool = Query(
+        default=False,
+        description="If true, skip large JSONB blobs and return only dropdown-friendly extracts",
+    ),
     repos: Repositories = Depends(get_repositories),
 ):
     """List past backtest runs with results."""
-    runs = await repos.backtest_runs.get_all(limit=limit, offset=offset, status=status)
+    runs = await repos.backtest_runs.get_all(
+        limit=limit, offset=offset, status=status, lightweight=lightweight
+    )
     return {"runs": runs, "total": len(runs)}
 
 

@@ -145,6 +145,7 @@ export interface BacktestRun {
   results: BacktestResults | null
   data_availability: { price_coverage?: PriceCoverageDay[]; context_data?: ContextDataDay[] } | null
   equity_metrics: Record<string, EquityDayMetrics> | null
+  summary?: BacktestSummary | null
 }
 
 export interface BacktestRunListResponse {

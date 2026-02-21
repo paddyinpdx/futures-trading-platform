@@ -17,7 +17,7 @@ import { SourcePerformanceCard } from '@/components/trading/SourcePerformanceCar
 import { TimeOfDayCard } from '@/components/trading/TimeOfDayCard'
 import { StatusDot, HealthRow } from '@/components/common/ConnectionStatus'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
-import type { BacktestResult, ContextDataDay } from '@/types/backtest'
+import type { BacktestResult, BacktestSummary, ContextDataDay } from '@/types/backtest'
 
 // Date helpers
 const getTwoYearsAgo = () => {
@@ -35,6 +35,70 @@ const getToday = () => {
   const month = String(now.getMonth() + 1).padStart(2, '0')
   const day = String(now.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+/**
+ * Build a BacktestResult from a BacktestRun's persisted summary.
+ * Used for instant page loads (no per-day API calls needed).
+ */
+function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): BacktestResult {
+  const totalTrades = summary.total_trades ?? 0
+  const wins = summary.wins ?? 0
+  const losses = summary.losses ?? 0
+  const decidedTrades = wins + losses
+  const results: BacktestResult = {
+    run_id: run.id,
+    total_trades: totalTrades,
+    wins,
+    losses,
+    win_rate: summary.win_rate ?? (decidedTrades > 0 ? Math.round(100 * wins / decidedTrades) : 0),
+    total_pnl_dollars: summary.total_pnl_dollars ?? 0,
+    total_points: summary.total_points ?? 0,
+    avg_win_dollars: summary.avg_win_dollars,
+    avg_loss_dollars: summary.avg_loss_dollars,
+    profit_factor: summary.profit_factor,
+    alerts_processed: 0,
+    exit_breakdown: summary.exit_breakdown,
+    source_breakdown: summary.source_breakdown,
+    source_performance: summary.source_performance,
+    time_of_day_analysis: summary.time_of_day_analysis,
+    tag_analysis: summary.tag_analysis,
+    daily_results: summary.daily_results?.map((d) => ({
+      ...d,
+      trades: d.total_trades ?? 0,
+      pnl_dollars: d.total_pnl_dollars ?? 0,
+      points: d.total_points ?? 0,
+    })) as BacktestResult['daily_results'],
+    date_range: run.date_range_start !== run.date_range_end ? {
+      start: run.date_range_start,
+      end: run.date_range_end,
+      days: summary.daily_results?.length ?? 0
+    } : undefined,
+  }
+
+  // Rehydrate price coverage from stored data_availability
+  if (run.data_availability?.price_coverage) {
+    results.price_coverage = run.data_availability.price_coverage
+  }
+  // Rehydrate context data from stored data_availability
+  if (run.data_availability?.context_data) {
+    results.context_data = run.data_availability.context_data
+  }
+  // Rehydrate equity metrics
+  if (run.equity_metrics) {
+    results.equity_metrics = run.equity_metrics as BacktestResult['equity_metrics']
+  }
+
+  return results
+}
+
+/** Extract enabled alert type acronyms from a run's config_snapshot. */
+function getEnabledAlertTypes(configSnapshot: Record<string, unknown>): string[] {
+  const qual = configSnapshot?.qualification as Record<string, unknown> | undefined
+  const alertTypes = qual?.alert_types as Record<string, { enabled?: boolean }> | undefined
+  if (!alertTypes) return []
+  const ORDER = ['rev', 'mac', 'orb', 'fvgrev', 'fvgmo', 'hls']
+  return ORDER.filter(key => alertTypes[key]?.enabled).map(k => k.toUpperCase())
 }
 
 // localStorage keys
@@ -56,7 +120,7 @@ export function Backtest() {
   const {
     result, currentRunId, currentRunCompletedAt,
     startDate, endDate, selectedProfile, resultsTab,
-    selectedDay, configSnapshot,
+    selectedDay, configSnapshot, recentRuns,
   } = store
 
   // Clean up legacy localStorage keys on mount
@@ -66,7 +130,7 @@ export function Backtest() {
 
   // Loading state for initial fetch of latest run
   const [isRehydrating, setIsRehydrating] = useState(!store.result)
-  const [rehydratingInfo, setRehydratingInfo] = useState<string | null>(null)
+  const [rehydratingInfo] = useState<string | null>(null)
 
   // UI state
   const [loading, setLoading] = useState(false)
@@ -74,6 +138,9 @@ export function Backtest() {
   const abortControllerRef = React.useRef<AbortController | null>(null)
   // Track if user has manually changed dates (for future use)
   const [, setDatesChangedByUser] = useState(false)
+
+  // Prior run selection (dropdown value before clicking Load)
+  const [selectedPriorRunId, setSelectedPriorRunId] = useState<string>('')
 
   // Profile snapshot state (fetched on-demand)
   const [configSnapshotLoading, setConfigSnapshotLoading] = useState(false)
@@ -242,202 +309,45 @@ export function Backtest() {
   // Initialize page on mount - use cached store data or fetch from API
   useEffect(() => {
     const initialize = async () => {
-      // Always fetch profiles (may have changed)
-      const profilesData = await api.getTradingProfiles()
-      setProfiles(profilesData.profiles)
-
-      // If store has cached results, skip API rehydration
+      // If store has cached results, just refresh profiles
       if (store.result && store.currentRunId) {
+        const profilesData = await api.getTradingProfiles()
+        setProfiles(profilesData.profiles)
         setIsRehydrating(false)
         return
       }
 
-      // Try to fetch the latest completed backtest run
-      try {
-        const runsResponse = await api.getBacktestRuns(1, 0, 'completed')
-        const latestRun = runsResponse.runs[0] as BacktestRun | undefined
+      // Fetch profiles + recent runs in parallel
+      const [profilesData, runsResponse] = await Promise.all([
+        api.getTradingProfiles(),
+        api.getBacktestRuns(20, 0, 'completed', true).catch(() => ({ runs: [] as BacktestRun[], total: 0 })),
+      ])
+      setProfiles(profilesData.profiles)
+      store.setRecentRuns(runsResponse.runs)
 
-        if (latestRun) {
-          // Show date range in rehydration overlay
-          const rangeLabel = latestRun.date_range_start === latestRun.date_range_end
-            ? latestRun.date_range_start
-            : `${latestRun.date_range_start} to ${latestRun.date_range_end}`
-          setRehydratingInfo(rangeLabel)
+      const latestRunMeta = runsResponse.runs[0] as BacktestRun | undefined
 
-          // Populate store state from the run
-          store.setDateRange(latestRun.date_range_start, latestRun.date_range_end)
-
-          // Fetch daily stats via /trades/stats - SINGLE SOURCE OF TRUTH
-          // Generate dates in the range
-          const dates: string[] = []
-          const start = new Date(latestRun.date_range_start)
-          const end = new Date(latestRun.date_range_end)
-          for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-            dates.push(d.toISOString().split('T')[0])
-          }
-
-          // Fetch stats for each date in parallel
-          const statsPromises = dates.map(date =>
-            api.getTradeStats(date).catch(() => null)
-          )
-          const statsResults = await Promise.all(statsPromises)
-
-          // Build daily results from stats responses
-          const dailyResults = statsResults
-            .filter((s): s is NonNullable<typeof s> => s !== null && (s.total_trades > 0 || (s.open_count ?? 0) > 0))
-            .map(stats => ({
-              date: stats.date,
-              trades: stats.total_trades,
-              wins: stats.wins,
-              losses: stats.losses,
-              pnl_dollars: stats.total_pnl_dollars,
-              points: stats.total_points,
-              win_rate: stats.win_rate,
-              exit_breakdown: stats.exit_breakdown,
-              source_breakdown: stats.source_breakdown,
-              tag_analysis: stats.tag_analysis,
-              source_performance: stats.source_performance,
-              time_of_day_analysis: stats.time_of_day_analysis,
-                alerts_processed: (stats.alerts_total || 0) - (stats.alerts_skipped || 0),
-              open_count: stats.open_count || 0,
-              trade_summaries: stats.trade_summaries || [],
-            }))
-
-          // Aggregate totals from daily stats
-          const totalTrades = dailyResults.reduce((sum, d) => sum + d.trades, 0)
-          const totalWins = dailyResults.reduce((sum, d) => sum + d.wins, 0)
-          const totalLosses = dailyResults.reduce((sum, d) => sum + d.losses, 0)
-          const totalPnl = dailyResults.reduce((sum, d) => sum + d.pnl_dollars, 0)
-          const totalPoints = dailyResults.reduce((sum, d) => sum + d.points, 0)
-          const totalAlerts = dailyResults.reduce((sum, d) => sum + (d.alerts_processed || 0), 0)
-          // Open count: use max (each day reports total open for the run, not per-day)
-          const totalOpen = Math.max(0, ...dailyResults.map(d => d.open_count || 0))
-
-          // Aggregate trade summaries across all days
-          const allTradeSummaries = dailyResults.flatMap(d => d.trade_summaries || [])
-
-          // Aggregate exit breakdown
-          const exitBreakdown: Record<string, number> = {}
-          dailyResults.forEach(d => {
-            Object.entries(d.exit_breakdown || {}).forEach(([reason, count]) => {
-              exitBreakdown[reason] = (exitBreakdown[reason] || 0) + count
-            })
-          })
-
-          // Aggregate source breakdown
-          const sourceBreakdown: Record<string, number> = {}
-          dailyResults.forEach(d => {
-            Object.entries(d.source_breakdown || {}).forEach(([source, count]) => {
-              sourceBreakdown[source] = (sourceBreakdown[source] || 0) + count
-            })
-          })
-
-          // Aggregate tag analysis
-          const tagAnalysis: Record<string, { count: number; wins: number; total_pnl: number }> = {}
-          dailyResults.forEach(d => {
-            Object.entries(d.tag_analysis || {}).forEach(([tag, stats]) => {
-              if (!tagAnalysis[tag]) {
-                tagAnalysis[tag] = { count: 0, wins: 0, total_pnl: 0 }
-              }
-              tagAnalysis[tag].count += stats.count
-              tagAnalysis[tag].wins += stats.wins
-              tagAnalysis[tag].total_pnl += stats.total_pnl
-            })
-          })
-
-          // Aggregate source performance
-          const sourcePerformance: Record<string, { count: number; wins: number; losses: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
-          dailyResults.forEach(d => {
-            Object.entries(d.source_performance || {}).forEach(([source, stats]) => {
-              if (!sourcePerformance[source]) {
-                sourcePerformance[source] = { count: 0, wins: 0, losses: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
-              }
-              sourcePerformance[source].count += stats.count
-              sourcePerformance[source].wins += stats.wins
-              sourcePerformance[source].losses += stats.losses
-              sourcePerformance[source].total_pnl += stats.total_pnl
-              sourcePerformance[source].total_points += stats.total_points
-            })
-          })
-          Object.values(sourcePerformance).forEach(s => {
-            const decided = s.wins + s.losses
-            s.win_rate = decided > 0 ? Math.round(100 * s.wins / decided) : 0
-            s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
-            s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
-          })
-
-          // Aggregate time of day analysis
-          const timeOfDayAnalysis: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
-          dailyResults.forEach(d => {
-            Object.entries(d.time_of_day_analysis || {}).forEach(([hour, stats]) => {
-              if (!timeOfDayAnalysis[hour]) {
-                timeOfDayAnalysis[hour] = { count: 0, wins: 0, win_rate: 0, total_pnl: 0, avg_pnl: 0, total_points: 0, avg_points: 0 }
-              }
-              timeOfDayAnalysis[hour].count += stats.count
-              timeOfDayAnalysis[hour].wins += stats.wins
-              timeOfDayAnalysis[hour].total_pnl += stats.total_pnl
-              timeOfDayAnalysis[hour].total_points += stats.total_points
-            })
-          })
-          Object.values(timeOfDayAnalysis).forEach(s => {
-            s.win_rate = s.count > 0 ? Math.round(100 * s.wins / s.count) : 0
-            s.avg_pnl = s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0
-            s.avg_points = s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0
-          })
-
-          // Win rate = wins / (wins + losses)
-          const decidedTrades = totalWins + totalLosses
-          const results: BacktestResult = {
-            run_id: latestRun.id,
-            total_trades: totalTrades,
-            wins: totalWins,
-            losses: totalLosses,
-            win_rate: decidedTrades > 0 ? Math.round(100 * totalWins / decidedTrades) : 0,
-            total_pnl_dollars: totalPnl,
-            total_points: totalPoints,
-            alerts_processed: totalAlerts,
-            open_count: totalOpen,
-            exit_breakdown: exitBreakdown,
-            source_breakdown: sourceBreakdown,
-            source_performance: sourcePerformance,
-            time_of_day_analysis: timeOfDayAnalysis,
-            tag_analysis: tagAnalysis,
-            daily_results: dailyResults,
-            trade_summaries: allTradeSummaries,
-            date_range: latestRun.date_range_start !== latestRun.date_range_end ? {
-              start: latestRun.date_range_start,
-              end: latestRun.date_range_end,
-              days: dailyResults.length
-            } : undefined,
-          }
-
-          // Rehydrate price coverage from stored data_availability
-          if (latestRun.data_availability?.price_coverage) {
-            results.price_coverage = latestRun.data_availability.price_coverage
-          }
-
-          // Rehydrate context data from stored data_availability
-          if (latestRun.data_availability?.context_data) {
-            results.context_data = latestRun.data_availability.context_data
-          }
-
-          // Rehydrate equity metrics from stored run
-          if (latestRun.equity_metrics) {
-            results.equity_metrics = latestRun.equity_metrics as BacktestResult['equity_metrics']
-          }
-
-          store.setResult(results, latestRun.id, latestRun.completed_at || null)
-
-          if (latestRun.profile_name) {
-            store.setSelectedProfile(latestRun.profile_name)
-          }
-
-          store.setResultsTab('latest')
-          setIsRehydrating(false)
-          return
+      if (latestRunMeta) {
+        // Populate store state from lightweight metadata
+        store.setDateRange(latestRunMeta.date_range_start, latestRunMeta.date_range_end)
+        if (latestRunMeta.profile_name) {
+          store.setSelectedProfile(latestRunMeta.profile_name)
         }
-      } catch (err) {
-        console.error('Failed to fetch latest run:', err)
+
+        // Fetch the full run to get the complete summary for rendering
+        try {
+          const fullRun = await api.getBacktestRun(latestRunMeta.id)
+          if (fullRun.summary) {
+            const results = buildResultFromSummary(fullRun, fullRun.summary)
+            store.setResult(results, fullRun.id, fullRun.completed_at || null)
+          }
+        } catch (err) {
+          console.error('Failed to fetch full run:', err)
+        }
+
+        store.setResultsTab('latest')
+        setIsRehydrating(false)
+        return
       }
 
       // No completed runs found - set defaults
@@ -471,6 +381,48 @@ export function Backtest() {
       localStorage.setItem(BACKTEST_SELECTED_PROFILE_KEY, selectedProfile)
     }
   }, [selectedProfile])
+
+  // Handle loading a prior run from the dropdown
+  const handleLoadPriorRun = useCallback(async () => {
+    if (!selectedPriorRunId) return
+    const runMeta = recentRuns.find(r => r.id === selectedPriorRunId)
+    if (!runMeta) return
+
+    setIsRehydrating(true)
+    store.setDateRange(runMeta.date_range_start, runMeta.date_range_end)
+    store.setSelectedDay('all')
+    if (runMeta.profile_name) {
+      store.setSelectedProfile(runMeta.profile_name)
+    }
+
+    // Fetch full run (the list is lightweight — no full summary/config)
+    try {
+      const fullRun = await api.getBacktestRun(selectedPriorRunId)
+      store.setConfigSnapshot(fullRun.config_snapshot ?? null)
+      if (fullRun.summary) {
+        const results = buildResultFromSummary(fullRun, fullRun.summary)
+        store.setResult(results, fullRun.id, fullRun.completed_at || null)
+      } else {
+        // Old run without summary — show equity_metrics only
+        const partial: BacktestResult = {
+          run_id: fullRun.id,
+          total_trades: 0, wins: 0, losses: 0, win_rate: 0,
+          total_pnl_dollars: 0, total_points: 0,
+          alerts_processed: 0,
+        }
+        if (fullRun.equity_metrics) {
+          partial.equity_metrics = fullRun.equity_metrics as BacktestResult['equity_metrics']
+        }
+        store.setResult(partial, fullRun.id, fullRun.completed_at || null)
+      }
+    } catch (err) {
+      console.error('Failed to load run:', err)
+      store.setResult(null, runMeta.id, runMeta.completed_at || null)
+    }
+
+    store.setResultsTab('latest')
+    setIsRehydrating(false)
+  }, [selectedPriorRunId, recentRuns, store])
 
   // Fetch config snapshot when profile tab is active
   useEffect(() => {
@@ -767,6 +719,14 @@ export function Backtest() {
 
         store.setResult(results, data.run_id || null, new Date().toISOString())
 
+        // Refresh recent runs list for dropdown
+        try {
+          const runsResponse = await api.getBacktestRuns(20, 0, 'completed', true)
+          store.setRecentRuns(runsResponse.runs)
+        } catch {
+          // Non-critical — dropdown will update on next page load
+        }
+
         // Enter historical mode with first day's P&L
         const dailyResults = results.daily_results || []
         const firstDayPnL = dailyResults[0]?.pnl_dollars ?? 0
@@ -829,6 +789,45 @@ export function Backtest() {
           </div>
         )}
         <CardContent className="py-4">
+          {/* Load Prior Backtest */}
+          {recentRuns.length > 0 && (
+            <div className="flex items-center gap-2 mb-3">
+              <label className="text-sm text-muted-foreground shrink-0">Load Prior Backtest:</label>
+              <Select
+                value={selectedPriorRunId}
+                onChange={(e) => setSelectedPriorRunId(e.target.value)}
+                disabled={loading || isRehydrating}
+                className="h-10 py-1 text-sm w-auto min-w-[360px]"
+              >
+                <option value="">Select a run...</option>
+                {recentRuns.map((run) => {
+                  const dateRange = run.date_range_start === run.date_range_end
+                    ? run.date_range_start
+                    : `${run.date_range_start} \u2192 ${run.date_range_end}`
+                  const pts = run.summary?.total_points
+                  const ptsLabel = pts != null ? `${pts >= 0 ? '+' : ''}${Number(pts).toFixed(1)}pts` : ''
+                  const alerts = getEnabledAlertTypes(run.config_snapshot)
+                  const alertsLabel = alerts.length > 0 ? alerts.join('/') : ''
+                  const idShort = run.id.slice(0, 8)
+                  const parts = [idShort, dateRange, ptsLabel, alertsLabel].filter(Boolean)
+                  return (
+                    <option key={run.id} value={run.id}>
+                      {parts.join(' \u2014 ')}
+                    </option>
+                  )
+                })}
+              </Select>
+              <Button
+                onClick={handleLoadPriorRun}
+                disabled={!selectedPriorRunId || loading || isRehydrating}
+                className="bg-green-600 hover:bg-green-700 text-white px-4"
+              >
+                <ArrowRight className="w-3.5 h-3.5 mr-1" />
+                Load
+              </Button>
+            </div>
+          )}
+
           <div className="flex items-end gap-4 flex-wrap">
             {/* Start Date */}
             <div className="flex items-center gap-2">
@@ -1016,12 +1015,12 @@ export function Backtest() {
           ) : (
             currentRunCompletedAt && (
               <div className="text-xs text-muted-foreground mb-3 -mt-2 flex items-center gap-2">
-                For latest backtest run on {new Date(currentRunCompletedAt).toLocaleString()}
+                For backtest run on {new Date(currentRunCompletedAt).toLocaleString()}
                 {currentRunId && (
                   <span
                     className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20 cursor-pointer hover:text-purple-300 transition-colors"
                     onClick={() => navigator.clipboard.writeText(currentRunId)}
-                    title={`Backtest: ${currentRunId}`}
+                    title={`Copy run ID: ${currentRunId}`}
                   >
                     BT: {currentRunId.substring(0, 8)}
                   </span>
@@ -1204,9 +1203,9 @@ export function Backtest() {
                     const isSingleDay = result.context_data!.length === 1
 
                     return (
-                      <details className={`p-4 rounded-lg border ${borderColor}`} open={!allOk}>
-                        <summary className={`cursor-pointer text-sm font-medium ${textColor} flex items-center gap-2`}>
-                          {!allOk && <AlertTriangle className="h-4 w-4" />}
+                      <details className={`p-4 rounded-lg border ${borderColor}`}>
+                        <summary className={`cursor-pointer text-sm font-medium ${textColor}`}>
+                          {!allOk && <AlertTriangle className="h-4 w-4 inline-block align-text-bottom mr-1.5" />}
                           {allOk ? 'Context data: all ok' : `Context data: ${issueCount} day${issueCount !== 1 ? 's' : ''} with issues`}
                         </summary>
                         <div className="mt-3 space-y-4 text-xs">

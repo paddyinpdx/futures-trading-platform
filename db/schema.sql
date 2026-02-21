@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ro4fOjjlPeVLvjHGWbrh5CFHToEoTTc4EZdxWHJxxIGYH2vYHFixLfCNlHfelWY
+\restrict jubyFnoBcR6puR6xwTsiRuoDmtB4gRElmdOlAuHrAPBXkeUoDwxIW5ISMHRSymk
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -57,6 +57,7 @@ CREATE TABLE public.backtest_runs (
     error_message text,
     data_availability jsonb,
     equity_metrics jsonb,
+    summary jsonb,
     CONSTRAINT check_backtest_status CHECK (((status)::text = ANY ((ARRAY['running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])))
 );
 
@@ -131,6 +132,13 @@ COMMENT ON COLUMN public.backtest_runs.status IS 'Run status: running, completed
 --
 
 COMMENT ON COLUMN public.backtest_runs.data_availability IS 'Data availability check results (DA) stored as JSONB for frontend rehydration';
+
+
+--
+-- Name: COLUMN backtest_runs.summary; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.summary IS 'Computed backtest summary (daily_results, stats, breakdowns) persisted at completion';
 
 
 --
@@ -331,27 +339,6 @@ CREATE TABLE public.prices (
 
 
 ALTER TABLE public.prices OWNER TO keryx;
-
---
--- Name: TABLE prices; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON TABLE public.prices IS 'Real-time underlying price updates from TradingView alerts and Schwab API';
-
-
---
--- Name: COLUMN prices.ticker; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.prices.ticker IS 'Ticker symbol (MES1!, MNQ1!, SPX, etc.)';
-
-
---
--- Name: COLUMN prices.source; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.prices.source IS 'Price source: TV (TradingView) or Schwab';
-
 
 --
 -- Name: prices_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
@@ -1031,6 +1018,14 @@ ALTER TABLE ONLY public.levels
 
 
 --
+-- Name: prices prices_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.prices
+    ADD CONSTRAINT prices_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: system_settings system_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1084,14 +1079,6 @@ ALTER TABLE ONLY public.trades
 
 ALTER TABLE ONLY public.trading_profiles
     ADD CONSTRAINT trading_profiles_pkey PRIMARY KEY (name);
-
-
---
--- Name: prices underlying_prices_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.prices
-    ADD CONSTRAINT underlying_prices_pkey PRIMARY KEY (id);
 
 
 --
@@ -1499,5 +1486,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ro4fOjjlPeVLvjHGWbrh5CFHToEoTTc4EZdxWHJxxIGYH2vYHFixLfCNlHfelWY
+\unrestrict jubyFnoBcR6puR6xwTsiRuoDmtB4gRElmdOlAuHrAPBXkeUoDwxIW5ISMHRSymk
 

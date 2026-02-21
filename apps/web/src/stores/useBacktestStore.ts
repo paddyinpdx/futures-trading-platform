@@ -1,4 +1,4 @@
-import type { BacktestResult } from '@/types/backtest'
+import type { BacktestResult, BacktestRun } from '@/types/backtest'
 import { create } from 'zustand'
 
 const getToday = () => {
@@ -18,6 +18,9 @@ interface BacktestStore {
   endDate: string
   selectedProfile: string
 
+  // Run history for dropdown
+  recentRuns: BacktestRun[]
+
   // UI state
   resultsTab: 'profile' | 'latest' | 'datacheck'
   selectedDay: string // 'all' or 'YYYY-MM-DD'
@@ -31,6 +34,7 @@ interface BacktestStore {
   ) => void
   setDateRange: (start: string, end: string) => void
   setSelectedProfile: (profile: string) => void
+  setRecentRuns: (runs: BacktestRun[]) => void
   setResultsTab: (tab: 'profile' | 'latest' | 'datacheck') => void
   setSelectedDay: (day: string) => void
   setConfigSnapshot: (snapshot: Record<string, unknown> | null) => void
@@ -44,6 +48,8 @@ export const useBacktestStore = create<BacktestStore>((set) => ({
   startDate: getToday(),
   endDate: getToday(),
   selectedProfile: '',
+
+  recentRuns: [],
 
   resultsTab: 'datacheck',
   selectedDay: 'all',
@@ -63,6 +69,10 @@ export const useBacktestStore = create<BacktestStore>((set) => ({
 
   setSelectedProfile: (profile) => {
     set({ selectedProfile: profile })
+  },
+
+  setRecentRuns: (runs) => {
+    set({ recentRuns: runs })
   },
 
   setResultsTab: (tab) => {
@@ -85,6 +95,7 @@ export const useBacktestStore = create<BacktestStore>((set) => ({
       startDate: getToday(),
       endDate: getToday(),
       selectedProfile: '',
+      recentRuns: [],
       resultsTab: 'datacheck',
       selectedDay: 'all',
       configSnapshot: null,
