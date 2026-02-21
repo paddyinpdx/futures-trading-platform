@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict dSBMbTX0Cs1udpY8GemSr7O2MnpiOl7Cc6UnFQ2Qb3absYmcXhrxEEbncoGvx2n
+\restrict g8m5kP0EluEmE86IehiWRdTy3veha0JXurK6Hd6a2UcNGGJESE6vU57sCKhohFR
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -44,21 +44,21 @@ SET default_table_access_method = heap;
 
 CREATE TABLE public.backtest_runs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    name character varying(200),
-    profile_name character varying(100),
+    name text,
+    profile_name text,
     config_snapshot jsonb NOT NULL,
     date_range_start date NOT NULL,
     date_range_end date NOT NULL,
-    ticker character varying(20) DEFAULT 'SPX'::character varying,
+    ticker text DEFAULT 'SPX'::character varying,
     quantity integer DEFAULT 1,
-    status character varying(20) DEFAULT 'running'::character varying,
+    status text DEFAULT 'running'::character varying,
     started_at timestamp with time zone DEFAULT now(),
     completed_at timestamp with time zone,
     error_message text,
     data_availability jsonb,
     equity_metrics jsonb,
     summary jsonb,
-    CONSTRAINT check_backtest_status CHECK (((status)::text = ANY ((ARRAY['running'::character varying, 'completed'::character varying, 'failed'::character varying, 'cancelled'::character varying])::text[])))
+    CONSTRAINT check_backtest_status CHECK ((status = ANY (ARRAY[('running'::character varying)::text, ('completed'::character varying)::text, ('failed'::character varying)::text, ('cancelled'::character varying)::text])))
 );
 
 
@@ -147,18 +147,18 @@ COMMENT ON COLUMN public.backtest_runs.summary IS 'Computed backtest summary (da
 
 CREATE TABLE public.conditions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    ticker character varying(10) NOT NULL,
+    ticker text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     opinion_score numeric(5,2) NOT NULL,
     overextension numeric(5,2),
-    momentum_state character varying(20),
+    momentum_state text,
     volatility_percentile integer,
     price_deviation numeric(5,2),
     volume_surge boolean DEFAULT false,
-    price_structure character varying(20),
+    price_structure text,
     time_multiplier numeric(3,2),
     session_progress integer,
-    source character varying(50) DEFAULT 'conditions-0dte'::character varying,
+    source text DEFAULT 'conditions-0dte'::character varying,
     tv_alert_message text,
     adx numeric(5,2),
     adx_exhausted boolean,
@@ -167,7 +167,7 @@ CREATE TABLE public.conditions (
     bear_conviction_fading boolean,
     CONSTRAINT check_adx CHECK ((adx >= (0)::numeric)),
     CONSTRAINT check_choppiness CHECK (((choppiness >= (0)::numeric) AND (choppiness <= (100)::numeric))),
-    CONSTRAINT check_momentum_state CHECK ((((momentum_state)::text = ANY ((ARRAY['BullAccel'::character varying, 'BullDecel'::character varying, 'BearAccel'::character varying, 'BearDecel'::character varying])::text[])) OR (momentum_state IS NULL))),
+    CONSTRAINT check_momentum_state CHECK (((momentum_state = ANY (ARRAY[('BullAccel'::character varying)::text, ('BullDecel'::character varying)::text, ('BearAccel'::character varying)::text, ('BearDecel'::character varying)::text])) OR (momentum_state IS NULL))),
     CONSTRAINT check_opinion_score CHECK (((opinion_score >= 1.0) AND (opinion_score <= 10.0))),
     CONSTRAINT check_volatility_percentile CHECK (((volatility_percentile >= 0) AND (volatility_percentile <= 100)))
 );
@@ -223,14 +223,14 @@ COMMENT ON COLUMN public.events.payload IS 'Event payload as JSON';
 
 CREATE TABLE public.gaps (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    ticker character varying(20) NOT NULL,
+    ticker text NOT NULL,
     distance numeric(10,2) NOT NULL,
-    direction character varying(10) NOT NULL,
+    direction text NOT NULL,
     fill_price numeric(10,2) NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     filled_at timestamp with time zone,
     tv_alert_message text,
-    CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['up'::character varying, 'down'::character varying])::text[])))
+    CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('up'::character varying)::text, ('down'::character varying)::text])))
 );
 
 
@@ -243,15 +243,15 @@ ALTER TABLE public.gaps OWNER TO keryx;
 CREATE TABLE public.level_alerts (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(10) NOT NULL,
-    source character varying(50) NOT NULL,
-    level_name character varying(50) NOT NULL,
+    ticker text NOT NULL,
+    source text NOT NULL,
+    level_name text NOT NULL,
     level_price numeric(10,2) NOT NULL,
     current_price numeric(10,2) NOT NULL,
     distance numeric(10,2) NOT NULL,
-    proximity_type character varying(20) NOT NULL,
+    proximity_type text NOT NULL,
     tv_alert_message text NOT NULL,
-    icons character varying(10)
+    icons text
 );
 
 
@@ -292,11 +292,11 @@ COMMENT ON COLUMN public.level_alerts.proximity_type IS 'Type of proximity: near
 CREATE TABLE public.levels (
     id integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(20) NOT NULL,
-    name character varying(30) NOT NULL,
+    ticker text NOT NULL,
+    name text NOT NULL,
     price numeric(10,2) NOT NULL,
-    source character varying(20),
-    display_name character varying(100),
+    source text,
+    display_name text,
     tv_alert_message text
 );
 
@@ -408,7 +408,7 @@ CREATE TABLE public.trade_alert_qualifications (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     qualification_trace jsonb,
     backtest_run_id uuid,
-    trade_skip_reason character varying(100)
+    trade_skip_reason text
 );
 
 
@@ -463,13 +463,13 @@ COMMENT ON COLUMN public.trade_alert_qualifications.trade_skip_reason IS 'If qua
 CREATE TABLE public.trade_alerts (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(10) NOT NULL,
-    source character varying(50) NOT NULL,
-    direction character varying(10) NOT NULL,
+    ticker text NOT NULL,
+    source text NOT NULL,
+    direction text NOT NULL,
     price numeric(10,2) NOT NULL,
     tv_alert_message text NOT NULL,
-    icons character varying(10),
-    internal_source character varying(50),
+    icons text,
+    internal_source text,
     metadata jsonb
 );
 
@@ -507,7 +507,7 @@ CREATE TABLE public.trade_exits (
     exit_sequence integer NOT NULL,
     quantity integer NOT NULL,
     exit_price numeric(10,2) NOT NULL,
-    exit_reason character varying(50) NOT NULL,
+    exit_reason text NOT NULL,
     pnl_points numeric(10,2) NOT NULL,
     closed_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now()
@@ -587,19 +587,19 @@ COMMENT ON COLUMN public.trade_logs.context_time_at IS 'The logical time of the 
 CREATE TABLE public.trades (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     opened_at timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(20) NOT NULL,
-    direction character varying(10) NOT NULL,
+    ticker text NOT NULL,
+    direction text NOT NULL,
     entry_price numeric(10,2) NOT NULL,
     closed_at timestamp with time zone,
     exit_price numeric(10,2),
-    status character varying(15) DEFAULT 'open'::character varying,
+    status text DEFAULT 'open'::character varying,
     max_drawdown_pts numeric(10,2) DEFAULT 0,
     tags text DEFAULT ''::text,
     peak_pnl_pts numeric(10,2) DEFAULT 0,
-    entry_order_id character varying(50),
+    entry_order_id text,
     live boolean DEFAULT false,
-    price_source character varying(20) DEFAULT 'live'::character varying,
-    trading_account character varying(50) NOT NULL,
+    price_source text DEFAULT 'live'::character varying,
+    trading_account text NOT NULL,
     config_snapshot jsonb,
     trade_alert_qualification_id uuid,
     manual boolean DEFAULT false,
@@ -617,10 +617,10 @@ CREATE TABLE public.trades (
     expires_at timestamp with time zone,
     pnl_points numeric(10,2),
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
-    stop_order_id character varying(50),
-    CONSTRAINT check_direction CHECK (((direction)::text = ANY ((ARRAY['long'::character varying, 'short'::character varying])::text[]))),
+    stop_order_id text,
+    CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
-    CONSTRAINT trades_status_check CHECK (((status)::text = ANY ((ARRAY['open'::character varying, 'closed'::character varying, 'pending'::character varying, 'cancelled'::character varying, 'expired'::character varying, 'invalidated'::character varying])::text[])))
+    CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY[('open'::character varying)::text, ('closed'::character varying)::text, ('pending'::character varying)::text, ('cancelled'::character varying)::text, ('expired'::character varying)::text, ('invalidated'::character varying)::text])))
 );
 
 
@@ -855,7 +855,7 @@ COMMENT ON COLUMN public.trades.stop_order_id IS '[Stop] IBKR order ID for live 
 --
 
 CREATE TABLE public.trading_profiles (
-    name character varying(100) NOT NULL,
+    name text NOT NULL,
     settings jsonb NOT NULL,
     is_active boolean DEFAULT false,
     is_system boolean DEFAULT false,
@@ -916,8 +916,8 @@ COMMENT ON COLUMN public.trading_profiles.description IS 'Optional description o
 CREATE TABLE public.zones (
     id integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(20) NOT NULL,
-    name character varying(30) NOT NULL,
+    ticker text NOT NULL,
+    name text NOT NULL,
     top_price numeric(10,2) NOT NULL,
     bottom_price numeric(10,2) NOT NULL,
     invalidated_at timestamp with time zone,
@@ -1375,7 +1375,7 @@ CREATE INDEX idx_trades_exit_settings ON public.trades USING gin (exit_settings)
 -- Name: idx_trades_open; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE INDEX idx_trades_open ON public.trades USING btree (status, ticker) WHERE ((status)::text = 'open'::text);
+CREATE INDEX idx_trades_open ON public.trades USING btree (status, ticker) WHERE (status = 'open'::text);
 
 
 --
@@ -1487,5 +1487,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict dSBMbTX0Cs1udpY8GemSr7O2MnpiOl7Cc6UnFQ2Qb3absYmcXhrxEEbncoGvx2n
+\unrestrict g8m5kP0EluEmE86IehiWRdTy3veha0JXurK6Hd6a2UcNGGJESE6vU57sCKhohFR
 

@@ -135,6 +135,7 @@ from utils.instruments import (
 )
 from utils.logger import log_debug, log_info, log_warning
 from utils.stats import (
+    calc_points_for_trade,
     compute_aggregate_equity_metrics,
     compute_equity_snapshot,
     compute_equity_metrics,
@@ -466,9 +467,6 @@ async def _run_backtest_impl(
         all_price_coverage: list[dict[str, JsonValue]] = []
         all_context_data: list[dict[str, JsonValue]] = []
         all_equity_metrics: dict[str, JsonValue] = {}
-        day_pnl_map: dict[str, float] = {}
-        day_points_map: dict[str, float] = {}
-        run_exit_breakdown: dict[str, int] = {}
         for i, test_date in enumerate(dates_to_test):
             # Check cancellation between days (in-process set + DB for cross-process)
             if backtest_run_id and is_cancelled(backtest_run_id):
@@ -504,21 +502,6 @@ async def _run_backtest_impl(
                 day_equity = result.get("equity_metrics")
                 if isinstance(day_equity, dict):
                     all_equity_metrics[test_date.isoformat()] = cast(JsonValue, day_equity)
-                trade_pnl = result.get("trade_pnl")
-                day_pnl_map[test_date.isoformat()] = (
-                    float(trade_pnl) if isinstance(trade_pnl, (int, float)) else 0.0
-                )
-                trade_points = result.get("trade_points")
-                day_points_map[test_date.isoformat()] = (
-                    float(trade_points) if isinstance(trade_points, (int, float)) else 0.0
-                )
-                day_exits = result.get("exit_breakdown")
-                if isinstance(day_exits, dict):
-                    for reason, count in day_exits.items():
-                        if isinstance(count, (int, float)):
-                            run_exit_breakdown[reason] = run_exit_breakdown.get(reason, 0) + int(
-                                count
-                            )
 
         if not dates_processed:
             return {"error": "No dates successfully processed"}
@@ -660,23 +643,37 @@ async def _run_backtest_impl(
                     agg["circuit_breaker_days"] = cast(JsonValue, cb_days)
                     agg["circuit_breaker_count"] = len(cb_days)
 
-        # Log aggregated run results
+        # Log aggregated run results — read from summary (single source of truth)
         run_elapsed = time.perf_counter() - run_start_time
         bt_id_short = (backtest_run_id or "")[:8]
-        total_trade_pnl = sum(day_pnl_map.values())
-        total_trade_points = sum(day_points_map.values())
-        win_days = sum(1 for v in day_pnl_map.values() if v > 0)
-        win_rate = f"{win_days}/{len(day_pnl_map)}" if day_pnl_map else "0/0"
-        agg_summary = all_equity_metrics.get("_aggregate")
-        if isinstance(agg_summary, dict):
-            max_profit = agg_summary.get("max_profit", 0)
-            max_dd = agg_summary.get("max_drawdown", 0)
+        _pnl_val = summary.get("total_pnl_dollars", 0) if summary else 0
+        total_trade_pnl = float(_pnl_val) if isinstance(_pnl_val, (int, float)) else 0.0
+        _pts_val = summary.get("total_points", 0) if summary else 0
+        total_trade_points = float(_pts_val) if isinstance(_pts_val, (int, float)) else 0.0
+
+        # Derive win days from daily_results
+        daily_results = summary.get("daily_results", []) if summary else []
+        if isinstance(daily_results, list):
+            win_days = 0
+            for dr in daily_results:
+                if isinstance(dr, dict):
+                    dr_pnl = dr.get("total_pnl_dollars", 0)
+                    if isinstance(dr_pnl, (int, float)) and dr_pnl > 0:
+                        win_days += 1
+            win_rate = f"{win_days}/{len(daily_results)}"
+        else:
+            win_rate = "0/0"
+
+        agg_equity = all_equity_metrics.get("_aggregate")
+        if isinstance(agg_equity, dict):
+            max_profit = agg_equity.get("max_profit", 0)
+            max_dd = agg_equity.get("max_drawdown", 0)
             profile = run_config.profile_name
-            cb_count = agg_summary.get("circuit_breaker_count", 0)
+            cb_count = agg_equity.get("circuit_breaker_count", 0)
             cb_suffix = f" | CB: {cb_count}" if cb_count else ""
             log_info(
                 f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {profile} | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${total_trade_pnl} / {total_trade_points:+.1f}pts | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
+                f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
                 f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
             )
             if run_config.config_settings:
@@ -684,11 +681,12 @@ async def _run_backtest_impl(
         else:
             log_info(
                 f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${total_trade_pnl} / {total_trade_points:+.1f}pts | Win days: {win_rate} @@@@@@@@@@@@@@"
+                f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Win days: {win_rate} @@@@@@@@@@@@@@"
             )
 
-        # Log aggregated exit breakdown
-        if run_exit_breakdown:
+        # Log aggregated exit breakdown from summary
+        run_exit_breakdown = summary.get("exit_breakdown", {}) if summary else {}
+        if isinstance(run_exit_breakdown, dict) and run_exit_breakdown:
             breakdown_parts = [
                 f"{reason}: {count}" for reason, count in sorted(run_exit_breakdown.items())
             ]
@@ -1395,25 +1393,25 @@ async def _run_single_day_impl(
     timer.log_summary(date_str, bt_short_id)
     log_debug(f"  price_events_skipped: {price_events_skipped}")
 
-    # Fetch all exits for closed trades (used for points, exit breakdown, and circuit breaker)
+    # Fetch all exits for closed trades (used for exit breakdown and circuit breaker)
     all_exits: dict[UUID, list[TradeExitRow]] = {}
     if closed_trades:
         trade_ids = [t["id"] for t in closed_trades]
         all_exits = await trade_repo.get_exits_for_trades(trade_ids)
 
-    # Compute total points and exit breakdown from exits
-    total_points = 0.0
+    # Compute exit breakdown from exits
     exit_breakdown: dict[str, int] = {}
     for _tid, exits in all_exits.items():
         for ex in exits:
-            total_points += float(ex.get("pnl_points", 0) or 0)
             reason = str(ex.get("exit_reason", "unknown"))
             exit_breakdown[reason] = exit_breakdown.get(reason, 0) + 1
 
-    # Day P&L summary
+    # Day P&L summary — uses calc_points_for_trade (same as compute_full_trade_stats)
     total_pnl = 0.0
+    total_points = 0.0
     if closed_trades:
         total_pnl = sum(_get_trade_pnl_dollars(t) for t in closed_trades)
+        total_points = sum(calc_points_for_trade(t) for t in closed_trades)
         wins = sum(1 for t in closed_trades if float(t.get("pnl_points", 0) or 0) > 0)
         losses = len(closed_trades) - wins
         emoji = "🟢💲" if total_pnl >= 0 else "🔴💲"
@@ -1465,8 +1463,6 @@ async def _run_single_day_impl(
     return {
         "status": "completed",
         "date": date_str,
-        "trade_pnl": round(total_pnl, 2) if closed_trades else 0.0,
-        "trade_points": round(total_points, 1) if closed_trades else 0.0,
         "exit_breakdown": cast(JsonValue, exit_breakdown) if exit_breakdown else None,
         "price_coverage": price_coverage if price_coverage else None,
         "context_data": context_data,
