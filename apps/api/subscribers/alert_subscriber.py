@@ -76,21 +76,21 @@ _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
 
 def enable_qual_batch_mode() -> None:
     """Enable qualification batch accumulation for backtest."""
-    from repositories.alerts import enable_qual_batch_mode as _enable
+    from utils.qual_batch import enable_qual_batch_mode as _enable
 
     _enable()
 
 
 def disable_qual_batch_mode() -> None:
     """Disable qualification batch accumulation."""
-    from repositories.alerts import disable_qual_batch_mode as _disable
+    from utils.qual_batch import disable_qual_batch_mode as _disable
 
     _disable()
 
 
 def get_qual_batch_size() -> int:
     """Return number of pending batched qualification records."""
-    from repositories.alerts import get_qual_batch_size as _get_size
+    from utils.qual_batch import get_qual_batch_size as _get_size
 
     return _get_size()
 
@@ -153,9 +153,22 @@ class AlertQualifierSubscriber:
             (e.g., backtester). Event bus ignores return value.
         """
         from repositories.alerts import AlertRepository
+        from utils.qual_batch import record_alert_meta
         from repositories.conditions import ConditionsRepository
         from repositories.levels import LevelRepository
         from repositories.zones import ZoneRepository
+
+        # Record alert metadata for disqual breakdown stats (backtest batch mode)
+        if event.backtest_run_id:
+            alert_id_meta = (
+                UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+            )
+            pt = pytz.timezone(TIMEZONE_PT)
+            if event.time_context and event.time_context.current_time:
+                meta_date = event.time_context.current_time.astimezone(pt).strftime("%Y-%m-%d")
+            else:
+                meta_date = datetime.now(pt).strftime("%Y-%m-%d")
+            record_alert_meta(alert_id_meta, event.source, meta_date)
 
         db_pool = self.get_db_pool()
         if not db_pool:

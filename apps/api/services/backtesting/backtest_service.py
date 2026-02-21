@@ -530,7 +530,8 @@ async def _run_backtest_impl(
         # ===================================================================
         summary: dict[str, JsonValue] | None = None
         if backtest_run_id:
-            from repositories.trades import CLOSED_STATUSES, TradeRepository
+            from utils.qual_batch import get_qual_batch_snapshot
+            from repositories.trades import CLOSED_STATUSES, TradeRepository, _bt_cache
 
             run_uuid = (
                 UUID(backtest_run_id) if isinstance(backtest_run_id, str) else backtest_run_id
@@ -540,14 +541,39 @@ async def _run_backtest_impl(
             # Get ALL closed trades for this run from cache (zero DB)
             all_closed = await trade_repo.get_trades_by_run(CLOSED_STATUSES, run_uuid)
 
+            # Get disqual breakdown from qual batch snapshot (before flush)
+            disqual_entries = get_qual_batch_snapshot()
+            disqual_breakdown: dict[str, JsonValue] | None = None
+            disqual_per_day: dict[str, int] = {}
+            if disqual_entries:
+                from utils.stats import compute_disqual_breakdown
+
+                disqual = compute_disqual_breakdown(disqual_entries)
+                disqual_breakdown = cast(dict[str, JsonValue], disqual)
+                disqual_per_day = disqual.get("per_day", {})
+
+            # Build max_open lookup from all trades (including open) in cache
+            from collections import defaultdict
+            from utils.stats import compute_max_open_trades
+
+            all_trades_by_opened_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
+            if _bt_cache:
+                for t in _bt_cache.values():
+                    if str(t.get("backtest_run_id")) == backtest_run_id and t.get("status") in (
+                        "open",
+                        "closed",
+                    ):
+                        opened_at = t.get("opened_at")
+                        if opened_at:
+                            day_key = opened_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
+                            all_trades_by_opened_date[day_key].append(t)
+
             if all_closed:
                 # Get exits from cache (zero DB)
                 all_trade_ids = [t["id"] for t in all_closed]
                 exits_by_trade = await trade_repo.get_exits_for_trades(all_trade_ids)
 
                 # Compute per-day stats for daily_results
-                from collections import defaultdict
-
                 trades_by_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
                 for t in all_closed:
                     closed_at = t.get("closed_at")
@@ -555,9 +581,12 @@ async def _run_backtest_impl(
                         day_key = closed_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
                         trades_by_date[day_key].append(t)
 
+                # Collect all day keys (union of closed-trade days and disqual days)
+                all_day_keys = sorted(set(trades_by_date.keys()) | set(disqual_per_day.keys()))
+
                 daily_results_list: list[dict[str, JsonValue]] = []
-                for day_str in sorted(trades_by_date.keys()):
-                    day_trades = trades_by_date[day_str]
+                for day_str in all_day_keys:
+                    day_trades = trades_by_date.get(day_str, [])
                     day_trade_ids = [t["id"] for t in day_trades]
                     day_trade_exits: dict[UUID, list[TradeExitRow]] = {
                         tid: exits_by_trade.get(tid, []) for tid in day_trade_ids
@@ -578,12 +607,16 @@ async def _run_backtest_impl(
                                 "pnl_points": round(float(t.get("pnl_points") or 0), 2),
                             }
                         )
+                    # Max concurrent open trades for this day
+                    max_open = compute_max_open_trades(all_trades_by_opened_date.get(day_str, []))
                     daily_results_list.append(
                         cast(
                             dict[str, JsonValue],
                             {
                                 "date": day_str,
                                 **day_stats,
+                                "disqual_count": disqual_per_day.get(day_str, 0),
+                                "max_open": max_open,
                                 "trade_summaries": day_trade_summaries,
                             },
                         )
@@ -601,6 +634,8 @@ async def _run_backtest_impl(
                         "daily_results": daily_results_list,
                     },
                 )
+                if disqual_breakdown:
+                    summary["disqual_breakdown"] = cast(JsonValue, disqual_breakdown)
 
         # Compute cumulative equity metrics across all days
         if len(all_equity_metrics) > 1:

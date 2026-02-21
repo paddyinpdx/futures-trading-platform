@@ -10,6 +10,7 @@ from datetime import date as dt_date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from services import backtesting
@@ -350,6 +351,30 @@ async def get_backtest_run(
     if not run:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return run
+
+
+@router.get("/runs/{run_id}/export", summary="Export Backtest Results")
+async def export_backtest(
+    run_id: UUID,
+    db=Depends(get_db),
+):
+    """Export backtest results as an Excel workbook (.xlsx).
+
+    Returns a downloadable .xlsx file with 4 sheets:
+    Summary, Trades, Alert Qualifications, and Daily Summary.
+    """
+    from services.backtest_export import generate_backtest_export
+
+    try:
+        buffer, filename = await generate_backtest_export(run_id, db)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get(

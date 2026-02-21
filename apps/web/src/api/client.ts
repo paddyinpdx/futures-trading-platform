@@ -671,6 +671,20 @@ class KeryxAPI {
     return this.request(`/backtest/runs/${runId}/cancel`, { method: 'POST' })
   }
 
+  async exportBacktest(runId: string): Promise<Blob> {
+    const url = `${this.baseURL}/backtest/runs/${runId}/export`
+    const headers: Record<string, string> = {}
+    const token = await getAccessToken()
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`
+    }
+    const response = await fetch(url, { headers })
+    if (!response.ok) {
+      throw new Error(`Export failed: HTTP ${response.status}`)
+    }
+    return response.blob()
+  }
+
   // Backfill - CSV Upload
   private async getAuthHeaders(): Promise<Record<string, string>> {
     const token = await getAccessToken()

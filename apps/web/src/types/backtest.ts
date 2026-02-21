@@ -49,6 +49,14 @@ export interface BacktestResults {
  * Mirrors backend TradeStatsDict (all fields optional since total=False)
  * plus daily_results added by _run_backtest_impl.
  */
+export interface DisqualBreakdown {
+  total_disqualified: number
+  by_source: Record<string, number>
+  by_reason: Record<string, number>
+  by_source_and_reason: Record<string, Record<string, number>>
+  per_day: Record<string, number>
+}
+
 export interface BacktestSummary {
   total_trades?: number
   wins?: number
@@ -61,6 +69,7 @@ export interface BacktestSummary {
   profit_factor?: number
   exit_breakdown?: Record<string, number>
   source_breakdown?: Record<string, number>
+  disqual_breakdown?: DisqualBreakdown
   source_performance?: Record<
     string,
     {
@@ -90,6 +99,8 @@ export interface BacktestSummary {
   daily_results?: Array<
     BacktestSummary & {
       date: string
+      disqual_count?: number
+      max_open?: number
       trade_summaries?: Array<{
         alert_source: string
         opened_at: string
@@ -255,6 +266,7 @@ export interface BacktestResult {
       avg_points: number
     }
   >
+  disqual_breakdown?: DisqualBreakdown
   daily_results?: Array<{
     date: string
     trades: number
@@ -264,6 +276,8 @@ export interface BacktestResult {
     points?: number
     alerts_processed?: number
     open_count?: number
+    disqual_count?: number
+    max_open?: number
     win_rate?: number
     tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
     source_performance?: Record<

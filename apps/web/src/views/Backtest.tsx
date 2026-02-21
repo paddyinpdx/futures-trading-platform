@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle, ArrowUpDown, Loader2 } from 'lucide-react'
+import { Settings, PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, AlertTriangle, ArrowUpDown, Loader2, Download } from 'lucide-react'
 import { api } from '@/api/client'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useBacktestStore } from '@/stores/useBacktestStore'
@@ -60,6 +60,7 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
     alerts_processed: 0,
     exit_breakdown: summary.exit_breakdown,
     source_breakdown: summary.source_breakdown,
+    disqual_breakdown: summary.disqual_breakdown,
     source_performance: summary.source_performance,
     time_of_day_analysis: summary.time_of_day_analysis,
     tag_analysis: summary.tag_analysis,
@@ -68,6 +69,8 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
       trades: d.total_trades ?? 0,
       pnl_dollars: d.total_pnl_dollars ?? 0,
       points: d.total_points ?? 0,
+      disqual_count: d.disqual_count,
+      max_open: d.max_open,
     })) as BacktestResult['daily_results'],
     date_range: run.date_range_start !== run.date_range_end ? {
       start: run.date_range_start,
@@ -157,7 +160,7 @@ export function Backtest() {
   }, [selectedDay])
 
   // Sort state for daily results table
-  type DaySortField = 'date' | 'trades' | 'wins' | 'winRate' | 'points' | 'pnl' | 'peak' | 'drawdown'
+  type DaySortField = 'date' | 'trades' | 'disqual' | 'maxOpen' | 'wins' | 'winRate' | 'points' | 'pnl' | 'peak' | 'drawdown'
   const [daySortField, setDaySortField] = useState<DaySortField>('pnl')
   const [daySortAsc, setDaySortAsc] = useState(true)
 
@@ -184,6 +187,7 @@ export function Backtest() {
         timeOfDayAnalysis: result.time_of_day_analysis || {},
         exitBreakdown: result.exit_breakdown || {},
         sourceBreakdown: result.source_breakdown || {},
+        disqualBreakdown: result.disqual_breakdown,
         tradeSummaries: result.trade_summaries || [],
         maxProfit: aggMaxProfit,
         maxProfitPoints: aggregate?.max_profit_points ?? null,
@@ -382,6 +386,23 @@ export function Backtest() {
     }
   }, [selectedProfile])
 
+  // Handle Excel export download
+  const handleExport = useCallback(async (runId: string) => {
+    try {
+      const blob = await api.exportBacktest(runId)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `backtest_${runId}.xlsx`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      console.error('Export failed:', err)
+    }
+  }, [])
+
   // Handle loading a prior run from the dropdown
   const handleLoadPriorRun = useCallback(async () => {
     if (!selectedPriorRunId) return
@@ -534,6 +555,8 @@ export function Backtest() {
             pnl_dollars: d.total_pnl_dollars || 0,
             points: d.total_points || 0,
             win_rate: d.win_rate || 0,
+            disqual_count: d.disqual_count,
+            max_open: d.max_open,
             exit_breakdown: d.exit_breakdown || {},
             source_breakdown: d.source_breakdown || {},
             tag_analysis: d.tag_analysis || {},
@@ -555,6 +578,7 @@ export function Backtest() {
             alerts_processed: 0,
             exit_breakdown: s.exit_breakdown || {},
             source_breakdown: s.source_breakdown || {},
+            disqual_breakdown: s.disqual_breakdown,
             source_performance: s.source_performance || {},
             time_of_day_analysis: s.time_of_day_analysis || {},
             tag_analysis: s.tag_analysis || {},
@@ -1277,6 +1301,7 @@ export function Backtest() {
                   <TradeBreakdownCard
                     alertTypeCounts={displayedStats.sourceBreakdown}
                     exitBreakdown={displayedStats.exitBreakdown}
+                    disqualBreakdown={displayedStats.disqualBreakdown}
                   />
 
                   {/* Source Performance + Time of Day */}
@@ -1326,6 +1351,8 @@ export function Backtest() {
                       switch (daySortField) {
                         case 'date': cmp = a.date.localeCompare(b.date); break
                         case 'trades': cmp = a.trades - b.trades; break
+                        case 'disqual': cmp = (a.disqual_count ?? 0) - (b.disqual_count ?? 0); break
+                        case 'maxOpen': cmp = (a.max_open ?? 0) - (b.max_open ?? 0); break
                         case 'wins': cmp = a.wins - b.wins; break
                         case 'winRate': cmp = (a.win_rate ?? 0) - (b.win_rate ?? 0); break
                         case 'points': cmp = (a.points || 0) - (b.points || 0); break
@@ -1360,6 +1387,16 @@ export function Backtest() {
                           <div className="flex items-center justify-between">
                             <CardTitle className="text-sm font-medium">Daily Results ({result.daily_results.length} days)</CardTitle>
                             <div className="flex items-center gap-2">
+                              {result.run_id && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs border-blue-500/50 text-blue-400 hover:bg-blue-500/10"
+                                  onClick={() => handleExport(result.run_id!)}
+                                >
+                                  <Download className="w-3.5 h-3.5 mr-1" /> Excel Export
+                                </Button>
+                              )}
                               <Button
                                 variant={selectedDay === 'all' ? 'default' : 'outline'}
                                 size="sm"
@@ -1378,6 +1415,8 @@ export function Backtest() {
                                 <tr>
                                   <SortHeader field="date">Date</SortHeader>
                                   <SortHeader field="trades">Trades</SortHeader>
+                                  <SortHeader field="disqual">Disqual</SortHeader>
+                                  <SortHeader field="maxOpen">Max Open</SortHeader>
                                   <SortHeader field="wins">W/L/BE</SortHeader>
                                   <SortHeader field="winRate">Win %</SortHeader>
                                   <SortHeader field="points">Points</SortHeader>
@@ -1429,6 +1468,8 @@ export function Backtest() {
                                         </span>
                                       </td>
                                       <td className="p-2">{day.trades}</td>
+                                      <td className="p-2 text-muted-foreground">{day.disqual_count ?? 0}</td>
+                                      <td className="p-2">{day.max_open ?? '—'}</td>
                                       <td className="p-2">
                                         <span className="text-green-500">{day.wins}</span>
                                         {' / '}

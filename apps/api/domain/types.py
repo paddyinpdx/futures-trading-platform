@@ -1261,6 +1261,30 @@ class SourcePerformanceDict(TypedDict):
     avg_points: float
 
 
+class QualificationExportRow(TypedDict):
+    """Row from qualification export query (JOIN trade_alert_qualifications + trade_alerts)."""
+
+    id: UUID
+    source: str
+    ticker: str
+    direction: str
+    price: Decimal
+    alert_timestamp: datetime
+    qualification_details: str | dict[str, object] | None
+    trade_skip_reason: str | None
+    qual_created_at: datetime
+
+
+class DisqualBreakdownDict(TypedDict):
+    """Breakdown of disqualified trade alerts by source and reason."""
+
+    total_disqualified: int
+    by_source: dict[str, int]
+    by_reason: dict[str, int]
+    by_source_and_reason: dict[str, dict[str, int]]
+    per_day: dict[str, int]
+
+
 class TradeStatsDict(TypedDict, total=False):
     """Comprehensive trade statistics returned by compute_full_trade_stats."""
 

@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from domain.types import (
+    DisqualBreakdownDict,
     SourcePerformanceDict,
     TagAnalysisDict,
     TimeOfDayAnalysisDict,
@@ -536,3 +537,71 @@ def compute_full_trade_stats(
         "tag_analysis": compute_tag_analysis(trades),
         "time_of_day_analysis": compute_time_of_day_analysis(trades, display_tz=display_tz),
     }
+
+
+def compute_disqual_breakdown(
+    qual_entries: list[tuple[str, str | None, str]],
+) -> DisqualBreakdownDict:
+    """Compute disqualified alert breakdown by source, reason, and day.
+
+    Args:
+        qual_entries: List of (source, skip_reason, date_str) tuples from qual batch snapshot.
+
+    Returns:
+        Breakdown dict with totals by source, reason, source×reason, and per-day counts.
+    """
+    by_source: dict[str, int] = {}
+    by_reason: dict[str, int] = {}
+    by_source_and_reason: dict[str, dict[str, int]] = {}
+    per_day: dict[str, int] = {}
+
+    for source, skip_reason, date_str in qual_entries:
+        by_source[source] = by_source.get(source, 0) + 1
+        reason = skip_reason or "unknown"
+        by_reason[reason] = by_reason.get(reason, 0) + 1
+        if source not in by_source_and_reason:
+            by_source_and_reason[source] = {}
+        by_source_and_reason[source][reason] = by_source_and_reason[source].get(reason, 0) + 1
+        if date_str:
+            per_day[date_str] = per_day.get(date_str, 0) + 1
+
+    return {
+        "total_disqualified": len(qual_entries),
+        "by_source": by_source,
+        "by_reason": by_reason,
+        "by_source_and_reason": by_source_and_reason,
+        "per_day": per_day,
+    }
+
+
+def compute_max_open_trades(trades: list[TradeRowWithContext]) -> int:
+    """Sweep line over opened_at/closed_at to find max concurrent open trades.
+
+    Args:
+        trades: List of trade dicts with opened_at and optionally closed_at.
+
+    Returns:
+        Maximum number of trades open at any point in time.
+    """
+    events: list[tuple[datetime, int]] = []
+    for t in trades:
+        opened = t.get("opened_at")
+        closed = t.get("closed_at")
+        if opened:
+            events.append((opened, 1))
+        if closed:
+            events.append((closed, -1))
+
+    if not events:
+        return 0
+
+    # Sort by timestamp; at same timestamp, process closes (-1) before opens (+1)
+    events.sort(key=lambda e: (e[0], e[1]))
+
+    current = 0
+    max_open = 0
+    for _, delta in events:
+        current += delta
+        max_open = max(max_open, current)
+
+    return max_open

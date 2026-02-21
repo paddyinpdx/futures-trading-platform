@@ -23,6 +23,7 @@ from domain.types import (
     GapRow,
     LevelAlertRow,
     ParsedTradeAlertDict,
+    QualificationExportRow,
     QualificationStatsDict,
     TradeAlertForBacktest,
     TradeAlertGroupedRow,
@@ -34,31 +35,10 @@ from utils.logger import log_debug, log_info
 from .base import BaseRepository
 
 # =============================================================================
-# Backtest Qualification Batch Mode — same pattern as trade_logger batch mode.
-# Accumulates qualification UPSERT data in memory, flushes once at end of day.
+# Backtest Qualification Batch Mode — state lives in utils/qual_batch.py.
+# This module keeps flush (DB I/O) and re-exports for backward compat.
 # =============================================================================
-_qual_batch_enabled: bool = False
-_qual_batch: list[tuple[UUID, str, str | None, str | None, UUID | None]] = []
-# Each entry: (alert_id, details_json, trace_json, skip_reason, backtest_run_id)
-
-
-def enable_qual_batch_mode() -> None:
-    """Enable qualification batch mode for backtests."""
-    global _qual_batch_enabled, _qual_batch
-    _qual_batch_enabled = True
-    _qual_batch = []
-
-
-def disable_qual_batch_mode() -> None:
-    """Disable qualification batch mode and clear pending entries."""
-    global _qual_batch_enabled, _qual_batch
-    _qual_batch_enabled = False
-    _qual_batch = []
-
-
-def get_qual_batch_size() -> int:
-    """Get the number of pending qualification entries."""
-    return len(_qual_batch)
+from utils.qual_batch import append_to_qual_batch, drain_qual_batch, is_qual_batch_enabled
 
 
 async def flush_qual_batch(db_pool: asyncpg.Pool[asyncpg.Record]) -> int:
@@ -72,14 +52,11 @@ async def flush_qual_batch(db_pool: asyncpg.Pool[asyncpg.Record]) -> int:
     Returns:
         Number of entries flushed
     """
-    global _qual_batch
-
-    if not _qual_batch:
+    entries = drain_qual_batch()
+    if not entries:
         return 0
 
-    count = len(_qual_batch)
-    entries = _qual_batch
-    _qual_batch = []
+    count = len(entries)
 
     try:
         async with db_pool.acquire() as conn:
@@ -591,8 +568,8 @@ class AlertRepository(BaseRepository):
         # Batch mode: accumulate skip records instead of writing immediately.
         # Trade-qualified records (action="trade") must be written immediately
         # because trades reference them via FK (trades.trade_alert_qualification_id).
-        if _qual_batch_enabled and qualification_result.action != "trade":
-            _qual_batch.append(
+        if is_qual_batch_enabled() and qualification_result.action != "trade":
+            append_to_qual_batch(
                 (
                     alert_id,
                     details_json,
@@ -661,8 +638,8 @@ class AlertRepository(BaseRepository):
         details_json = json.dumps(details)
 
         # Batch mode: accumulate instead of writing
-        if _qual_batch_enabled:
-            _qual_batch.append((alert_id, details_json, None, skip_reason, backtest_run_id))
+        if is_qual_batch_enabled():
+            append_to_qual_batch((alert_id, details_json, None, skip_reason, backtest_run_id))
             return alert_id  # Placeholder
 
         row = await self.fetchrow(
@@ -720,6 +697,41 @@ class AlertRepository(BaseRepository):
             alerts_traded=row["traded"] if row else 0,
             alerts_skipped=row["skipped"] if row else 0,
         )
+
+    async def get_qualifications_for_run(
+        self, backtest_run_id: UUID
+    ) -> list[QualificationExportRow]:
+        """Get all qualifications with alert details for a backtest run.
+
+        Used for Excel export — returns source, ticker, timestamp, action,
+        skip_reason, and qualification_details for each qualification.
+
+        Args:
+            backtest_run_id: Backtest run UUID
+
+        Returns:
+            List of dicts with qualification + alert fields
+        """
+        rows = await self.fetch(
+            """
+            SELECT
+                q.id,
+                ta.source,
+                ta.ticker,
+                ta.direction,
+                ta.price,
+                ta.created_at as alert_timestamp,
+                q.qualification_details,
+                q.trade_skip_reason,
+                q.created_at as qual_created_at
+            FROM trade_alert_qualifications q
+            JOIN trade_alerts ta ON q.trade_alert_id = ta.id
+            WHERE q.backtest_run_id = $1
+            ORDER BY ta.created_at
+            """,
+            backtest_run_id,
+        )
+        return [cast(QualificationExportRow, dict(r)) for r in rows]
 
     async def get_qualification_stats_for_day(self, day_start, day_end) -> QualificationStatsDict:
         """
