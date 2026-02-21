@@ -355,12 +355,12 @@ async def _run_backtest_impl(
     Handles both single-day and multi-day backtests uniformly.
     A single-day backtest is just a date range where start == end.
     """
-    # Build list of dates to test (works for both single and multi-day)
-    dates_to_test = []
-    current = run_config.date_start
-    while current <= run_config.date_end:
-        dates_to_test.append(current)
-        current += timedelta(days=1)
+    # Build list of dates to test — only trading days (skip weekends/holidays)
+    from utils.instruments import get_trading_days
+
+    dates_to_test = get_trading_days(
+        run_config.date_start, run_config.date_end, run_config.position.ticker
+    )
 
     # Convert to legacy params format
     # TODO: Refactor _run_single_day_impl to use BacktestRunConfig directly

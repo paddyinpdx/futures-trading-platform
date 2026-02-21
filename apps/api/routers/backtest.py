@@ -131,7 +131,10 @@ async def run_backtest(
             else []
         )
 
-        if "error" not in result:
+        if result.get("status") == "cancelled":
+            await repos.backtest_runs.cancel(run_id)
+            status = "cancelled"
+        elif "error" not in result:
             # Persist price coverage + context data to data_availability column
             da_data: dict[str, JsonValue] | None = None
             da_parts: dict[str, JsonValue] = {}
