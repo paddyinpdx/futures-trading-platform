@@ -1,9 +1,3 @@
-export interface TunnelStatus {
-  healthy: boolean
-  configured: boolean
-  error?: string
-}
-
 /**
  * Market status from the API - SINGLE SOURCE OF TRUTH for market open/closed.
  * Uses pandas_market_calendars for accurate holiday detection.
@@ -19,6 +13,8 @@ export interface MarketStatus {
   market_close: string | null
   /** Reason for closure if closed (e.g., "Weekend", "Martin Luther King Jr. Day") */
   reason: string | null
+  /** Whether today is an FOMC meeting day */
+  is_fomc_day: boolean
 }
 
 export interface IBKRHealth {
@@ -33,9 +29,11 @@ export interface SystemStatus {
   database_connected: boolean
   trading_enabled: boolean
   connected_clients: number
-  tunnel?: TunnelStatus
   ibkr_connected?: boolean | null
   ibkr?: IBKRHealth | null
+  is_market_open: boolean
+  is_trading_day: boolean
+  is_fomc_day: boolean
 }
 
 /** Health status for a single data category */

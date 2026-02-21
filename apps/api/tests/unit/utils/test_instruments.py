@@ -18,6 +18,7 @@ from utils.instruments import (
     get_contract_multiplier,
     get_instrument_symbol,
     get_instrument_type,
+    get_market_status,
     get_trade_pnl_dollars,
     get_valid_tickers,
     is_futures_ticker,
@@ -515,3 +516,38 @@ class TestGetTradePnlDollars:
         }
         result = get_trade_pnl_dollars(trade)
         assert result == 10.0  # 10 * 1 * 1
+
+
+class TestGetMarketStatus:
+    """Tests for get_market_status()."""
+
+    def test_returns_all_required_keys(self):
+        """get_market_status() must return all MarketStatusResult keys."""
+        result = get_market_status("MES")
+        assert "is_open" in result
+        assert "is_trading_day" in result
+        assert "is_fomc_day" in result
+        assert "market_open" in result
+        assert "market_close" in result
+        assert "reason" in result
+
+    def test_is_fomc_day_is_boolean(self):
+        """is_fomc_day must be a boolean."""
+        result = get_market_status("MES")
+        assert isinstance(result["is_fomc_day"], bool)
+
+    def test_is_open_is_boolean(self):
+        """is_open must be a boolean."""
+        result = get_market_status("MES")
+        assert isinstance(result["is_open"], bool)
+
+    def test_is_trading_day_is_boolean(self):
+        """is_trading_day must be a boolean."""
+        result = get_market_status("MES")
+        assert isinstance(result["is_trading_day"], bool)
+
+    def test_works_for_stock_ticker(self):
+        """get_market_status() works for stock tickers too."""
+        result = get_market_status("SPX")
+        assert isinstance(result["is_open"], bool)
+        assert isinstance(result["is_fomc_day"], bool)

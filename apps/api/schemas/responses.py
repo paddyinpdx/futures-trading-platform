@@ -14,14 +14,6 @@ T = TypeVar("T")
 # --- Health/System Responses ---
 
 
-class TunnelHealth(BaseModel):
-    """Cloudflare tunnel health status."""
-
-    healthy: bool
-    configured: bool
-    error: Optional[str] = None
-
-
 class IBKRHealth(BaseModel):
     """IBKR Gateway health details."""
 
@@ -49,7 +41,11 @@ class HealthResponse(BaseModel):
     position_synced: Optional[bool] = Field(
         default=None, description="IBKR positions match DB (None if IBKR not connected)"
     )
-    tunnel: Optional[TunnelHealth] = Field(default=None, description="Cloudflare tunnel status")
+    is_market_open: bool = Field(default=False, description="Whether the market is open right now")
+    is_trading_day: bool = Field(
+        default=False, description="Whether today is a trading day (not weekend/holiday)"
+    )
+    is_fomc_day: bool = Field(default=False, description="Whether today is an FOMC meeting day")
 
 
 # --- Market Status ---
@@ -74,6 +70,7 @@ class MarketStatusResponse(BaseModel):
         default=None,
         description="Reason for closure if closed (e.g., 'Weekend (Saturday)', 'Martin Luther King Jr. Day')",
     )
+    is_fomc_day: bool = Field(default=False, description="Whether today is an FOMC meeting day")
 
     class Config:
         json_schema_extra = {
@@ -83,6 +80,7 @@ class MarketStatusResponse(BaseModel):
                 "market_open": "2026-01-26T14:30:00+00:00",
                 "market_close": "2026-01-26T21:00:00+00:00",
                 "reason": None,
+                "is_fomc_day": False,
             }
         }
 

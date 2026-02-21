@@ -44,7 +44,7 @@ RUN_API=false
 RUN_WEBHOOK=false
 RUN_WEB=false
 RUN_ALL=true
-PYTEST_ARGS=""
+PYTEST_ARGS=()
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -72,13 +72,17 @@ while [[ $# -gt 0 ]]; do
             RUN_ALL=false
             shift
             ;;
+        -k|-m)
+            PYTEST_ARGS+=("$1" "$2")
+            shift 2
+            ;;
         --)
             shift
-            PYTEST_ARGS="$*"
+            PYTEST_ARGS+=("$@")
             break
             ;;
         *)
-            PYTEST_ARGS="$PYTEST_ARGS $1"
+            PYTEST_ARGS+=("$1")
             shift
             ;;
     esac
@@ -169,7 +173,7 @@ if [ "$RUN_UNIT" = true ]; then
     fi
 
     set +e
-    UNIT_OUTPUT=$(python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML $PYTEST_ARGS 2>&1)
+    UNIT_OUTPUT=$(python3 -m pytest tests/unit $PYTEST_OUTPUT $UNIT_HTML "${PYTEST_ARGS[@]}" 2>&1)
     UNIT_EXIT_CODE=$?
     set -e
     echo "$UNIT_OUTPUT"
@@ -218,7 +222,7 @@ if [ "$RUN_API" = true ]; then
     KERYX_DB_NAME="keryx_test" \
     KERYX_DB_USER="keryx" \
     KERYX_DB_PASSWORD="keryx_test" \
-    python3 -m pytest tests/api $PYTEST_OUTPUT $API_HTML $PYTEST_ARGS 2>&1)
+    python3 -m pytest tests/api $PYTEST_OUTPUT $API_HTML "${PYTEST_ARGS[@]}" 2>&1)
     API_EXIT_CODE=$?
     set -e
     echo "$API_OUTPUT"
@@ -293,7 +297,7 @@ if [ "$RUN_WEBHOOK" = true ]; then
     fi
 
     set +e
-    WEBHOOK_OUTPUT=$(python3 -m pytest tests $PYTEST_OUTPUT $WEBHOOK_HTML $PYTEST_ARGS 2>&1)
+    WEBHOOK_OUTPUT=$(python3 -m pytest tests $PYTEST_OUTPUT $WEBHOOK_HTML "${PYTEST_ARGS[@]}" 2>&1)
     WEBHOOK_EXIT_CODE=$?
     set -e
     echo "$WEBHOOK_OUTPUT"
@@ -408,7 +412,7 @@ printf "${GREEN}All checks passed.${NC}\n"
 
 # Write marker for content-hash skip (only when no -k filter was used)
 HAS_K_FILTER=false
-for arg in $PYTEST_ARGS; do
+for arg in "${PYTEST_ARGS[@]}"; do
     [ "$arg" = "-k" ] && HAS_K_FILTER=true
 done
 

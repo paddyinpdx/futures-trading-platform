@@ -1,0 +1,3 @@
+# Minimal dependencies for health monitor container
+httpx>=0.27.0
+boto3>=1.35.0

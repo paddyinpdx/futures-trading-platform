@@ -47,6 +47,7 @@ class MarketStatusResult(TypedDict):
 
     is_open: bool
     is_trading_day: bool
+    is_fomc_day: bool
     market_open: Optional[str]
     market_close: Optional[str]
     reason: Optional[str]
@@ -546,9 +547,12 @@ def get_market_status(ticker: str) -> MarketStatusResult:
     else:
         is_open = False
 
+    from config.loader import load_fomc_dates
+
     return {
         "is_open": is_open,
         "is_trading_day": is_trading_day,
+        "is_fomc_day": today in load_fomc_dates(),
         "market_open": market_open_dt,
         "market_close": market_close_dt,
         "reason": reason,

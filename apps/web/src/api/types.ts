@@ -20,12 +20,6 @@ export type {
   TradingProfileSettings,
   TradingProfileUpdate,
 } from '../types/profile'
-export type {
-  AlertsHealth,
-  DataHealthCheck,
-  MarketStatus,
-  SystemStatus,
-  TunnelStatus,
-} from '../types/system'
+export type { AlertsHealth, DataHealthCheck, MarketStatus, SystemStatus } from '../types/system'
 export type { Trade } from '../types/trade'
 export type { Zone } from '../types/zone'

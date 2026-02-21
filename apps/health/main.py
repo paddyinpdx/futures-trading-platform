@@ -1,0 +1,307 @@
+"""
+Keryx Health Monitor — Proactive SMS alerts for system health.
+
+Periodically checks health indicators and sends SMS via AWS SNS
+when status transitions occur (healthy→unhealthy or unhealthy→healthy).
+
+Market-awareness comes from the API's /health response (is_trading_day),
+which uses pandas_market_calendars as the single source of truth.
+"""
+
+import asyncio
+import os
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+import boto3
+import httpx
+
+from shared import log_error, log_info, log_warning
+
+# ---------------------------------------------------------------------------
+# Configuration from environment
+# ---------------------------------------------------------------------------
+
+API_INTERNAL_URL = os.environ.get("API_INTERNAL_URL", "http://api:8000")
+WEBHOOK_PUBLIC_URL = os.environ.get("WEBHOOK_PUBLIC_URL", "https://alerts.keryx.io")
+SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
+CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "15"))
+FAILURE_THRESHOLD = int(os.environ.get("FAILURE_THRESHOLD", "2"))
+HTTP_TIMEOUT = 10.0
+
+# ---------------------------------------------------------------------------
+# Types
+# ---------------------------------------------------------------------------
+
+
+class Status(str, Enum):
+    HEALTHY = "healthy"
+    UNHEALTHY = "unhealthy"
+
+
+@dataclass
+class MonitorState:
+    name: str
+    status: Status = Status.HEALTHY
+    consecutive_failures: int = 0
+    last_alerted_status: Status | None = None
+    last_failure_reason: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Health checks
+# ---------------------------------------------------------------------------
+
+
+async def check_api(client: httpx.AsyncClient) -> tuple[bool, str]:
+    """Check Keryx API health."""
+    try:
+        resp = await client.get(f"{API_INTERNAL_URL}/health")
+        if resp.status_code != 200:
+            return False, f"HTTP {resp.status_code}"
+        return True, ""
+    except httpx.TimeoutException:
+        return False, "request timed out"
+    except httpx.ConnectError:
+        return False, "connection refused"
+    except Exception as e:
+        return False, str(e)
+
+
+async def check_ibkr(client: httpx.AsyncClient) -> tuple[bool, str]:
+    """Check IBKR connectivity via API health endpoint."""
+    try:
+        resp = await client.get(f"{API_INTERNAL_URL}/health")
+        if resp.status_code != 200:
+            return False, f"API returned HTTP {resp.status_code}"
+
+        data = resp.json()
+        ibkr = data.get("ibkr")
+        if ibkr is None:
+            return False, "IBKR client not initialized"
+        if not ibkr.get("connected"):
+            return False, "IBKR disconnected"
+
+        # Check that subscribed tickers have prices
+        tickers = ibkr.get("tickers", {})
+        missing = [t for t, status in tickers.items() if not status]
+        if missing:
+            return False, f"price missing for {', '.join(missing)}"
+
+        return True, ""
+    except httpx.TimeoutException:
+        return False, "API request timed out"
+    except httpx.ConnectError:
+        return False, "API connection refused"
+    except Exception as e:
+        return False, str(e)
+
+
+async def check_levels_data(client: httpx.AsyncClient) -> tuple[bool, str]:
+    """Check qualification data availability."""
+    try:
+        resp = await client.get(f"{API_INTERNAL_URL}/alerts/check-qual-data")
+        if resp.status_code != 200:
+            return False, f"HTTP {resp.status_code}"
+
+        data = resp.json()
+        status = data.get("overall_status", "unknown")
+        if status == "ok":
+            return True, ""
+
+        # Build a concise failure reason from the checks
+        checks = data.get("checks", {})
+        problems = []
+        for name, check in checks.items():
+            if check.get("status") != "ok":
+                problems.append(name)
+        reason = f"degraded: {', '.join(problems)}" if problems else f"status={status}"
+        return False, reason
+    except httpx.TimeoutException:
+        return False, "request timed out"
+    except httpx.ConnectError:
+        return False, "API connection refused"
+    except Exception as e:
+        return False, str(e)
+
+
+async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
+    """Check webhook service via public URL."""
+    try:
+        resp = await client.get(f"{WEBHOOK_PUBLIC_URL}/health")
+        if resp.status_code != 200:
+            return False, f"HTTP {resp.status_code}"
+        return True, ""
+    except httpx.TimeoutException:
+        return False, "request timed out"
+    except httpx.ConnectError:
+        return False, "connection refused"
+    except Exception as e:
+        return False, str(e)
+
+
+# ---------------------------------------------------------------------------
+# SMS delivery
+# ---------------------------------------------------------------------------
+
+
+def send_sms(sns_client: Any, message: str) -> None:  # type: ignore[explicit-any]  # boto3 SNS client
+    """Send SMS via AWS SNS topic."""
+    if not SNS_TOPIC_ARN:
+        log_warning(f"SNS_TOPIC_ARN not set, would send: {message}")
+        return
+
+    try:
+        sns_client.publish(
+            TopicArn=SNS_TOPIC_ARN,
+            Message=message,
+            Subject="Keryx Health",
+        )
+        log_info(f"SMS sent: {message}", "📱")
+    except Exception as e:
+        log_error(f"Failed to send SMS: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Monitor configuration
+# ---------------------------------------------------------------------------
+
+# Always-on monitors: checked regardless of market status
+ALWAYS_ON_MONITORS = {
+    "Keryx API": check_api,
+    "Alerts Webhook": check_webhook,
+}
+
+# Market-hours monitors: only checked when is_trading_day is true
+MARKET_HOURS_MONITORS = {
+    "IBKR": check_ibkr,
+    "Levels Data": check_levels_data,
+}
+
+ALL_MONITORS = {**ALWAYS_ON_MONITORS, **MARKET_HOURS_MONITORS}
+
+
+# ---------------------------------------------------------------------------
+# Check runner
+# ---------------------------------------------------------------------------
+
+
+async def get_trading_day_status(client: httpx.AsyncClient) -> bool | None:
+    """Get is_trading_day from the API health endpoint.
+
+    Returns None if the API is unreachable (checks will still run for always-on monitors).
+    """
+    try:
+        resp = await client.get(f"{API_INTERNAL_URL}/health")
+        if resp.status_code == 200:
+            return resp.json().get("is_trading_day", False)
+    except Exception:
+        pass
+    return None
+
+
+async def run_checks(
+    states: dict[str, MonitorState],
+    client: httpx.AsyncClient,
+    sns_client: Any,  # type: ignore[explicit-any]  # boto3 SNS client
+    is_trading_day: bool,
+) -> None:
+    """Run health checks and handle state transitions."""
+    # Determine which monitors to run
+    monitors_to_run = dict(ALWAYS_ON_MONITORS)
+    if is_trading_day:
+        monitors_to_run.update(MARKET_HOURS_MONITORS)
+
+    results = await asyncio.gather(
+        *[fn(client) for fn in monitors_to_run.values()],
+        return_exceptions=True,
+    )
+
+    for (name, _fn), result in zip(monitors_to_run.items(), results):
+        state = states[name]
+
+        if isinstance(result, BaseException):
+            healthy, reason = False, f"exception: {result}"
+        else:
+            healthy, reason = result
+
+        if healthy:
+            state.consecutive_failures = 0
+
+            if state.status == Status.UNHEALTHY:
+                # Recovery transition
+                state.status = Status.HEALTHY
+                if state.last_alerted_status == Status.UNHEALTHY:
+                    send_sms(sns_client, f"[Keryx] {name} recovered")
+                    state.last_alerted_status = Status.HEALTHY
+                log_info(f"{name}: recovered", "✅")
+        else:
+            state.consecutive_failures += 1
+            state.last_failure_reason = reason
+
+            if (
+                state.consecutive_failures >= FAILURE_THRESHOLD
+                and state.status == Status.HEALTHY
+            ):
+                # Failure transition
+                state.status = Status.UNHEALTHY
+                send_sms(sns_client, f"[Keryx] {name} is down: {reason}")
+                state.last_alerted_status = Status.UNHEALTHY
+                log_warning(f"{name}: UNHEALTHY — {reason}")
+            elif state.status == Status.UNHEALTHY:
+                # Still unhealthy — log but don't re-alert
+                log_warning(f"{name}: still unhealthy ({state.consecutive_failures}) — {reason}")
+            else:
+                # Transient failure, not yet at threshold
+                log_info(f"{name}: failure {state.consecutive_failures}/{FAILURE_THRESHOLD} — {reason}", "⏳")
+
+
+async def main() -> None:
+    """Main monitor loop."""
+    log_info("Keryx Health Monitor starting", "🏥")
+    log_info(f"Config: interval={CHECK_INTERVAL}s, threshold={FAILURE_THRESHOLD}")
+
+    states: dict[str, MonitorState] = {
+        name: MonitorState(name=name) for name in ALL_MONITORS
+    }
+
+    # Initialize SNS client (None if no credentials — logs warnings instead)
+    sns_client = None
+    try:
+        sns_client = boto3.client("sns")
+        log_info(f"SNS client initialized, topic={SNS_TOPIC_ARN or '(not set)'}", "📱")
+    except Exception as e:
+        log_warning(f"SNS client init failed (SMS disabled): {e}")
+
+    was_non_trading = False
+
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        while True:
+            # Ask the API if today is a trading day
+            is_trading_day = await get_trading_day_status(client)
+
+            if is_trading_day is None:
+                # API unreachable — run always-on checks (which will catch API being down)
+                await run_checks(states, client, sns_client, is_trading_day=False)
+                was_non_trading = False
+            elif not is_trading_day:
+                # Non-trading day — only run always-on monitors
+                if not was_non_trading:
+                    log_info("Non-trading day — only checking API & Webhook", "🌙")
+                    was_non_trading = True
+                await run_checks(states, client, sns_client, is_trading_day=False)
+            else:
+                if was_non_trading:
+                    log_info("Trading day — running all checks", "☀️")
+                    was_non_trading = False
+                    # Reset failure counts to avoid stale transitions
+                    for state in states.values():
+                        state.consecutive_failures = 0
+                await run_checks(states, client, sns_client, is_trading_day=True)
+
+            await asyncio.sleep(CHECK_INTERVAL)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

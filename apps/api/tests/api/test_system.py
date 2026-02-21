@@ -23,6 +23,30 @@ class TestSystemAPI:
         assert "trading_enabled" in data
         assert "connected_clients" in data
 
+    @pytest.mark.asyncio
+    async def test_health_includes_market_status_fields(self, client):
+        """GET /health - response includes market awareness fields."""
+        response = await client.get("/health")
+        assert response.status_code == 200
+        data = response.json()
+
+        # Market status fields must be present and boolean
+        assert "is_market_open" in data
+        assert isinstance(data["is_market_open"], bool)
+        assert "is_trading_day" in data
+        assert isinstance(data["is_trading_day"], bool)
+        assert "is_fomc_day" in data
+        assert isinstance(data["is_fomc_day"], bool)
+
+    @pytest.mark.asyncio
+    async def test_health_does_not_include_tunnel(self, client):
+        """GET /health - tunnel field was removed."""
+        response = await client.get("/health")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert "tunnel" not in data
+
 
 class TestAccountsAPI:
     """Tests for accounts endpoints."""

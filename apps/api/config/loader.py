@@ -11,6 +11,7 @@ This eliminates the need to restart the API to change runtime settings.
 """
 
 import os
+from datetime import date
 from typing import Optional, cast
 
 import asyncpg
@@ -21,14 +22,20 @@ from domain.types import JsonValue
 from schemas.system_config import SystemConfig
 from utils.logger import log_debug, log_info, log_warning
 
+# Module-level cache for FOMC dates (loaded once)
+_fomc_dates: set[date] | None = None
+
+# Config file search paths: Docker mount, relative CWD, file-relative (for tests)
+_CONFIG_PATHS = [
+    "/config/system.yml",
+    "./config/system.yml",
+    os.path.join(os.path.dirname(__file__), "../../../config/system.yml"),
+]
+
 
 def _load_yaml_config() -> dict[str, JsonValue]:
     """Load YAML config file (accounts, allowed_tickers, etc.)."""
-    config_paths = [
-        "/config/system.yml",
-        "./config/system.yml",
-    ]
-    for path in config_paths:
+    for path in _CONFIG_PATHS:
         if os.path.exists(path):
             with open(path) as f:
                 config: dict[str, JsonValue] = yaml.safe_load(f)
@@ -146,3 +153,32 @@ def load_system_config_sync() -> SystemConfig:
         config["active_account"] = env_active_account
 
     return SystemConfig.model_validate(config)
+
+
+def load_fomc_dates() -> set[date]:
+    """Load FOMC meeting dates from system.yml.
+
+    Reads market_calendar.fomc_2026 from the YAML config.
+    Cached at module level (loaded once per process).
+
+    Returns:
+        Set of FOMC meeting dates.
+    """
+    global _fomc_dates  # noqa: PLW0603
+    if _fomc_dates is not None:
+        return _fomc_dates
+
+    fomc_dates: set[date] = set()
+
+    for path in _CONFIG_PATHS:
+        if os.path.exists(path):
+            with open(path) as f:
+                config = yaml.safe_load(f)
+            mc = config.get("market_calendar", {})
+            for d_str in mc.get("fomc_2026", []):
+                fomc_dates.add(date.fromisoformat(str(d_str)))
+            log_debug(f"Loaded {len(fomc_dates)} FOMC dates from {path}")
+            break
+
+    _fomc_dates = fomc_dates
+    return _fomc_dates
