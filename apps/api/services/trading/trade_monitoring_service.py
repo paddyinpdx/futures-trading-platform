@@ -120,6 +120,9 @@ class TradeMonitoringService:
         # Track trades that have had initial EMA state logged (to avoid re-logging)
         self._ema_initial_logged: set[UUID] = set()
 
+        # Cache for computed EMA values: (ticker, timeframe, period) -> (value, expiry_time)
+        self._ema_cache: dict[tuple[str, str, int], tuple[float, datetime]] = {}
+
         # Parse market times from typed config
         self.market_close = self._parse_time(system_config.market_close)
         # EOD exit happens 1 minute before market close (calculate from market_close)
@@ -732,14 +735,23 @@ class TradeMonitoringService:
         Compute EMA from recent price data in the database (live mode fallback).
 
         Loads 7 calendar days of prices (today + 6 prior days) so the EMA
-        is properly seeded rather than starting cold. This is a rare fallback
-        path — only fires when TradingView doesn't send the EMA level.
+        is properly seeded rather than starting cold. Results are cached with
+        a TTL matching the candle interval to avoid recomputation on every tick.
         """
         from datetime import timedelta
 
         from utils.indicators import build_candles_from_ticks, compute_ema, parse_timeframe_minutes
 
-        today = datetime.now(self.tz).date()
+        # Check cache first
+        cache_key = (ticker, timeframe, period)
+        now = datetime.now(self.tz)
+        cached = self._ema_cache.get(cache_key)
+        if cached is not None:
+            value, expiry = cached
+            if now < expiry:
+                return value
+
+        today = now.date()
 
         # Load prices for each of the last 7 calendar days
         all_ticks: list[tuple[datetime, float]] = []
@@ -764,11 +776,18 @@ class TradeMonitoringService:
         ema_values = compute_ema(closes, period)
 
         # Return the last computed EMA value
+        result: Optional[float] = None
         for val in reversed(ema_values):
             if val is not None:
-                return val
+                result = val
+                break
 
-        return None
+        # Cache with TTL = candle interval
+        if result is not None:
+            ttl = timedelta(minutes=interval_minutes)
+            self._ema_cache[cache_key] = (result, now + ttl)
+
+        return result
 
     def _parse_time(self, time_str: str) -> time:
         """Parse time string (HH:MM) to time object."""

@@ -715,9 +715,9 @@ def _make_day_check(
             "MA": LevelCheckResult(
                 source="MA",
                 status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
                 missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
             ),
             "RVW": LevelCheckResult(
                 source="RVW",
@@ -796,9 +796,9 @@ class TestDayCheckResultSerialize:
             "MA": LevelCheckResult(
                 source="MA",
                 status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
                 missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
             ),
             "RVW": LevelCheckResult(
                 source="RVW",
@@ -858,9 +858,9 @@ class TestDayCheckResultSerialize:
             "MA": LevelCheckResult(
                 source="MA",
                 status="warning",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
                 missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
                 stale=["5m8EMA"],
                 stale_minutes=12,
             ),
@@ -927,7 +927,11 @@ class TestDayCheckResultSerialize:
         assert isinstance(ctx_day.zones, DataHealthResponse)
 
     def test_serialize_validates_with_degraded_status(self):
-        """Secondary source error -> overall_status == 'degraded', still validates."""
+        """Secondary source error -> overall_status == 'degraded', still validates.
+
+        Note: MA levels are now computed from price data (not DB-sourced),
+        so we test with RVW as the secondary source with error status.
+        """
         levels = {
             "KDL": LevelCheckResult(
                 source="KDL",
@@ -957,18 +961,11 @@ class TestDayCheckResultSerialize:
                 missing=[],
                 expected=["val", "vah", "poc"],
             ),
-            "MA": LevelCheckResult(
-                source="MA",
-                status="error",
-                present=[],
-                missing=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
-            ),
             "RVW": LevelCheckResult(
                 source="RVW",
-                status="ok",
-                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-                missing=[],
+                status="error",
+                present=[],
+                missing=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
                 expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
             ),
             "2DVW": LevelCheckResult(
@@ -987,14 +984,14 @@ class TestDayCheckResultSerialize:
         # Should still validate
         ctx_day = ContextDataDay.model_validate(serialized)
         assert ctx_day.overall_status == "degraded"
-        assert ctx_day.levels["MA"].count == 0
-        assert ctx_day.levels["MA"].missing == [
-            "5m8EMA",
-            "5m21EMA",
-            "D8EMA",
-            "D21EMA",
-            "D50EMA",
-            "D200EMA",
+        assert ctx_day.levels["RVW"].count == 0
+        assert ctx_day.levels["RVW"].missing == [
+            "rvw_d",
+            "rvw_dalt",
+            "rvw_w",
+            "rvw_m",
+            "rvw_q",
+            "rvw_y",
         ]
 
 
@@ -1044,9 +1041,9 @@ class TestDayCheckResultFormatLog:
             "MA": LevelCheckResult(
                 source="MA",
                 status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
                 missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
             ),
             "RVW": LevelCheckResult(
                 source="RVW",
@@ -1095,9 +1092,9 @@ class TestDayCheckResultFormatLog:
             "MA": LevelCheckResult(
                 source="MA",
                 status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
                 missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50EMA", "D200EMA"],
+                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
             ),
             "RVW": LevelCheckResult(
                 source="RVW",

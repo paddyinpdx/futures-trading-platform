@@ -510,6 +510,34 @@ class AlertQualifierSubscriber:
                 zone_repo = ZoneRepository(db_pool)
                 conditions_repo = ConditionsRepository(db_pool)
                 levels = await level_repo.get_levels_as_dict(context_ticker)
+
+                # Inject computed daily MAs into levels (live mode)
+                # Daily MAs are computed from price data, not stored in DB
+                from context.time import _load_daily_closes, compute_daily_ma_levels
+
+                from datetime import date as date_type
+
+                today = date_type.today()
+                daily_closes = await _load_daily_closes(
+                    db_pool, context_ticker, today, pytz.timezone(TIMEZONE_PT)
+                )
+                if daily_closes:
+                    session_start = datetime.now(pytz.timezone(TIMEZONE_PT)).replace(
+                        hour=0, minute=0, second=0, microsecond=0
+                    )
+                    daily_ma_levels = compute_daily_ma_levels(
+                        daily_closes, session_start, context_ticker
+                    )
+                    from domain.types import LevelLookupDict
+
+                    for ma_level in daily_ma_levels:
+                        levels[ma_level["name"]] = LevelLookupDict(
+                            price=ma_level["price"],
+                            display_name=ma_level["display_name"] or ma_level["name"],
+                            created_at=ma_level["timestamp"],
+                            ticker=context_ticker,
+                        )
+
                 zones = await zone_repo.get_current_zones(context_ticker)
                 fvg_zones = [
                     {
@@ -525,10 +553,7 @@ class AlertQualifierSubscriber:
                     cast(MarketConditionsDict, dict(conditions_row)) if conditions_row else None
                 )
                 # Fetch price series for level freshness scoring
-                from datetime import date as date_type
-
                 price_repo = PriceRepository(db_pool)
-                today = date_type.today()
                 price_rows = await price_repo.get_prices_for_date(context_ticker, today)
                 price_series = [(row["timestamp"], row["price"]) for row in price_rows]
                 alert_time_val = event.timestamp

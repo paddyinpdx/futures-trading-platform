@@ -31,7 +31,7 @@ def format_alert_for_log(message: str) -> str:
     Format alert message for logging with price formatted as $nnn.nn.
 
     Examples:
-        "MA|MES1!|D50EMA|6902.6671744243" -> "MA|MES1!|D50EMA|$6,902.67"
+        "MA|MES1!|D50SMA|6902.6671744243" -> "MA|MES1!|D50SMA|$6,902.67"
         "RVW|MNQ1!|Q|25625.4007735949" -> "RVW|MNQ1!|Q|$25,625.40"
     """
     parts = message.split("|")

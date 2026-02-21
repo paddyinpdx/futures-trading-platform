@@ -30,6 +30,7 @@ from domain.types import (
     TimeContextLevelDict,
     TimeContextZoneDict,
 )
+from constants.market import TIMEZONE_ET
 from utils.logger import log_debug
 
 if TYPE_CHECKING:
@@ -142,7 +143,10 @@ class TimeContext:
     # Pre-loaded warmup prices from previous days (for EMA seeding)
     warmup_prices: list[tuple[datetime, float]] = field(default_factory=list)
 
-    # Lazily computed EMA cache: key = "5m8EMA", value = [(bar_close_time, ema_value)]
+    # Pre-loaded daily closes for daily MA computation (date, close_price)
+    daily_closes: list[tuple[date, float]] = field(default_factory=list)
+
+    # Lazily computed indicator cache: key = "5m8EMA" or "1m50SMA", value = [(bar_time, value)]
     _computed_emas: dict[str, list[tuple[datetime, float]]] = field(
         default_factory=dict, repr=False
     )
@@ -524,6 +528,220 @@ class TimeContext:
             return None
         return series[idx][1]
 
+    def get_computed_sma(self, ticker: str, timeframe: str, period: int) -> Optional[float]:
+        """
+        Compute SMA from pre-loaded price data and return value at current_time.
+
+        Same lazy-compute + cache pattern as get_computed_ema().
+
+        Args:
+            ticker: Ticker symbol (must match context ticker)
+            timeframe: Candle timeframe (e.g., "1m", "5m", "15m")
+            period: SMA period (e.g., 50, 150, 200)
+
+        Returns:
+            SMA value at current_time, or None if insufficient data
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.current_time or not self.prices:
+            return None
+
+        from utils.indicators import build_candles_from_ticks, compute_sma, parse_timeframe_minutes
+
+        cache_key = f"{timeframe}{period}SMA"
+
+        if cache_key not in self._computed_emas:
+            all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
+            interval_minutes = parse_timeframe_minutes(timeframe)
+            candles = build_candles_from_ticks(all_prices, interval_minutes)
+
+            if not candles:
+                return None
+
+            closes = [c for _, c in candles]
+            sma_values = compute_sma(closes, period)
+
+            series: list[tuple[datetime, float]] = []
+            ts_list: list[datetime] = []
+            for i, sma_val in enumerate(sma_values):
+                if sma_val is not None:
+                    series.append((candles[i][0], sma_val))
+                    ts_list.append(candles[i][0])
+
+            self._computed_emas[cache_key] = series
+            self._computed_emas_ts[cache_key] = ts_list
+
+        series = self._computed_emas[cache_key]
+        if not series:
+            return None
+
+        ts_list = self._computed_emas_ts[cache_key]
+        idx = bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None
+        return series[idx][1]
+
+    def get_computed_daily_indicator(
+        self, ticker: str, period: int, indicator_type: str = "EMA"
+    ) -> Optional[float]:
+        """
+        Compute a daily EMA or SMA from pre-loaded daily_closes and return
+        the value for the most recent completed trading day before current_time.
+
+        Daily MAs are constant for a given trading day (based on prior day's close),
+        so this returns the same value regardless of intraday current_time.
+
+        Args:
+            ticker: Ticker symbol
+            period: Indicator period (e.g., 8, 21, 50, 200)
+            indicator_type: "EMA" or "SMA"
+
+        Returns:
+            Indicator value or None if insufficient daily close data
+        """
+        if ticker != self.ticker:
+            return None
+
+        if not self.daily_closes:
+            return None
+
+        from utils.indicators import compute_ema, compute_sma
+
+        cache_key = f"D{period}{indicator_type}"
+
+        if cache_key not in self._computed_emas:
+            closes = [price for _, price in self.daily_closes]
+
+            if indicator_type == "SMA":
+                values = compute_sma(closes, period)
+            else:
+                values = compute_ema(closes, period)
+
+            # Store with date converted to datetime for bisect compatibility
+            import pytz
+
+            eastern = pytz.timezone("US/Eastern")
+            series: list[tuple[datetime, float]] = []
+            ts_list: list[datetime] = []
+            for i, val in enumerate(values):
+                if val is not None:
+                    # Use end of trading day (4pm ET) as the timestamp
+                    d = self.daily_closes[i][0]
+                    ts = eastern.localize(datetime(d.year, d.month, d.day, 16, 0, 0))
+                    series.append((ts, val))
+                    ts_list.append(ts)
+
+            self._computed_emas[cache_key] = series
+            self._computed_emas_ts[cache_key] = ts_list
+
+        series = self._computed_emas[cache_key]
+        if not series:
+            return None
+
+        # For daily indicators, return the most recent value before current_time
+        if not self.current_time:
+            return None
+
+        ts_list = self._computed_emas_ts[cache_key]
+        idx = bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None
+        return series[idx][1]
+
+
+# =============================================================================
+# MA Level Definitions — computed from price data, not DB
+# =============================================================================
+
+# Daily MAs: computed from daily_closes, injected into levels at session start
+DAILY_MA_DEFINITIONS: list[tuple[str, int, str, str]] = [
+    # (name, period, indicator_type, display_name)
+    ("D8EMA", 8, "EMA", "Daily 8 EMA"),
+    ("D21EMA", 21, "EMA", "Daily 21 EMA"),
+    ("D50SMA", 50, "SMA", "Daily 50 SMA"),
+    ("D200SMA", 200, "SMA", "Daily 200 SMA"),
+]
+
+# Intraday MAs: computed from tick data via get_computed_ema/get_computed_sma
+# These don't need injection into levels (used only by _get_ema_level for exit checks)
+INTRADAY_MA_DEFINITIONS: list[tuple[str, str, int, str, str]] = [
+    # (name, timeframe, period, indicator_type, display_name)
+    ("5m8EMA", "5m", 8, "EMA", "5m 8 EMA"),
+    ("5m21EMA", "5m", 21, "EMA", "5m 21 EMA"),
+    ("15m800EMA", "15m", 800, "EMA", "15m 800 EMA"),
+    ("15m150SMA", "15m", 150, "SMA", "15m 150 SMA"),
+    ("1m50SMA", "1m", 50, "SMA", "1m 50 SMA"),
+    ("1m200SMA", "1m", 200, "SMA", "1m 200 SMA"),
+]
+
+
+def compute_daily_ma_levels(
+    daily_closes: list[tuple[date, float]],
+    session_start: datetime,
+    ticker: str,
+) -> list[TimeContextLevelDict]:
+    """
+    Compute daily MA levels and return as TimeContextLevelDict entries.
+
+    Daily MAs are constant for the trading day (based on prior day's close).
+    Returns one synthetic level entry per daily MA at session_start time.
+
+    Args:
+        daily_closes: Pre-loaded daily closes (date, price) sorted chronologically
+        session_start: Start of trading session (for the timestamp field)
+        ticker: Ticker symbol (unused but kept for API consistency)
+
+    Returns:
+        List of TimeContextLevelDict entries for daily MAs
+    """
+    if not daily_closes:
+        return []
+
+    from constants.levels import DAILY_EMA_SEEDS
+    from utils.indicators import compute_ema
+
+    dates = [d for d, _ in daily_closes]
+    closes = [price for _, price in daily_closes]
+    levels: list[TimeContextLevelDict] = []
+
+    for name, period, indicator_type, display_name in DAILY_MA_DEFINITIONS:
+        # Look up seed for this indicator — use the latest seed present in closes
+        seed: tuple[int, float] | None = None
+        if name in DAILY_EMA_SEEDS:
+            for seed_date, seed_val in reversed(DAILY_EMA_SEEDS[name]):
+                if seed_date in dates:
+                    seed = (dates.index(seed_date), seed_val)
+                    break
+
+        # All daily MAs are currently EMAs
+        if indicator_type == "EMA":
+            values = compute_ema(closes, period, seed=seed)
+        else:
+            from utils.indicators import compute_sma
+
+            values = compute_sma(closes, period)
+
+        # Get the last computed value (most recent completed day)
+        last_val: float | None = None
+        for val in reversed(values):
+            if val is not None:
+                last_val = val
+                break
+
+        if last_val is not None:
+            levels.append(
+                TimeContextLevelDict(
+                    name=name,
+                    price=round(last_val, 2),
+                    timestamp=session_start,
+                    display_name=display_name,
+                )
+            )
+
+    return levels
+
 
 async def load_time_context(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
@@ -562,6 +780,7 @@ async def load_time_context(
             zones=cached.zones,
             market_conditions=cached.market_conditions,
             warmup_prices=cached.warmup_prices,
+            daily_closes=cached.daily_closes,
         )
 
     from services.price_service import get_price_service
@@ -580,8 +799,11 @@ async def load_time_context(
         # Fallback: Direct DB loading (for when PriceService not initialized)
         prices = await _load_historical_prices_direct(db_pool, ticker, backtest_date, tz)
 
-    # Load warmup prices (previous 7 days) for EMA seeding
+    # Load warmup prices (previous 45 cal days) for EMA seeding (supports 15m 800 EMA)
     warmup_prices = await _load_warmup_prices(db_pool, ticker, backtest_date, tz)
+
+    # Load daily closes (~300 cal days) for daily MA computation
+    daily_closes = await _load_daily_closes(db_pool, ticker, backtest_date, tz)
 
     # Load levels from database
     levels_raw = await db_pool.fetch(
@@ -605,6 +827,23 @@ async def load_time_context(
         )
         for row in levels_raw
     ]
+
+    # Inject computed daily MA levels from price data
+    # These are constant for the day (based on prior day's close)
+    if daily_closes:
+        import pytz as pytz_mod
+
+        session_start = pytz_mod.timezone(str(tz)).localize(
+            datetime(backtest_date.year, backtest_date.month, backtest_date.day, 0, 0, 0)
+        )
+        daily_ma_levels = compute_daily_ma_levels(daily_closes, session_start, ticker)
+        if daily_ma_levels:
+            # Replace any existing DB-sourced daily MA levels with computed ones
+            daily_ma_names = {l["name"] for l in daily_ma_levels}
+            levels = [l for l in levels if l["name"] not in daily_ma_names]
+            levels.extend(daily_ma_levels)
+            # Re-sort by timestamp to maintain chronological order
+            levels.sort(key=lambda l: l["timestamp"])
 
     # Load zones — include zones from prior days that are still active
     # (matches live behavior: all non-invalidated zones are visible)
@@ -699,6 +938,7 @@ async def load_time_context(
         zones=zones,
         market_conditions=market_conditions,
         warmup_prices=warmup_prices,
+        daily_closes=daily_closes,
     )
 
     # Cache for future use
@@ -752,12 +992,14 @@ async def _load_warmup_prices(
     tz: "pytz.BaseTzInfo",
 ) -> list[tuple[datetime, float]]:
     """
-    Load downsampled prices from the 7 calendar days before backtest_date for EMA warmup.
+    Load downsampled prices from the 45 calendar days before backtest_date for EMA warmup.
 
     Returns one price per 5-minute interval (the last tick in each interval),
-    reducing ~373k raw ticks to ~5k rows while producing identical candle closes
+    reducing raw ticks to ~3,500 rows while producing identical candle closes
     and EMA values. The 5-minute granularity is sufficient because EMA is computed
     from candle closes (smallest timeframe: 5m).
+
+    The 45-day window supports the 15m 800 EMA which needs ~35 trading days of data.
 
     Args:
         db_pool: asyncpg connection pool
@@ -770,7 +1012,7 @@ async def _load_warmup_prices(
     """
     from datetime import timedelta
 
-    warmup_start = backtest_date - timedelta(days=7)
+    warmup_start = backtest_date - timedelta(days=45)
     warmup_end = backtest_date - timedelta(days=1)
 
     rows = await db_pool.fetch(
@@ -802,3 +1044,164 @@ async def _load_warmup_prices(
             f"({warmup_start} to {warmup_end})"
         )
     return warmup
+
+
+async def _load_daily_closes(
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    ticker: str,
+    backtest_date: date,
+    tz: "pytz.BaseTzInfo",
+) -> list[tuple[date, float]]:
+    """
+    Load daily close prices (~300 calendar days before backtest_date) for daily MA computation.
+
+    Gets the last price per trading day. This is cheap — ~200 rows.
+
+    Args:
+        db_pool: asyncpg connection pool
+        ticker: Ticker symbol
+        backtest_date: The backtest date (daily closes loaded up to and including the day before)
+        tz: Timezone
+
+    Returns:
+        List of (date, close_price) tuples sorted chronologically
+    """
+    from datetime import timedelta
+
+    # 300 calendar days covers 200+ trading days (enough for 200-day EMA warmup)
+    daily_start = backtest_date - timedelta(days=300)
+    daily_end = backtest_date - timedelta(days=1)
+
+    # RTH close is 4:00 PM ET — always use Eastern for daily close cutoff,
+    # regardless of the system timezone (which may be PT)
+    rows = await db_pool.fetch(
+        """
+        SELECT
+            DATE(created_at AT TIME ZONE $2) as trading_date,
+            (ARRAY_AGG(price ORDER BY created_at DESC))[1] as close_price
+        FROM prices
+        WHERE ticker = $1
+          AND DATE(created_at AT TIME ZONE $2) BETWEEN $3 AND $4
+          AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
+          AND (created_at AT TIME ZONE $2)::time <= '16:00:00'
+        GROUP BY DATE(created_at AT TIME ZONE $2)
+        ORDER BY trading_date
+        """,
+        ticker,
+        TIMEZONE_ET,
+        daily_start,
+        daily_end,
+    )
+
+    daily_closes = [(row["trading_date"], float(row["close_price"])) for row in rows]
+    if daily_closes:
+        log_debug(
+            f"[DAILY] Loaded {len(daily_closes)} daily closes for {ticker} "
+            f"({daily_start} to {daily_end})"
+        )
+    return daily_closes
+
+
+async def compute_ma_levels_for_date(
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    ticker: str,
+    target_date: date,
+    tz_str: str = "America/Los_Angeles",
+) -> list[dict[str, object]]:
+    """
+    Compute all MA levels for a date from price data. Used by the levels API.
+
+    Returns computed MA levels as dicts compatible with LevelSummaryRow.
+    MA data is ephemeral — computed on demand, never stored.
+
+    Args:
+        db_pool: asyncpg connection pool
+        ticker: Ticker symbol
+        target_date: Date to compute MAs for
+        tz_str: Timezone string
+
+    Returns:
+        List of level dicts with name, display_name, price, source, timestamp
+    """
+    import pytz as pytz_mod
+
+    from utils.indicators import (
+        build_candles_from_ticks,
+        compute_ema,
+        compute_sma,
+        parse_timeframe_minutes,
+    )
+
+    tz = pytz_mod.timezone(tz_str)
+    results: list[dict[str, object]] = []
+
+    # Load daily closes for daily MAs
+    daily_closes = await _load_daily_closes(db_pool, ticker, target_date, tz)
+    if daily_closes:
+        session_start = tz.localize(
+            datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0)
+        )
+        daily_ma_levels = compute_daily_ma_levels(daily_closes, session_start, ticker)
+        for level in daily_ma_levels:
+            results.append(
+                {
+                    "name": level["name"],
+                    "display_name": level["display_name"],
+                    "price": level["price"],
+                    "source": "MA",
+                    "timestamp": level["timestamp"],
+                }
+            )
+
+    # Load intraday prices (target_date + warmup) for intraday MAs
+    warmup_prices = await _load_warmup_prices(db_pool, ticker, target_date, tz)
+    day_prices_raw = await db_pool.fetch(
+        """
+        SELECT price, created_at as timestamp
+        FROM prices
+        WHERE ticker = $1
+          AND DATE(created_at AT TIME ZONE $2) = $3
+          AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
+        ORDER BY created_at
+        """,
+        ticker,
+        tz_str,
+        target_date,
+    )
+    day_prices = [(row["timestamp"], float(row["price"])) for row in day_prices_raw]
+    all_prices = warmup_prices + day_prices if warmup_prices else day_prices
+
+    if all_prices:
+        for name, timeframe, period, indicator_type, display_name in INTRADAY_MA_DEFINITIONS:
+            interval_minutes = parse_timeframe_minutes(timeframe)
+            candles = build_candles_from_ticks(all_prices, interval_minutes)
+            if not candles:
+                continue
+
+            closes = [c for _, c in candles]
+            if indicator_type == "SMA":
+                values = compute_sma(closes, period)
+            else:
+                values = compute_ema(closes, period)
+
+            # Get the last computed value
+            last_val: float | None = None
+            last_ts: datetime | None = None
+            for i in range(len(values) - 1, -1, -1):
+                if values[i] is not None:
+                    last_val = values[i]
+                    last_ts = candles[i][0]
+                    break
+
+            if last_val is not None and last_ts is not None:
+                results.append(
+                    {
+                        "name": name,
+                        "display_name": display_name,
+                        "price": round(last_val, 2),
+                        "source": "MA",
+                        "timestamp": last_ts,
+                    }
+                )
+
+    return results

@@ -33,7 +33,7 @@ from domain.types import (
 from repositories import Repositories
 from schemas.alerts import TradeAlertRequest
 from services.alerts import TradeAlertService
-from services.alerts._parser import parse_trade_alert
+from services.alerts._parser import MA_DISPLAY_NAMES, parse_trade_alert
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
 
@@ -304,9 +304,9 @@ def parse_row_by_type(
             tv_alert_message = parts[0]
             level_parts = tv_alert_message.split("|")
 
-            if len(level_parts) < 5:
+            if len(level_parts) < 4:
                 raise ValueError(
-                    f"Expected 5 pipe-delimited fields, got {len(level_parts)}: {tv_alert_message}"
+                    f"Expected at least 4 pipe-delimited fields, got {len(level_parts)}: {tv_alert_message}"
                 )
 
             source = level_parts[0]
@@ -316,7 +316,12 @@ def parse_row_by_type(
                 price = _clean_price(level_parts[3])
             except InvalidOperation as e:
                 raise ValueError(f"Invalid price: {e}")
-            display_name = level_parts[4]
+            # Display name from 5th field, or look up from MA_DISPLAY_NAMES
+            display_name = (
+                level_parts[4]
+                if len(level_parts) >= 5
+                else MA_DISPLAY_NAMES.get(level_name, level_name)
+            )
         else:
             # Legacy comma-separated format: source,ticker,level_name,price,display_name
             if len(parts) < 5:

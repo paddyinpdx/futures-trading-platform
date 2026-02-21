@@ -57,8 +57,8 @@ class TestTierClassification:
     def test_tier_1_daily_mas(self):
         assert get_tier("D8EMA") == 1
         assert get_tier("D21EMA") == 1
-        assert get_tier("D50EMA") == 1
-        assert get_tier("D200EMA") == 1
+        assert get_tier("D50SMA") == 1
+        assert get_tier("D200SMA") == 1
 
     def test_tier_2_key_structural(self):
         assert get_tier("prior_rth_high") == 2
@@ -470,9 +470,9 @@ class TestLevelFreshness:
         assert result["tier"] == 1
 
     def test_stale_d200ema_is_skipped(self):
-        """D200EMA from 6 days ago should be excluded (the original bug scenario)."""
+        """D200SMA from 6 days ago should be excluded (the original bug scenario)."""
         levels = {
-            "D200EMA": _make_level(6050.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
+            "D200SMA": _make_level(6050.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -1467,7 +1467,7 @@ class TestIsEligibleLevel:
     """Direct tests for is_eligible_level()."""
 
     def test_all_tier1_eligible(self):
-        for name in ("D8EMA", "D21EMA", "D50EMA", "D200EMA"):
+        for name in ("D8EMA", "D21EMA", "D50SMA", "D200SMA"):
             assert is_eligible_level(name), f"{name} should be eligible"
 
     def test_all_tier2_eligible(self):

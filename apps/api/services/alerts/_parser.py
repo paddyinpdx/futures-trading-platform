@@ -54,8 +54,8 @@ MA_DISPLAY_NAMES = {
     "15m150SMA": "15m 150 SMA",
     "D8EMA": "Daily 8 EMA",
     "D21EMA": "Daily 21 EMA",
-    "D50EMA": "Daily 50 EMA",
-    "D200EMA": "Daily 200 EMA",
+    "D50SMA": "Daily 50 SMA",
+    "D200SMA": "Daily 200 SMA",
 }
 
 # Display names for RVW (Rolling VWAP) levels
