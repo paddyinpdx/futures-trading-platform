@@ -2,7 +2,7 @@
 Unit tests for historical prices service.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 import pytz
 
@@ -239,3 +239,67 @@ class TestPriceDataResult:
             gap_count=0,
         )
         assert result.is_complete is True
+
+
+class TestCalendarAwareTimestamps:
+    """Tests for calendar-aware _calculate_expected_timestamps with ticker."""
+
+    def test_holiday_returns_empty_list(self):
+        """Thanksgiving should return no expected timestamps."""
+        # 2025-11-27 is Thanksgiving
+        timestamps = _calculate_expected_timestamps(date(2025, 11, 27), ticker="MES")
+        assert timestamps == []
+
+    def test_christmas_returns_empty_list(self):
+        """Christmas should return no expected timestamps."""
+        timestamps = _calculate_expected_timestamps(date(2025, 12, 25), ticker="SPX")
+        assert timestamps == []
+
+    def test_weekend_returns_empty_list(self):
+        """Saturday should return no expected timestamps."""
+        # 2026-01-03 is a Saturday
+        timestamps = _calculate_expected_timestamps(date(2026, 1, 3), ticker="MES")
+        assert timestamps == []
+
+    def test_regular_day_matches_hardcoded(self):
+        """Regular trading day with ticker should match without ticker."""
+        target_date = date(2026, 1, 16)  # Regular Friday
+        without_ticker = _calculate_expected_timestamps(target_date)
+        with_ticker = _calculate_expected_timestamps(target_date, ticker="MES")
+        assert len(with_ticker) == len(without_ticker)
+        assert with_ticker == without_ticker
+
+    def test_early_close_has_fewer_timestamps(self):
+        """Day after Thanksgiving should have fewer timestamps than a regular day."""
+        regular_day = date(2026, 1, 16)  # Regular Friday
+        early_close = date(2025, 11, 28)  # Day after Thanksgiving
+
+        regular_count = len(_calculate_expected_timestamps(regular_day, ticker="MES"))
+        early_count = len(_calculate_expected_timestamps(early_close, ticker="MES"))
+
+        assert early_count < regular_count
+        assert early_count > 0  # Still a trading day
+
+    def test_early_close_ends_before_standard_close(self):
+        """Early close day's last timestamp should be before 13:00 PT."""
+        timestamps = _calculate_expected_timestamps(date(2025, 11, 28), ticker="MES")
+        assert len(timestamps) > 0
+        last_ts = timestamps[-1]
+        assert last_ts.hour < 13 or (last_ts.hour == 12 and last_ts.minute < 59)
+
+    def test_without_ticker_still_uses_hardcoded(self):
+        """Without ticker, holidays still produce timestamps (backward compat)."""
+        # Thanksgiving without ticker: still uses hardcoded hours
+        timestamps = _calculate_expected_timestamps(date(2025, 11, 27))
+        assert len(timestamps) == 4680  # Full standard day
+
+    def test_start_time_still_works_with_ticker(self):
+        """Custom start_time should work together with ticker."""
+        target_date = date(2026, 1, 16)
+        full_day = _calculate_expected_timestamps(target_date, ticker="MES")
+        from_10am = _calculate_expected_timestamps(
+            target_date, start_time=time(10, 0), ticker="MES"
+        )
+        assert len(from_10am) < len(full_day)
+        assert from_10am[0].hour == 10
+        assert from_10am[0].minute == 0

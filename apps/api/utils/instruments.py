@@ -559,6 +559,54 @@ def get_market_status(ticker: str) -> MarketStatusResult:
     }
 
 
+def get_rth_session(target_date: date, ticker: str) -> tuple[time, time] | None:
+    """
+    Get RTH session hours in Pacific Time for a given date.
+
+    Returns (open_pt, close_pt) or None if market is closed (holiday).
+    Always uses NYSE calendar since all supported tickers are equity-linked
+    and the coverage check measures RTH data availability. CME_Equity returns
+    globex hours (18:00-17:00), not RTH hours.
+
+    Args:
+        target_date: The date to check
+        ticker: Ticker symbol (used for normalization, but always checks NYSE)
+
+    Returns:
+        Tuple of (open_pt, close_pt) times in Pacific, or None if closed
+    """
+    # Weekends: no session
+    if target_date.weekday() >= 5:
+        return None
+
+    try:
+        calendar = _get_market_calendar("NYSE")
+        schedule = calendar.schedule(
+            start_date=target_date.isoformat(), end_date=target_date.isoformat()
+        )
+
+        if schedule.empty:
+            return None  # Holiday
+
+        # Extract UTC open/close from schedule
+        market_open_utc = schedule.iloc[0]["market_open"]
+        market_close_utc = schedule.iloc[0]["market_close"]
+
+        # Convert to Pacific Time
+        open_pt = market_open_utc.to_pydatetime().astimezone(PT_TZ).timetz()
+        close_pt = market_close_utc.to_pydatetime().astimezone(PT_TZ).timetz()
+
+        # Strip tzinfo to return plain time objects (callers work in PT context)
+        return (
+            time(open_pt.hour, open_pt.minute, open_pt.second),
+            time(close_pt.hour, close_pt.minute, close_pt.second),
+        )
+
+    except Exception:  # noqa: BLE001 - fallback to standard hours
+        # Fallback: assume standard RTH
+        return (time(6, 30), time(13, 0))
+
+
 def derive_pnl_dollars(pnl_points: float, ticker: str, initial_quantity: int) -> float:
     """Derive P&L in dollars from points, ticker, and quantity.
 

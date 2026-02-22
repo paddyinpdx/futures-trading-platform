@@ -929,7 +929,9 @@ async def _run_single_day_impl(
                 for a in trade_alerts
             )
             first_alert_time = earliest_ts.astimezone(PT_TZ).time()
-        expected = _calculate_expected_timestamps(backtest_date, first_alert_time)
+        expected = _calculate_expected_timestamps(
+            backtest_date, first_alert_time, ticker=trade_ticker
+        )
         all_gaps = _identify_gaps(expected, covered_buckets)
 
         expected_points = len(expected)

@@ -4,12 +4,14 @@ API tests for backtest endpoints.
 Tests the backtest router which handles backtesting operations.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 import pytz
+
+from utils.instruments import get_most_recent_trading_day
 
 
 class TestBacktestRunAPI:
@@ -338,7 +340,10 @@ class TestBacktestProfileTickerResolution:
         try:
             # Run backtest with the profile
             # Skip data check to test actual ticker resolution, not DA check
-            yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+            # Use get_most_recent_trading_day to avoid weekends/holidays
+            yesterday = get_most_recent_trading_day(
+                "MES", as_of=date.today() - timedelta(days=1)
+            ).isoformat()
             response = await client.post(
                 "backtest",
                 json={

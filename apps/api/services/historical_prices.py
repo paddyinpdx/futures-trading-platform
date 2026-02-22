@@ -17,6 +17,7 @@ import pytz
 from constants.market import PT_TZ
 from domain.types import PriceTimestampRow
 from repositories.prices import PriceRepository
+from utils.instruments import get_rth_session
 
 if TYPE_CHECKING:
     import asyncpg
@@ -71,6 +72,7 @@ class PriceDataResult:
 def _calculate_expected_timestamps(
     target_date: date,
     start_time: time | None = None,
+    ticker: str | None = None,
 ) -> list[datetime]:
     """
     Calculate all expected price timestamps for a trading day.
@@ -78,15 +80,31 @@ def _calculate_expected_timestamps(
     Returns timestamps at PRICE_GRANULARITY_SECONDS intervals
     from start_time (or market open) to market close.
 
+    Uses NYSE calendar to determine actual session hours when ticker is
+    provided. This handles holidays (returns empty list) and early closes
+    (e.g., day after Thanksgiving closes at 10:00 PT instead of 13:00 PT).
+
     Args:
         target_date: The trading day
         start_time: Optional start time (PT). If provided, only expects prices
                     from this time onward. Used when we know the first trade
                     alert time - no need for prices before the first alert.
+        ticker: Optional ticker for calendar-aware session hours. If None,
+                falls back to hardcoded MARKET_OPEN_PT / MARKET_CLOSE_PT.
     """
+    # Determine market hours: use calendar if ticker provided, else hardcoded
+    open_time = MARKET_OPEN_PT
+    close_time = MARKET_CLOSE_PT
+
+    if ticker is not None:
+        session = get_rth_session(target_date, ticker)
+        if session is None:
+            return []  # Holiday — no expected coverage
+        open_time, close_time = session
+
     # Create market open/close datetimes in PT
-    market_open = PT.localize(datetime.combine(target_date, MARKET_OPEN_PT))
-    market_close = PT.localize(datetime.combine(target_date, MARKET_CLOSE_PT))
+    market_open = PT.localize(datetime.combine(target_date, open_time))
+    market_close = PT.localize(datetime.combine(target_date, close_time))
 
     # Use provided start_time if it's after market open
     if start_time:
@@ -258,7 +276,7 @@ async def get_historical_prices(
         PriceDataResult with prices and gap analysis
     """
     # Calculate expected timestamps (from start_time or market open)
-    expected_timestamps = _calculate_expected_timestamps(target_date, start_time)
+    expected_timestamps = _calculate_expected_timestamps(target_date, start_time, ticker=ticker)
     expected_count = len(expected_timestamps)
 
     log_debug(f"Expecting {expected_count} price points for {ticker} on {target_date}")
@@ -329,7 +347,7 @@ async def check_price_availability(
     when you actually need the data and want to fill gaps.
     """
     # Calculate expected timestamps
-    expected_timestamps = _calculate_expected_timestamps(target_date)
+    expected_timestamps = _calculate_expected_timestamps(target_date, ticker=ticker)
     expected_count = len(expected_timestamps)
 
     # Fetch from DB only

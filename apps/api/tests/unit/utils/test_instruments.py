@@ -5,7 +5,7 @@ Tests instrument type detection, contract multiplier lookup, and market hours
 for stocks vs futures.
 """
 
-from datetime import datetime
+from datetime import date, datetime, time
 
 import pytz
 
@@ -19,6 +19,7 @@ from utils.instruments import (
     get_instrument_symbol,
     get_instrument_type,
     get_market_status,
+    get_rth_session,
     get_trade_pnl_dollars,
     get_valid_tickers,
     is_futures_ticker,
@@ -551,3 +552,72 @@ class TestGetMarketStatus:
         result = get_market_status("SPX")
         assert isinstance(result["is_open"], bool)
         assert isinstance(result["is_fomc_day"], bool)
+
+
+class TestGetRthSession:
+    """Tests for get_rth_session()."""
+
+    def test_regular_trading_day_returns_standard_hours(self):
+        """Regular weekday should return 6:30-13:00 PT."""
+        # 2026-01-05 is a Monday
+        result = get_rth_session(date(2026, 1, 5), "MES")
+        assert result is not None
+        open_pt, close_pt = result
+        assert open_pt == time(6, 30)
+        assert close_pt == time(13, 0)
+
+    def test_saturday_returns_none(self):
+        """Saturday should return None (no session)."""
+        # 2026-01-03 is a Saturday
+        result = get_rth_session(date(2026, 1, 3), "MES")
+        assert result is None
+
+    def test_sunday_returns_none(self):
+        """Sunday should return None (no session)."""
+        # 2026-01-04 is a Sunday
+        result = get_rth_session(date(2026, 1, 4), "SPX")
+        assert result is None
+
+    def test_holiday_returns_none(self):
+        """NYSE holidays should return None."""
+        # 2025-11-27 is Thanksgiving (known NYSE holiday)
+        result = get_rth_session(date(2025, 11, 27), "MES")
+        assert result is None
+
+    def test_early_close_day_has_earlier_close(self):
+        """Day after Thanksgiving should close earlier than 13:00 PT."""
+        # 2025-11-28 is day after Thanksgiving (early close)
+        result = get_rth_session(date(2025, 11, 28), "MES")
+        assert result is not None
+        open_pt, close_pt = result
+        assert open_pt == time(6, 30)
+        assert close_pt < time(13, 0)  # Closes earlier than standard
+
+    def test_christmas_eve_early_close(self):
+        """Christmas Eve should close earlier than 13:00 PT."""
+        # 2025-12-24 is Christmas Eve (early close)
+        result = get_rth_session(date(2025, 12, 24), "SPX")
+        assert result is not None
+        _, close_pt = result
+        assert close_pt < time(13, 0)
+
+    def test_christmas_day_returns_none(self):
+        """Christmas Day should return None (market closed)."""
+        # 2025-12-25 is Christmas
+        result = get_rth_session(date(2025, 12, 25), "MES")
+        assert result is None
+
+    def test_works_with_any_ticker(self):
+        """Always uses NYSE calendar regardless of ticker."""
+        regular_day = date(2026, 1, 5)  # Monday
+        mes_result = get_rth_session(regular_day, "MES")
+        spx_result = get_rth_session(regular_day, "SPX")
+        assert mes_result == spx_result
+
+    def test_returns_plain_time_objects(self):
+        """Returned times should not have tzinfo (plain time objects)."""
+        result = get_rth_session(date(2026, 1, 5), "MES")
+        assert result is not None
+        open_pt, close_pt = result
+        assert open_pt.tzinfo is None
+        assert close_pt.tzinfo is None
