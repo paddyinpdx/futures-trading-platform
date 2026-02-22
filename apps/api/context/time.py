@@ -773,7 +773,8 @@ class TimeContext:
 
         Args:
             ticker: Ticker symbol
-            anchor_type: "d" (daily), "dalt" (daily alt)
+            anchor_type: "d" (daily), "dalt" (daily alt). "2d" not supported
+                        (TV doesn't provide 2DVW bands; would need compute_vwap_2d_bands).
             band: Band identifier: "+1", "+2", "+3", "-1", "-2", "-3"
 
         Returns:
