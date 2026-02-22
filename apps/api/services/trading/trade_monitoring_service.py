@@ -848,7 +848,7 @@ class TradeMonitoringService:
         from datetime import timedelta
 
         from context.time import _VWAP_LEVEL_MAP
-        from utils.indicators import compute_vwap, get_vwap_anchor_resets
+        from utils.indicators import compute_vwap, compute_vwap_2d, get_vwap_anchor_resets
 
         # Check cache first (reuse _ema_cache with a string key)
         cache_key = (ticker, level_name, 0)  # 0 as dummy period
@@ -883,11 +883,18 @@ class TradeMonitoringService:
         if not all_bars:
             return None
 
-        anchor_resets = get_vwap_anchor_resets(all_bars[0][0], all_bars[-1][0], anchor_type)
+        if anchor_type == "2d":
+            # Rolling 2-session VWAP: use every session reset (dalt) + dedicated function
+            anchor_resets = get_vwap_anchor_resets(all_bars[0][0], all_bars[-1][0], "dalt")
+        else:
+            anchor_resets = get_vwap_anchor_resets(all_bars[0][0], all_bars[-1][0], anchor_type)
 
         if band is None:
             # Plain VWAP
-            vwap_series = compute_vwap(all_bars, anchor_resets)
+            if anchor_type == "2d":
+                vwap_series = compute_vwap_2d(all_bars, anchor_resets)
+            else:
+                vwap_series = compute_vwap(all_bars, anchor_resets)
             if not vwap_series:
                 return None
             result = vwap_series[-1][1]

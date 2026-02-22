@@ -722,7 +722,7 @@ class TimeContext:
         if not self.current_time or not self.prices or not self.price_volumes:
             return None
 
-        from utils.indicators import compute_vwap, get_vwap_anchor_resets
+        from utils.indicators import compute_vwap, compute_vwap_2d, get_vwap_anchor_resets
 
         cache_key = f"vwap_{anchor_type}"
 
@@ -745,10 +745,13 @@ class TimeContext:
             if not bars:
                 return None
 
-            # Generate anchor resets for the date range
-            anchor_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], anchor_type)
-
-            vwap_series = compute_vwap(bars, anchor_resets)
+            if anchor_type == "2d":
+                # Rolling 2-session VWAP: use every session reset (dalt) + dedicated function
+                session_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], "dalt")
+                vwap_series = compute_vwap_2d(bars, session_resets)
+            else:
+                anchor_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], anchor_type)
+                vwap_series = compute_vwap(bars, anchor_resets)
 
             ts_list: list[datetime] = [ts for ts, _ in vwap_series]
             self._computed_emas[cache_key] = vwap_series

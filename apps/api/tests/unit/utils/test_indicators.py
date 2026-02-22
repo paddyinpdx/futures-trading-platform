@@ -16,6 +16,7 @@ from utils.indicators import (
     build_candles_from_ticks,
     compute_ema,
     compute_vwap,
+    compute_vwap_2d,
     compute_vwap_bands,
     get_vwap_anchor_resets,
     parse_timeframe_minutes,
@@ -271,19 +272,16 @@ class TestGetVwapAnchorResets:
             assert r.hour == 15
             assert r.minute == 0
 
-    def test_2d_anchors_every_other_session(self):
-        """2-day VWAP resets every other session."""
+    def test_2d_anchor_type_raises(self):
+        """2d anchor type is no longer valid — use compute_vwap_2d with dalt resets."""
         import pytz
 
         pacific = pytz.timezone("US/Pacific")
         start = pacific.localize(datetime(2026, 2, 8, 6, 0, 0))
         end = pacific.localize(datetime(2026, 2, 12, 13, 0, 0))
 
-        daily_resets = get_vwap_anchor_resets(start, end, "dalt")
-        two_day_resets = get_vwap_anchor_resets(start, end, "2d")
-
-        # 2-day should have roughly half the resets of daily alt
-        assert len(two_day_resets) < len(daily_resets)
+        with pytest.raises(ValueError, match="Unknown VWAP anchor type"):
+            get_vwap_anchor_resets(start, end, "2d")
 
     def test_unknown_anchor_type_raises(self):
         import pytz
@@ -450,3 +448,140 @@ class TestComputeVwapBands:
 
         assert width_3x > width_1x
         assert width_3x == pytest.approx(width_1x * 3, rel=1e-6)
+
+
+# =============================================================================
+# Test: compute_vwap_2d (rolling 2-session VWAP)
+# =============================================================================
+
+
+class TestComputeVwap2d:
+    def _make_bars(
+        self, base_time: datetime, prices: list[float], volumes: list[int]
+    ) -> list[tuple[datetime, float, int]]:
+        """Create bars from prices and volumes starting at base_time, 5s apart."""
+        return [
+            (base_time + timedelta(seconds=i * 5), p, v)
+            for i, (p, v) in enumerate(zip(prices, volumes, strict=True))
+        ]
+
+    def test_empty_bars(self):
+        assert compute_vwap_2d([], []) == []
+
+    def test_first_session_no_previous(self):
+        """First session with no previous data — VWAP = current session only."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = self._make_bars(base, [100.0, 110.0], [10, 10])
+
+        result = compute_vwap_2d(bars, [])
+
+        # No resets → just cumulative VWAP like regular compute_vwap
+        assert len(result) == 2
+        assert result[-1][1] == pytest.approx(105.0)
+
+    def test_two_sessions_combined(self):
+        """Two sessions — VWAP combines both."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        # Session 1: starts at reset1
+        reset1 = pacific.localize(datetime(2026, 2, 9, 15, 0, 0))  # Mon 15:00 PST
+        reset2 = pacific.localize(datetime(2026, 2, 10, 15, 0, 0))  # Tue 15:00 PST
+
+        # Session 1 bars (after reset1)
+        s1_base = reset1 + timedelta(hours=1)
+        # Session 2 bars (after reset2)
+        s2_base = reset2 + timedelta(hours=1)
+
+        bars = [
+            (s1_base, 100.0, 10),
+            (s1_base + timedelta(seconds=5), 110.0, 10),
+            # Session 2
+            (s2_base, 200.0, 10),
+            (s2_base + timedelta(seconds=5), 210.0, 10),
+        ]
+
+        result = compute_vwap_2d(bars, [reset1, reset2])
+
+        # After reset2: previous=(100*10+110*10, 20), current accumulating
+        # Bar 3 (200,10): curr_pv=2000, curr_v=10, prev_pv=2100, prev_v=20
+        # VWAP = (2000 + 2100) / (10 + 20) = 4100/30 ≈ 136.667
+        assert result[2][1] == pytest.approx(4100.0 / 30)
+        # Bar 4 (210,10): curr_pv=4100, curr_v=20, prev_pv=2100, prev_v=20
+        # VWAP = (4100 + 2100) / (20 + 20) = 6200/40 = 155.0
+        assert result[3][1] == pytest.approx(155.0)
+
+    def test_rolling_drops_oldest_session(self):
+        """Three sessions — 3rd session drops 1st session data."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        reset1 = pacific.localize(datetime(2026, 2, 9, 15, 0, 0))
+        reset2 = pacific.localize(datetime(2026, 2, 10, 15, 0, 0))
+        reset3 = pacific.localize(datetime(2026, 2, 11, 15, 0, 0))
+
+        s1_base = reset1 + timedelta(hours=1)
+        s2_base = reset2 + timedelta(hours=1)
+        s3_base = reset3 + timedelta(hours=1)
+
+        bars = [
+            # Session 1: price 100
+            (s1_base, 100.0, 10),
+            # Session 2: price 200
+            (s2_base, 200.0, 10),
+            # Session 3: price 300
+            (s3_base, 300.0, 10),
+        ]
+
+        result = compute_vwap_2d(bars, [reset1, reset2, reset3])
+
+        # After reset3: prev=session2 (200*10), curr=session3 (300*10)
+        # Session 1 data is gone
+        # VWAP = (3000 + 2000) / (10 + 10) = 5000/20 = 250.0
+        assert result[2][1] == pytest.approx(250.0)
+
+    def test_weekend_gap_preserves_previous(self):
+        """Weekend gap with no data — previous session preserved across empty resets."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        # Friday session
+        reset_fri = pacific.localize(datetime(2026, 2, 6, 15, 0, 0))
+        # Saturday + Sunday resets (no bars between them)
+        reset_sat = pacific.localize(datetime(2026, 2, 7, 15, 0, 0))
+        reset_sun = pacific.localize(datetime(2026, 2, 8, 15, 0, 0))
+        # Monday session
+        reset_mon = pacific.localize(datetime(2026, 2, 9, 15, 0, 0))
+
+        fri_base = reset_fri + timedelta(hours=1)
+        mon_base = reset_mon + timedelta(hours=1)
+
+        bars = [
+            # Friday bars
+            (fri_base, 100.0, 10),
+            (fri_base + timedelta(seconds=5), 110.0, 10),
+            # No Saturday/Sunday bars
+            # Monday bars
+            (mon_base, 200.0, 10),
+        ]
+
+        result = compute_vwap_2d(bars, [reset_fri, reset_sat, reset_sun, reset_mon])
+
+        # At Monday bar: reset_sat and reset_sun had curr_v=0, so Friday stays as prev
+        # prev = Friday (100*10+110*10=2100, v=20), curr = Monday (200*10=2000, v=10)
+        # VWAP = (2000 + 2100) / (10 + 20) = 4100/30 ≈ 136.667
+        assert result[2][1] == pytest.approx(4100.0 / 30)
+
+    def test_zero_volume_bars_skipped(self):
+        """Bars with zero volume are ignored."""
+        base = ET.localize(datetime(2026, 2, 10, 10, 0, 0))
+        bars = [
+            (base, 100.0, 10),
+            (base + timedelta(seconds=5), 999.0, 0),  # skipped
+            (base + timedelta(seconds=10), 200.0, 10),
+        ]
+
+        result = compute_vwap_2d(bars, [])
+
+        assert len(result) == 2
+        assert result[-1][1] == pytest.approx(150.0)

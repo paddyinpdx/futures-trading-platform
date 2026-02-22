@@ -258,7 +258,7 @@ def get_vwap_anchor_resets(
 
     if anchor_type == "d":
         anchor_hour = 21  # 21:00 PST = midnight ET
-    elif anchor_type in ("dalt", "2d"):
+    elif anchor_type == "dalt":
         anchor_hour = 15  # 15:00 PST = 6 PM ET (CME Globex open)
     else:
         raise ValueError(f"Unknown VWAP anchor type: {anchor_type!r}")
@@ -277,11 +277,6 @@ def get_vwap_anchor_resets(
         current_date += timedelta(days=1)
 
     resets.sort()
-
-    # For 2-day VWAP: keep every other reset
-    if anchor_type == "2d" and len(resets) > 1:
-        resets = resets[::2]
-
     return resets
 
 
@@ -325,6 +320,57 @@ def compute_vwap(
 
         if cum_v > 0:
             result.append((ts, cum_pv / cum_v))
+
+    return result
+
+
+def compute_vwap_2d(
+    bars: list[tuple[datetime, float, int]],
+    session_resets: list[datetime],
+) -> list[tuple[datetime, float]]:
+    """
+    Compute rolling 2-session VWAP.
+
+    Mirrors TradingView's 2-Day VWAP: on each session boundary, current session
+    becomes previous, then fresh accumulation starts. VWAP is always computed
+    from current + previous session combined.
+
+    Args:
+        bars: Sorted (timestamp, price, volume) tuples.
+        session_resets: ALL session boundaries (every session start, NOT every-other).
+                        Use dalt anchors at 15:00 PST.
+    """
+    if not bars:
+        return []
+
+    result: list[tuple[datetime, float]] = []
+    prev_pv = 0.0
+    prev_v = 0
+    curr_pv = 0.0
+    curr_v = 0
+    reset_idx = 0
+
+    for ts, price, volume in bars:
+        if volume is None or volume <= 0:
+            continue
+
+        # Check if we've passed a session reset
+        while reset_idx < len(session_resets) and ts >= session_resets[reset_idx]:
+            if curr_v > 0:
+                # Shift current → previous (rolling window)
+                prev_pv = curr_pv
+                prev_v = curr_v
+                curr_pv = 0.0
+                curr_v = 0
+            # else: no data in current session (weekend/holiday gap) — keep previous
+            reset_idx += 1
+
+        curr_pv += price * volume
+        curr_v += volume
+
+        total_v = curr_v + prev_v
+        if total_v > 0:
+            result.append((ts, (curr_pv + prev_pv) / total_v))
 
     return result
 
