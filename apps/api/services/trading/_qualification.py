@@ -237,8 +237,6 @@ class TradeAlertQualifier:
                 "prior_rth_high",
                 "prior_rth_low",
                 "settlement",
-                "val",
-                "vah",
                 "poc",
             ]
             has_static = any(name in levels for name in static_level_names)

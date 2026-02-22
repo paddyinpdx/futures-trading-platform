@@ -5,7 +5,7 @@ Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
     - TRADE: Actionable alerts that may trigger trades (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS)
-    - CONTEXT: Market data used for trade qualification (KDL, MPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
+    - CONTEXT: Market data used for trade qualification (KDL, POC, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
 """
 
@@ -18,7 +18,7 @@ TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV", "FVGMO", "HLS"}
 # Stored in levels, zones, conditions, gaps tables
 CONTEXT_ALERT_SOURCES = {
     "KDL",  # Key Daily Levels
-    "MPL",  # Market Profile Levels
+    "POC",  # Volume Profile POC
     "FVGNEW",  # FVG new zone confirmed
     "FVGFILL",  # FVG fill notification
     "SUP",  # S/R consolidation zone (support - breakout up)
@@ -43,7 +43,7 @@ def get_alert_type(message: str) -> str:
 
     Returns:
         "trade" for trade alerts (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS)
-        "context" for context alerts (KDL, MPL, MA, SUP, RES, etc.)
+        "context" for context alerts (KDL, POC, MA, SUP, RES, etc.)
         "proximity" for unknown sources
     """
     if "|" not in message:

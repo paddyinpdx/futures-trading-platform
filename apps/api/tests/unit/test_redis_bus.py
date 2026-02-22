@@ -138,7 +138,7 @@ class TestAlertRouting:
     # Note: CONTEXT_ALERT_SOURCES is the new name, but stream names unchanged
     CONTEXT_ALERT_SOURCES = {
         "KDL",
-        "MPL",
+        "POC",
         "FVG",
         "FVGNEW",
         "FVGFILL",

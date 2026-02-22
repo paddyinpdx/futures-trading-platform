@@ -33,7 +33,7 @@ class TestDynamicSupportResistanceClassification:
         levels: LevelsDict = {
             "settlement": {"price": 6100.0, "ticker": "MES"},  # Below price - support
             "prior_rth_high": {"price": 6150.0, "ticker": "MES"},  # Above price - resistance
-            "val": {"price": 6090.0, "ticker": "MES"},  # Below price - support
+            "poc": {"price": 6090.0, "ticker": "MES"},  # Below price - support
         }
         current_price = 6120.0
 
@@ -50,7 +50,7 @@ class TestDynamicSupportResistanceClassification:
         levels: LevelsDict = {
             "settlement": {"price": 6100.0, "ticker": "MES"},  # Below price - support
             "prior_rth_high": {"price": 6150.0, "ticker": "MES"},  # Above price - resistance
-            "vah": {"price": 6160.0, "ticker": "MES"},  # Above price - resistance
+            "on_high": {"price": 6160.0, "ticker": "MES"},  # Above price - resistance
         }
         current_price = 6120.0
 
@@ -66,7 +66,7 @@ class TestDynamicSupportResistanceClassification:
         """Returns None when no levels are below price (no support)."""
         levels: LevelsDict = {
             "prior_rth_high": {"price": 6150.0, "ticker": "MES"},
-            "vah": {"price": 6160.0, "ticker": "MES"},
+            "on_high": {"price": 6160.0, "ticker": "MES"},
         }
         current_price = 6100.0  # All levels are above
 
@@ -78,7 +78,7 @@ class TestDynamicSupportResistanceClassification:
         """Returns None when no levels are above price (no resistance)."""
         levels: LevelsDict = {
             "settlement": {"price": 6050.0, "ticker": "MES"},
-            "val": {"price": 6040.0, "ticker": "MES"},
+            "poc": {"price": 6040.0, "ticker": "MES"},
         }
         current_price = 6100.0  # All levels are below
 
@@ -134,7 +134,7 @@ class TestDataCompletenessAssessment:
 
     def test_all_data_present(self, qualifier: TradeAlertQualifier):
         """Trace shows all data available when all data present."""
-        levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}, "val": {"price": 6050.0}}
+        levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}, "poc": {"price": 6050.0}}
         conditions: MarketConditionsDict = {
             "volatility_percentile": 50,
             "momentum_state": "BullAccel",

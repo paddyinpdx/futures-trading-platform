@@ -10,7 +10,7 @@ import { Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 // Static vs Dynamic source classification
-const STATIC_SOURCES = ['KDL', 'MPL']
+const STATIC_SOURCES = ['KDL', 'POC']
 const DYNAMIC_SOURCES = ['MA', 'RVW', '2DVW']
 
 // Check if viewing today's date
@@ -160,12 +160,12 @@ export function Levels() {
       }
     }
 
-    // POC/VAH/VAL (Value Area)
-    if (name.includes('poc') || name.includes('vah') || name.includes('val')) {
+    // POC (Volume Profile)
+    if (name.includes('poc')) {
       return {
         badge: {
           icon: '📏',
-          label: 'Value Area',
+          label: 'POC',
           color: 'bg-lime-500/20 text-lime-700 dark:text-lime-400 border-lime-500/30',
         },
         borderColor: 'border-l-lime-500',
@@ -199,16 +199,16 @@ export function Levels() {
       }
     }
 
-    // Market Profile Levels
-    if (level.source === 'MPL') {
+    // Volume Profile POC
+    if (level.source === 'POC') {
       return {
         badge: {
-          icon: '📋',
-          label: 'MPL',
-          color: 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/30',
+          icon: '📏',
+          label: 'POC',
+          color: 'bg-lime-500/20 text-lime-700 dark:text-lime-400 border-lime-500/30',
         },
-        borderColor: 'border-l-green-500',
-        bgColor: 'bg-green-500/5',
+        borderColor: 'border-l-lime-500',
+        bgColor: 'bg-lime-500/5',
       }
     }
 
@@ -241,12 +241,12 @@ export function Levels() {
   const getLevelTextColor = (level: Level) => {
     const name = level.name.toLowerCase()
 
-    // Highs - green (including VAH = Value Area High)
-    if (name.includes('high') || name === 'vah') {
+    // Highs - green
+    if (name.includes('high')) {
       return 'text-green-400'
     }
-    // Lows - red (including VAL = Value Area Low)
-    if (name.includes('low') || name === 'val') {
+    // Lows - red
+    if (name.includes('low')) {
       return 'text-red-400'
     }
     // Settlement - maroon

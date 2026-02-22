@@ -54,7 +54,7 @@ export interface AlertsHealth {
   position_ticker: string
   profile: string
   overall_status: 'ok' | 'warning' | 'degraded' | 'error'
-  /** Levels availability by source (KDL, MPL, MA, RVW, 2DVW) */
+  /** Levels availability by source (KDL, POC, MA, RVW, 2DVW) */
   levels: Record<string, DataHealthCheck>
   conditions: DataHealthCheck
   zones: DataHealthCheck

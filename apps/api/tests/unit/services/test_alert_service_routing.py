@@ -3,7 +3,7 @@ Unit tests for alert service routing.
 
 Tests the complete flow from alert message to correct database table:
 - TRADE alerts (REV, REVM, MAC, ORB, FVGREV, HLS) → AlertRepository → trade_alerts table
-- CONTEXT alerts (KDL, MPL, MA, FVG, COND) → AlertRepository/ZoneRepository → levels/zones/conditions tables
+- CONTEXT alerts (KDL, POC, MA, FVG, COND) → AlertRepository/ZoneRepository → levels/zones/conditions tables
 - PROXIMITY alerts (unknown sources) → LevelAlertRepository → level_alerts table
 
 Following CLAUDE-testing.md guidelines:
@@ -184,7 +184,7 @@ class TestContextAlertRouting:
     """
     Test that CONTEXT alerts are stored correctly via repositories.
 
-    CONTEXT alert sources: KDL, MPL, MA, RVW, 2DVW, FVGNEW, FVGFILL, COND
+    CONTEXT alert sources: KDL, POC, MA, RVW, 2DVW, FVGNEW, FVGFILL, COND
     Target tables: levels, zones, conditions, gaps
     """
 
@@ -539,7 +539,7 @@ class TestServiceConsistency:
     EXPECTED_TRADE_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV", "FVGMO", "HLS"}
     EXPECTED_CONTEXT_SOURCES = {
         "KDL",
-        "MPL",
+        "POC",
         "FVGNEW",
         "FVGFILL",
         "SUP",

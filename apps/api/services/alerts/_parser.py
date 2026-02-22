@@ -2,17 +2,17 @@
 Alert Parser - Private module for parsing TradingView alerts
 
 Parses incoming TradingView webhook alerts:
-- Context alerts (pipe-delimited): KDL|..., MPL|..., MA|..., SUP|..., RES|..., etc.
+- Context alerts (pipe-delimited): KDL|..., POC|..., MA|..., SUP|..., RES|..., etc.
 - Trade alerts (pipe-delimited): REV|..., MAC|..., etc.
 
 Alert Categories:
 - TRADE: REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS (actionable, may trigger trades)
-- CONTEXT: KDL, MPL, MA, RVW, DVW, COND, PRICE, SUP, RES (market data)
+- CONTEXT: KDL, POC, MA, RVW, DVW, COND, PRICE, SUP, RES (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
 - KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
-- MPL: Market Profile Levels (VAH, VAL, POC, etc.)
+- POC: Volume Profile POC
 - MA:  Moving Averages (EMAs, SMAs at various timeframes)
 - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
 - 2DVW: 2-Day VWAP
@@ -92,21 +92,9 @@ KDL_DISPLAY_NAMES = {
     "gap_fill": "Gap Fill",
 }
 
-# Display names for MPL (Market Profile Levels)
-MPL_DISPLAY_NAMES = {
+# Display names for POC (Volume Profile POC)
+POC_DISPLAY_NAMES = {
     "poc": "POC",
-    "vah": "VAH",
-    "val": "VAL",
-    "vpoc1": "VPOC 1",
-    "vpoc2": "VPOC 2",
-    "vpoc3": "VPOC 3",
-    "vpoc4": "VPOC 4",
-    "top_sp1": "Top SP 1",
-    "top_sp2": "Top SP 2",
-    "top_sp3": "Top SP 3",
-    "bottom_sp1": "Bottom SP 1",
-    "bottom_sp2": "Bottom SP 2",
-    "bottom_sp3": "Bottom SP 3",
 }
 
 # Valid timeframes for PRICE alerts
@@ -142,7 +130,7 @@ def is_context_alert(message: str) -> bool:
     Context alerts provide market data used for trade qualification.
 
     Returns:
-        True if this is a context alert (KDL, MPL, MA, etc.)
+        True if this is a context alert (KDL, POC, MA, etc.)
         False if this is a trade alert (REV, REVM, MAC, etc.) or unknown
     """
     if "|" not in message:
@@ -166,7 +154,7 @@ def is_context_alert(message: str) -> bool:
     if alert_type in trade_alert_sources:
         return False
 
-    # Everything else is a context alert (MA, RVW, 2DVW, FVG, KDL, MPL, etc.)
+    # Everything else is a context alert (MA, RVW, 2DVW, FVG, KDL, POC, etc.)
     return True
 
 
@@ -183,7 +171,7 @@ def parse_context_alert(
 
     Formats:
     - KDL|MES1!|sett:6050|ph:6075|...     (Key Daily Levels)
-    - MPL|MES1!|poc:6045|vah:6060|...     (Market Profile Levels)
+    - POC|MES1!|poc:6045                  (Volume Profile POC)
     - MA|MES1!|5m8EMA|6048.75             (Moving Average)
     - RVW|MES1!|D|6045.25                 (Rolling VWAP)
     - 2DVW|MES1!|6042.75                  (2-Day VWAP)
@@ -217,11 +205,11 @@ def parse_context_alert(
         if result:
             result["source"] = "KDL"
 
-    # Market Profile Levels (batch, key:value format)
-    elif alert_type == "MPL":
-        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="MPL")
+    # Volume Profile POC (batch, key:value format)
+    elif alert_type == "POC":
+        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="POC")
         if result:
-            result["source"] = "MPL"
+            result["source"] = "POC"
 
     elif alert_type == "FVGNEW":
         result = _parse_fvg_new_alert(ticker, parts[2:], message)
@@ -275,7 +263,7 @@ def _parse_level_alert(
     level_names: dict[str, str],
     source: Optional[str] = None,
 ) -> ParsedLevelsAlertDict:
-    """Parse KDL or MPL level alert (batch key:value format)."""
+    """Parse KDL or POC level alert (batch key:value format)."""
     levels: dict[str, LevelPriceEntryDict] = {}
     current_price: Optional[float] = None
     gap_metadata: GapMetadataDict = {}
@@ -320,8 +308,8 @@ def _parse_level_alert(
             display_name = None
             if source == "KDL":
                 display_name = KDL_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
-            elif source == "MPL":
-                display_name = MPL_DISPLAY_NAMES.get(full_name, full_name.upper())
+            elif source == "POC":
+                display_name = POC_DISPLAY_NAMES.get(full_name, full_name.upper())
 
             # Store both price and display_name
             levels[full_name] = {"price": price, "display_name": display_name}

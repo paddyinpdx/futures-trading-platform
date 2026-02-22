@@ -705,12 +705,12 @@ def _make_day_check(
                     "prior_halfback",
                 ],
             ),
-            "MPL": LevelCheckResult(
-                source="MPL",
+            "POC": LevelCheckResult(
+                source="POC",
                 status="ok",
-                present=["val", "vah", "poc"],
+                present=["poc"],
                 missing=[],
-                expected=["val", "vah", "poc"],
+                expected=["poc"],
             ),
             "MA": LevelCheckResult(
                 source="MA",
@@ -763,7 +763,7 @@ class TestDayCheckResultSerialize:
         assert isinstance(serialized["zones"], dict)
 
         # Each level source should have status, count, expected
-        for source in ["KDL", "MPL", "MA", "RVW", "2DVW"]:
+        for source in ["KDL", "POC", "MA", "RVW", "2DVW"]:
             entry = serialized["levels"][source]
             assert entry["status"] == "ok"
             assert isinstance(entry["count"], int)
@@ -786,12 +786,12 @@ class TestDayCheckResultSerialize:
                     "prior_halfback",
                 ],
             ),
-            "MPL": LevelCheckResult(
-                source="MPL",
+            "POC": LevelCheckResult(
+                source="POC",
                 status="ok",
-                present=["val", "vah", "poc"],
+                present=["poc"],
                 missing=[],
-                expected=["val", "vah", "poc"],
+                expected=["poc"],
             ),
             "MA": LevelCheckResult(
                 source="MA",
@@ -822,7 +822,7 @@ class TestDayCheckResultSerialize:
         assert kdl["count"] == 4
         assert "missing" in kdl
         assert kdl["missing"] == ["on_low", "prior_halfback"]
-        assert "missing" not in serialized["levels"]["MPL"]
+        assert "missing" not in serialized["levels"]["POC"]
 
     def test_serialize_with_stale_data(self):
         """Stale levels -> 'stale_minutes' key present."""
@@ -848,12 +848,12 @@ class TestDayCheckResultSerialize:
                     "prior_halfback",
                 ],
             ),
-            "MPL": LevelCheckResult(
-                source="MPL",
+            "POC": LevelCheckResult(
+                source="POC",
                 status="ok",
-                present=["val", "vah", "poc"],
+                present=["poc"],
                 missing=[],
-                expected=["val", "vah", "poc"],
+                expected=["poc"],
             ),
             "MA": LevelCheckResult(
                 source="MA",
@@ -954,12 +954,12 @@ class TestDayCheckResultSerialize:
                     "prior_halfback",
                 ],
             ),
-            "MPL": LevelCheckResult(
-                source="MPL",
+            "POC": LevelCheckResult(
+                source="POC",
                 status="ok",
-                present=["val", "vah", "poc"],
+                present=["poc"],
                 missing=[],
-                expected=["val", "vah", "poc"],
+                expected=["poc"],
             ),
             "RVW": LevelCheckResult(
                 source="RVW",
@@ -1010,7 +1010,7 @@ class TestDayCheckResultFormatLog:
 
         assert log.startswith("Context: ")
         assert "KDL ok (6/6)" in log
-        assert "MPL ok (3/3)" in log
+        assert "POC ok (1/1)" in log
         assert "MA ok (6/6)" in log
         assert "missing:" not in log
 
@@ -1031,12 +1031,12 @@ class TestDayCheckResultFormatLog:
                     "prior_halfback",
                 ],
             ),
-            "MPL": LevelCheckResult(
-                source="MPL",
+            "POC": LevelCheckResult(
+                source="POC",
                 status="ok",
-                present=["val", "vah", "poc"],
+                present=["poc"],
                 missing=[],
-                expected=["val", "vah", "poc"],
+                expected=["poc"],
             ),
             "MA": LevelCheckResult(
                 source="MA",
@@ -1082,12 +1082,12 @@ class TestDayCheckResultFormatLog:
                     "prior_halfback",
                 ],
             ),
-            "MPL": LevelCheckResult(
-                source="MPL",
+            "POC": LevelCheckResult(
+                source="POC",
                 status="ok",
-                present=["val", "vah", "poc"],
+                present=["poc"],
                 missing=[],
-                expected=["val", "vah", "poc"],
+                expected=["poc"],
             ),
             "MA": LevelCheckResult(
                 source="MA",

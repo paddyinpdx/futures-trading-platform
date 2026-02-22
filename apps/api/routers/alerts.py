@@ -131,7 +131,7 @@ async def get_alerts_qual_data_availability(
     Check data availability for trade alert qualification.
 
     Returns status of required data for the active profile's position ticker:
-    - Levels by source (KDL, MPL, MA) with expected level names
+    - Levels by source (KDL, POC, MA) with expected level names
     - Market conditions (volatility, momentum, opinion)
     - FVG zones within proximity threshold (300 pts)
 

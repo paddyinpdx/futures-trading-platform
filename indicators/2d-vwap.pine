@@ -21,8 +21,8 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv
     tooltip="Enable to generate downloadable CSV from Pine Logs")
 csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
     tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
-csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
-csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
+csv_start_date = input.time(timestamp("2025-01-02 00:00"), "Start Date", group=group_csv)
+csv_end_date = input.time(timestamp("2026-02-25 23:59"), "End Date", group=group_csv)
 
 var input_debug_mode = input.bool(false, "Debug Mode")
 var DAY_IN_MILLISECONDS = 24 * 60 * 60 * 1000

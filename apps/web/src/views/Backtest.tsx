@@ -1647,8 +1647,8 @@ export function Backtest() {
                           // Format requirement name
                           const baseType = req.data_type === 'trade_alerts' ? 'Trade Alerts' :
                                           req.data_type.charAt(0).toUpperCase() + req.data_type.slice(1)
-                          // For levels with source indicators (KDL, MPL, MA), format as "Levels (KDL)"
-                          const levelSources = ['KDL', 'MPL', 'MA']
+                          // For levels with source indicators (KDL, POC, MA), format as "Levels (KDL)"
+                          const levelSources = ['KDL', 'POC', 'MA']
                           const reqName = req.name && levelSources.includes(req.name) ? `${baseType} (${req.name})` : baseType
 
                           return (

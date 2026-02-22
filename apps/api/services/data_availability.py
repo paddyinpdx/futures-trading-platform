@@ -78,9 +78,9 @@ OPTIONAL_CONDITIONS = ["opinion_score", "overextension"]
 
 @dataclass
 class LevelCheckResult:
-    """Result of checking levels for a single source (KDL, MPL, MA) on one day."""
+    """Result of checking levels for a single source (KDL, POC, MA) on one day."""
 
-    source: str  # KDL, MPL, MA
+    source: str  # KDL, POC, MA
     status: str  # "ok", "warning", "error"
     present: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
@@ -122,7 +122,7 @@ class DayCheckResult:
 
     date: date
     ticker: str
-    levels: dict[str, LevelCheckResult]  # Keyed by source: KDL, MPL, MA
+    levels: dict[str, LevelCheckResult]  # Keyed by source: KDL, POC, MA
     conditions: ConditionsCheckResult
     zones: ZonesCheckResult
     # Staleness info (only for today during market hours)
@@ -132,7 +132,7 @@ class DayCheckResult:
     def overall_status(self) -> str:
         """Determine overall status with source classification awareness.
 
-        - error: Any primary source (KDL, MPL) has error status
+        - error: Any primary source (KDL, POC) has error status
         - degraded: Any secondary source (MA, RVW, 2DVW) entirely missing, or no conditions
         - warning: Partial data or stale data
         - ok: Everything present and fresh
@@ -889,12 +889,12 @@ def extract_requirements_from_profile(
     )
 
     # --- Qualification data: levels by source, conditions, and zones ---
-    # Levels by source (KDL, MPL, MA) are required for qualification proximity checks
+    # Levels by source (KDL, POC, MA) are required for qualification proximity checks
     for source_name in LEVEL_SOURCES:
         req = DataRequirement(
             data_type=DataType.LEVELS,
             ticker=position_ticker,
-            name=source_name,  # Just the acronym: KDL, MPL, MA
+            name=source_name,  # Just the acronym: KDL, POC, MA
             source=f"qualification.levels.{source_name}",
             priority=Priority.EXIT_CONDITIONS,
         )
@@ -1135,7 +1135,7 @@ async def _check_levels_by_source(
     Args:
         db_pool: Database connection pool
         ticker: Position ticker
-        source_name: Level source (e.g., "KDL", "MPL", "MA")
+        source_name: Level source (e.g., "KDL", "POC", "MA")
         start_date: Start of date range
         end_date: End of date range
 
@@ -1148,7 +1148,7 @@ async def _check_levels_by_source(
             requirement=DataRequirement(
                 data_type=DataType.LEVELS,
                 ticker=ticker,
-                name=source_name,  # Clean key: KDL, MPL, MA
+                name=source_name,  # Clean key: KDL, POC, MA
                 source="",
             ),
             status=AvailabilityStatus.OK,
@@ -1517,7 +1517,7 @@ async def check_backtest_requirements(
             # Level requirements must have a name
             assert req.name is not None, f"Level requirement missing name: {req}"
 
-            # Check if this is a source-based check (e.g., "KDL", "MPL", "MA")
+            # Check if this is a source-based check (e.g., "KDL", "POC", "MA")
             if req.name in LEVEL_SOURCES:
                 result = await _check_levels_by_source(
                     db_pool, req.ticker, req.name, start_date, end_date

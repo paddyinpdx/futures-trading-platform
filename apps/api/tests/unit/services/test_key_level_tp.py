@@ -69,13 +69,13 @@ class TestTierClassification:
         assert get_tier("fvg_supply_top_6050.0") == 2
         assert get_tier("fvg_demand_bottom_6010.0") == 2
 
+    def test_poc_is_tier_2(self):
+        assert get_tier("poc") == 2
+
     def test_tier_3_other_structural_and_vwaps(self):
         assert get_tier("on_high") == 3
         assert get_tier("on_low") == 3
         assert get_tier("prior_halfback") == 3
-        assert get_tier("poc") == 3
-        assert get_tier("vah") == 3
-        assert get_tier("val") == 3
         assert get_tier("rvw_w") == 3
         assert get_tier("rvw_m") == 3
         assert get_tier("rvw_q") == 3
@@ -265,7 +265,7 @@ class TestResolveShortTrade:
     def test_picks_nearest_level_below(self):
         levels = {
             "prior_rth_low": _make_level(6010.0),
-            "val": _make_level(5990.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
+            "on_low": _make_level(5990.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -387,7 +387,7 @@ class TestLevelFreshness:
     Levels without created_at (plain floats, dicts missing the field) pass through.
     """
 
-    # --- MPL levels (poc, vah, val) — original freshness targets ---
+    # --- POC level — freshness targets ---
 
     def test_stale_poc_is_skipped(self):
         """poc from yesterday should be excluded."""
@@ -404,10 +404,10 @@ class TestLevelFreshness:
         )
         assert result is None
 
-    def test_fresh_vah_is_eligible(self):
-        """vah from today should be included."""
+    def test_fresh_poc_is_eligible(self):
+        """poc from today should be included."""
         levels = {
-            "vah": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
+            "poc": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -418,22 +418,7 @@ class TestLevelFreshness:
             current_date=TODAY,
         )
         assert result is not None
-        assert result["level_name"] == "vah"
-
-    def test_stale_val_is_skipped(self):
-        """val from yesterday should be excluded."""
-        levels = {
-            "val": _make_level(6010.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
-        }
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6030.0,
-            direction="short",
-            min_profit_points=5.0,
-            quantity=1,
-            current_date=TODAY,
-        )
-        assert result is None
+        assert result["level_name"] == "poc"
 
     # --- Tier 1: Daily MAs ---
 
@@ -1147,8 +1132,8 @@ class TestCongestion:
         )
         assert reason is None
 
-    def test_stale_mpl_not_counted(self):
-        """Stale poc/vah/val should not trigger congestion."""
+    def test_stale_poc_not_counted(self):
+        """Stale poc should not trigger congestion."""
         levels = {
             "poc": _make_level(
                 6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
@@ -1162,11 +1147,10 @@ class TestCongestion:
         )
         assert reason is None
 
-    def test_fresh_mpl_in_cluster_blocks(self):
-        """Fresh poc + another Tier 3 within 5 pts should form cluster and block."""
+    def test_fresh_poc_blocks_alone_as_tier2(self):
+        """Fresh poc (now Tier 2) within range blocks on its own."""
         levels = {
             "poc": _make_level(6035.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
-            "on_high": _make_level(6038.0),  # 3 pts from poc
         }
         reason = check_congestion(
             levels=levels,
@@ -1175,9 +1159,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "2 opposing levels clustered" in reason
         assert "poc" in reason
-        assert "on_high" in reason
 
     def test_stale_ema_not_counted(self):
         """Stale D8EMA (yesterday) should not trigger congestion."""
@@ -1479,9 +1461,6 @@ class TestIsEligibleLevel:
             "on_high",
             "on_low",
             "prior_halfback",
-            "poc",
-            "vah",
-            "val",
             "rvw_w",
             "rvw_m",
             "rvw_q",
@@ -1566,20 +1545,20 @@ class TestBuildOpposingCandidates:
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 0
 
-    def test_stale_mpl_excluded(self):
+    def test_stale_poc_excluded(self):
         levels = {
             "poc": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 0
 
-    def test_fresh_mpl_included(self):
+    def test_fresh_poc_included(self):
         levels = {
-            "vah": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
+            "poc": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
         }
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 1
-        assert candidates[0][0] == "vah"
+        assert candidates[0][0] == "poc"
 
     def test_stale_ema_excluded(self):
         """Stale D8EMA (yesterday) should be excluded from candidates."""
@@ -2077,13 +2056,13 @@ class TestResolveComplexScenarios:
         assert result["level_name"] == "prior_rth_high"
         assert result["tier"] == 2
 
-    def test_stale_mpl_skipped_but_fresh_one_used(self):
-        """Stale poc skipped, but fresh vah available."""
+    def test_stale_poc_skipped_but_fresh_one_used(self):
+        """Stale poc skipped, but fresh on_high available."""
         levels = {
             "poc": _make_level(
                 6040.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
             ),  # Stale
-            "vah": _make_level(
+            "on_high": _make_level(
                 6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)
             ),  # Fresh
         }
@@ -2096,7 +2075,7 @@ class TestResolveComplexScenarios:
             current_date=TODAY,
         )
         assert result is not None
-        assert result["level_name"] == "vah"
+        assert result["level_name"] == "on_high"
 
     def test_quantity_passed_through(self):
         """quantity should be stored in the resolved target."""

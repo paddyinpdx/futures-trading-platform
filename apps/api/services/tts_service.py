@@ -266,8 +266,8 @@ def select_icons(message: str) -> str:
     if "conviction" in msg_lower:
         icons.append(ICON_CONVICTION)
 
-    # Levels: VAH, POC, VAL, RTH, Settlement
-    level_keywords = ["vah", "poc", "val", " rth", "settlement"]
+    # Levels: POC, RTH, Settlement
+    level_keywords = ["poc", " rth", "settlement"]
     if any(kw in msg_lower for kw in level_keywords):
         icons.append(ICON_LEVEL)
 

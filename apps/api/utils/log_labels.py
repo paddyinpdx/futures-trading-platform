@@ -39,7 +39,7 @@ def source_icon(source: str | None) -> str:
     return ALERT_SOURCE_ICONS.get(source.upper(), "")
 
 
-_ACRONYMS = {"rth", "ema", "vwap", "fvg", "hls", "ma", "poc", "vah", "val"}
+_ACRONYMS = {"rth", "ema", "vwap", "fvg", "hls", "ma", "poc"}
 
 
 def _title_with_acronyms(text: str) -> str:

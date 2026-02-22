@@ -135,7 +135,7 @@ class AlertsHealthResponse(BaseModel):
     """Response for GET /alerts/check-qual-data endpoint.
 
     Checks data availability for trade alert qualification:
-    - Levels by source (KDL, MPL, MA)
+    - Levels by source (KDL, POC, MA)
     - Market conditions (volatility, momentum)
     - FVG zones
     """
@@ -146,7 +146,7 @@ class AlertsHealthResponse(BaseModel):
         description="Overall status: 'ok', 'warning', 'degraded', or 'error'"
     )
     levels: dict[str, DataHealthResponse] = Field(
-        description="Level availability by source (KDL, MPL, MA, RVW, 2DVW)"
+        description="Level availability by source (KDL, POC, MA, RVW, 2DVW)"
     )
     conditions: DataHealthResponse = Field(description="Market conditions status")
     zones: DataHealthResponse = Field(description="FVG zones status")
@@ -160,7 +160,7 @@ class AlertsHealthResponse(BaseModel):
                 "overall_status": "ok",
                 "levels": {
                     "KDL": {"status": "ok", "count": 6},
-                    "MPL": {"status": "ok", "count": 3},
+                    "POC": {"status": "ok", "count": 1},
                     "MA": {"status": "ok", "count": 6},
                     "RVW": {"status": "ok", "count": 6},
                     "2DVW": {"status": "ok", "count": 1},
