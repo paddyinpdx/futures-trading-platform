@@ -1,12 +1,12 @@
 # apps/api/requirements.txt
-fastapi
+fastapi>=0.128.0
 pydantic>=2.0.0
-python-multipart
-uvicorn[standard]
+python-multipart>=0.0.22
+uvicorn[standard]>=0.40.0
 
 # Audio Processing (for AWS Polly TTS)
-numpy
-soundfile
+numpy>=2.4.0
+soundfile>=0.13.0
 asyncpg>=0.29.0
 pyyaml>=6.0
 pytz>=2024.1
