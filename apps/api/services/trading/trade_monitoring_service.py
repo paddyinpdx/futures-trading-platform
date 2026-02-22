@@ -868,7 +868,12 @@ class TradeMonitoringService:
         today = now.date()
 
         # Load today's prices with volume (and yesterday for 2DVW)
-        days_back = 2 if anchor_type == "2d" else 1
+        if anchor_type == "2d":
+            days_back = 2
+        elif anchor_type == "w":
+            days_back = 7
+        else:
+            days_back = 1
         all_bars: list[tuple[datetime, float, int]] = []
         for days_ago in range(days_back, -1, -1):
             target_date = today - timedelta(days=days_ago)

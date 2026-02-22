@@ -249,7 +249,8 @@ def get_vwap_anchor_resets(
         end: Range end (timezone-aware)
         anchor_type: "d" (daily, 21:00 PST = midnight ET),
                      "dalt" (daily alt, 15:00 PST = 6 PM ET / Globex open),
-                     "2d" (2-day, same as daily but every other session)
+                     "2d" (2-day, same as daily but every other session),
+                     "w" (weekly, 15:00 PST on Sundays / Globex open)
 
     Returns:
         Sorted list of reset timestamps (timezone-aware, US/Pacific)
@@ -260,20 +261,25 @@ def get_vwap_anchor_resets(
         anchor_hour = 21  # 21:00 PST = midnight ET
     elif anchor_type == "dalt":
         anchor_hour = 15  # 15:00 PST = 6 PM ET (CME Globex open)
+    elif anchor_type == "w":
+        anchor_hour = 15  # 15:00 PST on Sundays (Globex open)
     else:
         raise ValueError(f"Unknown VWAP anchor type: {anchor_type!r}")
 
-    # Start from the day before range start to catch the anchor before first bar
-    current_date = (start.astimezone(pacific) - timedelta(days=2)).date()
+    # Start offset: 8 days for weekly (catch previous Sunday), 2 days otherwise
+    days_back = 8 if anchor_type == "w" else 2
+    current_date = (start.astimezone(pacific) - timedelta(days=days_back)).date()
     end_date = end.astimezone(pacific).date() + timedelta(days=1)
 
     resets: list[datetime] = []
     while current_date <= end_date:
-        reset_dt = pacific.localize(
-            datetime(current_date.year, current_date.month, current_date.day, anchor_hour, 0, 0)
-        )
-        if reset_dt <= end:
-            resets.append(reset_dt)
+        # Weekly resets only on Sundays (weekday() == 6)
+        if anchor_type != "w" or current_date.weekday() == 6:
+            reset_dt = pacific.localize(
+                datetime(current_date.year, current_date.month, current_date.day, anchor_hour, 0, 0)
+            )
+            if reset_dt <= end:
+                resets.append(reset_dt)
         current_date += timedelta(days=1)
 
     resets.sort()

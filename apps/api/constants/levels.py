@@ -9,7 +9,8 @@ import raises RuntimeError.
 from datetime import date
 
 # Source -> expected levels (for data availability checking via DB)
-# Only daily MAs are DB-sourced (from TV alerts). Intraday MAs are computed locally.
+# Only includes levels that come from TradingView alerts and are stored in DB.
+# Computed levels (daily MAs, daily/alt/weekly VWAPs, 2DVW) are in COMPUTED_LEVELS_BY_SOURCE.
 LEVEL_SOURCES: dict[str, list[str]] = {
     "KDL": [
         "prior_rth_high",
@@ -20,13 +21,18 @@ LEVEL_SOURCES: dict[str, list[str]] = {
         "prior_halfback",
     ],
     "POC": ["poc"],
+    "RVW": ["rvw_m", "rvw_q", "rvw_y"],
+}
+
+# Computed levels — auto-calculated from price data, never stored in DB.
+# Keyed by source for UI display (e.g., "MA: auto-calculated").
+COMPUTED_LEVELS_BY_SOURCE: dict[str, list[str]] = {
     "MA": ["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-    "RVW": ["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+    "RVW": ["rvw_d", "rvw_dalt", "rvw_w"],
     "2DVW": ["2dvw"],
 }
 
-# Computed levels — derived from price data, never stored in DB.
-# Only intraday MAs; daily MAs are now DB-sourced from TV alerts.
+# Computed intraday MAs — derived from price data, never stored in DB.
 COMPUTED_MA_LEVELS: frozenset[str] = frozenset({"5m8EMA", "5m21EMA"})
 
 # Computed VWAP levels — derived from price+volume data, replacing stale TV snapshots.
@@ -35,6 +41,7 @@ COMPUTED_VWAP_LEVELS: frozenset[str] = frozenset(
     {
         "rvw_d",
         "rvw_dalt",
+        "rvw_w",
         "rvw_dp1",
         "rvw_dp2",
         "rvw_dp3",
@@ -123,10 +130,10 @@ DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {
 
 # Source classification for overall severity
 PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "POC"})
-SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
+SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW"})  # Only DB-sourced VWAPs remain
 
-# Dynamic sources: check staleness during market hours
-DYNAMIC_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
+# Dynamic sources: check staleness during market hours (only DB-sourced)
+DYNAMIC_SOURCES: frozenset[str] = frozenset({"RVW"})
 
 # Level tiers for KL TP resolution and Level Congestion gate
 TIER_1_LEVELS: frozenset[str] = frozenset({"D8EMA", "D21EMA", "D50SMA", "D200SMA"})
@@ -149,6 +156,7 @@ ALL_TIERED_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVEL
 # Import-time validation: every tiered level must be in a registered source OR computed set
 _all_registered = (
     {name for names in LEVEL_SOURCES.values() for name in names}
+    | {name for names in COMPUTED_LEVELS_BY_SOURCE.values() for name in names}
     | COMPUTED_MA_LEVELS
     | COMPUTED_VWAP_LEVELS
 )

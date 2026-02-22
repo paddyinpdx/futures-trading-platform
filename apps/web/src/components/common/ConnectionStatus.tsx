@@ -31,6 +31,7 @@ export function HealthRow({
 }) {
   const expected = health.expected?.length ?? 0
   const count = health.count ?? 0
+  const isFullyAutoCalculated = expected === 0 && (health.auto_calculated?.length ?? 0) > 0
   const [now] = useState(() => Date.now())
   const minutesAgo = health.last_updated && !health.stale_minutes
     ? Math.round((now - new Date(health.last_updated).getTime()) / 60000)
@@ -43,19 +44,25 @@ export function HealthRow({
         <span className='text-blue-200'>{label}</span>
       </div>
       <div className='flex items-center gap-1'>
-        {expected > 0 && (
-          <span className={cn(health.status !== 'ok' ? 'text-warning' : 'text-white')}>
-            {count}/{expected}
-          </span>
-        )}
-        {health.stale_minutes != null && (
-          <span className='text-blue-200'>{health.stale_minutes}m ago</span>
-        )}
-        {minutesAgo != null && (
-          <span className='text-blue-200'>
-            {minutesAgo}m ago
-          </span>
-        )}
+        {isFullyAutoCalculated
+          ? <span className='text-blue-300'>auto-calculated</span>
+          : (
+            <>
+              {expected > 0 && (
+                <span className={cn(health.status !== 'ok' ? 'text-warning' : 'text-white')}>
+                  {count}/{expected}
+                </span>
+              )}
+              {health.stale_minutes != null && (
+                <span className='text-blue-200'>{health.stale_minutes}m ago</span>
+              )}
+              {minutesAgo != null && (
+                <span className='text-blue-200'>
+                  {minutesAgo}m ago
+                </span>
+              )}
+            </>
+          )}
       </div>
     </div>
   )
@@ -197,6 +204,12 @@ function DataHealthTooltip(
             {check.missing && check.missing.length > 0 && (
               <div className='ml-4 text-[10px] text-blue-300'>
                 missing: {check.missing.join(', ')}
+              </div>
+            )}
+            {check.auto_calculated && check.auto_calculated.length > 0
+              && (check.expected?.length ?? 0) > 0 && (
+              <div className='ml-4 text-[10px] text-blue-300'>
+                auto-calculated: {check.auto_calculated.join(', ')}
               </div>
             )}
           </div>

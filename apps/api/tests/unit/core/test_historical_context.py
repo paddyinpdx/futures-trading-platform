@@ -261,3 +261,97 @@ class TestTimeContextUsagePattern:
         assert context.current_time == now
         assert context.get_price("SPX") is None  # No data, but doesn't crash
         assert context.get_levels("SPX") == {}  # No data, returns empty dict
+
+
+class TestTimeContextComputedVWAP:
+    """Tests for computed VWAP lookups (daily, daily-alt, weekly, 2-day)."""
+
+    @pytest.fixture
+    def context_with_weekly_data(self):
+        """Create context with price+volume data spanning a week boundary (Sunday 15:00 PST reset).
+
+        Data covers Mon 2026-01-19 through Tue 2026-01-27, crossing a Sunday reset on 2026-01-25.
+        Warmup prices provide the previous week's data before the Sunday reset.
+        """
+        tz = PT_TZ
+
+        # Warmup: previous week (Fri Jan 23 session)
+        warmup_prices = [
+            (tz.localize(datetime(2026, 1, 23, 7, 0, 0)), 6000.0),
+            (tz.localize(datetime(2026, 1, 23, 8, 0, 0)), 6010.0),
+            (tz.localize(datetime(2026, 1, 23, 9, 0, 0)), 6020.0),
+        ]
+        warmup_volumes = [100, 100, 100]
+
+        # Main prices: Mon Jan 26 session (after Sunday Jan 25 15:00 PST reset)
+        prices = [
+            (tz.localize(datetime(2026, 1, 26, 7, 0, 0)), 6100.0),
+            (tz.localize(datetime(2026, 1, 26, 8, 0, 0)), 6110.0),
+            (tz.localize(datetime(2026, 1, 26, 9, 0, 0)), 6120.0),
+        ]
+        volumes = [200, 200, 200]
+
+        return TimeContext(
+            ticker="MES",
+            prices=prices,
+            price_volumes=volumes,
+            warmup_prices=warmup_prices,
+            warmup_price_volumes=warmup_volumes,
+        )
+
+    def test_weekly_vwap_returns_value(self, context_with_weekly_data):
+        """get_computed_vwap with 'w' anchor returns a VWAP value after Sunday reset."""
+        tz = PT_TZ
+        ctx = context_with_weekly_data
+        ctx.current_time = tz.localize(datetime(2026, 1, 26, 9, 0, 0))
+
+        vwap = ctx.get_computed_vwap("MES", "w")
+        assert vwap is not None
+        assert isinstance(vwap, float)
+
+    def test_weekly_vwap_resets_on_sunday(self, context_with_weekly_data):
+        """After Sunday reset, weekly VWAP only reflects post-reset bars.
+
+        With equal volumes of 200 at prices 6100, 6110, 6120:
+        VWAP = (6100*200 + 6110*200 + 6120*200) / (200+200+200) = 6110.0
+        """
+        tz = PT_TZ
+        ctx = context_with_weekly_data
+        ctx.current_time = tz.localize(datetime(2026, 1, 26, 9, 0, 0))
+
+        vwap = ctx.get_computed_vwap("MES", "w")
+        # VWAP of equal-volume bars at 6100, 6110, 6120 = 6110.0
+        assert vwap == pytest.approx(6110.0)
+
+    def test_weekly_vwap_wrong_ticker(self, context_with_weekly_data):
+        """Returns None for wrong ticker."""
+        tz = PT_TZ
+        ctx = context_with_weekly_data
+        ctx.current_time = tz.localize(datetime(2026, 1, 26, 9, 0, 0))
+
+        assert ctx.get_computed_vwap("SPX", "w") is None
+
+    def test_weekly_vwap_no_current_time(self, context_with_weekly_data):
+        """Returns None when current_time is not set."""
+        assert context_with_weekly_data.get_computed_vwap("MES", "w") is None
+
+    def test_weekly_vwap_appears_in_get_levels(self, context_with_weekly_data):
+        """get_levels() includes rvw_w when price+volume data is available."""
+        tz = PT_TZ
+        ctx = context_with_weekly_data
+        ctx.current_time = tz.localize(datetime(2026, 1, 26, 9, 0, 0))
+
+        levels = ctx.get_levels("MES")
+        assert "rvw_w" in levels
+        assert levels["rvw_w"]["price"] == pytest.approx(6110.0)
+        assert levels["rvw_w"]["display_name"] == "Weekly VWAP"
+
+    def test_daily_vwap_also_works(self, context_with_weekly_data):
+        """get_computed_vwap with 'd' anchor also works (sanity check)."""
+        tz = PT_TZ
+        ctx = context_with_weekly_data
+        ctx.current_time = tz.localize(datetime(2026, 1, 26, 9, 0, 0))
+
+        vwap = ctx.get_computed_vwap("MES", "d")
+        assert vwap is not None
+        assert isinstance(vwap, float)

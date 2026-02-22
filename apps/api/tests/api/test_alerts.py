@@ -263,3 +263,39 @@ class TestAlertsHealthAPI:
             # count and expected are optional but should be present for levels
             if health["status"] == "ok":
                 assert "count" in health or health.get("reason") is not None
+
+    @pytest.mark.asyncio
+    async def test_get_alerts_health_auto_calculated_sources(self, client):
+        """GET /alerts/check-qual-data includes auto_calculated for computed sources.
+
+        MA and 2DVW are fully computed (no DB-sourced levels), so they should have
+        auto_calculated lists and no expected/count. RVW is mixed — it has both
+        DB-sourced (m, q, y) and auto-calculated (rvw_d, rvw_dalt, rvw_w) levels.
+        """
+        response = await client.get("alerts/check-qual-data")
+
+        assert response.status_code == 200
+        data = response.json()
+        levels = data["levels"]
+
+        # MA should be fully auto-calculated
+        assert "MA" in levels
+        ma = levels["MA"]
+        assert ma["status"] == "ok"
+        assert "auto_calculated" in ma
+        assert len(ma["auto_calculated"]) > 0
+        assert "D8EMA" in ma["auto_calculated"]
+
+        # 2DVW should be fully auto-calculated
+        assert "2DVW" in levels
+        dvw = levels["2DVW"]
+        assert dvw["status"] == "ok"
+        assert "auto_calculated" in dvw
+        assert "2dvw" in dvw["auto_calculated"]
+
+        # RVW should have both expected (DB-sourced) and auto_calculated
+        assert "RVW" in levels
+        rvw = levels["RVW"]
+        assert "auto_calculated" in rvw
+        assert "rvw_d" in rvw["auto_calculated"]
+        assert "rvw_w" in rvw["auto_calculated"]

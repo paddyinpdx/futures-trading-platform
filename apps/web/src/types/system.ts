@@ -43,6 +43,7 @@ export interface DataHealthCheck {
   total?: number
   expected?: string[]
   missing?: string[]
+  auto_calculated?: string[]
   threshold?: number
   last_updated?: string
   stale_minutes?: number

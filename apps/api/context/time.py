@@ -108,6 +108,7 @@ def get_cache_stats() -> CacheStatsDict:
 _VWAP_LEVEL_MAP: dict[str, tuple[str, Optional[str]]] = {
     "rvw_d": ("d", None),
     "rvw_dalt": ("dalt", None),
+    "rvw_w": ("w", None),
     "2dvw": ("2d", None),
     "rvw_dp1": ("d", "+1"),
     "rvw_dp2": ("d", "+2"),
@@ -357,6 +358,7 @@ class TimeContext:
         _VWAP_LEVEL_DEFS: list[tuple[str, str, str]] = [
             ("rvw_d", "d", "Daily VWAP"),
             ("rvw_dalt", "dalt", "Daily Alt VWAP"),
+            ("rvw_w", "w", "Weekly VWAP"),
             ("2dvw", "2d", "2-Day VWAP"),
         ]
         if self.price_volumes:
@@ -711,7 +713,7 @@ class TimeContext:
 
         Args:
             ticker: Ticker symbol (must match context ticker)
-            anchor_type: "d" (daily), "dalt" (daily alt), "2d" (2-day)
+            anchor_type: "d" (daily), "dalt" (daily alt), "w" (weekly), "2d" (2-day)
 
         Returns:
             VWAP value at current_time, or None if insufficient data
@@ -728,7 +730,7 @@ class TimeContext:
 
         if cache_key not in self._computed_emas:
             # For 2DVW, include warmup prices (previous session)
-            if anchor_type == "2d" and self.warmup_prices and self.warmup_price_volumes:
+            if anchor_type in ("2d", "w") and self.warmup_prices and self.warmup_price_volumes:
                 all_prices = self.warmup_prices + self.prices
                 all_volumes = self.warmup_price_volumes + self.price_volumes
             else:

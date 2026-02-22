@@ -64,6 +64,8 @@ log(msg) =>
 
 // Check if we're on 5m timeframe for Keryx alerts
 is_5m_timeframe = timeframe.isminutes and timeframe.multiplier == 5
+is_new_day_5m = timeframe.change('D') and barstate.isconfirmed and is_5m_timeframe
+is_daily_bar = timeframe.isdaily and barstate.isconfirmed
 
 // ============================================================================
 // SETTINGS LOGGING - Log configuration once at chart start
@@ -320,15 +322,21 @@ if barstate.isconfirmed and is_5m_timeframe
 
     // Monthly VWAP
     if not na(price_monthly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
         alert("RVW|" + syminfo.ticker + "|M|" + str.tostring(price_monthly_vwap), alert.freq_once_per_bar)
 
     // Quarterly VWAP
     if not na(price_quarterly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
         alert("RVW|" + syminfo.ticker + "|Q|" + str.tostring(price_quarterly_vwap), alert.freq_once_per_bar)
 
     // Yearly VWAP
     if not na(price_yearly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
         alert("RVW|" + syminfo.ticker + "|Y|" + str.tostring(price_yearly_vwap), alert.freq_once_per_bar)
+
+// M/Q/Y CSV logging: works on 5m (once per day) and daily chart (for backfill)
+if (is_new_day_5m or is_daily_bar)
+    if not na(price_monthly_vwap)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
+    if not na(price_quarterly_vwap)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
+    if not na(price_yearly_vwap)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")

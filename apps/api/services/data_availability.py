@@ -22,7 +22,13 @@ from typing import TYPE_CHECKING, Callable, Mapping, cast
 
 import pytz
 
-from constants.levels import DYNAMIC_SOURCES, LEVEL_SOURCES, PRIMARY_SOURCES, SECONDARY_SOURCES
+from constants.levels import (
+    COMPUTED_LEVELS_BY_SOURCE,
+    DYNAMIC_SOURCES,
+    LEVEL_SOURCES,
+    PRIMARY_SOURCES,
+    SECONDARY_SOURCES,
+)
 from constants.market import PT_TZ
 
 if TYPE_CHECKING:
@@ -175,7 +181,23 @@ class DayCheckResult:
                 entry["missing"] = cast(JsonValue, result.missing)
             if result.stale:
                 entry["stale_minutes"] = result.stale_minutes
+            # Attach auto-calculated levels for mixed sources (e.g., RVW)
+            if source in COMPUTED_LEVELS_BY_SOURCE:
+                entry["auto_calculated"] = cast(JsonValue, COMPUTED_LEVELS_BY_SOURCE[source])
             levels[source] = cast(JsonValue, entry)
+
+        # Add entries for fully-computed sources (MA, 2DVW) not in LEVEL_SOURCES
+        for source, computed_names in COMPUTED_LEVELS_BY_SOURCE.items():
+            if source not in levels:
+                levels[source] = cast(
+                    JsonValue,
+                    {
+                        "status": "ok",
+                        "count": 0,
+                        "expected": [],
+                        "auto_calculated": computed_names,
+                    },
+                )
 
         conditions: dict[str, JsonValue] = {
             "status": self.conditions.status,
@@ -211,6 +233,11 @@ class DayCheckResult:
                 )
             else:
                 parts.append(f"{source} {result.status} ({count}/{expected})")
+
+        # Log fully-computed sources not in LEVEL_SOURCES
+        for source in COMPUTED_LEVELS_BY_SOURCE:
+            if source not in self.levels:
+                parts.append(f"{source} auto-calculated")
 
         cond_str = "ok" if self.conditions.has_data else "missing"
         parts.append(f"Conditions {cond_str}")
@@ -583,6 +610,9 @@ async def check_live_data_health(
             else:
                 reason = f"Most levels missing ({len(level_result.present)}/{len(level_result.expected)})"
 
+        # Attach auto-calculated levels for mixed sources (e.g., RVW)
+        auto_calculated = COMPUTED_LEVELS_BY_SOURCE.get(source)
+
         levels_health[source] = DataHealthResponse(
             status=level_result.status,
             count=len(level_result.present),
@@ -590,7 +620,18 @@ async def check_live_data_health(
             missing=level_result.missing if level_result.missing else None,
             stale_minutes=level_result.stale_minutes,
             reason=reason,
+            auto_calculated=auto_calculated,
         )
+
+    # Add entries for fully-computed sources (MA, 2DVW) not in LEVEL_SOURCES
+    for source, computed_names in COMPUTED_LEVELS_BY_SOURCE.items():
+        if source not in levels_health:
+            levels_health[source] = DataHealthResponse(
+                status="ok",
+                count=0,
+                expected=[],
+                auto_calculated=computed_names,
+            )
 
     # Conditions
     conditions_reason = None

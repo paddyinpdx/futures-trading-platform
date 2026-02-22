@@ -283,6 +283,39 @@ class TestGetVwapAnchorResets:
         with pytest.raises(ValueError, match="Unknown VWAP anchor type"):
             get_vwap_anchor_resets(start, end, "2d")
 
+    def test_weekly_anchors_on_sundays_at_15_pst(self):
+        """Weekly VWAP anchors at 15:00 PST on Sundays only."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        # Mon Feb 9 to Fri Feb 13 — should find Sunday Feb 8 reset
+        start = pacific.localize(datetime(2026, 2, 9, 6, 0, 0))
+        end = pacific.localize(datetime(2026, 2, 13, 13, 0, 0))
+
+        resets = get_vwap_anchor_resets(start, end, "w")
+
+        assert len(resets) > 0
+        for r in resets:
+            assert r.hour == 15
+            assert r.minute == 0
+            assert r.weekday() == 6  # Sunday
+
+    def test_weekly_anchor_spans_two_weeks(self):
+        """Two-week range should produce two Sunday resets."""
+        import pytz
+
+        pacific = pytz.timezone("US/Pacific")
+        # Sun Feb 8 through Sat Feb 21 — should find resets on Feb 8 and Feb 15
+        start = pacific.localize(datetime(2026, 2, 8, 16, 0, 0))  # After Sunday reset
+        end = pacific.localize(datetime(2026, 2, 21, 13, 0, 0))
+
+        resets = get_vwap_anchor_resets(start, end, "w")
+
+        sundays = [r for r in resets]
+        assert len(sundays) >= 2
+        # Verify they're a week apart
+        assert (sundays[1].date() - sundays[0].date()).days == 7
+
     def test_unknown_anchor_type_raises(self):
         import pytz
 

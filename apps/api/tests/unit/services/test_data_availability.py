@@ -682,7 +682,8 @@ def _make_day_check(
 ) -> DayCheckResult:
     """Factory for building DayCheckResult with controlled inputs."""
     if levels is None:
-        # All-ok defaults matching LEVEL_SOURCES
+        # All-ok defaults matching LEVEL_SOURCES (DB-sourced only)
+        # MA and 2DVW are fully computed — added by serialize() automatically
         levels = {
             "KDL": LevelCheckResult(
                 source="KDL",
@@ -712,26 +713,12 @@ def _make_day_check(
                 missing=[],
                 expected=["poc"],
             ),
-            "MA": LevelCheckResult(
-                source="MA",
-                status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-                missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-            ),
             "RVW": LevelCheckResult(
                 source="RVW",
                 status="ok",
-                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+                present=["rvw_m", "rvw_q", "rvw_y"],
                 missing=[],
-                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-            ),
-            "2DVW": LevelCheckResult(
-                source="2DVW",
-                status="ok",
-                present=["2dvw"],
-                missing=[],
-                expected=["2dvw"],
+                expected=["rvw_m", "rvw_q", "rvw_y"],
             ),
         }
     if conditions is None:
@@ -762,12 +749,26 @@ class TestDayCheckResultSerialize:
         assert isinstance(serialized["conditions"], dict)
         assert isinstance(serialized["zones"], dict)
 
-        # Each level source should have status, count, expected
+        # All 5 sources should be present (3 DB-sourced + 2 auto-calculated)
         for source in ["KDL", "POC", "MA", "RVW", "2DVW"]:
             entry = serialized["levels"][source]
             assert entry["status"] == "ok"
             assert isinstance(entry["count"], int)
             assert isinstance(entry["expected"], list)
+
+        # MA and 2DVW are fully computed — auto_calculated key, expected=[]
+        ma_entry = serialized["levels"]["MA"]
+        assert ma_entry["expected"] == []
+        assert "auto_calculated" in ma_entry
+
+        dvw_entry = serialized["levels"]["2DVW"]
+        assert dvw_entry["expected"] == []
+        assert "auto_calculated" in dvw_entry
+
+        # RVW is mixed — has both DB-sourced expected and auto_calculated
+        rvw_entry = serialized["levels"]["RVW"]
+        assert rvw_entry["expected"] == ["rvw_m", "rvw_q", "rvw_y"]
+        assert "auto_calculated" in rvw_entry
 
     def test_serialize_with_missing_levels(self):
         """Missing levels -> 'missing' key present in level entry, count < expected."""
@@ -793,26 +794,12 @@ class TestDayCheckResultSerialize:
                 missing=[],
                 expected=["poc"],
             ),
-            "MA": LevelCheckResult(
-                source="MA",
-                status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-                missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-            ),
             "RVW": LevelCheckResult(
                 source="RVW",
                 status="ok",
-                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+                present=["rvw_m", "rvw_q", "rvw_y"],
                 missing=[],
-                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-            ),
-            "2DVW": LevelCheckResult(
-                source="2DVW",
-                status="ok",
-                present=["2dvw"],
-                missing=[],
-                expected=["2dvw"],
+                expected=["rvw_m", "rvw_q", "rvw_y"],
             ),
         }
         result = _make_day_check(levels=levels)
@@ -855,35 +842,21 @@ class TestDayCheckResultSerialize:
                 missing=[],
                 expected=["poc"],
             ),
-            "MA": LevelCheckResult(
-                source="MA",
-                status="warning",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-                missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-                stale=["5m8EMA"],
-                stale_minutes=12,
-            ),
             "RVW": LevelCheckResult(
                 source="RVW",
-                status="ok",
-                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+                status="warning",
+                present=["rvw_m", "rvw_q", "rvw_y"],
                 missing=[],
-                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-            ),
-            "2DVW": LevelCheckResult(
-                source="2DVW",
-                status="ok",
-                present=["2dvw"],
-                missing=[],
-                expected=["2dvw"],
+                expected=["rvw_m", "rvw_q", "rvw_y"],
+                stale=["rvw_m"],
+                stale_minutes=12,
             ),
         }
         result = _make_day_check(levels=levels)
         serialized = result.serialize()
 
-        ma = serialized["levels"]["MA"]
-        assert ma["stale_minutes"] == 12
+        rvw = serialized["levels"]["RVW"]
+        assert rvw["stale_minutes"] == 12
         assert "stale_minutes" not in serialized["levels"]["KDL"]
 
     def test_serialize_conditions_with_data(self):
@@ -929,8 +902,8 @@ class TestDayCheckResultSerialize:
     def test_serialize_validates_with_degraded_status(self):
         """Secondary source error -> overall_status == 'degraded', still validates.
 
-        Note: MA levels are now computed from price data (not DB-sourced),
-        so we test with RVW as the secondary source with error status.
+        RVW is a SECONDARY_SOURCE; error status triggers 'degraded' overall.
+        Only DB-sourced levels (rvw_m, rvw_q, rvw_y) are in expected/missing.
         """
         levels = {
             "KDL": LevelCheckResult(
@@ -965,15 +938,8 @@ class TestDayCheckResultSerialize:
                 source="RVW",
                 status="error",
                 present=[],
-                missing=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-            ),
-            "2DVW": LevelCheckResult(
-                source="2DVW",
-                status="ok",
-                present=["2dvw"],
-                missing=[],
-                expected=["2dvw"],
+                missing=["rvw_m", "rvw_q", "rvw_y"],
+                expected=["rvw_m", "rvw_q", "rvw_y"],
             ),
         }
         result = _make_day_check(levels=levels)
@@ -986,9 +952,6 @@ class TestDayCheckResultSerialize:
         assert ctx_day.overall_status == "degraded"
         assert ctx_day.levels["RVW"].count == 0
         assert ctx_day.levels["RVW"].missing == [
-            "rvw_d",
-            "rvw_dalt",
-            "rvw_w",
             "rvw_m",
             "rvw_q",
             "rvw_y",
@@ -1011,7 +974,9 @@ class TestDayCheckResultFormatLog:
         assert log.startswith("Context: ")
         assert "KDL ok (6/6)" in log
         assert "POC ok (1/1)" in log
-        assert "MA ok (6/6)" in log
+        assert "RVW ok (3/3)" in log
+        assert "MA auto-calculated" in log
+        assert "2DVW auto-calculated" in log
         assert "missing:" not in log
 
     def test_format_log_with_missing(self):
@@ -1038,26 +1003,12 @@ class TestDayCheckResultFormatLog:
                 missing=[],
                 expected=["poc"],
             ),
-            "MA": LevelCheckResult(
-                source="MA",
-                status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-                missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-            ),
             "RVW": LevelCheckResult(
                 source="RVW",
                 status="ok",
-                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+                present=["rvw_m", "rvw_q", "rvw_y"],
                 missing=[],
-                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-            ),
-            "2DVW": LevelCheckResult(
-                source="2DVW",
-                status="ok",
-                present=["2dvw"],
-                missing=[],
-                expected=["2dvw"],
+                expected=["rvw_m", "rvw_q", "rvw_y"],
             ),
         }
         result = _make_day_check(levels=levels)
@@ -1089,26 +1040,12 @@ class TestDayCheckResultFormatLog:
                 missing=[],
                 expected=["poc"],
             ),
-            "MA": LevelCheckResult(
-                source="MA",
-                status="ok",
-                present=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-                missing=[],
-                expected=["5m8EMA", "5m21EMA", "D8EMA", "D21EMA", "D50SMA", "D200SMA"],
-            ),
             "RVW": LevelCheckResult(
                 source="RVW",
                 status="ok",
-                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+                present=["rvw_m", "rvw_q", "rvw_y"],
                 missing=[],
-                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
-            ),
-            "2DVW": LevelCheckResult(
-                source="2DVW",
-                status="ok",
-                present=["2dvw"],
-                missing=[],
-                expected=["2dvw"],
+                expected=["rvw_m", "rvw_q", "rvw_y"],
             ),
         }
         result = _make_day_check(levels=levels)

@@ -1251,6 +1251,12 @@ export function Backtest() {
                                         missing: {check.missing.join(', ')}
                                       </div>
                                     )}
+                                    {check.auto_calculated && check.auto_calculated.length > 0
+                                      && (check.expected?.length ?? 0) > 0 && (
+                                      <div className="ml-4 text-[10px] text-muted-foreground">
+                                        auto-calculated: {check.auto_calculated.join(', ')}
+                                      </div>
+                                    )}
                                   </div>
                                 ))}
                               </div>
