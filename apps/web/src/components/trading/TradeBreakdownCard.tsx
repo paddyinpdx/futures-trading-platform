@@ -3,15 +3,26 @@ import type { DisqualBreakdown } from '@/types/backtest'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 
-/** Aggregate skip reasons by the category prefix (part before first ":") and title-case. */
-function aggregateReasons(byReason: Record<string, number>): Record<string, number> {
-  const grouped: Record<string, number> = {}
-  for (const [reason, count] of Object.entries(byReason)) {
-    const category = reason.split(':')[0].trim()
-    const label = category.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-    grouped[label] = (grouped[label] ?? 0) + count
+/** Pivot by_source_and_reason (source→reason→count) into reason→{total, bySrc} aggregated by category. */
+function pivotByReason(
+  bySAR: Record<string, Record<string, number>>,
+): { label: string; total: number; bySrc: Record<string, number> }[] {
+  const map: Record<string, { total: number; bySrc: Record<string, number> }> = {}
+  for (const [source, reasons] of Object.entries(bySAR)) {
+    for (const [reason, count] of Object.entries(reasons)) {
+      const category = reason.split(':')[0].trim()
+      const label = category
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, c => c.toUpperCase())
+        .replace(/Max Trades (\d+) Reached/, 'Max Trades of $1 Reached')
+      if (!map[label]) map[label] = { total: 0, bySrc: {} }
+      map[label].total += count
+      map[label].bySrc[source] = (map[label].bySrc[source] ?? 0) + count
+    }
   }
-  return grouped
+  return Object.entries(map)
+    .sort(([, a], [, b]) => b.total - a.total)
+    .map(([label, data]) => ({ label, ...data }))
 }
 
 interface TradeBreakdownCardProps {
@@ -34,7 +45,7 @@ export function TradeBreakdownCard(
       <CardContent className='py-4 space-y-3'>
         {hasAlertTypes && (
           <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-            <span className='font-semibold'>Trade Alert Types</span>
+            <span className='font-semibold'>Trades</span>
             {Object.entries(alertTypeCounts)
               .sort(([, a], [, b]) => b - a)
               .map(([source, count]) => {
@@ -49,32 +60,46 @@ export function TradeBreakdownCard(
           </div>
         )}
         {hasDisqual && (
-          <div className='space-y-2'>
-            <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-              <span className='font-semibold text-muted-foreground'>
-                Disqualified Alerts
-                <span className='ml-2 text-xs font-normal'>
-                  ({disqualBreakdown.total_disqualified})
+          <details className='text-muted-foreground marker:text-muted-foreground'>
+            <summary className='cursor-pointer'>
+              <span className='inline-flex flex-wrap items-center gap-x-6 gap-y-2'>
+                <span className='font-semibold'>
+                  Disqualified Alerts
+                  <span className='ml-2 text-xs font-normal'>
+                    ({disqualBreakdown.total_disqualified})
+                  </span>
                 </span>
+                {Object.entries(disqualBreakdown.by_source)
+                  .sort(([, a], [, b]) => b - a)
+                  .map(([source, count]) => (
+                    <span key={source}>
+                      {source}: {count}
+                    </span>
+                  ))}
               </span>
-              {Object.entries(disqualBreakdown.by_source)
-                .sort(([, a], [, b]) => b - a)
-                .map(([source, count]) => (
-                  <span key={source} className='text-muted-foreground'>
-                    {source}: {count}
-                  </span>
+            </summary>
+            <table className='mt-2 ml-5 text-sm'>
+              <tbody>
+                {pivotByReason(disqualBreakdown.by_source_and_reason).map((
+                  { label, total, bySrc },
+                ) => (
+                  <tr key={label}>
+                    <td className='pr-4 whitespace-nowrap align-baseline'>
+                      {label}
+                      <span className='ml-1 text-xs'>({total})</span>
+                    </td>
+                    <td className='text-xs align-baseline'>
+                      <span className='flex flex-wrap gap-x-4'>
+                        {Object.entries(bySrc)
+                          .sort(([, a], [, b]) => b - a)
+                          .map(([source, count]) => <span key={source}>{source}: {count}</span>)}
+                      </span>
+                    </td>
+                  </tr>
                 ))}
-            </div>
-            <div className='flex flex-wrap items-center gap-x-4 gap-y-1 pl-4'>
-              {Object.entries(aggregateReasons(disqualBreakdown.by_reason))
-                .sort(([, a], [, b]) => b - a)
-                .map(([label, count]) => (
-                  <span key={label} className='text-xs text-muted-foreground'>
-                    {label}: {count}
-                  </span>
-                ))}
-            </div>
-          </div>
+              </tbody>
+            </table>
+          </details>
         )}
         {hasExitBreakdown && (
           <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>

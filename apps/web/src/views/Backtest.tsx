@@ -263,7 +263,7 @@ export function Backtest() {
     }
 
     // Compute derived fields
-    const result: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number }> = {}
+    const result: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number; by_source?: Record<string, number> }> = {}
     for (const [hour, s] of Object.entries(byHour)) {
       result[hour] = {
         count: s.count,
@@ -273,6 +273,7 @@ export function Backtest() {
         avg_pnl: s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0,
         total_points: Math.round(s.total_points * 100) / 100,
         avg_points: s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0,
+        by_source: { [selectedSource]: s.count },
       }
     }
     return result

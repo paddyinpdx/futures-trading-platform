@@ -421,8 +421,9 @@ def compute_time_of_day_analysis(
     Returns:
         Dict mapping hour (e.g. "06:00") to {count, wins, win_rate, total_pnl, avg_pnl}
     """
-    # Intermediate accumulator with simpler structure
+    # Intermediate accumulators
     time_accum: dict[str, dict[str, float]] = {}
+    source_accum: dict[str, dict[str, int]] = {}
 
     for trade in trades:
         opened_at = trade.get("opened_at")
@@ -443,12 +444,15 @@ def compute_time_of_day_analysis(
 
         if hour not in time_accum:
             time_accum[hour] = {"count": 0, "wins": 0, "total_pnl": 0.0, "total_points": 0.0}
+            source_accum[hour] = {}
 
         time_accum[hour]["count"] += 1
         if float(trade.get("pnl_points") or 0) > 0:
             time_accum[hour]["wins"] += 1
         time_accum[hour]["total_pnl"] += get_trade_pnl_dollars(trade)
         time_accum[hour]["total_points"] += calc_points_for_trade(trade)
+        src = str(trade.get("alert_source") or "Manual")
+        source_accum[hour][src] = source_accum[hour].get(src, 0) + 1
 
     # Compute derived stats
     result: dict[str, TimeOfDayAnalysisDict] = {}
@@ -465,6 +469,7 @@ def compute_time_of_day_analysis(
             "avg_pnl": round(total_pnl / count, 2) if count > 0 else 0.0,
             "total_points": round(total_points, 2),
             "avg_points": round(total_points / count, 2) if count > 0 else 0.0,
+            "by_source": source_accum.get(hour, {}),
         }
 
     return result

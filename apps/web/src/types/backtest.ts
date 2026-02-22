@@ -39,6 +39,7 @@ export interface BacktestResults {
       avg_pnl: number
       total_points: number
       avg_points: number
+      by_source?: Record<string, number>
     }
   >
   daily_results?: Array<{ date: string; trades: number; pnl: number; win_rate: number }>
@@ -94,6 +95,7 @@ export interface BacktestSummary {
       avg_pnl: number
       total_points: number
       avg_points: number
+      by_source?: Record<string, number>
     }
   >
   daily_results?: Array<
@@ -264,6 +266,7 @@ export interface BacktestResult {
       avg_pnl: number
       total_points: number
       avg_points: number
+      by_source?: Record<string, number>
     }
   >
   disqual_breakdown?: DisqualBreakdown
@@ -303,6 +306,7 @@ export interface BacktestResult {
         avg_pnl: number
         total_points: number
         avg_points: number
+        by_source?: Record<string, number>
       }
     >
     exit_breakdown?: Record<string, number>

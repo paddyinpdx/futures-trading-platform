@@ -1255,6 +1255,7 @@ class TimeOfDayAnalysisDict(TypedDict):
     avg_pnl: float
     total_points: float
     avg_points: float
+    by_source: dict[str, int]
 
 
 class SourcePerformanceDict(TypedDict):

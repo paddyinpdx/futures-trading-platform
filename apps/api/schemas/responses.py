@@ -799,6 +799,7 @@ class TimeOfDayAnalysisItem(BaseModel):
     avg_pnl: float = Field(description="Average P&L per trade")
     total_points: float = Field(default=0.0, description="Total points gained/lost")
     avg_points: float = Field(default=0.0, description="Average points per trade")
+    by_source: dict[str, int] = Field(default_factory=dict, description="Trade count by source")
 
 
 class SourcePerformanceItem(BaseModel):

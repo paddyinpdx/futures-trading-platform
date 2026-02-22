@@ -10,6 +10,7 @@ interface TimeOfDayStats {
   avg_pnl: number
   total_points: number
   avg_points: number
+  by_source?: Record<string, number>
 }
 
 interface TimeOfDayCardProps {
@@ -68,9 +69,10 @@ export function TimeOfDayCard({ data, filterLabel }: TimeOfDayCardProps) {
             className='space-y-1 max-h-[500px] overflow-y-auto'
           >
             {/* Header row */}
-            <div className='grid grid-cols-[70px_50px_60px_70px_90px_1fr] gap-2 text-xs text-muted-foreground px-3 pb-1'>
+            <div className='grid grid-cols-[70px_50px_1fr_60px_70px_90px_80px] gap-2 text-xs text-muted-foreground px-3 pb-1'>
               <span>Hour</span>
-              <span className='text-right'>Count</span>
+              <span className='text-center'>Count</span>
+              <span>Sources</span>
               <span className='text-right'>Win %</span>
               <span className='text-right'>Points</span>
               <span className='text-right'>P&L</span>
@@ -82,7 +84,7 @@ export function TimeOfDayCard({ data, filterLabel }: TimeOfDayCardProps) {
               return (
                 <div
                   key={hour}
-                  className='grid grid-cols-[70px_50px_60px_70px_90px_1fr] gap-2 items-center p-3 rounded bg-muted/30'
+                  className='grid grid-cols-[70px_50px_1fr_60px_70px_90px_80px] gap-2 items-center p-3 rounded bg-muted/30'
                 >
                   <div className='flex items-center gap-1.5'>
                     <span className='text-sm font-mono'>{hour}</span>
@@ -103,7 +105,15 @@ export function TimeOfDayCard({ data, filterLabel }: TimeOfDayCardProps) {
                       </Badge>
                     )}
                   </div>
-                  <span className='text-right text-sm'>{stats.count}</span>
+                  <span className='text-center text-sm'>{stats.count}</span>
+                  <span className='text-xs text-muted-foreground truncate'>
+                    {stats.by_source
+                      ? Object.entries(stats.by_source)
+                        .sort(([, a], [, b]) => b - a)
+                        .map(([src, cnt]) => `${src}: ${cnt}`)
+                        .join('  ')
+                      : ''}
+                  </span>
                   <span className='text-right text-sm'>{stats.win_rate.toFixed(0)}%</span>
                   <span
                     className={`text-right text-sm ${
