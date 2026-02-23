@@ -112,7 +112,7 @@ is_weekly_vwap_reset = is_weekly_vwap_reset()
 
 // Reset monthly VWAP on the 1st-3rd day of month (if 1st fell on a weekend/holiday).
 // Uses same midnight + calendar + gap pattern as weekly (ta.change(time("M")) fires at session open, not midnight).
-is_monthly_vwap_reset() => is_midnight_reset and current_day_of_month <= 3 and time - date_monthly_vwap > DAY_IN_MILLISECONDS * 25
+is_monthly_vwap_reset() => timeframe.isdaily ? (barstate.isfirst or current_month != month(time[1], time_zone)) : (is_midnight_reset and current_day_of_month <= 3 and time - date_monthly_vwap > DAY_IN_MILLISECONDS * 25)
 is_monthly_vwap_reset = is_monthly_vwap_reset()
 
 // Reset quarterly VWAP at start of Jan, Apr, Jul, Oct.

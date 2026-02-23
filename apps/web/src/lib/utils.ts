@@ -24,6 +24,40 @@ export function formatPrice(value: number | null | undefined): string {
   return (value ?? 0).toFixed(2)
 }
 
+// Display names for structural levels (maps stored DB names to human-readable names)
+export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
+  // KDL (Key Daily Levels)
+  prior_rth_high: 'Prior RTH High',
+  prior_rth_low: 'Prior RTH Low',
+  settlement: 'Settlement',
+  on_high: 'Overnight High',
+  on_low: 'Overnight Low',
+  prior_halfback: 'Prior Halfback',
+  prior_close: 'Prior Close',
+  prior_rth_close: 'Prior RTH Close',
+  gap_fill: 'Gap Fill',
+  // POC
+  poc: 'POC',
+  // RVW (DB-sourced)
+  rvw_m: 'Monthly VWAP',
+  rvw_q: 'Quarterly VWAP',
+  rvw_y: 'Yearly VWAP',
+  // RVW (auto-calculated)
+  rvw_d: 'Daily VWAP',
+  rvw_dalt: 'Daily Alt VWAP',
+  rvw_w: 'Weekly VWAP',
+  // MA (auto-calculated)
+  D8EMA: 'Daily 8 EMA',
+  D21EMA: 'Daily 21 EMA',
+  D50SMA: 'Daily 50 SMA',
+  D200SMA: 'Daily 200 SMA',
+  // 2DVW (auto-calculated)
+  '2dvw': '2-Day VWAP',
+  // Intraday MAs
+  '5m8EMA': '5m 8 EMA',
+  '5m21EMA': '5m 21 EMA',
+}
+
 /**
  * Format a date string for display in page titles.
  * Returns "Today" for current date, otherwise "Jan 25, 2026" format.

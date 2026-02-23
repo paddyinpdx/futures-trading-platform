@@ -1338,6 +1338,9 @@ async def compute_ma_levels_for_date(
         build_candles_from_ticks,
         compute_ema,
         compute_sma,
+        compute_vwap,
+        compute_vwap_2d,
+        get_vwap_anchor_resets,
         parse_timeframe_minutes,
     )
 
@@ -1366,7 +1369,7 @@ async def compute_ma_levels_for_date(
     warmup_prices, _warmup_vols = await _load_warmup_prices(db_pool, ticker, target_date, tz)
     day_prices_raw = await db_pool.fetch(
         """
-        SELECT price, created_at as timestamp
+        SELECT price, created_at as timestamp, volume
         FROM prices
         WHERE ticker = $1
           AND DATE(created_at AT TIME ZONE $2) = $3
@@ -1378,6 +1381,7 @@ async def compute_ma_levels_for_date(
         target_date,
     )
     day_prices = [(row["timestamp"], float(row["price"])) for row in day_prices_raw]
+    day_volumes: list[Optional[int]] = [row["volume"] for row in day_prices_raw]
     all_prices = warmup_prices + day_prices if warmup_prices else day_prices
 
     if all_prices:
@@ -1409,6 +1413,50 @@ async def compute_ma_levels_for_date(
                         "display_name": display_name,
                         "price": round(last_val, 2),
                         "source": "MA",
+                        "timestamp": last_ts,
+                    }
+                )
+
+    # Compute VWAPs from price+volume data
+    # Build bars: combine warmup + day prices with volumes, filtering volume > 0
+    warmup_vols = _warmup_vols if _warmup_vols else []
+    all_bars: list[tuple[datetime, float, int]] = []
+    for i, (ts, price) in enumerate(warmup_prices if warmup_prices else []):
+        raw_vol = warmup_vols[i] if i < len(warmup_vols) else None
+        if raw_vol is not None and raw_vol > 0:
+            all_bars.append((ts, price, raw_vol))
+    for i, (ts, price) in enumerate(day_prices):
+        raw_vol = day_volumes[i] if i < len(day_volumes) else None
+        if raw_vol is not None and raw_vol > 0:
+            all_bars.append((ts, price, raw_vol))
+
+    if all_bars:
+        _VWAP_DEFS: list[tuple[str, str, str, str]] = [
+            ("rvw_d", "d", "Daily VWAP", "RVW"),
+            ("rvw_dalt", "dalt", "Daily Alt VWAP", "RVW"),
+            ("rvw_w", "w", "Weekly VWAP", "RVW"),
+            ("2dvw", "2d", "2-Day VWAP", "2DVW"),
+        ]
+        bar_start = all_bars[0][0]
+        bar_end = all_bars[-1][0]
+
+        for vwap_name, anchor_type, vwap_display, source in _VWAP_DEFS:
+            if anchor_type == "2d":
+                # 2DVW uses session resets (dalt anchors) and compute_vwap_2d
+                session_resets = get_vwap_anchor_resets(bar_start, bar_end, "dalt")
+                vwap_series = compute_vwap_2d(all_bars, session_resets)
+            else:
+                anchor_resets = get_vwap_anchor_resets(bar_start, bar_end, anchor_type)
+                vwap_series = compute_vwap(all_bars, anchor_resets)
+
+            if vwap_series:
+                last_ts, last_val = vwap_series[-1]
+                results.append(
+                    {
+                        "name": vwap_name,
+                        "display_name": vwap_display,
+                        "price": round(last_val, 2),
+                        "source": source,
                         "timestamp": last_ts,
                     }
                 )

@@ -36,6 +36,7 @@ from services.alerts import TradeAlertService
 from services.alerts._parser import MA_DISPLAY_NAMES, parse_trade_alert
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
+from utils.ticker import normalize_ticker
 
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
@@ -256,7 +257,7 @@ def parse_row_by_type(
                 raise ValueError(f"Missing price in trade alert: {tv_alert_message}")
 
             source = str(parsed["source"])
-            ticker = str(parsed["ticker"]).replace("!", "")
+            ticker = normalize_ticker(str(parsed["ticker"]))
         else:
             # Legacy comma-separated: source,ticker,direction,price,...
             # Field order differs from pipe-delimited format, so extract directly
@@ -267,7 +268,7 @@ def parse_row_by_type(
                 )
 
             source = parts[0]
-            ticker = parts[1].replace("!", "")
+            ticker = normalize_ticker(parts[1])
             raw_direction = parts[2]
             try:
                 price = float(_clean_price(parts[3]))
@@ -310,7 +311,7 @@ def parse_row_by_type(
                 )
 
             source = level_parts[0]
-            ticker = level_parts[1].replace("!", "")
+            ticker = normalize_ticker(level_parts[1])
             level_name = level_parts[2]
             try:
                 price = _clean_price(level_parts[3])
@@ -328,7 +329,7 @@ def parse_row_by_type(
                 raise ValueError(f"Expected 5 fields, got {len(parts)}")
 
             source = parts[0]
-            ticker = parts[1].replace("!", "")
+            ticker = normalize_ticker(parts[1])
             level_name = parts[2]
             try:
                 price = _clean_price(parts[3])
@@ -336,6 +337,12 @@ def parse_row_by_type(
                 raise ValueError(f"Invalid price: {e}")
             display_name = parts[4]
             tv_alert_message = message
+
+        # RVW source: transform raw period name to canonical form
+        # Pine Script sends "M", "Q", "Y" but storage expects "rvw_m", "rvw_q", "rvw_y"
+        # Must match live parser logic in _parser.py (_parse_rvw_alert)
+        if source.upper() == "RVW":
+            level_name = f"rvw_{level_name.lower().replace('+', 'p').replace('-', 'm')}"
 
         return {
             "created_at": timestamp,
@@ -359,7 +366,7 @@ def parse_row_by_type(
             if source == "FVGNEW":
                 if len(zone_parts) < 5:
                     raise ValueError(f"FVGNEW needs 5 fields: {tv_alert_message}")
-                ticker = zone_parts[1].replace("!", "")
+                ticker = normalize_ticker(zone_parts[1])
                 zone_name = zone_parts[2].lower()  # demand or supply
                 try:
                     top_price = _clean_price(zone_parts[3])
@@ -381,7 +388,7 @@ def parse_row_by_type(
             if source == "FVGFILL":
                 if len(zone_parts) < 5:
                     raise ValueError(f"FVGFILL needs 5 fields: {tv_alert_message}")
-                ticker = zone_parts[1].replace("!", "")
+                ticker = normalize_ticker(zone_parts[1])
                 zone_name = zone_parts[2].lower()  # demand or supply
                 try:
                     top_price = _clean_price(zone_parts[3])
@@ -403,7 +410,7 @@ def parse_row_by_type(
             if source in ("SUP", "RES"):
                 if len(zone_parts) < 4:
                     raise ValueError(f"{source} needs 4 fields: {tv_alert_message}")
-                ticker = zone_parts[1].replace("!", "")
+                ticker = normalize_ticker(zone_parts[1])
                 zone_name = "support" if source == "SUP" else "resistance"
                 try:
                     top_price = _clean_price(zone_parts[2])
@@ -430,7 +437,7 @@ def parse_row_by_type(
                     f"Expected 5 pipe-delimited fields, got {len(zone_parts)}: {tv_alert_message}"
                 )
 
-            ticker = zone_parts[1].replace("!", "")
+            ticker = normalize_ticker(zone_parts[1])
             zone_name = zone_parts[2]
             try:
                 top_price = _clean_price(zone_parts[3])
@@ -443,7 +450,7 @@ def parse_row_by_type(
                 raise ValueError(f"Expected 5 fields, got {len(parts)}")
 
             source = parts[0]
-            ticker = parts[1].replace("!", "")
+            ticker = normalize_ticker(parts[1])
             zone_name = parts[2]
             try:
                 top_price = _clean_price(parts[3])
@@ -469,7 +476,7 @@ def parse_row_by_type(
             raise ValueError(f"Expected at least 11 fields, got {len(parts)}")
 
         source = parts[0]
-        ticker = parts[1].replace("!", "")
+        ticker = normalize_ticker(parts[1])
 
         try:
             opinion_score = float(parts[2]) if parts[2] else None
@@ -518,7 +525,7 @@ def parse_row_by_type(
             raise ValueError(f"Expected 7 fields, got {len(parts)}")
 
         source = parts[0]
-        ticker = parts[1].replace("!", "")
+        ticker = normalize_ticker(parts[1])
         level_name = parts[2]
         try:
             level_price = _clean_price(parts[3])

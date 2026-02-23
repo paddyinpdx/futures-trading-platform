@@ -10,6 +10,7 @@ from typing import Optional
 import asyncpg
 
 from repositories import Repositories
+from utils.ticker import normalize_ticker
 
 
 async def get_reference_close_price(db_pool: asyncpg.Pool, ticker: str) -> Optional[float]:
@@ -31,8 +32,8 @@ async def get_reference_close_price(db_pool: asyncpg.Pool, ticker: str) -> Optio
         Close price or None if not found
     """
     # Determine level name based on ticker (business logic)
-    ticker_clean = ticker.replace("!", "")
-    level_name = "prior_close" if ticker_clean == "SPX" else "prior_rth_close"
+    ticker = normalize_ticker(ticker)
+    level_name = "prior_close" if ticker == "SPX" else "prior_rth_close"
 
     repos = Repositories.create(db_pool)
     return await repos.levels.get_level_price(ticker, level_name)

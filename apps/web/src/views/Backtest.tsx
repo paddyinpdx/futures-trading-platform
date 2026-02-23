@@ -15,7 +15,8 @@ import { StatsGrid } from '@/components/trading/StatsGrid'
 import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import { SourcePerformanceCard } from '@/components/trading/SourcePerformanceCard'
 import { TimeOfDayCard } from '@/components/trading/TimeOfDayCard'
-import { StatusDot, HealthRow } from '@/components/common/ConnectionStatus'
+import { StatusDot } from '@/components/common/ConnectionStatus'
+import { LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
 import type { BacktestResult, BacktestSummary, ContextDataDay } from '@/types/backtest'
 
@@ -1237,47 +1238,59 @@ export function Backtest() {
                           {result.context_data!.map((day, di) => (
                             <div key={di}>
                               {!isSingleDay && (
-                                <div className="font-medium text-muted-foreground mb-2">{day.date}</div>
+                                <div className="font-bold text-muted-foreground mb-2">{day.date}</div>
                               )}
 
-                              {/* Levels */}
-                              <div className="space-y-1 mb-2">
-                                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Levels</div>
-                                {Object.entries(day.levels).map(([source, check]) => (
-                                  <div key={source}>
-                                    <HealthRow label={source} health={check} />
-                                    {check.missing && check.missing.length > 0 && (
-                                      <div className="ml-4 text-[10px] text-muted-foreground">
-                                        missing: {check.missing.join(', ')}
+                              {/* Levels - 3-column grid */}
+                              <div className="mb-0.5">
+                                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground mb-0.5">Levels</div>
+                                <div className="grid grid-cols-3 gap-x-4 gap-y-0.5">
+                                  {Object.entries(day.levels).flatMap(([source, check]) => {
+                                    const items: { name: string; displayName: string; source: string; present: boolean }[] = []
+                                    for (const name of check.expected ?? []) {
+                                      items.push({
+                                        name,
+                                        displayName: LEVEL_DISPLAY_NAMES[name] ?? name,
+                                        source,
+                                        present: !(check.missing?.includes(name)),
+                                      })
+                                    }
+                                    for (const name of check.auto_calculated ?? []) {
+                                      items.push({
+                                        name,
+                                        displayName: LEVEL_DISPLAY_NAMES[name] ?? name,
+                                        source: 'auto-calculated',
+                                        present: true,
+                                      })
+                                    }
+                                    return items
+                                  }).map(item => (
+                                    <div key={item.name} className="flex items-center justify-between gap-2 text-xs">
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <StatusDot status={item.present ? 'ok' : 'error'} />
+                                        <span className={`truncate ${item.present ? 'text-muted-foreground' : 'text-destructive'}`}>{item.displayName}</span>
                                       </div>
-                                    )}
-                                    {check.auto_calculated && check.auto_calculated.length > 0
-                                      && (check.expected?.length ?? 0) > 0 && (
-                                      <div className="ml-4 text-[10px] text-muted-foreground">
-                                        auto-calculated: {check.auto_calculated.join(', ')}
-                                      </div>
-                                    )}
+                                      <span className="text-muted-foreground/50 text-[10px] shrink-0">{item.source}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+
+                              {/* Conditions & Zones - 3-col grid to match levels */}
+                              <div className="grid grid-cols-3 gap-x-4 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <StatusDot status={day.conditions.status} />
+                                    <span className="text-muted-foreground">Conditions</span>
                                   </div>
-                                ))}
-                              </div>
-
-                              {/* Conditions */}
-                              <div className="space-y-1 mb-2">
-                                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Conditions</div>
-                                <HealthRow label="COND" health={day.conditions} />
-                              </div>
-
-                              {/* Zones */}
-                              <div className="space-y-1">
-                                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Zones</div>
-                                <div className="flex items-center justify-between gap-3 text-xs">
+                                  <span className="text-muted-foreground/50 text-[10px]">COND</span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5">
                                     <StatusDot status={day.zones.status} />
-                                    <span className="text-muted-foreground">FVG</span>
+                                    <span className="text-muted-foreground">Zones</span>
                                   </div>
-                                  <span>
-                                    {day.zones.count ?? 0} nearby / {day.zones.total ?? 0} total
-                                  </span>
+                                  <span className="text-muted-foreground/50 text-[10px]">{day.zones.count ?? 0} nearby / {day.zones.total ?? 0} total</span>
                                 </div>
                               </div>
                             </div>

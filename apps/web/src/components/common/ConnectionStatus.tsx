@@ -1,8 +1,8 @@
 import { api } from '@/api/client'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
+import { cn, LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { AlertsHealth, DataHealthCheck, IBKRHealth } from '@/types/system'
+import type { AlertsHealth, IBKRHealth } from '@/types/system'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -19,52 +19,6 @@ export function StatusDot({ status }: { status: string }) {
         status === 'error' && 'bg-destructive',
       )}
     />
-  )
-}
-
-export function HealthRow({
-  label,
-  health,
-}: {
-  label: string
-  health: DataHealthCheck
-}) {
-  const expected = health.expected?.length ?? 0
-  const count = health.count ?? 0
-  const isFullyAutoCalculated = expected === 0 && (health.auto_calculated?.length ?? 0) > 0
-  const [now] = useState(() => Date.now())
-  const minutesAgo = health.last_updated && !health.stale_minutes
-    ? Math.round((now - new Date(health.last_updated).getTime()) / 60000)
-    : null
-
-  return (
-    <div className='flex items-center justify-between gap-3 text-xs'>
-      <div className='flex items-center gap-1.5'>
-        <StatusDot status={health.status} />
-        <span className='text-blue-200'>{label}</span>
-      </div>
-      <div className='flex items-center gap-1'>
-        {isFullyAutoCalculated
-          ? <span className='text-blue-300'>auto-calculated</span>
-          : (
-            <>
-              {expected > 0 && (
-                <span className={cn(health.status !== 'ok' ? 'text-warning' : 'text-white')}>
-                  {count}/{expected}
-                </span>
-              )}
-              {health.stale_minutes != null && (
-                <span className='text-blue-200'>{health.stale_minutes}m ago</span>
-              )}
-              {minutesAgo != null && (
-                <span className='text-blue-200'>
-                  {minutesAgo}m ago
-                </span>
-              )}
-            </>
-          )}
-      </div>
-    </div>
   )
 }
 
@@ -183,73 +137,97 @@ function DataHealthTooltip(
     )
   }
 
-  const levelSources = Object.entries(health.levels)
-  const hasWarnings = health.warnings.length > 0
-
   return (
-    <div className='space-y-2.5'>
+    <div className='space-y-1.5'>
       {/* Header */}
       <div className='text-xs font-medium'>
         {health.profile} · {health.position_ticker}
       </div>
 
-      {/* Levels */}
-      <div className='space-y-1'>
-        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+      {/* Levels - individual rows */}
+      <div>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300 mb-0.5'>
           Levels
         </div>
-        {levelSources.map(([source, check]) => (
-          <div key={source}>
-            <HealthRow label={source} health={check} />
-            {check.missing && check.missing.length > 0 && (
-              <div className='ml-4 text-[10px] text-blue-300'>
-                missing: {check.missing.join(', ')}
+        <div className='space-y-0.5'>
+          {Object.entries(health.levels).flatMap(([source, check]) => {
+            const items: {
+              name: string
+              displayName: string
+              source: string
+              status: string
+              detail?: string
+            }[] = []
+            for (const name of check.expected ?? []) {
+              const isMissing = check.missing?.includes(name)
+              const staleInfo = check.stale_minutes != null && check.stale_minutes > 0
+                ? `${check.stale_minutes}m stale`
+                : undefined
+              items.push({
+                name,
+                displayName: LEVEL_DISPLAY_NAMES[name] ?? name,
+                source,
+                status: isMissing ? 'error' : (staleInfo ? 'warning' : 'ok'),
+                detail: isMissing ? 'missing' : staleInfo,
+              })
+            }
+            for (const name of check.auto_calculated ?? []) {
+              items.push({
+                name,
+                displayName: LEVEL_DISPLAY_NAMES[name] ?? name,
+                source: 'auto-calculated',
+                status: 'ok',
+              })
+            }
+            return items
+          }).map(item => (
+            <div key={item.name} className='flex items-center justify-between gap-3 text-xs'>
+              <div className='flex items-center gap-1.5 min-w-0'>
+                <StatusDot status={item.status} />
+                <span
+                  className={item.status === 'ok'
+                    ? 'text-blue-200'
+                    : item.status === 'warning'
+                    ? 'text-warning'
+                    : 'text-destructive'}
+                >
+                  {item.displayName}
+                </span>
+                {item.detail && <span className='text-[10px] text-warning/70'>({item.detail})
+                </span>}
               </div>
-            )}
-            {check.auto_calculated && check.auto_calculated.length > 0
-              && (check.expected?.length ?? 0) > 0 && (
-              <div className='ml-4 text-[10px] text-blue-300'>
-                auto-calculated: {check.auto_calculated.join(', ')}
-              </div>
+              <span className='text-blue-300/50 text-[10px] shrink-0'>{item.source}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Conditions & Zones */}
+      <div className='space-y-0.5'>
+        <div className='flex items-center justify-between gap-3 text-xs'>
+          <div className='flex items-center gap-1.5'>
+            <StatusDot status={health.conditions.status} />
+            <span className={health.conditions.status === 'ok' ? 'text-blue-200' : 'text-warning'}>
+              Conditions
+            </span>
+            {health.conditions.stale_minutes != null && health.conditions.stale_minutes > 0 && (
+              <span className='text-[10px] text-warning/70'>
+                ({health.conditions.stale_minutes}m stale)
+              </span>
             )}
           </div>
-        ))}
-      </div>
-
-      {/* Conditions */}
-      <div className='space-y-1'>
-        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-          Conditions
-        </div>
-        <HealthRow label='COND' health={health.conditions} />
-      </div>
-
-      {/* Zones */}
-      <div className='space-y-1'>
-        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-          Zones
+          <span className='text-blue-300/50 text-[10px]'>COND</span>
         </div>
         <div className='flex items-center justify-between gap-3 text-xs'>
           <div className='flex items-center gap-1.5'>
             <StatusDot status={health.zones.status} />
-            <span className='text-blue-200'>FVG</span>
+            <span className='text-blue-200'>Zones</span>
           </div>
-          <span>
+          <span className='text-blue-300/50 text-[10px]'>
             {health.zones.count ?? 0} nearby / {health.zones.total ?? 0} total
           </span>
         </div>
       </div>
-
-      {/* Warnings */}
-      {hasWarnings && (
-        <div className='border-t border-blue-500 pt-2 space-y-1'>
-          {health.warnings.map((w, i) => (
-            <div key={i} className='text-[10px] text-warning'>
-              {w}
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   )
 }

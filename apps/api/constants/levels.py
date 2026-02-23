@@ -49,6 +49,7 @@ COMPUTED_VWAP_LEVELS: frozenset[str] = frozenset(
         "rvw_dm2",
         "rvw_dm3",
         "2dvw",
+        "2D",  # Legacy DB name for 2-day VWAP
     }
 )
 

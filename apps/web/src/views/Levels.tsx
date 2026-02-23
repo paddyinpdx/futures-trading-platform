@@ -3,10 +3,11 @@ import type { Level } from '@/api/types'
 import { UploadModal } from '@/components/common/UploadModal'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { cn, formatDateForTitle } from '@/lib/utils'
 import { useLevelsFiltersStore } from '@/stores/useLevelsFiltersStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { Upload, X } from 'lucide-react'
+import { Loader2, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 // Static vs Dynamic source classification
@@ -477,14 +478,20 @@ export function Levels() {
         </div>
       </div>
 
-      {loading && levels.length === 0
-        ? (
-          <Card>
-            <CardContent className='flex items-center justify-center h-32'>
-              <p className='text-muted-foreground'>Loading levels...</p>
-            </CardContent>
-          </Card>
-        )
+      {/* Loading spinner modal */}
+      <Dialog open={loading} onOpenChange={() => {}}>
+        <DialogContent className='max-w-xs'>
+          <div className='flex flex-col items-center gap-3 py-4'>
+            <Loader2 className='w-8 h-8 animate-spin text-primary' />
+            <p className='text-sm text-muted-foreground'>
+              Loading data for {formatDateForTitle(globalDate)}
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {!loading && levels.length === 0
+        ? null
         : (activeTab === 'static'
             ? (mes1StaticLevels.length === 0 && mnq1StaticLevels.length === 0)
             : (mes1DynamicLevels.length === 0 && mnq1DynamicLevels.length === 0

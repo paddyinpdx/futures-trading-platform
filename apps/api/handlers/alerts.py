@@ -42,6 +42,7 @@ from services.alerts import (
     LevelProximityAlertService,
 )
 from utils.logger import log_debug, log_error, log_info
+from utils.ticker import normalize_ticker
 from services.tts_service import select_icons
 
 
@@ -74,8 +75,7 @@ async def handle_context_alert(
     source = parsed.get("source", "unknown")
     ticker = parsed.get("ticker", "unknown")
 
-    # Strip "!" from ticker symbols (e.g., "MES!" -> "MES")
-    ticker = ticker.replace("!", "")
+    ticker = normalize_ticker(ticker)
 
     alert_type = parsed["type"]
 
@@ -261,7 +261,7 @@ async def handle_trade_alert(
             "parsed": parsed,
             "trade": {"action": "skipped", "reason": "missing ticker"},
         }
-    ticker = str(parsed_ticker).replace("!", "")
+    ticker = normalize_ticker(str(parsed_ticker))
     icons = select_icons(message)
     source = parsed.get("source")
 

@@ -10,6 +10,7 @@ from typing import Optional, cast
 
 from fastapi import APIRouter, Depends, Query
 
+from constants.levels import COMPUTED_VWAP_LEVELS
 from domain.types import LevelDict
 from repositories import Repositories
 from schemas.responses import LevelsResponse
@@ -32,6 +33,9 @@ _MA_LEVEL_NAMES = frozenset(
         "D200SMA",
     }
 )
+
+# All computed level names — replaced by on-the-fly computation
+_COMPUTED_LEVEL_NAMES = _MA_LEVEL_NAMES | COMPUTED_VWAP_LEVELS
 
 
 def _add_icons(level: LevelDict) -> LevelDict:
@@ -63,11 +67,11 @@ async def get_current_levels(
     MA levels are computed from price data on-the-fly (not from DB).
     """
     levels = await repos.levels.get_current_levels(ticker, target_date)
-    # Filter out any stale MA levels from DB — they'll be replaced by computed ones
+    # Filter out any stale computed levels from DB — they'll be replaced by fresh ones
     items = [
         _add_icons(cast(LevelDict, dict(level)))
         for level in levels
-        if level["name"] not in _MA_LEVEL_NAMES
+        if level["name"] not in _COMPUTED_LEVEL_NAMES
     ]
 
     # Compute MA levels from price data
