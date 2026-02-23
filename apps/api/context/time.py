@@ -30,7 +30,7 @@ from domain.types import (
     TimeContextLevelDict,
     TimeContextZoneDict,
 )
-from constants.market import ET_TZ, TIMEZONE_ET
+from constants.market import ET_TZ, TIMEZONE_ET, date_to_utc_range
 from utils.logger import log_debug
 
 if TYPE_CHECKING:
@@ -933,33 +933,6 @@ def compute_daily_ma_levels(
     return levels
 
 
-def _date_to_utc_range(
-    target_date: date,
-    tz: "pytz.BaseTzInfo",
-) -> tuple[datetime, datetime]:
-    """
-    Convert a date in a given timezone to a UTC timestamp range.
-
-    Returns (start_utc, end_utc) where:
-    - start_utc = midnight of target_date in tz, converted to UTC
-    - end_utc = midnight of target_date + 1 day in tz, converted to UTC
-
-    This allows replacing ``DATE(col AT TIME ZONE tz) = target_date``
-    with ``col >= start_utc AND col < end_utc``, enabling index usage.
-
-    Handles DST transitions correctly by localizing each midnight separately.
-    """
-    import pytz as pytz_mod
-
-    start_local = tz.localize(datetime(target_date.year, target_date.month, target_date.day))
-    next_day = target_date + timedelta(days=1)
-    end_local = tz.localize(datetime(next_day.year, next_day.month, next_day.day))
-    return (
-        start_local.astimezone(pytz_mod.utc),
-        end_local.astimezone(pytz_mod.utc),
-    )
-
-
 async def load_time_context(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     backtest_date: date,
@@ -1032,7 +1005,7 @@ async def load_time_context(
 
     # Load levels from database
     # Use pre-computed UTC range instead of DATE(AT TIME ZONE) for index usage
-    levels_start, levels_end = _date_to_utc_range(backtest_date, tz)
+    levels_start, levels_end = date_to_utc_range(backtest_date, tz)
     levels_raw = await db_pool.fetch(
         """
         SELECT name, price, display_name, created_at as timestamp
@@ -1118,7 +1091,7 @@ async def load_time_context(
 
     conditions_raw = []
     conditions_ticker = ticker
-    cond_start, cond_end = _date_to_utc_range(backtest_date, tz)
+    cond_start, cond_end = date_to_utc_range(backtest_date, tz)
     for ct in conditions_tickers:
         conditions_raw = await db_pool.fetch(
             """
@@ -1205,7 +1178,7 @@ async def _load_historical_prices_direct(
         List of (timestamp, price) tuples
     """
     # Load prices from DB — use UTC range for index usage
-    day_start, day_end = _date_to_utc_range(backtest_date, tz)
+    day_start, day_end = date_to_utc_range(backtest_date, tz)
     prices_raw = await db_pool.fetch(
         """
         SELECT price, created_at as timestamp
@@ -1253,8 +1226,8 @@ async def _load_warmup_prices(
     warmup_end = backtest_date - timedelta(days=1)
 
     # Convert date range to UTC timestamps for index usage
-    range_start, _ = _date_to_utc_range(warmup_start, tz)
-    _, range_end = _date_to_utc_range(warmup_end, tz)
+    range_start, _ = date_to_utc_range(warmup_start, tz)
+    _, range_end = date_to_utc_range(warmup_end, tz)
 
     rows = await db_pool.fetch(
         """
@@ -1313,8 +1286,8 @@ async def _load_daily_closes(
 
     # Use UTC range for WHERE filter (enables index usage on created_at).
     # GROUP BY and close cutoff still use AT TIME ZONE for correct ET bucketing.
-    range_start, _ = _date_to_utc_range(daily_start, ET_TZ)
-    _, range_end = _date_to_utc_range(daily_end, ET_TZ)
+    range_start, _ = date_to_utc_range(daily_start, ET_TZ)
+    _, range_end = date_to_utc_range(daily_end, ET_TZ)
 
     rows = await db_pool.fetch(
         """
@@ -1400,7 +1373,7 @@ async def compute_ma_levels_for_date(
 
     # Load intraday prices (target_date + warmup) for intraday MAs
     warmup_prices, _warmup_vols = await _load_warmup_prices(db_pool, ticker, target_date, tz)
-    day_start, day_end = _date_to_utc_range(target_date, tz)
+    day_start, day_end = date_to_utc_range(target_date, tz)
     day_prices_raw = await db_pool.fetch(
         """
         SELECT price, created_at as timestamp, volume

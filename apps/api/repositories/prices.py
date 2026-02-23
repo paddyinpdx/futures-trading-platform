@@ -4,26 +4,15 @@ Price Repository
 Handles all database operations for underlying prices.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Optional
 
 import asyncpg
 import pytz
 
-from constants.market import PT_TZ, TIMEZONE_PT
+from constants.market import PT_TZ, TIMEZONE_PT, date_to_utc_range
 from domain.types import PriceTimestampRow, RecentPriceRow, ReferencePriceRow
 from .base import BaseRepository
-
-
-def _date_to_utc_range(
-    target_date: date,
-    tz: pytz.BaseTzInfo,
-) -> tuple[datetime, datetime]:
-    """Convert a date in a timezone to a UTC (start, end) range for index-friendly queries."""
-    start_local = tz.localize(datetime(target_date.year, target_date.month, target_date.day))
-    next_day = target_date + timedelta(days=1)
-    end_local = tz.localize(datetime(next_day.year, next_day.month, next_day.day))
-    return start_local.astimezone(pytz.utc), end_local.astimezone(pytz.utc)
 
 
 class PriceRepository(BaseRepository):
@@ -227,7 +216,7 @@ class PriceRepository(BaseRepository):
 
         # Use UTC range instead of DATE(AT TIME ZONE) for index usage
         tz = pytz.timezone(timezone)
-        day_start, day_end = _date_to_utc_range(target_date, tz)
+        day_start, day_end = date_to_utc_range(target_date, tz)
         rows = await self.fetch(
             """
             SELECT price, created_at as timestamp, volume
@@ -333,7 +322,7 @@ class PriceRepository(BaseRepository):
 
         # Get the last price from the previous trading day (before as_of_date)
         # Use UTC range for index usage
-        day_start, _ = _date_to_utc_range(as_of_date, PT_TZ)
+        day_start, _ = date_to_utc_range(as_of_date, PT_TZ)
         row = await self.fetchrow(
             """
             SELECT price
@@ -409,7 +398,7 @@ class PriceRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        day_start, day_end = _date_to_utc_range(target_date, PT_TZ)
+        day_start, day_end = date_to_utc_range(target_date, PT_TZ)
         rows = await self.fetch(
             """
             SELECT price, created_at, source

@@ -5,7 +5,7 @@ Handles backtesting operations for historical trading analysis.
 """
 
 import time
-from typing import cast
+from typing import Optional, cast
 from datetime import date as dt_date
 from uuid import UUID
 
@@ -333,7 +333,7 @@ async def list_backtest_runs(
         default=False,
         description="If true, skip large JSONB blobs and return only dropdown-friendly extracts",
     ),
-    group_id: str = Query(
+    group_id: Optional[str] = Query(
         default=None,
         description="Filter by group_id UUID to load grouped parallel runs",
     ),
