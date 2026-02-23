@@ -60,6 +60,7 @@ export interface Position {
   exits?: PartialExit[] // For closed trades (all exits)
   scale_out_targets?: ScaleOutTarget[] // Tiered take profit targets
   backtest_run_id?: string | null
+  trade_mode?: 'live' | 'paper' | 'sim'
   // EMA exit info (from /trades/open)
   ema_level?: number | null
   ema_exit_enabled?: boolean

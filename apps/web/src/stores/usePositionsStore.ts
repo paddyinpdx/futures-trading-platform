@@ -35,6 +35,7 @@ export interface PendingOrder {
 interface PositionsStore {
   openPositions: Position[]
   closedPositions: Position[]
+  carriedOverPositions: Position[]
   pendingOrders: PendingOrder[]
   summary: PositionsPnL | null
   loading: boolean
@@ -48,6 +49,7 @@ interface PositionsStore {
   updatePosition: (id: string, updates: Partial<Position>) => void
   setOpenPositions: (positions: Position[]) => void
   setClosedPositions: (positions: Position[]) => void
+  setCarriedOverPositions: (positions: Position[]) => void
   setPendingOrders: (orders: PendingOrder[]) => void
   setSummary: (summary: PositionsPnL) => void
 }
@@ -55,6 +57,7 @@ interface PositionsStore {
 export const usePositionsStore = create<PositionsStore>((set) => ({
   openPositions: [],
   closedPositions: [],
+  carriedOverPositions: [],
   pendingOrders: [],
   summary: null,
   loading: false,
@@ -86,8 +89,8 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   fetchClosedPositions: async () => {
     try {
-      const closedPositions = await api.getClosedPositions()
-      set({ closedPositions })
+      const { trades, carried_over } = await api.getClosedPositions()
+      set({ closedPositions: trades, carriedOverPositions: carried_over })
     } catch (error) {
       set({ error: (error as Error).message })
     }
@@ -104,8 +107,16 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   fetchSummary: async () => {
     try {
-      const summary = await api.getPositionsSummary()
-      set({ summary })
+      const stats = await api.getTradeStats()
+      set({
+        summary: {
+          open_count: stats.open_count,
+          closed_count: stats.total_trades,
+          total_pnl_dollars: stats.total_pnl_dollars,
+          total_points: stats.total_points,
+          exit_breakdown: stats.exit_breakdown,
+        },
+      })
     } catch (error) {
       set({ error: (error as Error).message })
     }
@@ -114,18 +125,25 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchAll: async () => {
     set({ loading: true, error: null })
     try {
-      const [openPositionsData, closedPositionsData, pendingOrdersData, summary] = await Promise
+      const [openPositionsData, closedPositionsData, pendingOrdersData, statsData] = await Promise
         .all([
           api.getOpenPositions(),
           api.getClosedPositions(),
           api.getPendingOrders(),
-          api.getPositionsSummary(),
+          api.getTradeStats(),
         ])
       set({
         openPositions: openPositionsData.positions,
-        closedPositions: closedPositionsData,
+        closedPositions: closedPositionsData.trades,
+        carriedOverPositions: closedPositionsData.carried_over,
         pendingOrders: pendingOrdersData.pending_trades,
-        summary,
+        summary: {
+          open_count: statsData.open_count,
+          closed_count: statsData.total_trades,
+          total_pnl_dollars: statsData.total_pnl_dollars,
+          total_points: statsData.total_points,
+          exit_breakdown: statsData.exit_breakdown,
+        },
         loading: false,
       })
       // Update system store with current SPX price and opening price
@@ -158,6 +176,10 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   setClosedPositions: (positions) => {
     set({ closedPositions: positions })
+  },
+
+  setCarriedOverPositions: (positions) => {
+    set({ carriedOverPositions: positions })
   },
 
   setPendingOrders: (orders) => {

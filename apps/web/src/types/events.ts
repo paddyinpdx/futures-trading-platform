@@ -99,6 +99,7 @@ export interface OpenPosition {
   instrument_type: string
   contract_multiplier: number
   quantity: number
+  trade_mode?: 'live' | 'paper' | 'sim'
 }
 
 export interface ClosedPosition {

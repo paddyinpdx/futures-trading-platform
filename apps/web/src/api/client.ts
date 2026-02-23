@@ -11,7 +11,6 @@ import type {
   Level,
   MarketStatus,
   Position,
-  PositionsPnL,
   SourceFilterInfo,
   SystemStatus,
   Trade,
@@ -144,17 +143,15 @@ class KeryxAPI {
     }
   }
 
-  async getClosedPositions(): Promise<Position[]> {
-    const response = await this.request<{ trades: Position[]; carried_over?: Position[] }>(
-      '/trades/closed',
-    )
-    return response.trades
-  }
-
-  async getHistoricalPositions(
+  async getClosedPositions(
     date?: string,
+    liveOnly?: boolean,
   ): Promise<{ trades: Position[]; carried_over: Position[]; open_positions: Position[] }> {
-    const path = date ? `/trades/closed?date=${date}` : '/trades/closed'
+    const params = new URLSearchParams()
+    if (date) params.append('date', date)
+    if (liveOnly) params.append('live_only', 'true')
+    const qs = params.toString()
+    const path = qs ? `/trades/closed?${qs}` : '/trades/closed'
     const response = await this.request<{
       trades: Position[]
       carried_over?: Position[]
@@ -167,39 +164,8 @@ class KeryxAPI {
     }
   }
 
-  async getPositionsSummary(): Promise<PositionsPnL> {
-    // Use new unified stats endpoint
-    const stats = await this.request<{
-      open_count: number
-      total_trades: number
-      total_pnl_dollars: number
-      total_points: number
-      exit_breakdown: Record<string, number>
-    }>('/trades/stats')
-    return {
-      open_count: stats.open_count,
-      closed_count: stats.total_trades,
-      total_pnl_dollars: stats.total_pnl_dollars,
-      total_points: stats.total_points,
-      exit_breakdown: stats.exit_breakdown,
-    }
-  }
-
-  async getHistoricalSummary(date: string): Promise<{
-    date: string
-    total_trades: number
-    wins: number
-    losses: number
-    win_rate: number
-    total_pnl_dollars: number
-    total_points: number
-    exit_breakdown: Record<string, number>
-  }> {
-    return this.request(`/trades/stats?date=${date}`)
-  }
-
   // Full trade stats (unified endpoint) - SINGLE SOURCE OF TRUTH for all stats
-  async getTradeStats(date?: string): Promise<{
+  async getTradeStats(date?: string, liveOnly?: boolean): Promise<{
     date: string
     backtest_run_id: string | null
     total_trades: number
@@ -259,7 +225,11 @@ class KeryxAPI {
     max_drawdown: number
     max_drawdown_ts: number | null
   }> {
-    const path = date ? `/trades/stats?date=${date}` : '/trades/stats'
+    const params = new URLSearchParams()
+    if (date) params.append('date', date)
+    if (liveOnly) params.append('live_only', 'true')
+    const qs = params.toString()
+    const path = qs ? `/trades/stats?${qs}` : '/trades/stats'
     return this.request(path)
   }
 

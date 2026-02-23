@@ -41,7 +41,7 @@ export function Header() {
   // Fetch historical P&L and points when in historical mode
   useEffect(() => {
     if (isHistorical) {
-      api.getHistoricalSummary(globalDate)
+      api.getTradeStats(globalDate)
         .then(data => {
           setHistoricalPnL(data.total_pnl_dollars)
           setHistoricalPoints(data.total_points)

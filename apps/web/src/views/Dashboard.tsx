@@ -29,6 +29,7 @@ interface TradeStats {
   max_drawdown_points?: number | null
   open_count?: number
   carried_over_count?: number
+  backtest_run_id?: string | null
 }
 
 const EMPTY_EQUITY_CURVE: [number, number][] = []
@@ -38,11 +39,19 @@ interface DashboardProps {
 }
 
 export function Dashboard({ onEditPendingOrder }: DashboardProps) {
-  const { openPositions, closedPositions, pendingOrders, summary, loading, fetchAll } =
-    usePositionsStore()
+  const {
+    openPositions,
+    closedPositions,
+    carriedOverPositions: storeCarriedOver,
+    pendingOrders,
+    summary,
+    loading,
+    fetchAll,
+  } = usePositionsStore()
   const { globalDate, isGlobalDateToday } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
+  const [liveOnly, setLiveOnly] = useState(false)
 
   // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
@@ -60,7 +69,16 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   // Track the current request to prevent race conditions when switching dates quickly
   const abortControllerRef = useRef<AbortController | null>(null)
 
+  // Persist backtest run ID across toggle — liveOnly stats won't include it
+  const backtestRunIdRef = useRef<string | null>(null)
+
   const isToday = isGlobalDateToday()
+
+  // Reset liveOnly and cached backtest run ID when date changes
+  useEffect(() => {
+    setLiveOnly(false)
+    backtestRunIdRef.current = null
+  }, [globalDate])
 
   // Fetch stats and positions for any date (unified approach)
   const fetchData = useCallback(async () => {
@@ -75,19 +93,31 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
     setStatsLoading(true)
     try {
-      if (isToday) {
+      if (liveOnly) {
+        // Live-Only mode: bypass Effective State, fetch directly from API
+        const dateParam = isToday ? undefined : globalDate
+        const [positionData, statsData] = await Promise.all([
+          api.getClosedPositions(dateParam, true),
+          api.getTradeStats(dateParam, true),
+        ])
+        if (abortController.signal.aborted) return
+        setHistoricalPositions(positionData.trades)
+        setCarriedOverPositions(positionData.carried_over)
+        setHistoricalOpenPositions(positionData.open_positions)
+        setStats(statsData)
+      } else if (isToday) {
         // For today: fetch positions from store + stats from API
         fetchAll()
         const statsData = await api.getTradeStats()
         if (abortController.signal.aborted) return
         setStats(statsData)
+        backtestRunIdRef.current = statsData.backtest_run_id ?? null
         setHistoricalPositions([])
-        setCarriedOverPositions([])
         setHistoricalOpenPositions([])
       } else {
         // For historical: fetch both positions and stats from API
         const [positionData, statsData] = await Promise.all([
-          api.getHistoricalPositions(globalDate),
+          api.getClosedPositions(globalDate),
           api.getTradeStats(globalDate),
         ])
 
@@ -97,6 +127,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setCarriedOverPositions(positionData.carried_over)
         setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
+        backtestRunIdRef.current = statsData.backtest_run_id ?? null
       }
     } catch (error) {
       if (abortController.signal.aborted) return
@@ -110,7 +141,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setStatsLoading(false)
       }
     }
-  }, [globalDate, isToday, fetchAll])
+  }, [globalDate, isToday, liveOnly, fetchAll])
 
   useEffect(() => {
     fetchData()
@@ -123,12 +154,12 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
   }, [fetchData])
 
-  // Re-fetch stats when positions change (for today only)
+  // Re-fetch stats when positions change (for today only, not in liveOnly mode)
   // This ensures stats update when trades open/close via WebSocket
   const openCount = openPositions.length
   const closedCount = closedPositions.length
   useEffect(() => {
-    if (!isToday) return
+    if (!isToday || liveOnly) return
     // Skip initial render (fetchData already handles that)
     if (stats === null) return
 
@@ -143,7 +174,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
     refetchStats()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
-  }, [isToday, openCount, closedCount])
+  }, [isToday, liveOnly, openCount, closedCount])
 
   const handleCloseAll = async () => {
     setClosingAll(true)
@@ -158,7 +189,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   }
 
   // Loading state
-  const isLoading = isToday
+  const isLoading = (isToday && !liveOnly)
     ? (loading && openPositions.length === 0 && closedPositions.length === 0) || statsLoading
     : statsLoading
 
@@ -170,24 +201,63 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     )
   }
 
-  // Positions to display
-  const displayedClosedPositions = isToday ? closedPositions : historicalPositions
+  // Positions to display — liveOnly always uses API-fetched positions
+  const useStorePositions = isToday && !liveOnly
+  const displayedClosedPositions = useStorePositions ? closedPositions : historicalPositions
+  const displayedCarriedOver = useStorePositions ? storeCarriedOver : carriedOverPositions
 
-  // Resolve points/P&L: use real-time WebSocket summary for today, stats for historical
-  const resolvedPoints = isToday && summary?.total_points !== undefined
+  // Resolve points/P&L: use real-time WebSocket summary for today (non-liveOnly), stats for historical
+  const resolvedPoints = useStorePositions && summary?.total_points !== undefined
     ? summary.total_points
     : (stats?.total_points ?? 0)
-  const resolvedPnl = isToday && summary
+  const resolvedPnl = useStorePositions && summary
     ? summary.total_pnl_dollars
     : (stats?.total_pnl_dollars ?? 0)
+
+  const btRunId = backtestRunIdRef.current
+  const backtestToggle = btRunId
+    ? (
+      <div className='flex items-center gap-2 ml-auto'>
+        <span className='text-sm text-muted-foreground'>
+          Include Trades from Latest Backtest Run
+        </span>
+        <button
+          onClick={() => setLiveOnly(!liveOnly)}
+          className='flex items-center gap-1.5'
+          title={liveOnly ? 'Include backtest trades' : 'Exclude backtest trades'}
+        >
+          <div
+            className={`relative w-8 h-4 rounded-full transition-colors ${
+              !liveOnly ? 'bg-emerald-500' : 'bg-muted'
+            }`}
+          >
+            <div
+              className={`absolute top-[1px] left-[1px] w-3.5 h-3.5 rounded-full bg-white transition-transform ${
+                !liveOnly ? 'translate-x-4' : 'translate-x-0'
+              }`}
+            />
+          </div>
+        </button>
+        <span
+          className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+            liveOnly
+              ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
+              : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
+          }`}
+          onClick={() => navigator.clipboard.writeText(btRunId)}
+          title={`Backtest: ${btRunId}`}
+        >
+          {btRunId.substring(0, 8)}
+        </span>
+      </div>
+    )
+    : null
 
   return (
     <div className='space-y-6'>
       {/* Stats Row */}
       <StatsGrid
-        totalTrades={(stats?.total_trades ?? 0)
-          + (stats?.open_count ?? 0)
-          + (stats?.carried_over_count ?? 0)}
+        totalTrades={stats?.total_trades ?? 0}
         wins={stats?.wins ?? 0}
         losses={stats?.losses ?? 0}
         totalPoints={resolvedPoints}
@@ -209,6 +279,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
       {/* Equity Curve Chart - memoised to avoid re-rendering on P&L updates */}
       <EquityCurveChart equityCurve={stats?.equity_curve ?? EMPTY_EQUITY_CURVE} />
+
+      {/* Backtest toggle — applies to all position panes below */}
+      {backtestToggle}
 
       {/* Pending Orders Grid - only show for today */}
       {isToday && (
@@ -283,37 +356,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {displayedClosedPositions.length > 0
         ? (
           <div>
-            <div className='flex items-center gap-3 mb-4'>
-              <h2 className='text-2xl font-bold'>
-                {isToday ? 'Closed Positions' : 'Trades'}
-              </h2>
-              {(() => {
-                const btPositions = displayedClosedPositions.filter(p => p.backtest_run_id)
-                const nonBtPositions = displayedClosedPositions.filter(p => !p.backtest_run_id)
-                if (btPositions.length === 0) return null
-                const btId = btPositions[0].backtest_run_id!
-                return (
-                  <div className='flex items-center gap-2'>
-                    <span
-                      className='text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20 cursor-pointer hover:text-purple-300 transition-colors'
-                      onClick={() => navigator.clipboard.writeText(btId)}
-                      title={`Backtest: ${btId}`}
-                    >
-                      BT: {btId.substring(0, 8)}
-                    </span>
-                    {nonBtPositions.length > 0 && (
-                      <span className='text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20'>
-                        +{nonBtPositions.length} {nonBtPositions.some(p => p.is_live)
-                          ? 'LIVE'
-                          : nonBtPositions.some(p => p.price_source === 'simulated')
-                          ? 'SIM'
-                          : 'PAPER'}
-                      </span>
-                    )}
-                  </div>
-                )
-              })()}
-            </div>
+            <h2 className='text-2xl font-bold mb-4'>Closed Positions</h2>
             <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
               {displayedClosedPositions.map((position) => {
                 const openedDate = new Date(position.opened_at).toLocaleDateString('en-CA')
@@ -329,19 +372,19 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
             </div>
           </div>
         )
-        : !isToday && carriedOverPositions.length === 0 && (
+        : !isToday && displayedCarriedOver.length === 0 && (
           <div>
-            <h2 className='text-2xl font-bold mb-4'>Trades</h2>
+            <h2 className='text-2xl font-bold mb-4'>Closed Positions</h2>
             <Card>
               <CardContent className='flex items-center justify-center !p-3'>
-                <p className='text-muted-foreground'>No trades found for this date</p>
+                <p className='text-muted-foreground'>No closed positions for this date</p>
               </CardContent>
             </Card>
           </div>
         )}
 
       {/* Carried Over Trades - opened on this date but closed on a later date */}
-      {carriedOverPositions.length > 0 && (
+      {displayedCarriedOver.length > 0 && (
         <div>
           <div className='flex items-center gap-3 mb-4'>
             <h2 className='text-2xl font-bold'>Carried Over</h2>
@@ -350,7 +393,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
             </span>
           </div>
           <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
-            {carriedOverPositions.map((position) => (
+            {displayedCarriedOver.map((position) => (
               <PositionCard
                 key={position.id}
                 position={position}
