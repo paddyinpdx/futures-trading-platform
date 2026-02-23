@@ -38,6 +38,7 @@ class BacktestRunRepository(BaseRepository):
         offset: int = 0,
         status: Optional[str] = None,
         lightweight: bool = False,
+        group_id: Optional[UUID] = None,
     ) -> list[BacktestRunRow]:
         """
         Get backtest runs ordered by most recent first.
@@ -49,14 +50,20 @@ class BacktestRunRepository(BaseRepository):
             lightweight: If True, skip large JSONB columns (data_availability, equity_metrics)
                 and extract only summary.total_points + config_snapshot.qualification.alert_types
                 for fast dropdown rendering.
+            group_id: Optional filter to return only runs in a specific group.
         """
         conditions: list[str] = []
-        params: list[str | int] = []
+        params: list[str | int | UUID] = []
         param_idx = 1
 
         if status:
             conditions.append(f"status = ${param_idx}")
             params.append(status)
+            param_idx += 1
+
+        if group_id:
+            conditions.append(f"group_id = ${param_idx}")
+            params.append(group_id)
             param_idx += 1
 
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -76,7 +83,8 @@ class BacktestRunRepository(BaseRepository):
                        jsonb_build_object('total_points',
                            COALESCE(summary->'total_points',
                                     equity_metrics->'_aggregate'->'final_pnl')
-                       ) AS summary
+                       ) AS summary,
+                       group_id
                 FROM backtest_runs
                 {where_clause}
                 ORDER BY started_at DESC
@@ -88,7 +96,8 @@ class BacktestRunRepository(BaseRepository):
                        date_range_start, date_range_end,
                        ticker, quantity,
                        status, started_at, completed_at, error_message,
-                       data_availability, equity_metrics, summary
+                       data_availability, equity_metrics, summary,
+                       group_id
                 FROM backtest_runs
                 {where_clause}
                 ORDER BY started_at DESC
@@ -105,7 +114,8 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics, summary
+                   data_availability, equity_metrics, summary,
+                   group_id
             FROM backtest_runs
             WHERE id = $1
         """
@@ -132,7 +142,8 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics, summary
+                   data_availability, equity_metrics, summary,
+                   group_id
             FROM backtest_runs
             WHERE date_range_start <= $1
               AND date_range_end >= $1
@@ -161,7 +172,8 @@ class BacktestRunRepository(BaseRepository):
                    date_range_start, date_range_end,
                    ticker, quantity,
                    status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics, summary
+                   data_availability, equity_metrics, summary,
+                   group_id
             FROM backtest_runs
             WHERE status = 'completed'
               AND date_range_end < $1
@@ -180,6 +192,7 @@ class BacktestRunRepository(BaseRepository):
         quantity: int = 1,
         profile_name: Optional[str] = None,
         data_availability: Optional[dict[str, JsonValue]] = None,
+        group_id: Optional[UUID] = None,
     ) -> BacktestRunRow:
         """
         Create a new backtest run record.
@@ -192,6 +205,7 @@ class BacktestRunRepository(BaseRepository):
             quantity: Contracts/shares per trade
             profile_name: Name of the trading profile used
             data_availability: DA check results for frontend rehydration
+            group_id: UUID to group parallel runs launched together
 
         Returns:
             Created run record with status='running'
@@ -201,14 +215,16 @@ class BacktestRunRepository(BaseRepository):
                 config_snapshot,
                 date_range_start, date_range_end,
                 ticker, quantity,
-                profile_name, data_availability
+                profile_name, data_availability,
+                group_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING id, profile_name, config_snapshot,
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics, summary
+                      data_availability, equity_metrics, summary,
+                      group_id
         """
         row = await self.fetchrow(
             query,
@@ -219,6 +235,7 @@ class BacktestRunRepository(BaseRepository):
             quantity,
             profile_name,
             json.dumps(data_availability) if data_availability else None,
+            group_id,
         )
         parsed = self._parse_run(cast(BacktestRunRow, row) if row else None)
         assert parsed is not None  # INSERT RETURNING always returns a row
@@ -255,7 +272,8 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics, summary
+                      data_availability, equity_metrics, summary,
+                      group_id
         """
         da_json = json.dumps(data_availability) if data_availability else None
         em_json = json.dumps(equity_metrics) if equity_metrics else None
@@ -284,7 +302,8 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics, summary
+                      data_availability, equity_metrics, summary,
+                      group_id
         """
         row = await self.fetchrow(query, run_id, error_message)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)
@@ -308,7 +327,8 @@ class BacktestRunRepository(BaseRepository):
                       date_range_start, date_range_end,
                       ticker, quantity,
                       status, started_at, completed_at, error_message,
-                      data_availability, equity_metrics, summary
+                      data_availability, equity_metrics, summary,
+                      group_id
         """
         row = await self.fetchrow(query, run_id)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)

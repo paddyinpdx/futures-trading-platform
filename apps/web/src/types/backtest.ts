@@ -159,6 +159,7 @@ export interface BacktestRun {
   data_availability: { price_coverage?: PriceCoverageDay[]; context_data?: ContextDataDay[] } | null
   equity_metrics: Record<string, EquityDayMetrics> | null
   summary?: BacktestSummary | null
+  group_id?: string | null
 }
 
 export interface BacktestRunListResponse {
@@ -183,6 +184,19 @@ export interface BacktestRequest {
   ticker?: string
   instrument_type?: string
   quantity?: number
+  group_id?: string
+}
+
+export interface RunSlot {
+  label: string // "Base" | auto-generated from override
+  profileName: string // which profile this slot uses
+  settingsOverride: Record<string, unknown> // {} for base
+  overrideText: string // raw textarea content
+  result: BacktestResult | null
+  runId: string | null
+  completedAt: string | null
+  status: 'idle' | 'running' | 'done' | 'error'
+  error: string | null
 }
 
 // Data Availability types

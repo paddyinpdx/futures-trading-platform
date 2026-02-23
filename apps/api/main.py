@@ -158,32 +158,43 @@ async def get_db_pool():
             )
 
             # Initialize IBKRClient from broker config (optional — app works without IBKR)
-            try:
-                from brokers.ibkr.client import IBKRClient
+            # Only initialize if explicitly configured via env var or system config
+            broker_config = config.get("broker", {})
+            ibkr_enabled = os.environ.get("IBKR_GATEWAY_HOST") or broker_config.get("gateway_host")
+            if ibkr_enabled:
+                try:
+                    from brokers.ibkr.client import IBKRClient
 
-                broker_config = config.get("broker", {})
-                ibkr_host = os.environ.get(
-                    "IBKR_GATEWAY_HOST", broker_config.get("gateway_host", "ib-gateway")
-                )
-                ibkr_mode = os.environ.get("IBKR_TRADING_MODE", broker_config.get("mode", "paper"))
-                default_port = 4004 if ibkr_mode == "paper" else 4003
-                ibkr_port = int(
-                    os.environ.get(
-                        "IBKR_GATEWAY_PORT",
-                        broker_config.get(
-                            "paper_port" if ibkr_mode == "paper" else "live_port",
-                            default_port,
-                        ),
+                    ibkr_host = os.environ.get(
+                        "IBKR_GATEWAY_HOST", broker_config.get("gateway_host", "ib-gateway")
                     )
-                )
-                ibkr_client = IBKRClient(host=ibkr_host, port=ibkr_port)
-                log_info(f"IBKRClient configured: {ibkr_host}:{ibkr_port} ({ibkr_mode})")
+                    ibkr_mode = os.environ.get(
+                        "IBKR_TRADING_MODE", broker_config.get("mode", "paper")
+                    )
+                    default_port = 4004 if ibkr_mode == "paper" else 4003
+                    ibkr_port = int(
+                        os.environ.get(
+                            "IBKR_GATEWAY_PORT",
+                            broker_config.get(
+                                "paper_port" if ibkr_mode == "paper" else "live_port",
+                                default_port,
+                            ),
+                        )
+                    )
+                    ibkr_client = IBKRClient(host=ibkr_host, port=ibkr_port)
+                    log_info(f"IBKRClient configured: {ibkr_host}:{ibkr_port} ({ibkr_mode})")
 
-                # Wire IBKRClient into TradeService for order management
-                trading_engine._ibkr = ibkr_client
-            except Exception as e:  # noqa: BLE001 - IBKR is optional
-                log_warning(f"IBKRClient not available: {e}")
-                log_info("Continuing without IBKR — no live price streaming or order management")
+                    # Wire IBKRClient into TradeService for order management
+                    trading_engine._ibkr = ibkr_client
+                except Exception as e:  # noqa: BLE001 - IBKR is optional
+                    log_warning(f"IBKRClient not available: {e}")
+                    log_info(
+                        "Continuing without IBKR — no live price streaming or order management"
+                    )
+            else:
+                log_info(
+                    "IBKR not configured (set IBKR_GATEWAY_HOST or broker.gateway_host to enable)"
+                )
 
             # Initialize PriceService (singleton for unified price operations)
             from services.price_service import init_price_service

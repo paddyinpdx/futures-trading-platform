@@ -73,6 +73,12 @@ class BacktestRequest(BaseModel):
         description="DEPRECATED: Ignored. Quantity comes from profile.position.quantity.",
     )
 
+    # Grouping for parallel runs
+    group_id: Optional[UUID] = Field(
+        default=None,
+        description="UUID to group parallel backtest runs launched together.",
+    )
+
     # Run options
     skip_data_check: bool = Field(
         default=False,
@@ -160,6 +166,7 @@ class BacktestRunResponse(BaseModel):
     data_availability: Optional[dict[str, Any]] = None
     equity_metrics: Optional[dict[str, Any]] = None
     summary: Optional[dict[str, Any]] = None
+    group_id: Optional[UUID] = None
 
 
 class BacktestRunListResponse(BaseModel):

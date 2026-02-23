@@ -970,6 +970,7 @@ class BacktestRunRow(TypedDict, total=False):
     data_availability: Optional[JsonValue]
     equity_metrics: Optional[JsonValue]
     summary: Optional[JsonValue]
+    group_id: Optional[UUID]
 
 
 # =============================================================================

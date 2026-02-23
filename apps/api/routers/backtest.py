@@ -83,6 +83,7 @@ async def run_backtest(
         quantity=resolved_quantity,
         profile_name=resolved_profile_name,
         data_availability=None,
+        group_id=body.group_id,
     )
     run_id = run_record["id"]
     log_info(f"Created backtest run {run_id}")
@@ -332,11 +333,22 @@ async def list_backtest_runs(
         default=False,
         description="If true, skip large JSONB blobs and return only dropdown-friendly extracts",
     ),
+    group_id: str = Query(
+        default=None,
+        description="Filter by group_id UUID to load grouped parallel runs",
+    ),
     repos: Repositories = Depends(get_repositories),
 ):
     """List past backtest runs with results."""
+    from uuid import UUID as PyUUID
+
+    parsed_group_id = PyUUID(group_id) if group_id else None
     runs = await repos.backtest_runs.get_all(
-        limit=limit, offset=offset, status=status, lightweight=lightweight
+        limit=limit,
+        offset=offset,
+        status=status,
+        lightweight=lightweight,
+        group_id=parsed_group_id,
     )
     return {"runs": runs, "total": len(runs)}
 

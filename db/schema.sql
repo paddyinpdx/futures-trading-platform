@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict v8vSiia0wmviPIXs2q3FyI32yNeMP3FHCAU8uRRqjkRaI284i9soRbAMazkVJ8Y
+\restrict NyeAmy8yAvcmfPmFwSNNGO7IUcwtVUuJWg0ZgHPHHgLhv1zl8WTZHUIEPS2o3KE
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -58,6 +58,7 @@ CREATE TABLE public.backtest_runs (
     data_availability jsonb,
     equity_metrics jsonb,
     summary jsonb,
+    group_id uuid,
     CONSTRAINT check_backtest_status CHECK ((status = ANY (ARRAY[('running'::character varying)::text, ('completed'::character varying)::text, ('failed'::character varying)::text, ('cancelled'::character varying)::text])))
 );
 
@@ -139,6 +140,13 @@ COMMENT ON COLUMN public.backtest_runs.data_availability IS 'Data availability c
 --
 
 COMMENT ON COLUMN public.backtest_runs.summary IS 'Computed backtest summary (daily_results, stats, breakdowns) persisted at completion';
+
+
+--
+-- Name: COLUMN backtest_runs.group_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.group_id IS 'Groups parallel backtest runs launched together';
 
 
 --
@@ -1099,6 +1107,13 @@ ALTER TABLE ONLY public.zones
 
 
 --
+-- Name: idx_backtest_runs_group; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_group ON public.backtest_runs USING btree (group_id) WHERE (group_id IS NOT NULL);
+
+
+--
 -- Name: idx_backtest_runs_profile; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1487,5 +1502,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict v8vSiia0wmviPIXs2q3FyI32yNeMP3FHCAU8uRRqjkRaI284i9soRbAMazkVJ8Y
+\unrestrict NyeAmy8yAvcmfPmFwSNNGO7IUcwtVUuJWg0ZgHPHHgLhv1zl8WTZHUIEPS2o3KE
 

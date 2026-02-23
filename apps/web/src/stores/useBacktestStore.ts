@@ -1,4 +1,4 @@
-import type { BacktestResult, BacktestRun } from '@/types/backtest'
+import type { BacktestResult, BacktestRun, RunSlot } from '@/types/backtest'
 import { create } from 'zustand'
 
 const getToday = () => {
@@ -9,11 +9,25 @@ const getToday = () => {
   return `${year}-${month}-${day}`
 }
 
+function createBaseSlot(): RunSlot {
+  return {
+    label: 'Base',
+    profileName: '',
+    settingsOverride: {},
+    overrideText: '',
+    result: null,
+    runId: null,
+    completedAt: null,
+    status: 'idle',
+    error: null,
+  }
+}
+
 interface BacktestStore {
-  // Cached results
-  result: BacktestResult | null
-  currentRunId: string | null
-  currentRunCompletedAt: string | null
+  // Multi-run slots (index 0 = base, 1+ = variations)
+  runs: RunSlot[]
+
+  // Date/profile selection
   startDate: string
   endDate: string
   selectedProfile: string
@@ -22,29 +36,34 @@ interface BacktestStore {
   recentRuns: BacktestRun[]
 
   // UI state
-  resultsTab: 'profile' | 'latest' | 'datacheck'
+  resultsTab: string // 'datacheck' | 'run-0' | 'run-1' | ... | 'compare' | 'profile'
   selectedDay: string // 'all' or 'YYYY-MM-DD'
   configSnapshot: Record<string, unknown> | null
 
   // Actions
+  setRunSlot: (index: number, partial: Partial<RunSlot>) => void
+  setRuns: (runs: RunSlot[]) => void
+  addVariation: () => void
+  removeVariation: (index: number) => void
+
+  // Legacy-compatible: set result on base slot (index 0)
   setResult: (
     result: BacktestResult | null,
     runId?: string | null,
     completedAt?: string | null,
   ) => void
+
   setDateRange: (start: string, end: string) => void
   setSelectedProfile: (profile: string) => void
   setRecentRuns: (runs: BacktestRun[]) => void
-  setResultsTab: (tab: 'profile' | 'latest' | 'datacheck') => void
+  setResultsTab: (tab: string) => void
   setSelectedDay: (day: string) => void
   setConfigSnapshot: (snapshot: Record<string, unknown> | null) => void
   clear: () => void
 }
 
-export const useBacktestStore = create<BacktestStore>((set) => ({
-  result: null,
-  currentRunId: null,
-  currentRunCompletedAt: null,
+export const useBacktestStore = create<BacktestStore>((set, get) => ({
+  runs: [createBaseSlot()],
   startDate: getToday(),
   endDate: getToday(),
   selectedProfile: '',
@@ -55,11 +74,71 @@ export const useBacktestStore = create<BacktestStore>((set) => ({
   selectedDay: 'all',
   configSnapshot: null,
 
+  setRunSlot: (index, partial) => {
+    set((state) => {
+      const runs = [...state.runs]
+      if (index >= 0 && index < runs.length) {
+        runs[index] = { ...runs[index], ...partial }
+      }
+      return { runs }
+    })
+  },
+
+  setRuns: (runs) => {
+    set({ runs })
+  },
+
+  addVariation: () => {
+    const { runs, selectedProfile } = get()
+    if (runs.length >= 4) return
+    const slot: RunSlot = {
+      label: `Variation ${runs.length}`,
+      profileName: selectedProfile,
+      settingsOverride: {},
+      overrideText: '',
+      result: null,
+      runId: null,
+      completedAt: null,
+      status: 'idle',
+      error: null,
+    }
+    set({ runs: [...runs, slot] })
+  },
+
+  removeVariation: (index) => {
+    if (index === 0) return // can't remove base
+    set((state) => {
+      const runs = state.runs.filter((_, i) => i !== index)
+      // Re-label variations
+      runs.forEach((r, i) => {
+        if (i > 0 && r.label.startsWith('Variation ')) {
+          r.label = `Variation ${i}`
+        }
+      })
+      // If we were viewing the removed tab, switch to run-0
+      let tab = state.resultsTab
+      if (
+        tab === `run-${index}`
+        || (tab.startsWith('run-') && parseInt(tab.split('-')[1]) >= runs.length)
+      ) {
+        tab = 'run-0'
+      }
+      return { runs, resultsTab: tab }
+    })
+  },
+
   setResult: (result, runId, completedAt) => {
-    set({
-      result,
-      currentRunId: runId ?? null,
-      currentRunCompletedAt: completedAt ?? null,
+    set((state) => {
+      const runs = [...state.runs]
+      runs[0] = {
+        ...runs[0],
+        result,
+        runId: runId ?? null,
+        completedAt: completedAt ?? null,
+        status: result ? 'done' : 'idle',
+        error: null,
+      }
+      return { runs }
     })
   },
 
@@ -89,9 +168,7 @@ export const useBacktestStore = create<BacktestStore>((set) => ({
 
   clear: () => {
     set({
-      result: null,
-      currentRunId: null,
-      currentRunCompletedAt: null,
+      runs: [createBaseSlot()],
       startDate: getToday(),
       endDate: getToday(),
       selectedProfile: '',

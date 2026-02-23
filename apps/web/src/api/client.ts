@@ -652,6 +652,7 @@ class KeryxAPI {
     offset = 0,
     status?: string,
     lightweight = false,
+    groupId?: string,
   ): Promise<BacktestRunListResponse> {
     let path = `/backtest/runs?limit=${limit}&offset=${offset}`
     if (status) {
@@ -659,6 +660,9 @@ class KeryxAPI {
     }
     if (lightweight) {
       path += '&lightweight=true'
+    }
+    if (groupId) {
+      path += `&group_id=${groupId}`
     }
     return this.request(path)
   }
