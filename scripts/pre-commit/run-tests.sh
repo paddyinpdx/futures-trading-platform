@@ -127,33 +127,18 @@ cleanup() {
 }
 
 start_test_stack() {
-    if [ "$STACK_STARTED" = true ]; then
-        return 0
-    fi
+    # Accept optional list of services to start (default: all)
+    local services=("$@")
 
     printf "Starting isolated test stack...\n"
     cd "$PROJECT_ROOT"
-    docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull
+    if [ ${#services[@]} -gt 0 ]; then
+        docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull "${services[@]}"
+    else
+        docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull
+    fi
     # Mark stack as started so cleanup runs even if health check fails
     STACK_STARTED=true
-
-    # Wait for test API to be healthy
-    printf "Waiting for test API to be ready...\n"
-    MAX_ATTEMPTS=30
-    ATTEMPT=0
-    while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
-        if curl -s --max-time 2 "$TEST_API_URL/health" > /dev/null 2>&1; then
-            printf "${GREEN}Test API is ready.${NC}\n"
-            return 0
-        fi
-        ATTEMPT=$((ATTEMPT + 1))
-        if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
-            printf "${RED}ERROR: Test API failed to start after ${MAX_ATTEMPTS} attempts.${NC}\n"
-            echo "Check logs with: docker-compose -f $COMPOSE_FILE logs api-test"
-            exit 1
-        fi
-        sleep 1
-    done
 }
 
 # Set trap to cleanup on exit (success or failure)
@@ -201,7 +186,25 @@ fi
 # API TESTS
 # ============================================================================
 if [ "$RUN_API" = true ]; then
-    start_test_stack
+    start_test_stack postgres-test redis-test api-test
+
+    # Wait for test API to be healthy
+    printf "Waiting for test API to be ready...\n"
+    MAX_ATTEMPTS=30
+    ATTEMPT=0
+    while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+        if curl -s --max-time 2 "$TEST_API_URL/health" > /dev/null 2>&1; then
+            printf "${GREEN}Test API is ready.${NC}\n"
+            break
+        fi
+        ATTEMPT=$((ATTEMPT + 1))
+        if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+            printf "${RED}ERROR: Test API failed to start after ${MAX_ATTEMPTS} attempts.${NC}\n"
+            echo "Check logs with: docker-compose -f $COMPOSE_FILE logs api-test"
+            exit 1
+        fi
+        sleep 1
+    done
 
     # Get current log line count before tests
     LOG_START_LINE=$(docker logs keryx-api-test 2>&1 | wc -l | tr -d ' ')
@@ -267,7 +270,7 @@ fi
 # WEBHOOK TESTS
 # ============================================================================
 if [ "$RUN_WEBHOOK" = true ]; then
-    start_test_stack
+    start_test_stack redis-test webhook-test
 
     # Wait for webhook-test to be healthy
     printf "Waiting for webhook test container...\n"
@@ -325,7 +328,25 @@ fi
 # FRONTEND TESTS
 # ============================================================================
 if [ "$RUN_WEB" = true ]; then
-    start_test_stack
+    start_test_stack postgres-test redis-test api-test
+
+    # Wait for test API to be healthy (frontend tests need it)
+    printf "Waiting for test API to be ready...\n"
+    MAX_ATTEMPTS=30
+    ATTEMPT=0
+    while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
+        if curl -s --max-time 2 "$TEST_API_URL/health" > /dev/null 2>&1; then
+            printf "${GREEN}Test API is ready.${NC}\n"
+            break
+        fi
+        ATTEMPT=$((ATTEMPT + 1))
+        if [ $ATTEMPT -eq $MAX_ATTEMPTS ]; then
+            printf "${RED}ERROR: Test API failed to start after ${MAX_ATTEMPTS} attempts.${NC}\n"
+            echo "Check logs with: docker-compose -f $COMPOSE_FILE logs api-test"
+            exit 1
+        fi
+        sleep 1
+    done
 
     echo ""
     printf "Running frontend tests...\n"

@@ -163,19 +163,22 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   updateTickerPrices: (tickerPrices) => {
-    const updatedPrices: { [key: string]: TickerPrice } = {}
     const now = new Date()
+    const existing = get().tickerPrices
 
+    const merged = { ...existing }
     Object.entries(tickerPrices).forEach(([ticker, data]) => {
-      updatedPrices[ticker] = {
-        current: data.current,
-        reference: data.reference,
-        referenceType: data.reference_type,
-        timestamp: now,
+      if (data.current != null) {
+        merged[ticker] = {
+          current: data.current,
+          reference: data.reference,
+          referenceType: data.reference_type,
+          timestamp: now,
+        }
       }
     })
 
-    set({ tickerPrices: updatedPrices })
+    set({ tickerPrices: merged })
   },
 
   setAudioEnabled: (enabled) => {
