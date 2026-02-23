@@ -32,7 +32,7 @@ TradingView ──webhook──▶ Webhook Service ──Redis──▶ API Serv
 - **Webhook Service** — Receives TradingView alerts, publishes to Redis
 - **API Service** — Trade engine, qualification pipeline, exit management, WebSocket
 - **React Dashboard** — Real-time monitoring, backtesting UI, profile management
-- **Cloudflare Tunnel** — Exposes webhook endpoint to the internet
+- **Caddy** — Reverse proxy with Cloudflare origin TLS (prod only)
 
 ## Environments
 
@@ -72,7 +72,6 @@ git push main ──▶ GitHub Actions (build.yml) ──▶ Build images ──
 
 | Secret | Dev (Laptop) | CI (GitHub) | Prod (Linode) |
 |--------|---|---|---|
-| Cloudflare tunnel token | `.envrc` | - | `/opt/keryx/.env` |
 | Database password | Hardcoded `keryx_dev` (fine for dev) | - | `/opt/keryx/.env` |
 | IB Gateway credentials | `.envrc` | - | `/opt/keryx/.env` |
 | AWS Cognito (auth) | - | - | `/opt/keryx/.env` |
@@ -98,7 +97,7 @@ infrastructure/terraform/.terraform/            # Terraform provider binaries
 **Development (laptop):**
 ```bash
 cp .envrc.example .envrc
-# Fill in: CLOUDFLARE_TUNNEL_TOKEN, IBKR_USERNAME, IBKR_PASSWORD
+# Fill in: IBKR_USERNAME, IBKR_PASSWORD
 direnv allow
 ```
 
@@ -106,7 +105,6 @@ direnv allow
 ```bash
 # On the server, create /opt/keryx/.env with:
 POSTGRES_PASSWORD=<generate-strong-password>
-CLOUDFLARE_TUNNEL_TOKEN=<your-tunnel-token>
 IB_USERNAME=<your-ibkr-username>
 IB_PASSWORD=<your-ibkr-password>
 IB_USERNAME_PAPER=<your-ibkr-username>
