@@ -19,7 +19,7 @@ built once at construction time in __post_init__.
 
 from bisect import bisect_right
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Optional
 
 from domain.types import (
@@ -30,7 +30,7 @@ from domain.types import (
     TimeContextLevelDict,
     TimeContextZoneDict,
 )
-from constants.market import TIMEZONE_ET
+from constants.market import ET_TZ, TIMEZONE_ET
 from utils.logger import log_debug
 
 if TYPE_CHECKING:
@@ -933,6 +933,33 @@ def compute_daily_ma_levels(
     return levels
 
 
+def _date_to_utc_range(
+    target_date: date,
+    tz: "pytz.BaseTzInfo",
+) -> tuple[datetime, datetime]:
+    """
+    Convert a date in a given timezone to a UTC timestamp range.
+
+    Returns (start_utc, end_utc) where:
+    - start_utc = midnight of target_date in tz, converted to UTC
+    - end_utc = midnight of target_date + 1 day in tz, converted to UTC
+
+    This allows replacing ``DATE(col AT TIME ZONE tz) = target_date``
+    with ``col >= start_utc AND col < end_utc``, enabling index usage.
+
+    Handles DST transitions correctly by localizing each midnight separately.
+    """
+    import pytz as pytz_mod
+
+    start_local = tz.localize(datetime(target_date.year, target_date.month, target_date.day))
+    next_day = target_date + timedelta(days=1)
+    end_local = tz.localize(datetime(next_day.year, next_day.month, next_day.day))
+    return (
+        start_local.astimezone(pytz_mod.utc),
+        end_local.astimezone(pytz_mod.utc),
+    )
+
+
 async def load_time_context(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     backtest_date: date,
@@ -1004,17 +1031,19 @@ async def load_time_context(
     daily_closes = await _load_daily_closes(db_pool, ticker, backtest_date, tz)
 
     # Load levels from database
+    # Use pre-computed UTC range instead of DATE(AT TIME ZONE) for index usage
+    levels_start, levels_end = _date_to_utc_range(backtest_date, tz)
     levels_raw = await db_pool.fetch(
         """
         SELECT name, price, display_name, created_at as timestamp
         FROM levels
         WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) = $3
+          AND created_at >= $2 AND created_at < $3
         ORDER BY created_at
         """,
         ticker,
-        str(tz),
-        backtest_date,
+        levels_start,
+        levels_end,
     )
     levels: list[TimeContextLevelDict] = [
         TimeContextLevelDict(
@@ -1089,6 +1118,7 @@ async def load_time_context(
 
     conditions_raw = []
     conditions_ticker = ticker
+    cond_start, cond_end = _date_to_utc_range(backtest_date, tz)
     for ct in conditions_tickers:
         conditions_raw = await db_pool.fetch(
             """
@@ -1106,12 +1136,12 @@ async def load_time_context(
                 bear_conviction_fading
             FROM conditions
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE $2) = $3
+              AND created_at >= $2 AND created_at < $3
             ORDER BY created_at
             """,
             ct,
-            str(tz),
-            backtest_date,
+            cond_start,
+            cond_end,
         )
         if conditions_raw:
             conditions_ticker = ct
@@ -1174,19 +1204,20 @@ async def _load_historical_prices_direct(
     Returns:
         List of (timestamp, price) tuples
     """
-    # Load prices from DB
+    # Load prices from DB — use UTC range for index usage
+    day_start, day_end = _date_to_utc_range(backtest_date, tz)
     prices_raw = await db_pool.fetch(
         """
         SELECT price, created_at as timestamp
         FROM prices
         WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) = $3
+          AND created_at >= $2 AND created_at < $3
           AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
         ORDER BY created_at
         """,
         price_ticker,
-        str(tz),
-        backtest_date,
+        day_start,
+        day_end,
     )
     return [(row["timestamp"], float(row["price"])) for row in prices_raw]
 
@@ -1218,10 +1249,12 @@ async def _load_warmup_prices(
         Tuple of (prices, volumes) where prices is [(timestamp, price)] and
         volumes is [Optional[int]], both sorted chronologically and aligned by index.
     """
-    from datetime import timedelta
-
     warmup_start = backtest_date - timedelta(days=45)
     warmup_end = backtest_date - timedelta(days=1)
+
+    # Convert date range to UTC timestamps for index usage
+    range_start, _ = _date_to_utc_range(warmup_start, tz)
+    _, range_end = _date_to_utc_range(warmup_end, tz)
 
     rows = await db_pool.fetch(
         """
@@ -1233,16 +1266,15 @@ async def _load_warmup_prices(
                    ) as rn
             FROM prices
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE $2) BETWEEN $3 AND $4
+              AND created_at >= $2 AND created_at < $3
               AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
         ) sub
         WHERE rn = 1
         ORDER BY timestamp
         """,
         ticker,
-        str(tz),
-        warmup_start,
-        warmup_end,
+        range_start,
+        range_end,
     )
 
     warmup = [(row["timestamp"], float(row["price"])) for row in rows]
@@ -1275,31 +1307,32 @@ async def _load_daily_closes(
     Returns:
         List of (date, close_price) tuples sorted chronologically
     """
-    from datetime import timedelta
-
     # 300 calendar days covers 200+ trading days (enough for 200-day EMA warmup)
     daily_start = backtest_date - timedelta(days=300)
     daily_end = backtest_date - timedelta(days=1)
 
-    # RTH close is 4:00 PM ET — always use Eastern for daily close cutoff,
-    # regardless of the system timezone (which may be PT)
+    # Use UTC range for WHERE filter (enables index usage on created_at).
+    # GROUP BY and close cutoff still use AT TIME ZONE for correct ET bucketing.
+    range_start, _ = _date_to_utc_range(daily_start, ET_TZ)
+    _, range_end = _date_to_utc_range(daily_end, ET_TZ)
+
     rows = await db_pool.fetch(
         """
         SELECT
-            DATE(created_at AT TIME ZONE $2) as trading_date,
+            DATE(created_at AT TIME ZONE $4) as trading_date,
             (ARRAY_AGG(price ORDER BY created_at DESC))[1] as close_price
         FROM prices
         WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) BETWEEN $3 AND $4
+          AND created_at >= $2 AND created_at < $3
           AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
-          AND (created_at AT TIME ZONE $2)::time <= '16:00:00'
-        GROUP BY DATE(created_at AT TIME ZONE $2)
+          AND (created_at AT TIME ZONE $4)::time <= '16:00:00'
+        GROUP BY DATE(created_at AT TIME ZONE $4)
         ORDER BY trading_date
         """,
         ticker,
+        range_start,
+        range_end,
         TIMEZONE_ET,
-        daily_start,
-        daily_end,
     )
 
     daily_closes = [(row["trading_date"], float(row["close_price"])) for row in rows]
@@ -1367,18 +1400,19 @@ async def compute_ma_levels_for_date(
 
     # Load intraday prices (target_date + warmup) for intraday MAs
     warmup_prices, _warmup_vols = await _load_warmup_prices(db_pool, ticker, target_date, tz)
+    day_start, day_end = _date_to_utc_range(target_date, tz)
     day_prices_raw = await db_pool.fetch(
         """
         SELECT price, created_at as timestamp, volume
         FROM prices
         WHERE ticker = $1
-          AND DATE(created_at AT TIME ZONE $2) = $3
+          AND created_at >= $2 AND created_at < $3
           AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
         ORDER BY created_at
         """,
         ticker,
-        tz_str,
-        target_date,
+        day_start,
+        day_end,
     )
     day_prices = [(row["timestamp"], float(row["price"])) for row in day_prices_raw]
     day_volumes: list[Optional[int]] = [row["volume"] for row in day_prices_raw]

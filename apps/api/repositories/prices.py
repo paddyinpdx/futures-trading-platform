@@ -4,14 +4,26 @@ Price Repository
 Handles all database operations for underlying prices.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 import asyncpg
+import pytz
 
-from constants.market import TIMEZONE_PT
+from constants.market import PT_TZ, TIMEZONE_PT
 from domain.types import PriceTimestampRow, RecentPriceRow, ReferencePriceRow
 from .base import BaseRepository
+
+
+def _date_to_utc_range(
+    target_date: date,
+    tz: pytz.BaseTzInfo,
+) -> tuple[datetime, datetime]:
+    """Convert a date in a timezone to a UTC (start, end) range for index-friendly queries."""
+    start_local = tz.localize(datetime(target_date.year, target_date.month, target_date.day))
+    next_day = target_date + timedelta(days=1)
+    end_local = tz.localize(datetime(next_day.year, next_day.month, next_day.day))
+    return start_local.astimezone(pytz.utc), end_local.astimezone(pytz.utc)
 
 
 class PriceRepository(BaseRepository):
@@ -213,18 +225,21 @@ class PriceRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        # Use UTC range instead of DATE(AT TIME ZONE) for index usage
+        tz = pytz.timezone(timezone)
+        day_start, day_end = _date_to_utc_range(target_date, tz)
         rows = await self.fetch(
             """
             SELECT price, created_at as timestamp, volume
             FROM prices
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE $2) = $3
+              AND created_at >= $2 AND created_at < $3
               AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
             ORDER BY created_at
             """,
             ticker,
-            timezone,
-            target_date,
+            day_start,
+            day_end,
         )
 
         return [
@@ -317,19 +332,20 @@ class PriceRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         # Get the last price from the previous trading day (before as_of_date)
-        # Market closes at 1300 PST, so get the last price before 13:00:59
+        # Use UTC range for index usage
+        day_start, _ = _date_to_utc_range(as_of_date, PT_TZ)
         row = await self.fetchrow(
             """
             SELECT price
             FROM prices
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') < $2
+              AND created_at < $2
               AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
             ORDER BY created_at DESC
             LIMIT 1
             """,
             ticker,
-            as_of_date,
+            day_start,
         )
 
         if row and row["price"] is not None:
@@ -393,16 +409,18 @@ class PriceRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        day_start, day_end = _date_to_utc_range(target_date, PT_TZ)
         rows = await self.fetch(
             """
             SELECT price, created_at, source
             FROM prices
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND created_at >= $2 AND created_at < $3
             ORDER BY created_at
             """,
             ticker,
-            target_date,
+            day_start,
+            day_end,
         )
 
         return [(row["created_at"], float(row["price"]), row["source"]) for row in rows]
