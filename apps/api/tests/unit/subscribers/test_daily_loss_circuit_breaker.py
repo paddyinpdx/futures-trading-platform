@@ -118,6 +118,7 @@ class TestDailyLossCircuitBreakerBlocks:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -168,6 +169,7 @@ class TestDailyLossCircuitBreakerBlocks:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -211,6 +213,7 @@ class TestDailyLossCircuitBreakerBlocks:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -265,6 +268,7 @@ class TestDailyLossCircuitBreakerBlocks:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -311,6 +315,7 @@ class TestDailyLossCircuitBreakerPassThrough:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -349,6 +354,7 @@ class TestDailyLossCircuitBreakerPassThrough:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -376,6 +382,7 @@ class TestDailyLossCircuitBreakerPassThrough:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -410,6 +417,7 @@ class TestDailyLossCircuitBreakerPassThrough:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)
@@ -448,6 +456,7 @@ class TestDailyLossCircuitBreakerPassThrough:
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: db,
             get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
         )
 
         result = await subscriber.handle(event)

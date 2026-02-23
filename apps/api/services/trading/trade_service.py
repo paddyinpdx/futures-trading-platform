@@ -1977,25 +1977,19 @@ class TradeService:
 
         # Always use authoritative price, never alert price
         # Alert prices from TradingView don't match actual market data
-        if time_context:
-            # Backtesting: use pre-loaded historical price from time_context
-            assert time_context.current_time is not None, "time_context.current_time is required"
-            entry_price_float = time_context.get_price_at(time_context.current_time)
-            if entry_price_float is None:
+        # Unified path: price_provider handles both backtest (via time_context)
+        # and live/SIM (via DB with freshness check)
+        if not self.price_provider:
+            raise ValueError("No price_provider available for trade entry")
+        entry_price_float = await self.price_provider.get_price(ticker, time_context)
+        if entry_price_float is None:
+            if time_context and time_context.current_time:
                 raise ValueError(
                     f"No price available for {ticker} at {time_context.current_time:%H:%M:%S}"
                 )
-            entry_price = Decimal(str(entry_price_float))
-            log_debug(f"Entry price from time_context: {entry_price}")
-        else:
-            # Live trading: use price_provider (DB-backed)
-            if not self.price_provider:
-                raise ValueError("No price_provider available for live trading")
-            entry_price_float = await self.price_provider.get_price(ticker)
-            if entry_price_float is None:
-                raise ValueError(f"No price available for {ticker} from any source")
-            entry_price = Decimal(str(entry_price_float))
-            log_debug(f"Entry price from price_provider: {entry_price}")
+            raise ValueError(f"No price available for {ticker} (stale or missing)")
+        entry_price = Decimal(str(entry_price_float))
+        log_debug(f"Entry price from price_provider: {entry_price}")
         tags = ",".join(qualification_tags) if qualification_tags else ""
 
         # Close opposite direction trades before opening new one

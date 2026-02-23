@@ -46,6 +46,7 @@ DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "yes")
 db_pool: Optional[asyncpg.Pool] = None
 trading_engine: Optional[TradeService] = None
 ibkr_client: Optional["IBKRClient"] = None
+price_provider: Optional[DbPriceProvider] = None
 
 # --- Configuration ---
 WS_PORT = 8001
@@ -112,6 +113,7 @@ async def get_db_pool():
                     log_warning(f"Production environment connected to test database '{db_name}'")
 
             # Create price provider for TradeManager (DB-backed, no cache)
+            global price_provider
             price_provider = DbPriceProvider(db_pool)
 
             # Initialize ProfileConfigService and load active profile
@@ -341,6 +343,10 @@ def _get_trading_engine():
     return trading_engine
 
 
+def _get_price_provider():
+    return price_provider
+
+
 def _get_ibkr_client() -> Optional["IBKRClient"]:
     return ibkr_client
 
@@ -419,6 +425,7 @@ async def startup_event():
         if hasattr(app.state, "profile_config_service")
         else None,
         get_trading_engine=_get_trading_engine,
+        get_price_provider=_get_price_provider,
     )
 
     # Start price polling (always enabled during market hours)

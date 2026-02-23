@@ -405,12 +405,6 @@ class TradeAlertProcessingService:
             # TimeContext returns dict, cast to ConditionAtTimeRow (structure matches)
             raw_conditions = time_context.get_market_conditions(position_ticker)
             market_conditions = raw_conditions  # type: ignore[assignment]  # TimeContext returns compatible dict
-            # Get current price for position ticker from time context
-            current_price = time_context.get_price(position_ticker)
-            if current_price is None:
-                # Fallback to alert price if position ticker price not available
-                alert_price = alert.get("price")
-                current_price = float(alert_price) if alert_price is not None else 0.0
         else:
             # Live mode - query database via repositories using position_ticker
             levels = await self.level_repo.get_levels_as_dict(position_ticker)
@@ -418,14 +412,15 @@ class TradeAlertProcessingService:
             # Cast zone rows to FVGZoneDict - qualifier handles field name differences via .get()
             fvg_zones = cast(list[FVGZoneDict], [dict(z) for z in zones])
             market_conditions = await self.conditions_repo.get_latest(position_ticker)
-            # Get current price for position ticker
-            current_price = None
-            if self.price_provider:
-                current_price = await self.price_provider.get_price(position_ticker)
-            if current_price is None:
-                # Fallback to alert price if position ticker price not available
-                alert_price = alert.get("price")
-                current_price = float(alert_price) if alert_price is not None else 0.0
+
+        # Unified price lookup via price_provider (handles both backtest and live)
+        current_price = None
+        if self.price_provider:
+            current_price = await self.price_provider.get_price(position_ticker, time_context)
+        if current_price is None:
+            # Fallback to alert price for qualification (gates don't need exact market price)
+            alert_price = alert.get("price")
+            current_price = float(alert_price) if alert_price is not None else 0.0
 
         # Parse alert timestamp if provided (for historical alerts)
         alert_time = None

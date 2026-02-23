@@ -14,7 +14,7 @@ A bug was discovered on 2026-01-16 where trades showed impossible values:
 These tests validate that trade data is logically consistent.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dateutil import parser as date_parser
 
 import pytest
@@ -45,8 +45,20 @@ class TestPositionsAPI:
             assert isinstance(data["error"], str)
 
     @pytest.mark.asyncio
-    async def test_get_closed_positions(self, client):
+    async def test_get_closed_positions(self, client, test_data):
         """GET trades/closed - get today's closed positions"""
+        now = datetime.now(timezone.utc)
+        await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=6010.0,
+            closed_at=now + timedelta(minutes=5),
+            pnl_points=10.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=12.0,
+        )
+
         response = await client.get("trades/closed")
 
         assert response.status_code == 200
@@ -60,11 +72,7 @@ class TestPositionsAPI:
         assert isinstance(data["carried_over"], list)
         assert isinstance(data["open_positions"], list)
 
-        # MUST have closed positions from seed data
-        assert len(data["trades"]) > 0, (
-            "No closed positions found. Test database must be seeded with trades. "
-            "See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         # Validate structure against ClosedPositionItem schema
         pos = data["trades"][0]
@@ -209,7 +217,43 @@ class TestClosedPositionsSanityValidation:
     - Duration showing 0m when entry/exit times differ
     - Peak P&L being 0 when trade was profitable at some point
     - Quantity not being returned
+
+    Tests create their own closed trade data to be self-contained.
     """
+
+    @pytest.fixture(autouse=True)
+    async def _create_test_trades(self, test_data):
+        """Create closed trades for all sanity validation tests."""
+        now = datetime.now(timezone.utc)
+
+        # Profitable long trade: entry 6000, exit 6010, +10 pts, MES $5/pt = $50
+        # closed_at must be after opened_at (which defaults to now() in DB)
+        await test_data.create_trade(
+            direction="long",
+            ticker="MES",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=6010.0,
+            closed_at=now + timedelta(minutes=30),
+            pnl_points=10.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=12.0,
+            quantity=1,
+        )
+
+        # Stop-loss short trade: entry 6000, exit 6005, -5 pts, MES $5/pt = -$25
+        await test_data.create_trade(
+            direction="short",
+            ticker="MES",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=6005.0,
+            closed_at=now + timedelta(minutes=45),
+            pnl_points=-5.0,
+            exit_reason="price_stop",
+            peak_pnl_pts=3.0,
+            quantity=1,
+        )
 
     @pytest.mark.asyncio
     async def test_pnl_sign_matches_price_movement(self, client):
@@ -222,9 +266,7 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        assert len(data["trades"]) > 0, (
-            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         for pos in data["trades"]:
             entry = pos["entry_price"]
@@ -272,9 +314,7 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        assert len(data["trades"]) > 0, (
-            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         for pos in data["trades"]:
             opened_at = date_parser.parse(pos["opened_at"])
@@ -294,9 +334,7 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        assert len(data["trades"]) > 0, (
-            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         for pos in data["trades"]:
             assert "quantity" in pos, "Position missing 'quantity' field"
@@ -313,9 +351,7 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        assert len(data["trades"]) > 0, (
-            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         for pos in data["trades"]:
             pnl_pct = pos.get("pnl_pct", 0)
@@ -341,9 +377,7 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        assert len(data["trades"]) > 0, (
-            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         multipliers = {"MES": 5, "MNQ": 2, "SPY": 1, "QQQ": 1, "SPX": 1}
 
@@ -387,9 +421,7 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        assert len(data["trades"]) > 0, (
-            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         for pos in data["trades"]:
             exit_reason = pos.get("exit_reason", "").lower()
@@ -412,9 +444,7 @@ class TestClosedPositionsSanityValidation:
         assert response.status_code == 200
         data = response.json()
 
-        assert len(data["trades"]) > 0, (
-            "No closed positions found - seed data required. See tests/fixtures/seed_data.sql"
-        )
+        assert len(data["trades"]) > 0, "No closed positions found"
 
         for pos in data["trades"]:
             direction = pos.get("direction")

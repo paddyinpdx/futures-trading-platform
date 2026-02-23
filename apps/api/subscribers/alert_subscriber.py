@@ -56,6 +56,7 @@ from events import (
     get_event_bus,
 )
 from repositories.prices import PriceRepository
+from services.price_provider import PriceProvider
 from schemas.trading_profiles import PositionSettings, ProfileSettings
 from services.data_availability import ALERT_TYPE_TO_SOURCES, _build_usable_alert_pairs
 from services.profile_config import ProfileValidationError
@@ -114,9 +115,11 @@ class AlertQualifierSubscriber:
         self,
         get_db_pool: Callable[[], asyncpg.Pool | None],
         get_profile_config_service: Callable[[], ProfileConfigService | None],
+        get_price_provider: Optional[Callable[[], PriceProvider | None]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_profile_config_service = get_profile_config_service
+        self.get_price_provider = get_price_provider
 
     def _create_qualifier(
         self, settings: ProfileSettings, system_config: SystemConfigDict
@@ -640,12 +643,14 @@ class AlertQualifierSubscriber:
             else:
                 # Before qualifying, verify authoritative price is available.
                 # Qualification uses alert price (from TradingView), but trade
-                # creation uses time_context price. If that's unavailable (e.g.,
-                # ON session with no price data), disqualify now instead of
-                # letting _create_trade raise ValueError later.
-                if event.time_context and event.time_context.current_time:
-                    authoritative_price = event.time_context.get_price_at(
-                        event.time_context.current_time
+                # creation uses price_provider. If that's unavailable (e.g.,
+                # stale DB price in live/SIM, or ON session with no data in
+                # backtest), disqualify now instead of letting _create_trade
+                # raise ValueError later.
+                price_provider = self.get_price_provider() if self.get_price_provider else None
+                if price_provider:
+                    authoritative_price = await price_provider.get_price(
+                        context_ticker, event.time_context
                     )
                     if authoritative_price is None:
                         skip_reason = "no_price_available"
@@ -1126,11 +1131,13 @@ def register_alert_subscribers(
     get_db_pool: Callable[[], asyncpg.Pool | None],
     get_profile_config_service: Callable[[], ProfileConfigService | None],
     get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
+    get_price_provider: Optional[Callable[[], PriceProvider | None]] = None,
 ) -> None:
     # Alert qualifier - qualifies stored alerts
     qualifier = AlertQualifierSubscriber(
         get_db_pool=get_db_pool,
         get_profile_config_service=get_profile_config_service,
+        get_price_provider=get_price_provider,
     )
     event_bus.subscribe("TradeAlertStoredEvent", qualifier.handle)
 

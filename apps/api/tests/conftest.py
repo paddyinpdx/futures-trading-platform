@@ -266,6 +266,7 @@ class TestDataHelper:
         self._created_trades = []
         self._created_alerts = []
         self._created_levels = []
+        self._created_trade_exits = []
 
     async def create_trade(
         self,
@@ -274,8 +275,18 @@ class TestDataHelper:
         status: str = "open",
         entry_price: float = 5995.0,
         source: str = "REV",
+        exit_price: float | None = None,
+        closed_at: datetime | None = None,
+        pnl_points: float | None = None,
+        exit_reason: str = "price_stop",
+        quantity: int = 1,
+        peak_pnl_pts: float = 0.0,
     ) -> str:
-        """Create a test trade and return its ID."""
+        """Create a test trade and return its ID.
+
+        For closed trades, pass status="closed" with exit_price, closed_at,
+        pnl_points, and exit_reason. A trade_exit record is created automatically.
+        """
         trade_id = uuid4()
         alert_id = uuid4()
         confidence_id = uuid4()
@@ -314,12 +325,16 @@ class TestDataHelper:
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
-                entry_price, exit_settings, status,
-                peak_pnl_pts, max_drawdown_pts, tighter_stop_triggered, price_source
+                entry_price, exit_price, exit_settings, status,
+                peak_pnl_pts, max_drawdown_pts, tighter_stop_triggered, price_source,
+                quantity, initial_quantity, remaining_quantity,
+                closed_at, pnl_points
             ) VALUES (
                 $1, $2, $3, $4, $5,
-                $6, $7, $8,
-                $9, $10, $11, $12
+                $6, $7, $8, $9,
+                $10, $11, $12, $13,
+                $14, $15, $16,
+                $17, $18
             )
             """,
             trade_id,
@@ -328,14 +343,41 @@ class TestDataHelper:
             "Test",
             direction,
             Decimal(str(entry_price)),
+            Decimal(str(exit_price)) if exit_price is not None else None,
             '{"stop_loss_points": 15.0, "take_profit": {"remainder": {"enabled": true, "points": 55.0}}}',
             status,
-            Decimal("0"),
+            Decimal(str(peak_pnl_pts)),
             Decimal("0"),
             False,
             "test",
+            quantity,
+            quantity,
+            0 if status == "closed" else quantity,
+            closed_at,
+            Decimal(str(pnl_points)) if pnl_points is not None else None,
         )
         self._created_trades.append(trade_id)
+
+        # For closed trades, create a trade_exit record (provides exit_reason)
+        if status == "closed" and exit_price is not None:
+            exit_id = uuid4()
+            await self.pool.execute(
+                """
+                INSERT INTO trade_exits (id, trade_id, exit_sequence, quantity, exit_price,
+                    exit_reason, pnl_points, closed_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                """,
+                exit_id,
+                trade_id,
+                1,
+                quantity,
+                Decimal(str(exit_price)),
+                exit_reason,
+                Decimal(str(pnl_points or 0)),
+                closed_at or datetime.now(),
+            )
+            self._created_trade_exits.append(exit_id)
+
         return str(trade_id)
 
     async def create_alert(
@@ -406,7 +448,15 @@ class TestDataHelper:
 
     async def cleanup(self):
         """Remove all test data created by this helper."""
-        # Delete trades first (foreign key constraint)
+        # Delete trade_exits first (foreign key to trades)
+        if self._created_trade_exits:
+            await self.pool.execute(
+                "DELETE FROM trade_exits WHERE id = ANY($1::uuid[])",
+                self._created_trade_exits,
+            )
+            self._created_trade_exits = []
+
+        # Delete trades (foreign key to trade_alert_qualifications)
         if self._created_trades:
             await self.pool.execute(
                 "DELETE FROM trades WHERE id = ANY($1::uuid[])",

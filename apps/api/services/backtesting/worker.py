@@ -127,6 +127,7 @@ async def _async_worker(run_config_json: str) -> str:
             get_db_pool=lambda: pool,
             get_profile_config_service=lambda: pcs,
             get_trading_engine=lambda: trading_engine,
+            get_price_provider=lambda: price_provider,
         )
 
         # 7. Deserialize run config

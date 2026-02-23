@@ -204,7 +204,7 @@ class TestAlertSubscriberUsesPositionTicker:
         assert "vwap" in mes_levels
         assert "prior_rth_low" in mes_levels
 
-    def _make_subscriber_with_mocks(self, profile_settings):
+    def _make_subscriber_with_mocks(self, profile_settings, price_return_value=6025.0):
         """Create AlertQualifierSubscriber with mocked DB pool and profile config."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
@@ -240,9 +240,13 @@ class TestAlertSubscriberUsesPositionTicker:
             "allowed_tickers": ["MES", "SPX"],
         }
 
+        mock_price_provider = MagicMock()
+        mock_price_provider.get_price = AsyncMock(return_value=price_return_value)
+
         subscriber = AlertQualifierSubscriber(
             get_db_pool=lambda: mock_pool,
             get_profile_config_service=lambda: mock_pcs,
+            get_price_provider=lambda: mock_price_provider,
         )
         return subscriber, config_snapshot
 
@@ -328,7 +332,10 @@ class TestAlertSubscriberUsesPositionTicker:
             backtest_run_id=str(uuid4()),
         )
 
-        subscriber, config_snapshot = self._make_subscriber_with_mocks(profile_settings)
+        # price_provider returns None → simulates no price available
+        subscriber, config_snapshot = self._make_subscriber_with_mocks(
+            profile_settings, price_return_value=None
+        )
 
         with (
             patch(
