@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Optional
 
 import pytz
 
-from constants.market import PT_TZ
+from constants.market import PT_TZ, RTH_CLOSE_TIME, RTH_OPEN_TIME
 from domain.types import PriceTimestampRow
 from repositories.prices import PriceRepository
 from utils.instruments import get_rth_session
@@ -25,10 +25,6 @@ from utils.logger import log_debug, log_info, log_warning
 
 # Price granularity: one price point expected every N seconds
 PRICE_GRANULARITY_SECONDS = 5
-
-# Market hours (Pacific Time)
-MARKET_OPEN_PT = time(6, 30)
-MARKET_CLOSE_PT = time(13, 0)
 
 # Timezone — use PT_TZ from constants.market
 PT = PT_TZ
@@ -90,11 +86,11 @@ def _calculate_expected_timestamps(
                     from this time onward. Used when we know the first trade
                     alert time - no need for prices before the first alert.
         ticker: Optional ticker for calendar-aware session hours. If None,
-                falls back to hardcoded MARKET_OPEN_PT / MARKET_CLOSE_PT.
+                falls back to hardcoded RTH_OPEN_TIME / RTH_CLOSE_TIME.
     """
     # Determine market hours: use calendar if ticker provided, else hardcoded
-    open_time = MARKET_OPEN_PT
-    close_time = MARKET_CLOSE_PT
+    open_time = RTH_OPEN_TIME
+    close_time = RTH_CLOSE_TIME
 
     if ticker is not None:
         session = get_rth_session(target_date, ticker)

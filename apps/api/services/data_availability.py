@@ -29,7 +29,7 @@ from constants.levels import (
     PRIMARY_SOURCES,
     SECONDARY_SOURCES,
 )
-from constants.market import PT_TZ
+from constants.market import PT_TZ, RTH_CLOSE_TIME
 
 if TYPE_CHECKING:
     import asyncpg
@@ -58,9 +58,6 @@ if TYPE_CHECKING:
 # Staleness thresholds (minutes) during market hours
 STALE_THRESHOLD_CONDITIONS = 10  # Conditions should update every ~5 min
 STALE_THRESHOLD_DYNAMIC_LEVELS = 5  # EMAs should update frequently
-
-# Market close time in PT (after this, staleness checks are skipped)
-MARKET_CLOSE_PT = time(13, 0)  # 1:00 PM PT
 
 # Default zone proximity threshold for data availability checks.
 # Matches ZONE_HEALTH_MAX_DISTANCE constant in _qualification.py (50.0).
@@ -253,7 +250,7 @@ class DayCheckResult:
 def _is_market_hours() -> bool:
     """Check if current time is during market hours (before 1pm PT)."""
     now_pt = datetime.now(PT_TZ)
-    return now_pt.time() < MARKET_CLOSE_PT
+    return now_pt.time() < RTH_CLOSE_TIME
 
 
 async def check_latest(

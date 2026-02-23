@@ -8,7 +8,6 @@ import { formatDateForTitle } from '@/lib/utils'
 import { useAlertsStore } from '@/stores/useAlertsStore'
 import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { isFuturesSession } from '@/utils/market'
 import { useEffect, useState } from 'react'
 import { Alerts } from './Alerts'
 import { Backtest } from './Backtest'
@@ -28,6 +27,7 @@ export function MainView() {
     setActiveProfile,
     globalDate,
     isHistoricalMode,
+    isMarketOpen,
     fetchMarketStatus,
   } = useSystemStore()
   const { summary } = usePositionsStore()
@@ -48,8 +48,8 @@ export function MainView() {
   const todayAlertsCount = getTodayAlertsCount()
   const dateTitle = formatDateForTitle(globalDate)
   const isHistorical = isHistoricalMode()
-  // Can only open positions during futures session AND viewing live (today)
-  const canOpenPosition = isFuturesSession() && !isHistorical
+  // Can only open positions when market is open AND viewing live (today)
+  const canOpenPosition = isMarketOpen() && !isHistorical
 
   // Fetch active profile on mount
   useEffect(() => {

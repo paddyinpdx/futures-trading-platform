@@ -9,6 +9,7 @@ Regular trading hours: 6:30 AM - 1:00 PM PT (9:30 AM - 4:00 PM ET).
 
 from datetime import datetime, timedelta
 from datetime import date as date_type
+from datetime import time as time_type
 
 import pytz
 
@@ -20,14 +21,24 @@ TIMEZONE_ET = "America/New_York"
 PT_TZ = pytz.timezone(TIMEZONE_PT)
 ET_TZ = pytz.timezone(TIMEZONE_ET)
 
-# Market hours (RTH)
+# Market hours (RTH) — string constants for config loaders
 MARKET_OPEN = "06:30"  # 6:30 AM PT = 9:30 AM ET
 MARKET_CLOSE = "13:00"  # 1:00 PM PT = 4:00 PM ET
 
-# Extended hours (futures only)
+# RTH hours as time objects (Pacific Time) — use these in code
+RTH_OPEN_TIME = time_type(6, 30)
+RTH_CLOSE_TIME = time_type(13, 0)
+
+# Extended hours (futures only) — string constants for config loaders
 MAINTENANCE_START = "14:15"  # 2:15 PM PT — CME maintenance window start
 MAINTENANCE_END = "15:00"  # 3:00 PM PT — CME maintenance window end
 EXTENDED_CLOSE_FRIDAY = "17:00"  # 5:00 PM PT — futures close Friday
+
+# CME Globex session times as time objects (Pacific Time)
+GLOBEX_SUNDAY_OPEN = time_type(15, 0)  # Sunday reopen
+GLOBEX_MAINTENANCE_START = time_type(14, 15)  # Daily halt start
+GLOBEX_MAINTENANCE_END = time_type(15, 0)  # Daily halt end
+GLOBEX_FRIDAY_CLOSE = time_type(17, 0)  # Friday final close
 
 # Source families — sources that are considered equivalent for direction_change logic.
 # When only_close_rev_on_dir_change is enabled, a new trade only closes opposing

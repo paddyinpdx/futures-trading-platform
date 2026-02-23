@@ -6,8 +6,8 @@ from datetime import date, datetime, time
 
 import pytz
 
+from constants.market import RTH_OPEN_TIME
 from services.historical_prices import (
-    MARKET_OPEN_PT,
     PRICE_GRANULARITY_SECONDS,
     PT,
     PriceDataResult,
@@ -37,8 +37,8 @@ class TestCalculateExpectedTimestamps:
         timestamps = _calculate_expected_timestamps(target_date)
 
         first = timestamps[0]
-        assert first.hour == MARKET_OPEN_PT.hour
-        assert first.minute == MARKET_OPEN_PT.minute
+        assert first.hour == RTH_OPEN_TIME.hour
+        assert first.minute == RTH_OPEN_TIME.minute
         assert first.second == 0
 
     def test_ends_before_market_close(self):

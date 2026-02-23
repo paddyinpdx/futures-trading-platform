@@ -17,7 +17,17 @@ from typing import Optional, TypedDict
 import pandas_market_calendars as mcal
 import pytz
 
-from constants.market import ET_TZ, PT_TZ, TIMEZONE_PT
+from constants.market import (
+    ET_TZ,
+    GLOBEX_FRIDAY_CLOSE,
+    GLOBEX_MAINTENANCE_END,
+    GLOBEX_MAINTENANCE_START,
+    GLOBEX_SUNDAY_OPEN,
+    PT_TZ,
+    RTH_CLOSE_TIME,
+    RTH_OPEN_TIME,
+    TIMEZONE_PT,
+)
 from utils.ticker import normalize_ticker
 
 # Per-date cache for holiday checks in is_market_hours_for_ticker()
@@ -85,20 +95,6 @@ STOCKS_CONFIG: dict[str, StocksConfig] = {
         "symbol": "QQQ",
         "name": "Invesco QQQ Trust",
         "contract_multiplier": 1,  # Stocks have 1:1 P&L
-    },
-}
-
-# Market hours by instrument type (Pacific Time)
-MARKET_HOURS = {
-    "stock": {
-        "open": time(6, 30),  # 6:30 AM PT
-        "close": time(13, 0),  # 1:00 PM PT
-    },
-    "future": {
-        # Futures trade 23 hours: Sunday 6pm PT to Friday 5pm PT
-        # Closed: Friday 5pm - Sunday 6pm PT
-        "open": time(18, 0),  # Sunday 6:00 PM PT
-        "close": time(17, 0),  # Friday 5:00 PM PT
     },
 }
 
@@ -276,18 +272,13 @@ def is_market_hours_for_ticker(
         # CME Globex: reopens Sun 1500 PT, runs through overnight to Fri 1700 PT.
         # Only blocked: Saturday, Sunday before 1500 PT, maintenance (1415-1500 PT),
         # and Friday after 1700 PT.
-        maintenance_start = time(14, 15)
-        maintenance_end = time(15, 0)
-        friday_close = time(17, 0)
-        sunday_open = time(15, 0)
-
         if weekday == 5:  # Saturday: always closed
             return False
         if weekday == 6:  # Sunday: open from 1500 PT (Globex open)
-            return current_time >= sunday_open
-        if maintenance_start <= current_time < maintenance_end:
+            return current_time >= GLOBEX_SUNDAY_OPEN
+        if GLOBEX_MAINTENANCE_START <= current_time < GLOBEX_MAINTENANCE_END:
             return False
-        if weekday == 4 and current_time >= friday_close:
+        if weekday == 4 and current_time >= GLOBEX_FRIDAY_CLOSE:
             return False
         return True
 
@@ -310,8 +301,7 @@ def is_market_hours_for_ticker(
             return False
 
     # Default: RTH for all tickers (including futures)
-    hours = MARKET_HOURS["stock"]
-    return hours["open"] <= current_time < hours["close"]
+    return RTH_OPEN_TIME <= current_time < RTH_CLOSE_TIME
 
 
 # Market calendar configuration
@@ -604,7 +594,7 @@ def get_rth_session(target_date: date, ticker: str) -> tuple[time, time] | None:
 
     except Exception:  # noqa: BLE001 - fallback to standard hours
         # Fallback: assume standard RTH
-        return (time(6, 30), time(13, 0))
+        return (RTH_OPEN_TIME, RTH_CLOSE_TIME)
 
 
 def derive_pnl_dollars(pnl_points: float, ticker: str, initial_quantity: int) -> float:
@@ -653,7 +643,7 @@ def _check_market_hours_fallback(now_et: datetime, ticker: str) -> bool:
     if instrument_type == "future":
         # Futures: complex schedule, assume open on weekdays for simplicity
         if weekday == 4:  # Friday closes at 5pm
-            return current_time < time(17, 0)
+            return current_time < GLOBEX_FRIDAY_CLOSE
         return True
     else:
         # Stocks: 9:30 AM - 4:00 PM ET
