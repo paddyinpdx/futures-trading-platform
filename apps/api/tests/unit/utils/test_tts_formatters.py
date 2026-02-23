@@ -89,21 +89,38 @@ class TestFormatQualificationResultForTts:
         msg = format_qualification_result_for_tts("REV", "bullish", "", qualified=True)
         assert msg == "REV bullish trade alert qualified."
 
-    def test_disqualified_outside_window_with_details(self):
+    def test_disqualified_outside_window_says_ignored(self):
+        """Early rejection (no qualification gate) → 'ignored' matches gray UI badge."""
         msg = format_qualification_result_for_tts(
             "REV", "bearish", "outside_allowed_window:09:15", qualified=False
         )
-        assert msg == "REV bearish trade alert blocked. Outside its allowed trading window."
+        assert msg == "REV bearish trade alert ignored. Outside its allowed trading window."
 
-    def test_disqualified_no_direction(self):
+    def test_disqualified_no_direction_says_ignored(self):
+        """max_trades is an early rejection → 'ignored'."""
         msg = format_qualification_result_for_tts("REV", None, "max_trades", qualified=False)
-        assert msg == "REV trade alert blocked. Maximum open trades reached."
+        assert msg == "REV trade alert ignored. Maximum open trades reached."
 
-    def test_disqualified_unknown_reason(self):
+    def test_gate_rejection_says_blocked(self):
+        """Gate rejection (opposing_zone_wall) → 'blocked' matches red UI badge."""
+        msg = format_qualification_result_for_tts(
+            "REV", "bullish", "opposing_zone_wall", qualified=False
+        )
+        assert msg == "REV bullish trade alert blocked. Opposing zone wall."
+
+    def test_conviction_fading_gate_says_blocked(self):
+        """Gate rejection (conviction_fading) → 'blocked'."""
+        msg = format_qualification_result_for_tts(
+            "REV", "bearish", "conviction_fading", qualified=False
+        )
+        assert msg == "REV bearish trade alert blocked. Conviction not fading."
+
+    def test_disqualified_unknown_reason_says_ignored(self):
+        """Unknown reasons default to 'ignored' (not a known gate)."""
         msg = format_qualification_result_for_tts(
             "REV", "bullish", "some_new_gate", qualified=False
         )
-        assert msg == "REV bullish trade alert blocked. Some new gate."
+        assert msg == "REV bullish trade alert ignored. Some new gate."
 
 
 class TestFormatPendingTradeForTts:

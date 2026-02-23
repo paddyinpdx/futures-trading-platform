@@ -133,8 +133,10 @@ DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {
 PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "POC"})
 SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW"})  # Only DB-sourced VWAPs remain
 
-# Dynamic sources: check staleness during market hours (only DB-sourced)
-DYNAMIC_SOURCES: frozenset[str] = frozenset({"RVW"})
+# Dynamic sources: check staleness during market hours.
+# RVW removed — remaining DB-sourced VWAPs (M/Q/Y) update once daily,
+# so a 5-minute staleness threshold is inappropriate.
+DYNAMIC_SOURCES: frozenset[str] = frozenset()
 
 # Level tiers for KL TP resolution and Level Congestion gate
 TIER_1_LEVELS: frozenset[str] = frozenset({"D8EMA", "D21EMA", "D50SMA", "D200SMA"})

@@ -29,6 +29,7 @@ venv-client/
 
 .hypothesis/
 .tests-passed
+.docker-build-hash
 db/backups/
 scripts/*.json
 scripts/backtesting/*.json

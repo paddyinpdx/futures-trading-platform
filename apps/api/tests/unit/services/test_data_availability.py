@@ -859,21 +859,22 @@ class TestDayCheckResultSerialize:
         assert rvw["stale_minutes"] == 12
         assert "stale_minutes" not in serialized["levels"]["KDL"]
 
-    def test_serialize_conditions_with_data(self):
-        """Conditions present -> count == 1."""
+    def test_serialize_conditions_auto_calculated(self):
+        """Conditions always show as auto-calculated (CF computed from price ticks)."""
         result = _make_day_check(conditions=ConditionsCheckResult(status="ok", has_data=True))
         serialized = result.serialize()
 
-        assert serialized["conditions"]["count"] == 1
         assert serialized["conditions"]["status"] == "ok"
+        assert serialized["conditions"]["count"] == 0
+        assert serialized["conditions"]["auto_calculated"] == ["Bull CF", "Bear CF"]
 
-    def test_serialize_conditions_without_data(self):
-        """Conditions missing -> count == 0."""
+    def test_serialize_conditions_auto_calculated_regardless_of_cond_status(self):
+        """Even when COND indicator is missing, conditions shows ok (CF is auto-calculated)."""
         result = _make_day_check(conditions=ConditionsCheckResult(status="error", has_data=False))
         serialized = result.serialize()
 
-        assert serialized["conditions"]["count"] == 0
-        assert serialized["conditions"]["status"] == "error"
+        assert serialized["conditions"]["status"] == "ok"
+        assert serialized["conditions"]["auto_calculated"] == ["Bull CF", "Bear CF"]
 
     def test_serialize_zones(self):
         """Zones -> count = nearby, total = total."""

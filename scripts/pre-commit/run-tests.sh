@@ -123,7 +123,26 @@ cleanup() {
         echo ""
         echo "Cleaning up test containers..."
         docker-compose -f "$COMPOSE_FILE" down -v --remove-orphans 2>/dev/null || true
+        # Remove dangling images to prevent disk bloat from repeated builds
+        docker image prune -f 2>/dev/null || true
     fi
+}
+
+# Check if Docker images need rebuilding (only when deps or Dockerfile change)
+needs_rebuild() {
+    local marker="$PROJECT_ROOT/.docker-build-hash"
+    local current_hash
+    current_hash=$(cat "$PROJECT_ROOT/apps/api/requirements.txt" "$PROJECT_ROOT/apps/api/Dockerfile" "$PROJECT_ROOT/apps/webhook/requirements.txt" "$PROJECT_ROOT/apps/webhook/Dockerfile" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
+
+    if [ -f "$marker" ] && [ "$(cat "$marker")" = "$current_hash" ]; then
+        # Check that images actually exist (not just that hash matches)
+        if docker image inspect keryx-test-api-test >/dev/null 2>&1; then
+            return 1  # No rebuild needed
+        fi
+    fi
+
+    echo "$current_hash" > "$marker"
+    return 0  # Rebuild needed
 }
 
 start_test_stack() {
@@ -132,10 +151,19 @@ start_test_stack() {
 
     printf "Starting isolated test stack...\n"
     cd "$PROJECT_ROOT"
+
+    # Only rebuild images when dependencies or Dockerfiles change.
+    # Code changes are picked up via volume mounts + hot reload.
+    local build_flag=""
+    if needs_rebuild; then
+        build_flag="--build"
+        printf "Dependencies changed — rebuilding images...\n"
+    fi
+
     if [ ${#services[@]} -gt 0 ]; then
-        docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull "${services[@]}"
+        docker-compose -f "$COMPOSE_FILE" up -d $build_flag --quiet-pull "${services[@]}"
     else
-        docker-compose -f "$COMPOSE_FILE" up -d --build --quiet-pull
+        docker-compose -f "$COMPOSE_FILE" up -d $build_flag --quiet-pull
     fi
     # Mark stack as started so cleanup runs even if health check fails
     STACK_STARTED=true
@@ -186,7 +214,7 @@ fi
 # API TESTS
 # ============================================================================
 if [ "$RUN_API" = true ]; then
-    start_test_stack postgres-test redis-test api-test
+    start_test_stack postgres-test api-test
 
     # Wait for test API to be healthy
     printf "Waiting for test API to be ready...\n"
@@ -328,7 +356,7 @@ fi
 # FRONTEND TESTS
 # ============================================================================
 if [ "$RUN_WEB" = true ]; then
-    start_test_stack postgres-test redis-test api-test
+    start_test_stack postgres-test api-test
 
     # Wait for test API to be healthy (frontend tests need it)
     printf "Waiting for test API to be ready...\n"

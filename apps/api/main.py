@@ -82,7 +82,7 @@ _init_lock = asyncio.Lock()
 
 async def get_db_pool():
     """Lazy database connection - connects on first use."""
-    global db_pool, trading_engine, ibkr_client
+    global db_pool, trading_engine, ibkr_client, price_provider
 
     if db_pool is not None:
         return db_pool
@@ -112,9 +112,7 @@ async def get_db_pool():
                 if keryx_env == "production" and db_name == "keryx_test":
                     log_warning(f"Production environment connected to test database '{db_name}'")
 
-            # Create price provider for TradeManager (DB-backed, no cache)
-            global price_provider
-            price_provider = DbPriceProvider(db_pool)
+            # Price provider created after PriceService init (needs latest_prices ref)
 
             # Initialize ProfileConfigService and load active profile
             from services.profile_config import (
@@ -201,11 +199,15 @@ async def get_db_pool():
             # Initialize PriceService (singleton for unified price operations)
             from services.price_service import init_price_service
 
-            init_price_service(
+            ps = init_price_service(
                 get_db_pool=_get_db_pool,
                 get_ibkr_client=_get_ibkr_client,
                 get_trading_engine=_get_trading_engine,
             )
+
+            # Create price provider with in-memory latest_prices from PriceService.
+            # Checks memory first (updated every 1s), falls back to DB.
+            price_provider = DbPriceProvider(db_pool, latest_prices=ps.latest_prices)
 
             # Store in app.state for dependency injection in routers
             app.state.db_pool = db_pool

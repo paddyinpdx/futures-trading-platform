@@ -52,7 +52,6 @@ services:
     environment:
       - TAKER_SERVICE_PORT=8001
       - DATABASE_URL=postgresql://keryx:keryx_test@postgres-test:5432/keryx_test
-      - REDIS_URL=redis://redis-test:6379
       - KERYX_ENVIRONMENT=test
       - TZ=America/Los_Angeles
       - DEBUG=false
@@ -64,8 +63,6 @@ services:
       # No TTS models or data volumes needed for tests
     depends_on:
       postgres-test:
-        condition: service_healthy
-      redis-test:
         condition: service_healthy
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload --reload-exclude 'tests/*'
     networks:

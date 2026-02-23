@@ -149,10 +149,8 @@ class DayCheckResult:
         for source_name, result in self.levels.items():
             if source_name in SECONDARY_SOURCES and result.status == "error":
                 return "degraded"
-        if self.conditions.status == "error":
-            return "degraded"
+        # Conditions no longer degrade status — CF is auto-calculated from price ticks
         all_statuses = [r.status for r in self.levels.values()]
-        all_statuses.append(self.conditions.status)
         all_statuses.append(self.zones.status)
         if "warning" in all_statuses:
             return "warning"
@@ -200,8 +198,9 @@ class DayCheckResult:
                 )
 
         conditions: dict[str, JsonValue] = {
-            "status": self.conditions.status,
-            "count": 1 if self.conditions.has_data else 0,
+            "status": "ok",  # CF is auto-calculated, no COND dependency
+            "count": 0,
+            "auto_calculated": cast(JsonValue, ["Bull CF", "Bear CF"]),
         }
 
         zones: dict[str, JsonValue] = {
@@ -633,19 +632,11 @@ async def check_live_data_health(
                 auto_calculated=computed_names,
             )
 
-    # Conditions
-    conditions_reason = None
-    if result.conditions.status == "error":
-        conditions_reason = "No conditions data found"
-    elif result.conditions.status == "warning" and result.conditions.stale_minutes:
-        conditions_reason = f"Conditions {result.conditions.stale_minutes} min old (threshold: 10)"
-
+    # Conditions — CF is auto-calculated from price ticks, no COND dependency
     conditions = DataHealthResponse(
-        status=result.conditions.status,
-        count=1 if result.conditions.has_data else 0,
-        last_updated=result.conditions.last_updated,
-        stale_minutes=result.conditions.stale_minutes,
-        reason=conditions_reason,
+        status="ok",
+        count=0,
+        auto_calculated=["Bull CF", "Bear CF"],
     )
 
     # Zones
@@ -666,10 +657,6 @@ async def check_live_data_health(
     for source, health in levels_health.items():
         if health.status != "ok" and health.reason:
             warnings.append(f"Levels ({source}): {health.reason}")
-    if conditions.status == "warning" and conditions.stale_minutes:
-        warnings.append(f"Conditions data is {conditions.stale_minutes} minutes stale")
-    elif conditions.status == "error" and conditions.reason:
-        warnings.append(f"Conditions: {conditions.reason}")
     if zones.status != "ok" and zones.reason:
         warnings.append(f"Zones: {zones.reason}")
 

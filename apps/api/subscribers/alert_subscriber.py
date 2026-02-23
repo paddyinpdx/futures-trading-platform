@@ -584,6 +584,24 @@ class AlertQualifierSubscriber:
                 price_series = [(row["timestamp"], row["price"]) for row in price_rows]
                 alert_time_val = event.timestamp
 
+                # Compute conviction fading from price ticks (same as backtest path).
+                # Replaces dependency on COND indicator for CF data.
+                from utils.indicators import (
+                    build_candle_open_close_from_ticks,
+                    compute_conviction_fading,
+                )
+
+                if price_series:
+                    candles = build_candle_open_close_from_ticks(price_series, 5)
+                    if candles:
+                        cf_results = compute_conviction_fading(candles)
+                        if cf_results:
+                            _, bull_f, bear_f = cf_results[-1]
+                            if market_conditions is None:
+                                market_conditions = cast(MarketConditionsDict, {})
+                            market_conditions["bull_conviction_fading"] = bull_f
+                            market_conditions["bear_conviction_fading"] = bear_f
+
             # Create fresh qualifier with current settings (no caching)
             qualifier = self._create_qualifier(settings, profile_config_service.system_config)
 

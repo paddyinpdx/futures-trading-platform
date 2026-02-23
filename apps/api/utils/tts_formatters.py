@@ -33,6 +33,16 @@ _SKIP_REASON_SPEECH: dict[str, str] = {
     "daily_loss_limit_reached": "daily loss limit reached",
 }
 
+# Gate rejections say "blocked" (red badge in UI); early rejections say "ignored" (gray badge).
+# Matches frontend logic: qualificationDetails.action === 'skip' → Blocked, else → Ignored.
+_GATE_REASONS: frozenset[str] = frozenset(
+    {
+        "opposing_zone_wall",
+        "level_congestion",
+        "conviction_fading",
+    }
+)
+
 
 def format_trade_alert_for_tts(
     source: str,
@@ -89,7 +99,8 @@ def format_qualification_result_for_tts(
     # Extract base reason (strip any colon-separated details)
     base_reason = reason.split(":")[0] if reason else "unknown"
     spoken = _SKIP_REASON_SPEECH.get(base_reason, base_reason.replace("_", " "))
-    return f"{source}{dir_str} trade alert blocked. {spoken.capitalize()}."
+    verb = "blocked" if base_reason in _GATE_REASONS else "ignored"
+    return f"{source}{dir_str} trade alert {verb}. {spoken.capitalize()}."
 
 
 def format_pending_trade_for_tts(ticker: str, direction: str, limit_price: float) -> str:

@@ -13,6 +13,7 @@ stale prices return None and the trade is blocked.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
 import asyncpg
@@ -49,30 +50,46 @@ class PriceProvider(ABC):
 
 class DbPriceProvider(PriceProvider):
     """
-    Price provider backed by database lookups.
+    Price provider backed by in-memory latest prices with DB fallback.
 
-    Queries the prices table which is batch-updated by the
-    IBKR polling loop. No in-memory cache needed.
+    Checks PriceService's in-memory latest_prices dict first (updated every
+    1s from IBKR polling), falling back to DB only when nothing in memory.
     """
 
-    def __init__(self, db_pool: Optional[asyncpg.Pool]) -> None:
+    def __init__(
+        self,
+        db_pool: Optional[asyncpg.Pool],
+        latest_prices: Optional[dict[str, tuple[float, datetime]]] = None,
+    ) -> None:
         """
-        Initialize with a database connection pool.
+        Initialize with a database connection pool and optional in-memory prices.
 
         Args:
             db_pool: asyncpg connection pool
+            latest_prices: Shared dict from PriceService, updated every poll tick.
+                           Keys are tickers, values are (price, timestamp) tuples.
         """
         self._db_pool = db_pool
         self._price_repo = PriceRepository(db_pool) if db_pool else None
+        self._latest_prices = latest_prices
 
     async def get_price(
         self, ticker: str, time_context: Optional[TimeContext] = None
     ) -> Optional[float]:
-        """Get authoritative price — backtest via TimeContext, live via DB with freshness."""
+        """Get authoritative price — backtest via TimeContext, live via memory/DB."""
         if time_context and time_context.current_time and time_context.prices:
             return time_context.get_price_at(time_context.current_time)
 
-        # Live/SIM path: query DB with freshness check
+        # Live/SIM path: check in-memory latest prices first
+        if self._latest_prices:
+            entry = self._latest_prices.get(ticker)
+            if entry is not None:
+                price, ts = entry
+                age = (datetime.now(ts.tzinfo) - ts).total_seconds()
+                if age <= PRICE_MAX_AGE_SECONDS:
+                    return price
+
+        # Fallback: query DB with freshness check
         if not self._price_repo:
             return None
 

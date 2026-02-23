@@ -71,6 +71,10 @@ class PriceService:
         self._flush_task: Optional[asyncio.Task[None]] = None
         # Buffer: list of (ticker, price, source, timestamp, cumulative_volume) tuples
         self._price_buffer: list[tuple[str, float, str, datetime, Optional[int]]] = []
+        # Latest price per ticker — updated on every poll tick for instant lookups.
+        # Shared with DbPriceProvider so alert qualification can check memory
+        # before falling back to DB (avoids 60s flush-interval gaps).
+        self.latest_prices: dict[str, tuple[float, datetime]] = {}
         # IBKR reconnection throttling — avoid log spam when gateway is unreachable
         self._ibkr_reconnect_logged: bool = False
         self._ibkr_reconnect_interval: int = 30  # seconds between reconnection attempts
@@ -139,10 +143,11 @@ class PriceService:
                         if price is not None:
                             # Read cumulative volume alongside price
                             cum_vol = self._get_ibkr_volume(ticker)
+                            now_utc = datetime.now(pytz.UTC)
                             # Buffer for batch DB write
-                            self._price_buffer.append(
-                                (ticker, price, "IBKR", datetime.now(pytz.UTC), cum_vol)
-                            )
+                            self._price_buffer.append((ticker, price, "IBKR", now_utc, cum_vol))
+                            # Update latest price for instant lookups
+                            self.latest_prices[ticker] = (price, now_utc)
                             # Broadcast + trade monitoring (no DB write)
                             await self.on_price_update(ticker, price, "IBKR")
                         else:
