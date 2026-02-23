@@ -282,61 +282,15 @@ if barstate.isconfirmed
     utils.maybe_trigger_level_alert("RVW", high, price_yearly_vwap, "Yearly VWAP", map_alert_tracker, 1.5, 10)
 
 // ============================================================================
-// KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)
+// KERYX ALERTS: M/Q/Y VWAP only, once per day (5m or daily chart)
 // ============================================================================
-if barstate.isconfirmed and is_5m_timeframe
-    // Daily VWAPs (source prefix for smart routing)
-    if not na(price_1d_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D", price_1d_vwap, "Daily VWAP")
-        alert("RVW|" + syminfo.ticker + "|D|" + str.tostring(price_1d_vwap), alert.freq_once_per_bar)
-
-    if input_show_1d_alternate_vwap and not na(price_1d_alternate_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "DAlt", price_1d_alternate_vwap, "Daily Alt VWAP")
-        alert("RVW|" + syminfo.ticker + "|DAlt|" + str.tostring(price_1d_alternate_vwap), alert.freq_once_per_bar)
-
-    // Deviation bands (only if enabled)
-    if input_show_1d_vwap_deviation_lines
-        if not na(price_1d_vwap_upper_dev1)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+1", price_1d_vwap_upper_dev1, "Daily VWAP +1")
-            alert("RVW|" + syminfo.ticker + "|D+1|" + str.tostring(price_1d_vwap_upper_dev1), alert.freq_once_per_bar)
-        if not na(price_1d_vwap_upper_dev2)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+2", price_1d_vwap_upper_dev2, "Daily VWAP +2")
-            alert("RVW|" + syminfo.ticker + "|D+2|" + str.tostring(price_1d_vwap_upper_dev2), alert.freq_once_per_bar)
-        if not na(price_1d_vwap_upper_dev3)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D+3", price_1d_vwap_upper_dev3, "Daily VWAP +3")
-            alert("RVW|" + syminfo.ticker + "|D+3|" + str.tostring(price_1d_vwap_upper_dev3), alert.freq_once_per_bar)
-        if not na(price_1d_vwap_lower_dev1)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-1", price_1d_vwap_lower_dev1, "Daily VWAP -1")
-            alert("RVW|" + syminfo.ticker + "|D-1|" + str.tostring(price_1d_vwap_lower_dev1), alert.freq_once_per_bar)
-        if not na(price_1d_vwap_lower_dev2)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-2", price_1d_vwap_lower_dev2, "Daily VWAP -2")
-            alert("RVW|" + syminfo.ticker + "|D-2|" + str.tostring(price_1d_vwap_lower_dev2), alert.freq_once_per_bar)
-        if not na(price_1d_vwap_lower_dev3)
-            utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D-3", price_1d_vwap_lower_dev3, "Daily VWAP -3")
-            alert("RVW|" + syminfo.ticker + "|D-3|" + str.tostring(price_1d_vwap_lower_dev3), alert.freq_once_per_bar)
-
-    // Weekly VWAP
-    if not na(price_weekly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
-        alert("RVW|" + syminfo.ticker + "|W|" + str.tostring(price_weekly_vwap), alert.freq_once_per_bar)
-
-    // Monthly VWAP
-    if not na(price_monthly_vwap)
-        alert("RVW|" + syminfo.ticker + "|M|" + str.tostring(price_monthly_vwap), alert.freq_once_per_bar)
-
-    // Quarterly VWAP
-    if not na(price_quarterly_vwap)
-        alert("RVW|" + syminfo.ticker + "|Q|" + str.tostring(price_quarterly_vwap), alert.freq_once_per_bar)
-
-    // Yearly VWAP
-    if not na(price_yearly_vwap)
-        alert("RVW|" + syminfo.ticker + "|Y|" + str.tostring(price_yearly_vwap), alert.freq_once_per_bar)
-
-// M/Q/Y CSV logging: works on 5m (once per day) and daily chart (for backfill)
 if (is_new_day_5m or is_daily_bar)
     if not na(price_monthly_vwap)
         utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
+        alert("RVW|" + syminfo.ticker + "|M|" + str.tostring(price_monthly_vwap), alert.freq_once_per_bar)
     if not na(price_quarterly_vwap)
         utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
+        alert("RVW|" + syminfo.ticker + "|Q|" + str.tostring(price_quarterly_vwap), alert.freq_once_per_bar)
     if not na(price_yearly_vwap)
         utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
+        alert("RVW|" + syminfo.ticker + "|Y|" + str.tostring(price_yearly_vwap), alert.freq_once_per_bar)
