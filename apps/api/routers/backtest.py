@@ -356,13 +356,29 @@ async def list_backtest_runs(
 @router.get("/runs/{run_id}", response_model=BacktestRunResponse, summary="Backtest Run")
 async def get_backtest_run(
     run_id: UUID,
+    lightweight: bool = Query(
+        False,
+        description="Skip large JSONB fields (data_availability, equity_metrics)",
+    ),
     repos: Repositories = Depends(get_repositories),
 ):
     """Details of a specific backtest run."""
-    run = await repos.backtest_runs.get_by_id(run_id)
+    run = await repos.backtest_runs.get_by_id(run_id, lightweight=lightweight)
     if not run:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return run
+
+
+@router.get("/runs/{run_id}/details", summary="Backtest Run Details")
+async def get_backtest_run_details(
+    run_id: UUID,
+    repos: Repositories = Depends(get_repositories),
+):
+    """Fetch heavy fields (data_availability, equity_metrics) for a backtest run."""
+    details = await repos.backtest_runs.get_details(run_id)
+    if details is None:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    return details
 
 
 @router.get("/runs/{run_id}/export", summary="Export Backtest Results")

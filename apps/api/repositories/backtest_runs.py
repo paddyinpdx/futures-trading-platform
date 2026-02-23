@@ -69,7 +69,9 @@ class BacktestRunRepository(BaseRepository):
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
         if lightweight:
-            # Only fetch scalar columns + tiny JSONB extracts for dropdown
+            # Subquery selects the limited rows first using scalar columns,
+            # then outer query does JSONB extraction on only those rows.
+            # Without this, PG extracts JSONB from ALL matching rows before LIMIT.
             query = f"""
                 SELECT id, profile_name,
                        jsonb_build_object('qualification', jsonb_build_object(
@@ -85,10 +87,13 @@ class BacktestRunRepository(BaseRepository):
                                     equity_metrics->'_aggregate'->'final_pnl')
                        ) AS summary,
                        group_id
-                FROM backtest_runs
-                {where_clause}
-                ORDER BY started_at DESC
-                LIMIT ${param_idx} OFFSET ${param_idx + 1}
+                FROM (
+                    SELECT *
+                    FROM backtest_runs
+                    {where_clause}
+                    ORDER BY started_at DESC
+                    LIMIT ${param_idx} OFFSET ${param_idx + 1}
+                ) AS sub
             """
         else:
             query = f"""
@@ -107,20 +112,57 @@ class BacktestRunRepository(BaseRepository):
         rows = await self.fetch(query, *params)
         return self._parse_runs(cast(list[BacktestRunRow], rows))
 
-    async def get_by_id(self, run_id: UUID) -> Optional[BacktestRunRow]:
-        """Get a backtest run by ID."""
+    async def get_by_id(self, run_id: UUID, lightweight: bool = False) -> Optional[BacktestRunRow]:
+        """Get a backtest run by ID.
+
+        Args:
+            run_id: The run UUID.
+            lightweight: If True, skip data_availability and equity_metrics
+                (large JSONB blobs) for faster loading.
+        """
+        if lightweight:
+            query = """
+                SELECT id, profile_name, config_snapshot,
+                       date_range_start, date_range_end,
+                       ticker, quantity,
+                       status, started_at, completed_at, error_message,
+                       NULL::jsonb AS data_availability,
+                       NULL::jsonb AS equity_metrics,
+                       summary,
+                       group_id
+                FROM backtest_runs
+                WHERE id = $1
+            """
+        else:
+            query = """
+                SELECT id, profile_name, config_snapshot,
+                       date_range_start, date_range_end,
+                       ticker, quantity,
+                       status, started_at, completed_at, error_message,
+                       data_availability, equity_metrics, summary,
+                       group_id
+                FROM backtest_runs
+                WHERE id = $1
+            """
+        row = await self.fetchrow(query, run_id)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
+
+    async def get_details(self, run_id: UUID) -> Optional[dict[str, JsonValue]]:
+        """Get only the heavy JSONB fields (data_availability, equity_metrics) for a run."""
         query = """
-            SELECT id, profile_name, config_snapshot,
-                   date_range_start, date_range_end,
-                   ticker, quantity,
-                   status, started_at, completed_at, error_message,
-                   data_availability, equity_metrics, summary,
-                   group_id
+            SELECT data_availability, equity_metrics
             FROM backtest_runs
             WHERE id = $1
         """
         row = await self.fetchrow(query, run_id)
-        return self._parse_run(cast(BacktestRunRow, row) if row else None)
+        if row is None:
+            return None
+        result: dict[str, JsonValue] = dict(row)
+        for field in ("data_availability", "equity_metrics"):
+            value = result.get(field)
+            if value and isinstance(value, str):
+                result[field] = json.loads(value)
+        return result
 
     async def get_latest_for_date(self, target_date: date) -> Optional[BacktestRunRow]:
         """

@@ -305,22 +305,11 @@ export function Backtest() {
       const latestRunMeta = runsResponse.runs[0] as BacktestRun | undefined
 
       if (latestRunMeta) {
+        // Pre-fill form from latest run metadata (lightweight, no full fetch)
         store.setDateRange(latestRunMeta.date_range_start, latestRunMeta.date_range_end)
         if (latestRunMeta.profile_name) {
           store.setSelectedProfile(latestRunMeta.profile_name)
         }
-
-        try {
-          const fullRun = await api.getBacktestRun(latestRunMeta.id)
-          if (fullRun.summary) {
-            const results = buildResultFromSummary(fullRun, fullRun.summary)
-            store.setResult(results, fullRun.id, fullRun.completed_at || null)
-          }
-        } catch (err) {
-          console.error('Failed to fetch full run:', err)
-        }
-
-        store.setResultsTab('run-0')
         setIsRehydrating(false)
         return
       }
@@ -388,7 +377,7 @@ export function Backtest() {
     // Check if this is a grouped run
     if (runMeta.group_id) {
       try {
-        // Fetch all runs in the group
+        // Fetch all runs in the group (need full config_snapshot for override labels)
         const groupResponse = await api.getBacktestRuns(10, 0, 'completed', false, runMeta.group_id)
         const groupRuns = groupResponse.runs
 
@@ -398,7 +387,6 @@ export function Backtest() {
           if (gr.summary) {
             res = buildResultFromSummary(gr, gr.summary)
           }
-          // Try to infer label from config diff (settings_override is in config_snapshot)
           const overrideInfo = gr.config_snapshot?.['_settings_override'] as Record<string, unknown> | undefined
           const label = overrideInfo ? generateOverrideLabel(overrideInfo) : (gr.profile_name || 'Run')
           return {
@@ -414,7 +402,6 @@ export function Backtest() {
           }
         })
 
-        // Ensure first slot is labeled "Base" if it has no override
         if (slots.length > 0 && Object.keys(slots[0].settingsOverride).length === 0) {
           slots[0].label = 'Base'
         }
@@ -425,24 +412,15 @@ export function Backtest() {
         console.error('Failed to load group runs:', err)
       }
     } else {
-      // Single run — same as before
+      // Single run — fetch lightweight (summary + config, no heavy JSONB)
       try {
-        const fullRun = await api.getBacktestRun(selectedPriorRunId)
-        store.setConfigSnapshot(fullRun.config_snapshot ?? null)
-        if (fullRun.summary) {
-          const results = buildResultFromSummary(fullRun, fullRun.summary)
-          store.setResult(results, fullRun.id, fullRun.completed_at || null)
+        const run = await api.getBacktestRun(selectedPriorRunId, true)
+        store.setConfigSnapshot(run.config_snapshot ?? null)
+        if (run.summary) {
+          const results = buildResultFromSummary(run, run.summary)
+          store.setResult(results, run.id, run.completed_at || null)
         } else {
-          const partial: BacktestResult = {
-            run_id: fullRun.id,
-            total_trades: 0, wins: 0, losses: 0, win_rate: 0,
-            total_pnl_dollars: 0, total_points: 0,
-            alerts_processed: 0,
-          }
-          if (fullRun.equity_metrics) {
-            partial.equity_metrics = fullRun.equity_metrics as BacktestResult['equity_metrics']
-          }
-          store.setResult(partial, fullRun.id, fullRun.completed_at || null)
+          store.setResult(null, run.id, run.completed_at || null)
         }
       } catch (err) {
         console.error('Failed to load run:', err)
@@ -452,6 +430,25 @@ export function Backtest() {
 
     store.setResultsTab('run-0')
     setIsRehydrating(false)
+
+    // Lazy-load heavy fields (equity_metrics, data_availability) in background
+    // Only needed for single runs (group runs already fetched full data above)
+    if (!runMeta.group_id) {
+      api.getBacktestRunDetails(selectedPriorRunId).then((details) => {
+        const { runs } = useBacktestStore.getState()
+        if (!runs[0]?.result) return
+        const updated = { ...runs[0].result }
+        if (details.equity_metrics) {
+          updated.equity_metrics = details.equity_metrics as BacktestResult['equity_metrics']
+        }
+        if (details.data_availability) {
+          const da = details.data_availability as { price_coverage?: BacktestResult['price_coverage']; context_data?: BacktestResult['context_data'] }
+          if (da.price_coverage) updated.price_coverage = da.price_coverage
+          if (da.context_data) updated.context_data = da.context_data
+        }
+        store.setRunSlot(0, { result: updated })
+      }).catch(() => { /* non-critical */ })
+    }
   }, [selectedPriorRunId, recentRuns, store])
 
   // Fetch config snapshot when profile tab is active
@@ -468,7 +465,7 @@ export function Backtest() {
     const fetchConfigSnapshot = async () => {
       setConfigSnapshotLoading(true)
       try {
-        const run = await api.getBacktestRun(currentRunId)
+        const run = await api.getBacktestRun(currentRunId, true)
         setConfigSnapshot(run.config_snapshot)
       } catch (err) {
         console.error('Failed to fetch config snapshot:', err)
@@ -645,12 +642,17 @@ export function Backtest() {
 
         let results = buildResultFromResponse(data)
 
-        // Fetch equity metrics
+        // Fetch equity metrics + data availability via details endpoint
         if (data.run_id) {
           try {
-            const run = await api.getBacktestRun(data.run_id)
-            if (run.equity_metrics) {
-              results = { ...results, equity_metrics: run.equity_metrics as BacktestResult['equity_metrics'] }
+            const details = await api.getBacktestRunDetails(data.run_id)
+            if (details.equity_metrics) {
+              results = { ...results, equity_metrics: details.equity_metrics as BacktestResult['equity_metrics'] }
+            }
+            if (details.data_availability) {
+              const da = details.data_availability as { price_coverage?: BacktestResult['price_coverage']; context_data?: BacktestResult['context_data'] }
+              if (da.price_coverage) results = { ...results, price_coverage: da.price_coverage }
+              if (da.context_data) results = { ...results, context_data: da.context_data }
             }
           } catch {
             // Non-critical
@@ -732,7 +734,7 @@ export function Backtest() {
             <div className="flex flex-col items-center gap-2">
               <div className="flex items-center gap-3">
                 <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
-                <div className="text-sm font-medium">Loading latest backtest results...</div>
+                <div className="text-sm font-medium">Loading backtest configuration...</div>
               </div>
               {rehydratingInfo && (
                 <div className="text-xs text-muted-foreground">{rehydratingInfo}</div>

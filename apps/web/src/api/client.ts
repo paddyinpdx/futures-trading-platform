@@ -667,8 +667,22 @@ class KeryxAPI {
     return this.request(path)
   }
 
-  async getBacktestRun(runId: string): Promise<BacktestRun> {
-    return this.request(`/backtest/runs/${runId}`)
+  async getBacktestRun(runId: string, lightweight = false): Promise<BacktestRun> {
+    const path = lightweight
+      ? `/backtest/runs/${runId}?lightweight=true`
+      : `/backtest/runs/${runId}`
+    return this.request(path)
+  }
+
+  async getBacktestRunDetails(
+    runId: string,
+  ): Promise<
+    {
+      data_availability: BacktestRun['data_availability']
+      equity_metrics: BacktestRun['equity_metrics']
+    }
+  > {
+    return this.request(`/backtest/runs/${runId}/details`)
   }
 
   async cancelBacktestRun(runId: string): Promise<void> {
