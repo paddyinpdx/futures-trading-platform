@@ -208,6 +208,7 @@ async def get_db_pool():
             # Create price provider with in-memory latest_prices from PriceService.
             # Checks memory first (updated every 1s), falls back to DB.
             price_provider = DbPriceProvider(db_pool, latest_prices=ps.latest_prices)
+            trading_engine.price_provider = price_provider
 
             # Store in app.state for dependency injection in routers
             app.state.db_pool = db_pool
