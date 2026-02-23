@@ -98,6 +98,27 @@ function getEnabledAlertTypes(configSnapshot: Record<string, unknown>): string[]
 }
 
 /**
+ * Convert a nested override object back to dot-notation text for the textarea.
+ * E.g., { qualification: { gates: { conviction_fading: { enabled: true } } } }
+ * becomes "qualification.gates.conviction_fading.enabled: true"
+ */
+function overrideToText(override: Record<string, unknown>): string {
+  const lines: string[] = []
+  const walk = (obj: Record<string, unknown>, path: string) => {
+    for (const [key, val] of Object.entries(obj)) {
+      const fullPath = path ? `${path}.${key}` : key
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        walk(val as Record<string, unknown>, fullPath)
+      } else {
+        lines.push(`${fullPath}: ${val}`)
+      }
+    }
+  }
+  walk(override, '')
+  return lines.join('\n')
+}
+
+/**
  * Generate a label from a settings override object.
  * Extracts leaf key-value pairs and joins them.
  */
@@ -393,7 +414,7 @@ export function Backtest() {
             label,
             profileName: gr.profile_name || '',
             settingsOverride: overrideInfo || {},
-            overrideText: '',
+            overrideText: overrideInfo ? overrideToText(overrideInfo) : '',
             result: res,
             runId: gr.id,
             completedAt: gr.completed_at || null,
@@ -896,7 +917,7 @@ export function Backtest() {
             <div className="h-8 w-px bg-border" />
 
             {/* Trading Profile + Variations */}
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <label className="text-xs text-muted-foreground shrink-0">Profile</label>
                 <Select
@@ -955,7 +976,7 @@ export function Backtest() {
                         disabled={loading}
                         placeholder="stop_loss_points: 3.0&#10;opposing_zone_wall: false"
                         rows={3}
-                        className={`flex-1 min-w-[350px] font-mono text-xs p-2 border rounded bg-background resize-y ${
+                        className={`flex-1 min-w-[350px] font-mono text-xs p-2 border rounded bg-background resize-y placeholder:text-muted-foreground/30 placeholder:italic ${
                           parseError ? 'border-red-500' : 'border-border'
                         }`}
                       />

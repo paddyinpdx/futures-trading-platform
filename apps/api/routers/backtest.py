@@ -75,8 +75,23 @@ async def run_backtest(
     # Get quantity from profile
     resolved_quantity = run_config.position.quantity
 
+    # Build config snapshot, preserving the original override for UI re-display
+    snapshot = run_config.model_dump()
+    effective_override: dict[str, JsonValue] = {}
+    if body.settings_override:
+        effective_override = deep_merge(
+            effective_override, cast(dict[str, JsonValue], body.settings_override)
+        )
+    if body.trade_alert_qualification:
+        effective_override = deep_merge(
+            effective_override,
+            {"qualification": cast(dict[str, JsonValue], body.trade_alert_qualification)},
+        )
+    if effective_override:
+        snapshot["_settings_override"] = effective_override
+
     run_record = await repos.backtest_runs.create(
-        config_snapshot=run_config.model_dump(),
+        config_snapshot=snapshot,
         date_range_start=date_start,
         date_range_end=date_end,
         ticker=resolved_ticker,
