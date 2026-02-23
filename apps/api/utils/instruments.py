@@ -10,7 +10,7 @@ including market holiday detection using the pandas_market_calendars library.
 """
 
 from collections.abc import Mapping
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from typing import Optional, TypedDict
 
@@ -492,8 +492,6 @@ def get_market_status(ticker: str) -> MarketStatusResult:
             market_close: str | None - ISO datetime when market closes/closed today
             reason: str | None - if closed, why (e.g., "Weekend", "Martin Luther King Jr. Day")
     """
-    from datetime import datetime
-
     # Get current time in ET (market timezone)
     now_et = datetime.now(ET_TZ)
     today = now_et.date()
@@ -509,33 +507,50 @@ def get_market_status(ticker: str) -> MarketStatusResult:
     market_open_dt = None
     market_close_dt = None
 
-    if is_trading_day:
-        try:
-            calendar = _get_market_calendar(exchange)
+    try:
+        calendar = _get_market_calendar(exchange)
+        now_utc = datetime.now(pytz.UTC)
+
+        if is_trading_day:
             schedule = calendar.schedule(start_date=today.isoformat(), end_date=today.isoformat())
 
             if not schedule.empty:
-                # Schedule has market_open and market_close columns (UTC timestamps)
                 market_open_utc = schedule.iloc[0]["market_open"]
                 market_close_utc = schedule.iloc[0]["market_close"]
 
-                # Convert to ISO strings
                 market_open_dt = market_open_utc.isoformat()
                 market_close_dt = market_close_utc.isoformat()
 
-                # Check if market is currently open
-                now_utc = datetime.now(pytz.UTC)
                 is_open = market_open_utc <= now_utc < market_close_utc
             else:
                 is_open = False
-        except Exception:  # noqa: BLE001 - fallback to hardcoded hours
-            # Fallback: use hardcoded hours if calendar fails
-            is_open = _check_market_hours_fallback(now_et, ticker)
-            # Set approximate hours
-            market_open_dt = now_et.replace(hour=9, minute=30, second=0, microsecond=0).isoformat()
-            market_close_dt = now_et.replace(hour=16, minute=0, second=0, microsecond=0).isoformat()
-    else:
-        is_open = False
+        else:
+            is_open = False
+
+        # For CME futures: if today's session is closed, check if the next
+        # Globex session has started.  CME sessions begin at 18:00 ET the
+        # evening before the trade date, so after today's 17:00 ET close
+        # the next session opens at 18:00 ET the same calendar evening.
+        if not is_open and exchange.startswith("CME"):
+            tomorrow = today + timedelta(days=1)
+            week_ahead = today + timedelta(days=7)
+            next_schedule = calendar.schedule(
+                start_date=tomorrow.isoformat(), end_date=week_ahead.isoformat()
+            )
+            if not next_schedule.empty:
+                next_open_utc = next_schedule.iloc[0]["market_open"]
+                next_close_utc = next_schedule.iloc[0]["market_close"]
+                if next_open_utc <= now_utc < next_close_utc:
+                    is_open = True
+                    is_trading_day = True
+                    reason = None
+                    market_open_dt = next_open_utc.isoformat()
+                    market_close_dt = next_close_utc.isoformat()
+
+    except Exception:  # noqa: BLE001 - fallback to hardcoded hours
+        is_open = _check_market_hours_fallback(now_et, ticker)
+        market_open_dt = now_et.replace(hour=9, minute=30, second=0, microsecond=0).isoformat()
+        market_close_dt = now_et.replace(hour=16, minute=0, second=0, microsecond=0).isoformat()
 
     from config.loader import load_fomc_dates
 
