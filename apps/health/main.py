@@ -1,7 +1,7 @@
 """
-Keryx Health Monitor — Proactive SMS alerts for system health.
+Keryx Health Monitor — Proactive push notifications for system health.
 
-Periodically checks health indicators and sends SMS via AWS SNS
+Periodically checks health indicators and sends push notifications via Pushover
 when status transitions occur (healthy→unhealthy or unhealthy→healthy).
 
 Market-awareness comes from the API's /health response (is_trading_day),
@@ -12,9 +12,7 @@ import asyncio
 import os
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
 
-import boto3
 import httpx
 
 from shared import log_error, log_info, log_warning
@@ -25,7 +23,8 @@ from shared import log_error, log_info, log_warning
 
 API_INTERNAL_URL = os.environ.get("API_INTERNAL_URL", "http://api:8000")
 WEBHOOK_PUBLIC_URL = os.environ.get("WEBHOOK_PUBLIC_URL", "https://alerts.keryx.io")
-SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
+PUSHOVER_APP_TOKEN = os.environ.get("PUSHOVER_APP_TOKEN", "")
+PUSHOVER_USER_KEY = os.environ.get("PUSHOVER_USER_KEY", "")
 CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "15"))
 FAILURE_THRESHOLD = int(os.environ.get("FAILURE_THRESHOLD", "2"))
 HTTP_TIMEOUT = 10.0
@@ -142,8 +141,10 @@ async def check_webhook(client: httpx.AsyncClient) -> tuple[bool, str]:
 
 
 # ---------------------------------------------------------------------------
-# SMS delivery
+# Notifications
 # ---------------------------------------------------------------------------
+
+PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json"
 
 
 async def send_tts(client: httpx.AsyncClient, message: str) -> None:
@@ -156,24 +157,32 @@ async def send_tts(client: httpx.AsyncClient, message: str) -> None:
         )
         log_info(f"TTS sent: {message}", "🔊")
     except Exception:
-        pass  # API may be down — SMS is the fallback
+        pass  # API may be down — push notification is the fallback
 
 
-def send_sms(sns_client: Any, message: str) -> None:  # type: ignore[explicit-any]  # boto3 SNS client
-    """Send SMS via AWS SNS topic."""
-    if not SNS_TOPIC_ARN:
-        log_warning(f"SNS_TOPIC_ARN not set, would send: {message}")
+async def send_push(client: httpx.AsyncClient, message: str) -> None:
+    """Send push notification via Pushover."""
+    if not PUSHOVER_APP_TOKEN or not PUSHOVER_USER_KEY:
+        log_warning(f"Pushover not configured, would send: {message}")
         return
 
     try:
-        sns_client.publish(
-            TopicArn=SNS_TOPIC_ARN,
-            Message=message,
-            Subject="Keryx Health",
+        resp = await client.post(
+            PUSHOVER_API_URL,
+            data={
+                "token": PUSHOVER_APP_TOKEN,
+                "user": PUSHOVER_USER_KEY,
+                "title": "Keryx Health",
+                "message": message,
+            },
+            timeout=10.0,
         )
-        log_info(f"SMS sent: {message}", "📱")
+        if resp.status_code == 200:
+            log_info(f"Push sent: {message}", "📱")
+        else:
+            log_error(f"Pushover API error: HTTP {resp.status_code} — {resp.text}")
     except Exception as e:
-        log_error(f"Failed to send SMS: {e}")
+        log_error(f"Failed to send push notification: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -217,7 +226,6 @@ async def get_trading_day_status(client: httpx.AsyncClient) -> bool | None:
 async def run_checks(
     states: dict[str, MonitorState],
     client: httpx.AsyncClient,
-    sns_client: Any,  # type: ignore[explicit-any]  # boto3 SNS client
     is_trading_day: bool,
 ) -> None:
     """Run health checks and handle state transitions."""
@@ -246,7 +254,7 @@ async def run_checks(
                 # Recovery transition
                 state.status = Status.HEALTHY
                 if state.last_alerted_status == Status.UNHEALTHY:
-                    send_sms(sns_client, f"[Keryx] {name} recovered")
+                    await send_push(client, f"[Keryx] {name} recovered")
                     await send_tts(client, f"{name} recovered")
                     state.last_alerted_status = Status.HEALTHY
                 log_info(f"{name}: recovered", "✅")
@@ -257,7 +265,7 @@ async def run_checks(
             if state.consecutive_failures >= FAILURE_THRESHOLD and state.status == Status.HEALTHY:
                 # Failure transition
                 state.status = Status.UNHEALTHY
-                send_sms(sns_client, f"[Keryx] {name} is down: {reason}")
+                await send_push(client, f"[Keryx] {name} is down: {reason}")
                 if name != "Keryx API":
                     await send_tts(client, f"{name} is down: {reason}")
                 state.last_alerted_status = Status.UNHEALTHY
@@ -280,13 +288,10 @@ async def main() -> None:
 
     states: dict[str, MonitorState] = {name: MonitorState(name=name) for name in ALL_MONITORS}
 
-    # Initialize SNS client (None if no credentials — logs warnings instead)
-    sns_client = None
-    try:
-        sns_client = boto3.client("sns")
-        log_info(f"SNS client initialized, topic={SNS_TOPIC_ARN or '(not set)'}", "📱")
-    except Exception as e:
-        log_warning(f"SNS client init failed (SMS disabled): {e}")
+    if PUSHOVER_APP_TOKEN and PUSHOVER_USER_KEY:
+        log_info("Pushover configured", "📱")
+    else:
+        log_warning("Pushover not configured (push notifications disabled)")
 
     was_non_trading = False
 
@@ -297,14 +302,14 @@ async def main() -> None:
 
             if is_trading_day is None:
                 # API unreachable — run always-on checks (which will catch API being down)
-                await run_checks(states, client, sns_client, is_trading_day=False)
+                await run_checks(states, client, is_trading_day=False)
                 was_non_trading = False
             elif not is_trading_day:
                 # Non-trading day — only run always-on monitors
                 if not was_non_trading:
                     log_info("Non-trading day — only checking API & Webhook", "🌙")
                     was_non_trading = True
-                await run_checks(states, client, sns_client, is_trading_day=False)
+                await run_checks(states, client, is_trading_day=False)
             else:
                 if was_non_trading:
                     log_info("Trading day — running all checks", "☀️")
@@ -312,7 +317,7 @@ async def main() -> None:
                     # Reset failure counts to avoid stale transitions
                     for state in states.values():
                         state.consecutive_failures = 0
-                await run_checks(states, client, sns_client, is_trading_day=True)
+                await run_checks(states, client, is_trading_day=True)
 
             await asyncio.sleep(CHECK_INTERVAL)
 
