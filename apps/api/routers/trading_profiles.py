@@ -8,6 +8,9 @@ from asyncpg.exceptions import UniqueViolationError
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 
+from datetime import datetime, timezone
+
+from events import ProfileConfigChangedEvent, get_event_bus
 from repositories import Repositories
 from schemas.responses import ProfileValidationResult
 from schemas.trading_profiles import (
@@ -142,6 +145,16 @@ async def update_profile(
 
     if profile:
         log_info(f"Profile '{name}' updated successfully")
+        if existing["is_active"]:
+            event_bus = get_event_bus()
+            await event_bus.publish(
+                "ProfileConfigChangedEvent",
+                ProfileConfigChangedEvent(
+                    profile_name=name,
+                    reason="settings_updated",
+                    timestamp=datetime.now(timezone.utc),
+                ),
+            )
     else:
         log_debug(f"Profile '{name}' update returned None")
 
@@ -189,6 +202,16 @@ async def activate_profile(
         raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
 
     log_info(f"Activated profile '{name}'")
+
+    event_bus = get_event_bus()
+    await event_bus.publish(
+        "ProfileConfigChangedEvent",
+        ProfileConfigChangedEvent(
+            profile_name=name,
+            reason="activated",
+            timestamp=datetime.now(timezone.utc),
+        ),
+    )
 
     return profile
 

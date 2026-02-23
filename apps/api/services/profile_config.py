@@ -7,14 +7,17 @@ typed configuration to TradeManager and related services.
 This service bridges the gap between database-stored profiles and
 the in-memory configuration used by the trading engine.
 
-DESIGN NOTE: No caching! All methods fetch fresh data from the database.
-DB calls are cheap and caching creates stale data bugs (e.g., profile
-quantity changes not being reflected in new trades).
+CACHING: Settings are cached in memory after first DB load. The cache
+is invalidated via invalidate_cache() when ProfileConfigChangedEvent
+is published (on profile update or activation). This avoids a DB query
+on every price tick while still reflecting changes promptly.
 
 BACKTEST OVERRIDE: During backtests, set_backtest_override() injects
 a frozen ProfileSettings snapshot. All get_*_settings() methods check
 the override first — this avoids duplicating "if backtest, use cache;
 else use profile service" branching in every subscriber/service.
+
+Lookup order: _backtest_override → _cached_settings → DB query.
 
 TYPE SAFETY: All methods return typed Pydantic models, not dicts.
 Validation happens immediately on load - if required fields are missing,
@@ -59,8 +62,9 @@ class ProfileConfigService:
 
     Only one profile can be active at a time (is_active=true).
 
-    IMPORTANT: All methods query fresh data from the database. No caching.
-    All methods return typed Pydantic models, not dicts.
+    Settings are cached in memory after first DB load and invalidated
+    via invalidate_cache() on profile changes. All methods return typed
+    Pydantic models, not dicts.
     """
 
     def __init__(self, db_pool: asyncpg.Pool, system_config: SystemConfigDict):
@@ -76,6 +80,7 @@ class ProfileConfigService:
         self.system_config = system_config
         self._profile_repo = TradingProfileRepository(db_pool)
         self._backtest_override: Optional[ProfileSettings] = None
+        self._cached_settings: Optional[ProfileSettings] = None
 
     def set_backtest_override(self, settings: ProfileSettings) -> None:
         """Set a frozen config snapshot to use during a backtest run.
@@ -88,6 +93,10 @@ class ProfileConfigService:
     def clear_backtest_override(self) -> None:
         """Remove the backtest override, restoring normal DB lookups."""
         self._backtest_override = None
+
+    def invalidate_cache(self) -> None:
+        """Clear the cached settings, forcing a fresh DB lookup on next access."""
+        self._cached_settings = None
 
     def _validate_settings(
         self, settings: dict[str, JsonValue], context: str = "profile"
@@ -150,7 +159,7 @@ class ProfileConfigService:
         """
         Get validated profile settings from active profile.
 
-        If a backtest override is set, returns it directly (already validated).
+        Lookup order: backtest override → in-memory cache → DB query.
 
         Returns:
             Validated ProfileSettings model
@@ -161,6 +170,9 @@ class ProfileConfigService:
         if self._backtest_override is not None:
             return self._backtest_override
 
+        if self._cached_settings is not None:
+            return self._cached_settings
+
         profile = await self._get_active_profile()
         if not profile:
             raise ProfileValidationError("No active trading profile found")
@@ -169,7 +181,9 @@ class ProfileConfigService:
         if not isinstance(settings, dict):
             raise ProfileValidationError(f"Profile '{profile['name']}' has invalid settings type")
 
-        return self._validate_settings(settings, f"profile '{profile['name']}'")
+        validated = self._validate_settings(settings, f"profile '{profile['name']}'")
+        self._cached_settings = validated
+        return validated
 
     def validate_snapshot(self, config_snapshot: dict[str, JsonValue]) -> ProfileSettings:
         """

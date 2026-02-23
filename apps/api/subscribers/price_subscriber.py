@@ -48,7 +48,7 @@ from events import (
     TradeSettingsChangedEvent,
 )
 from utils.instruments import is_market_hours_for_ticker
-from utils.logger import log_debug, log_error, log_info
+from utils.logger import log_debug, log_error, log_info, log_warning
 from services.tts_service import announce
 from utils.transformers import serialize_for_json
 from utils.tts_formatters import (
@@ -157,7 +157,7 @@ class TradeMonitoringSubscriber:
         # Resolve management flags — ProfileConfigService handles both
         # live (DB lookup) and backtest (override set by backtest_service).
         allow_opening_ext = False
-        close_at_eod = True
+        close_at_eod = False  # Safe default: don't force-close trades
         daily_loss_limit: float | None = None
         if self.get_profile_config_service:
             pcs = self.get_profile_config_service()
@@ -168,8 +168,9 @@ class TradeMonitoringSubscriber:
                         allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
                         close_at_eod = mgmt.close_trades_at_end_of_rth
                         daily_loss_limit = mgmt.daily_loss_limit
-                except Exception:  # noqa: BLE001 - graceful fallback
-                    pass
+                except Exception:  # noqa: BLE001 - event handler boundary
+                    log_warning("Failed to load management settings, skipping tick")
+                    return
 
         # Only check during market hours for this ticker (skip check for backtests)
         # Need extended hours if opening trades in ext hours OR if trades carry over (no EOD close)
@@ -564,7 +565,7 @@ class ProfileConfigChangedSubscriber:
         self.get_profile_config_service = get_profile_config_service
 
     async def handle(self, event: ProfileConfigChangedEvent) -> None:
-        """Handle profile config changes: reload config and announce via TTS."""
+        """Handle profile config changes: invalidate cache, reload config, announce via TTS."""
         profile_config = (
             self.get_profile_config_service()
             if self.get_profile_config_service is not None
@@ -573,9 +574,10 @@ class ProfileConfigChangedSubscriber:
 
         try:
             if profile_config:
-                # Validate new profile settings (no caching, so no need to "reload")
+                profile_config.invalidate_cache()
+                # Re-validate by loading fresh settings into cache
                 await profile_config.get_profile_settings()
-                log_info(f"Profile '{event.profile_name}' validated and now active")
+                log_info(f"Profile '{event.profile_name}' cache invalidated and reloaded")
 
             if event.reason == "activated":
                 msg = f"Trading profile changed to {event.profile_name}"
