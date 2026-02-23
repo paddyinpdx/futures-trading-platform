@@ -517,6 +517,16 @@ class AlertQualifierSubscriber:
                 market_conditions = cast(MarketConditionsDict, mc) if mc else None
                 price_series = event.time_context.prices
                 alert_time_val = event.time_context.current_time
+
+                # Inject dynamically computed conviction fading for backtest path.
+                # Overrides DB-sourced values and provides CF data for dates before
+                # the COND indicator started sending conviction fields (2025-12-16).
+                bull_f, bear_f = event.time_context.get_computed_conviction_fading(context_ticker)
+                if bull_f is not None or bear_f is not None:
+                    if market_conditions is None:
+                        market_conditions = cast(MarketConditionsDict, {})
+                    market_conditions["bull_conviction_fading"] = bull_f
+                    market_conditions["bear_conviction_fading"] = bear_f
             else:
                 # Live mode - query database via repositories
                 level_repo = LevelRepository(db_pool)

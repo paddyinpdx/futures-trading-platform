@@ -102,6 +102,118 @@ def build_candles_from_ticks(
     return sorted(candles.items())
 
 
+def build_candle_open_close_from_ticks(
+    ticks: list[tuple[datetime, float]],
+    interval_minutes: int,
+) -> list[tuple[datetime, float, float]]:
+    """
+    Aggregate tick data into candle open+close prices.
+
+    Same bucketing logic as build_candles_from_ticks but tracks both
+    the first (open) and last (close) price per bucket.
+
+    Args:
+        ticks: Sorted list of (timestamp, price) tuples
+        interval_minutes: Candle interval in minutes (e.g., 5 for 5m candles)
+
+    Returns:
+        List of (bar_close_time, open, close) tuples, sorted by time.
+    """
+    if not ticks or interval_minutes <= 0:
+        return []
+
+    interval = timedelta(minutes=interval_minutes)
+    # Track (open, close) per bucket
+    candles: dict[datetime, tuple[float, float]] = {}
+
+    for ts, price in ticks:
+        total_minutes = ts.hour * 60 + ts.minute
+        bucket_minutes = (total_minutes // interval_minutes) * interval_minutes
+        bucket_start = ts.replace(
+            hour=bucket_minutes // 60,
+            minute=bucket_minutes % 60,
+            second=0,
+            microsecond=0,
+        )
+        bar_close_time = bucket_start + interval
+
+        if bar_close_time in candles:
+            # Keep original open, update close
+            candles[bar_close_time] = (candles[bar_close_time][0], price)
+        else:
+            # First tick in bucket → both open and close
+            candles[bar_close_time] = (price, price)
+
+    return [(t, o, c) for t, (o, c) in sorted(candles.items())]
+
+
+def compute_conviction_fading(
+    candles: list[tuple[datetime, float, float]],
+    sma_period: int = 10,
+    lookback: int = 5,
+    threshold: float = 0.7,
+) -> list[tuple[datetime, bool, bool]]:
+    """
+    Compute conviction fading from candle open/close data.
+
+    Mirrors the Pine Script logic:
+        bullBody = max(close - open, 0)
+        bearBody = max(open - close, 0)
+        avgBullBody = SMA(bullBody, sma_period)
+        avgBearBody = SMA(bearBody, sma_period)
+        bullConvictionFading = avgBullBody < avgBullBody[lookback] * threshold
+                               AND avgBullBody[lookback] > 0
+        bearConvictionFading = avgBearBody < avgBearBody[lookback] * threshold
+                               AND avgBearBody[lookback] > 0
+
+    Args:
+        candles: List of (bar_time, open, close) tuples, chronologically sorted
+        sma_period: Period for SMA of body sizes (default 10)
+        lookback: How many bars back to compare the SMA (default 5)
+        threshold: Fraction threshold for fading (default 0.7)
+
+    Returns:
+        List of (bar_time, bull_conviction_fading, bear_conviction_fading) tuples.
+        Only bars with enough history (sma_period + lookback - 1) produce results.
+    """
+    if not candles:
+        return []
+
+    n = len(candles)
+
+    # Compute directional body sizes
+    bull_bodies = [max(close - open_, 0.0) for _, open_, close in candles]
+    bear_bodies = [max(open_ - close, 0.0) for _, open_, close in candles]
+
+    # Compute running SMAs
+    avg_bull = compute_sma(bull_bodies, sma_period)
+    avg_bear = compute_sma(bear_bodies, sma_period)
+
+    # Minimum bars needed: sma_period - 1 (for first SMA) + lookback (for comparison)
+    min_bars = sma_period - 1 + lookback
+
+    result: list[tuple[datetime, bool, bool]] = []
+    for i in range(n):
+        if i < min_bars or avg_bull[i] is None or avg_bull[i - lookback] is None:
+            result.append((candles[i][0], False, False))
+            continue
+
+        # Type narrowing: we checked for None above
+        curr_bull = avg_bull[i]
+        prev_bull = avg_bull[i - lookback]
+        curr_bear = avg_bear[i]
+        prev_bear = avg_bear[i - lookback]
+        assert curr_bull is not None and prev_bull is not None
+        assert curr_bear is not None and prev_bear is not None
+
+        bull_fading = prev_bull > 0 and curr_bull < prev_bull * threshold
+        bear_fading = prev_bear > 0 and curr_bear < prev_bear * threshold
+
+        result.append((candles[i][0], bull_fading, bear_fading))
+
+    return result
+
+
 def compute_ema(
     closes: list[float],
     period: int,

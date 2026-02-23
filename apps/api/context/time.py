@@ -769,6 +769,70 @@ class TimeContext:
             return None
         return series[idx][1]
 
+    def get_computed_conviction_fading(self, ticker: str) -> tuple[Optional[bool], Optional[bool]]:
+        """
+        Compute conviction fading from pre-loaded price data at current_time.
+
+        Lazily computes and caches the full conviction fading series from 5m
+        candles (warmup + day prices). Subsequent lookups are bisect-based.
+
+        Args:
+            ticker: Ticker symbol (must match context ticker)
+
+        Returns:
+            (bull_conviction_fading, bear_conviction_fading) at current_time,
+            or (None, None) if insufficient data.
+        """
+        if ticker != self.ticker:
+            return None, None
+
+        if not self.current_time or not self.prices:
+            return None, None
+
+        from utils.indicators import build_candle_open_close_from_ticks, compute_conviction_fading
+
+        cache_key_bull = "cf_bull_fading"
+        cache_key_bear = "cf_bear_fading"
+
+        if cache_key_bull not in self._computed_emas:
+            all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
+            candles = build_candle_open_close_from_ticks(all_prices, 5)
+
+            if not candles:
+                return None, None
+
+            cf_series = compute_conviction_fading(candles)
+
+            bull_series: list[tuple[datetime, float]] = []
+            bear_series: list[tuple[datetime, float]] = []
+            bull_ts: list[datetime] = []
+            bear_ts: list[datetime] = []
+            for bar_time, bull_f, bear_f in cf_series:
+                bull_series.append((bar_time, 1.0 if bull_f else 0.0))
+                bear_series.append((bar_time, 1.0 if bear_f else 0.0))
+                bull_ts.append(bar_time)
+                bear_ts.append(bar_time)
+
+            self._computed_emas[cache_key_bull] = bull_series
+            self._computed_emas_ts[cache_key_bull] = bull_ts
+            self._computed_emas[cache_key_bear] = bear_series
+            self._computed_emas_ts[cache_key_bear] = bear_ts
+
+        # Bisect lookup for bull
+        bull_series = self._computed_emas[cache_key_bull]
+        bear_series = self._computed_emas[cache_key_bear]
+        if not bull_series:
+            return None, None
+
+        ts_list = self._computed_emas_ts[cache_key_bull]
+        idx = bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None, None
+
+        bull_val = bull_series[idx][1] > 0.5
+        bear_val = bear_series[idx][1] > 0.5
+        return bull_val, bear_val
+
     def get_computed_vwap_band(self, ticker: str, anchor_type: str, band: str) -> Optional[float]:
         """
         Get VWAP std dev band value at current_time.
