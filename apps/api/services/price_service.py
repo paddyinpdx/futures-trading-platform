@@ -133,8 +133,10 @@ class PriceService:
 
                 for ticker in PRICE_POLLING_TICKERS:
                     try:
-                        # Skip if outside market hours for this ticker
-                        if not is_market_hours_for_ticker(ticker):
+                        # Skip if outside market hours for this ticker.
+                        # Futures use extended hours (full Globex session) so prices
+                        # display in the header whenever the market is actually open.
+                        if not is_market_hours_for_ticker(ticker, allow_extended_hours=True):
                             continue
 
                         # Read from IBKR's cached Ticker (non-blocking)
