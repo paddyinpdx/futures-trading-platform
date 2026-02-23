@@ -2917,7 +2917,7 @@ class TradeService:
 
             # Get closed trades using Effective State logic (matches REST endpoint)
             # This properly filters by latest backtest run, avoiding P&L from old runs
-            closed_trades = await self.repos.get_closed_trades_for_date(today_date, today_start)
+            closed_trades = await self.repos.get_trades_for_date("closed", today_date, today_start)
             closed_count = len(closed_trades)
 
             # Sum P&L and points from the properly filtered closed trades

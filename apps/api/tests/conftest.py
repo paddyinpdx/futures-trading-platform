@@ -24,6 +24,7 @@ NEVER run tests against production (port 8000/5440). Production data is sacrosan
 
 import asyncio
 import os
+from datetime import date as _date
 from datetime import datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -267,6 +268,7 @@ class TestDataHelper:
         self._created_alerts = []
         self._created_levels = []
         self._created_trade_exits = []
+        self._created_backtest_runs = []
 
     async def create_trade(
         self,
@@ -281,6 +283,8 @@ class TestDataHelper:
         exit_reason: str = "price_stop",
         quantity: int = 1,
         peak_pnl_pts: float = 0.0,
+        backtest_run_id: str | None = None,
+        price_source: str = "test",
     ) -> str:
         """Create a test trade and return its ID.
 
@@ -321,6 +325,10 @@ class TestDataHelper:
         )
 
         # Create the trade (direction uses long/short)
+        from uuid import UUID as _UUID
+
+        bt_run_uuid: _UUID | None = _UUID(backtest_run_id) if backtest_run_id else None
+
         await self.pool.execute(
             """
             INSERT INTO trades (
@@ -328,13 +336,13 @@ class TestDataHelper:
                 entry_price, exit_price, exit_settings, status,
                 peak_pnl_pts, max_drawdown_pts, tighter_stop_triggered, price_source,
                 quantity, initial_quantity, remaining_quantity,
-                closed_at, pnl_points
+                closed_at, pnl_points, backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12, $13,
                 $14, $15, $16,
-                $17, $18
+                $17, $18, $19
             )
             """,
             trade_id,
@@ -349,12 +357,13 @@ class TestDataHelper:
             Decimal(str(peak_pnl_pts)),
             Decimal("0"),
             False,
-            "test",
+            price_source,
             quantity,
             quantity,
             0 if status == "closed" else quantity,
             closed_at,
             Decimal(str(pnl_points)) if pnl_points is not None else None,
+            bt_run_uuid,
         )
         self._created_trades.append(trade_id)
 
@@ -427,6 +436,45 @@ class TestDataHelper:
 
         return str(alert_id)
 
+    async def insert_backtest_run(
+        self,
+        date_start: str,
+        date_end: str | None = None,
+        status: str = "completed",
+        ticker: str = "MES",
+    ) -> str:
+        """Create a minimal backtest_runs row and return its ID.
+
+        Creates a completed backtest run so effective-state logic picks it up.
+        """
+        run_id = uuid4()
+        if date_end is None:
+            date_end = date_start
+
+        completed_at = datetime.now() if status == "completed" else None
+
+        # asyncpg requires proper date objects, not strings
+        start_date = _date.fromisoformat(date_start)
+        end_date = _date.fromisoformat(date_end)
+
+        await self.pool.execute(
+            """
+            INSERT INTO backtest_runs (
+                id, config_snapshot, date_range_start, date_range_end,
+                ticker, status, completed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            """,
+            run_id,
+            '{"qualification": {"gates": {}}}',
+            start_date,
+            end_date,
+            ticker,
+            status,
+            completed_at,
+        )
+        self._created_backtest_runs.append(run_id)
+        return str(run_id)
+
     async def get_trades_for_run(self, run_id: str) -> list[dict]:
         """
         Get all trades associated with a backtest run.
@@ -471,6 +519,14 @@ class TestDataHelper:
                 self._created_alerts,
             )
             self._created_alerts = []
+
+        # Delete backtest runs
+        if self._created_backtest_runs:
+            await self.pool.execute(
+                "DELETE FROM backtest_runs WHERE id = ANY($1::uuid[])",
+                self._created_backtest_runs,
+            )
+            self._created_backtest_runs = []
 
         # Delete levels
         if self._created_levels:

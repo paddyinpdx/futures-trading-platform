@@ -12,6 +12,7 @@ Usage:
         return await repos.levels.get_current("SPX")
 """
 
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
 from typing import Literal, Optional
 from uuid import UUID
@@ -274,23 +275,11 @@ class Repositories:
 
         return all_trades
 
-    async def get_closed_trades_for_dashboard(
-        self, today_date: date, today_start: datetime
-    ) -> list[TradeRowWithContext]:
-        """Get closed trades for dashboard display. Delegates to get_trades_for_date."""
-        return await self.get_trades_for_date("closed", today_date, today_start)
-
-    async def get_closed_trades_for_date(
-        self, target_date: date, day_start: datetime
-    ) -> list[TradeRowWithContext]:
-        """Get closed trades for a date using EFFECTIVE STATE. Delegates to get_trades_for_date."""
-        return await self.get_trades_for_date("closed", target_date, day_start)
-
     async def get_alert_stats_for_date(self, target_date, day_start) -> QualificationStatsDict:
         """
         Get alert statistics for a specific date using EFFECTIVE STATE.
 
-        Follows the same pattern as get_closed_trades_for_date:
+        Follows the same effective-state pattern:
         - If a backtest run exists for the date, count qualifications from that run
         - Otherwise, count live qualifications
 
@@ -329,7 +318,7 @@ class Repositories:
         """
         Get daily realized P&L using EFFECTIVE STATE.
 
-        Follows the same pattern as get_closed_trades_for_date:
+        Follows the same effective-state pattern:
         - If backtest_run_id is provided (backtest mode), delegates directly
           to trades.get_daily_realized_pnl() — backtest is already isolated.
         - For live mode: if a completed backtest exists for this date,
@@ -385,6 +374,32 @@ class Repositories:
             # No backtest — all non-backtest trades
             return await self.trades.get_daily_realized_pnl(day_start, opened_after=opened_after)
 
+    async def _get_effective_state_trades(
+        self,
+        target_date: date,
+        fetch_for_run: Callable[[UUID], Awaitable[list[TradeRowWithContext]]],
+        fetch_live_after: Callable[[datetime], Awaitable[list[TradeRowWithContext]]],
+        fetch_no_backtest: Callable[[], Awaitable[list[TradeRowWithContext]]],
+    ) -> list[TradeRowWithContext]:
+        """
+        Shared effective-state pattern for trade queries.
+
+        1. Look up latest backtest run for date
+        2. If run exists: get backtest trades + live trades after completed_at
+        3. If no run: get non-backtest trades
+        """
+        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
+
+        if latest_run:
+            backtest_trades = await fetch_for_run(latest_run["id"])
+            completed_at = latest_run.get("completed_at")
+            if completed_at:
+                live_after = await fetch_live_after(completed_at)
+                return backtest_trades + live_after
+            return backtest_trades
+        else:
+            return await fetch_no_backtest()
+
     async def get_carried_over_trades_for_date(
         self, target_date: date, day_start: datetime
     ) -> list[TradeRowWithContext]:
@@ -394,30 +409,18 @@ class Repositories:
         Carried-over trades are opened on this date but closed on a later date
         (or still open). Follows the same backtest effective state pattern as
         get_trades_for_date().
-
-        Args:
-            target_date: The date to check for backtest runs (date object)
-            day_start: Start of the day as datetime
-
-        Returns:
-            List of carried-over trade rows with context
         """
         day_end = day_start + timedelta(days=1)
-        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
-
-        if latest_run:
-            backtest_trades = await self.trades.get_carried_over_trades(
-                day_start, day_end, backtest_run_id=latest_run["id"]
-            )
-            completed_at = latest_run.get("completed_at")
-            if completed_at:
-                live_after = await self.trades.get_carried_over_trades(
-                    day_start, day_end, opened_after=completed_at
-                )
-                return backtest_trades + live_after
-            return backtest_trades
-        else:
-            return await self.trades.get_carried_over_trades(day_start, day_end)
+        return await self._get_effective_state_trades(
+            target_date,
+            fetch_for_run=lambda run_id: self.trades.get_carried_over_trades(
+                day_start, day_end, backtest_run_id=run_id
+            ),
+            fetch_live_after=lambda completed_at: self.trades.get_carried_over_trades(
+                day_start, day_end, opened_after=completed_at
+            ),
+            fetch_no_backtest=lambda: self.trades.get_carried_over_trades(day_start, day_end),
+        )
 
     async def get_open_positions_carried_in_for_date(
         self, target_date: date, day_start: datetime
@@ -426,31 +429,18 @@ class Repositories:
         Get trades that carried into this date as open positions, using EFFECTIVE STATE.
 
         These are trades opened BEFORE this date that were still active (open or
-        closed on/after this date). Follows the same backtest effective state pattern
-        as get_trades_for_date().
-
-        Args:
-            target_date: The date to check for backtest runs (date object)
-            day_start: Start of the day as datetime
-
-        Returns:
-            List of carried-in trade rows with context
+        closed on/after this date).
         """
-        latest_run = await self.backtest_runs.get_latest_for_date(target_date)
-
-        if latest_run:
-            backtest_trades = await self.trades.get_open_trades_carried_in(
-                day_start, backtest_run_id=latest_run["id"]
-            )
-            completed_at = latest_run.get("completed_at")
-            if completed_at:
-                live_after = await self.trades.get_open_trades_carried_in(
-                    day_start, opened_after=completed_at
-                )
-                return backtest_trades + live_after
-            return backtest_trades
-        else:
-            return await self.trades.get_open_trades_carried_in(day_start)
+        return await self._get_effective_state_trades(
+            target_date,
+            fetch_for_run=lambda run_id: self.trades.get_open_trades_carried_in(
+                day_start, backtest_run_id=run_id
+            ),
+            fetch_live_after=lambda completed_at: self.trades.get_open_trades_carried_in(
+                day_start, opened_after=completed_at
+            ),
+            fetch_no_backtest=lambda: self.trades.get_open_trades_carried_in(day_start),
+        )
 
     @classmethod
     def create(cls, db) -> "Repositories":

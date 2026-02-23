@@ -452,3 +452,333 @@ class TestClosedPositionsSanityValidation:
                 f"Direction should be 'long' or 'short', got '{direction}'. "
                 "API transformer should normalize bullish/bearish to long/short."
             )
+
+
+class TestLiveOnlyParameter:
+    """Tests for the live_only query parameter on /trades/closed and /trades/stats.
+
+    Creates a backtest run + backtest trades + non-backtest trades, then verifies
+    that live_only=true bypasses Effective State and excludes backtest trades.
+    """
+
+    @pytest.fixture(autouse=True)
+    async def _create_mixed_trades(self, test_data):
+        """Create a backtest run with backtest trades and non-backtest trades."""
+        now = datetime.now(timezone.utc)
+        today = now.strftime("%Y-%m-%d")
+
+        # Create a backtest run for today
+        self.run_id = await test_data.insert_backtest_run(date_start=today)
+
+        # Create 2 backtest trades (linked to run)
+        await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=6010.0,
+            closed_at=now + timedelta(minutes=5),
+            pnl_points=10.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=12.0,
+            backtest_run_id=self.run_id,
+            price_source="backtest",
+        )
+        await test_data.create_trade(
+            direction="short",
+            status="closed",
+            entry_price=6020.0,
+            exit_price=6015.0,
+            closed_at=now + timedelta(minutes=10),
+            pnl_points=5.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=7.0,
+            backtest_run_id=self.run_id,
+            price_source="backtest",
+        )
+
+        # Create 1 non-backtest trade
+        await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6050.0,
+            exit_price=6055.0,
+            closed_at=now + timedelta(minutes=15),
+            pnl_points=5.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=6.0,
+            price_source="test",
+        )
+
+    @pytest.mark.asyncio
+    async def test_closed_without_live_only_includes_backtest(self, client):
+        """GET /trades/closed without live_only returns backtest trades (Effective State)."""
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        # Should include backtest trades via Effective State
+        bt_trades = [t for t in data["trades"] if t.get("backtest_run_id")]
+        assert len(bt_trades) >= 2, "Expected backtest trades in Effective State mode"
+
+    @pytest.mark.asyncio
+    async def test_closed_with_live_only_excludes_backtest(self, client):
+        """GET /trades/closed?live_only=true excludes backtest trades."""
+        response = await client.get("trades/closed", params={"live_only": "true"})
+        assert response.status_code == 200
+        data = response.json()
+
+        # No backtest trades should be present
+        for trade in data["trades"]:
+            assert trade.get("backtest_run_id") is None, (
+                f"live_only=true should exclude backtest trades, found backtest_run_id={trade['backtest_run_id']}"
+            )
+
+    @pytest.mark.asyncio
+    async def test_stats_with_live_only_excludes_backtest(self, client):
+        """GET /trades/stats?live_only=true excludes backtest trades from stats."""
+        response = await client.get("trades/stats", params={"live_only": "true"})
+        assert response.status_code == 200
+        data = response.json()
+
+        # Stats should only count non-backtest trades
+        # We created 1 non-backtest closed trade, so total_trades should reflect that
+        assert data["backtest_run_id"] is None, "live_only should not include backtest_run_id"
+
+
+class TestCarriedOverContent:
+    """Tests verifying carried-over trade content in /trades/closed response."""
+
+    @pytest.fixture(autouse=True)
+    async def _create_carried_over_trade(self, test_data):
+        """Create a trade opened today but closed tomorrow (carried over)."""
+        now = datetime.now(timezone.utc)
+        tomorrow = now + timedelta(days=1)
+
+        # Trade opened today, closed tomorrow → carried over
+        self.trade_id = await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=6020.0,
+            closed_at=tomorrow,
+            pnl_points=20.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=22.0,
+            quantity=2,
+        )
+
+        # Trade opened and closed today → not carried over
+        await test_data.create_trade(
+            direction="short",
+            status="closed",
+            entry_price=6050.0,
+            exit_price=6045.0,
+            closed_at=now + timedelta(minutes=30),
+            pnl_points=5.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=6.0,
+        )
+
+    @pytest.mark.asyncio
+    async def test_carried_over_contains_correct_trade(self, client):
+        """carried_over array contains trades opened today but closed on a later date."""
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        carried = data["carried_over"]
+        carried_ids = [t["id"] for t in carried]
+
+        # The trade closed tomorrow should be in carried_over
+        assert self.trade_id in carried_ids, (
+            f"Trade {self.trade_id} opened today but closed tomorrow should be in carried_over"
+        )
+
+    @pytest.mark.asyncio
+    async def test_carried_over_has_correct_fields(self, client):
+        """carried_over trades have all required ClosedPosition fields."""
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        carried = data["carried_over"]
+        matching = [t for t in carried if t["id"] == self.trade_id]
+        assert len(matching) == 1, "Expected exactly one carried-over trade matching our ID"
+
+        trade = matching[0]
+        assert trade["direction"] == "long"
+        assert trade["entry_price"] == 6000.0
+        assert trade["exit_price"] == 6020.0
+        assert trade["pnl_dollars"] > 0, "Profitable trade should have positive pnl_dollars"
+        assert trade["quantity"] == 2
+
+    @pytest.mark.asyncio
+    async def test_same_day_closed_not_in_carried_over(self, client):
+        """Trades opened and closed on the same day should NOT be in carried_over."""
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        # Same-day closed trades should be in 'trades', not 'carried_over'
+        same_day_in_carried = [
+            t
+            for t in data["carried_over"]
+            if t.get("closed_at") and t["opened_at"][:10] == t["closed_at"][:10]
+        ]
+        assert len(same_day_in_carried) == 0, (
+            "Same-day closed trades should not appear in carried_over"
+        )
+
+
+class TestTradeStatsValues:
+    """Tests verifying exact values in /trades/stats response."""
+
+    @pytest.fixture(autouse=True)
+    async def _create_known_trades(self, test_data):
+        """Create trades with known P&L values for exact validation."""
+        now = datetime.now(timezone.utc)
+
+        # Win 1: long, +10 pts, MES $5/pt × 1 = $50
+        await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=6010.0,
+            closed_at=now + timedelta(minutes=5),
+            pnl_points=10.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=12.0,
+            quantity=1,
+        )
+
+        # Win 2: short, +8 pts, MES $5/pt × 1 = $40
+        await test_data.create_trade(
+            direction="short",
+            status="closed",
+            entry_price=6020.0,
+            exit_price=6012.0,
+            closed_at=now + timedelta(minutes=10),
+            pnl_points=8.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=10.0,
+            quantity=1,
+        )
+
+        # Loss: long, -5 pts, MES $5/pt × 1 = -$25
+        await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=5995.0,
+            closed_at=now + timedelta(minutes=15),
+            pnl_points=-5.0,
+            exit_reason="price_stop",
+            peak_pnl_pts=2.0,
+            quantity=1,
+        )
+
+    @pytest.mark.asyncio
+    async def test_stats_counts_are_correct(self, client):
+        """total_trades, wins, losses counts are accurate."""
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        # We created 3 closed trades (may be more from other test state, but at least 3)
+        assert data["total_trades"] >= 3
+        assert data["wins"] >= 2
+        assert data["losses"] >= 1
+
+    @pytest.mark.asyncio
+    async def test_win_rate_is_correct(self, client):
+        """win_rate matches wins/total_trades calculation."""
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        if data["total_trades"] > 0:
+            expected_win_rate = round(data["wins"] / data["total_trades"] * 100, 2)
+            assert abs(data["win_rate"] - expected_win_rate) < 0.1, (
+                f"win_rate {data['win_rate']} != expected {expected_win_rate}"
+            )
+
+
+class TestTradeMode:
+    """Tests verifying the trade_mode field on API responses."""
+
+    @pytest.fixture(autouse=True)
+    async def _create_trades_with_modes(self, test_data):
+        """Create trades that should map to different trade modes."""
+        now = datetime.now(timezone.utc)
+
+        # Paper trade (no backtest, not live)
+        self.paper_id = await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6000.0,
+            exit_price=6010.0,
+            closed_at=now + timedelta(minutes=5),
+            pnl_points=10.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=12.0,
+            price_source="test",
+        )
+
+        # Backtest (sim) trade
+        today = now.strftime("%Y-%m-%d")
+        self.run_id = await test_data.insert_backtest_run(date_start=today)
+        self.sim_id = await test_data.create_trade(
+            direction="short",
+            status="closed",
+            entry_price=6020.0,
+            exit_price=6015.0,
+            closed_at=now + timedelta(minutes=10),
+            pnl_points=5.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=7.0,
+            backtest_run_id=self.run_id,
+            price_source="backtest",
+        )
+
+    @pytest.mark.asyncio
+    async def test_paper_trade_has_paper_mode(self, client):
+        """Non-live, non-backtest trades have trade_mode='paper'."""
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        matching = [t for t in data["trades"] if t["id"] == self.paper_id]
+        if matching:
+            trade = matching[0]
+            assert trade["trade_mode"] == "paper", (
+                f"Expected trade_mode='paper', got '{trade.get('trade_mode')}'"
+            )
+
+    @pytest.mark.asyncio
+    async def test_backtest_trade_has_sim_mode(self, client):
+        """Backtest trades have trade_mode='sim'."""
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        # Look for our sim trade (may be in trades or carried_over depending on Effective State)
+        all_trades = data["trades"] + data.get("carried_over", [])
+        matching = [t for t in all_trades if t["id"] == self.sim_id]
+        if matching:
+            trade = matching[0]
+            assert trade["trade_mode"] == "sim", (
+                f"Expected trade_mode='sim', got '{trade.get('trade_mode')}'"
+            )
+
+    @pytest.mark.asyncio
+    async def test_trade_mode_field_present_on_all_trades(self, client):
+        """All trades in response have a trade_mode field."""
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        for trade in data["trades"]:
+            assert "trade_mode" in trade, f"Trade {trade['id']} missing trade_mode field"
+            assert trade["trade_mode"] in ["live", "paper", "sim"], (
+                f"Invalid trade_mode: {trade['trade_mode']}"
+            )

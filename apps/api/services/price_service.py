@@ -262,7 +262,7 @@ class PriceService:
         try:
             price_repo = PriceRepository(db_pool)
             inserted = await price_repo.insert_prices_batch(to_flush)
-            log_info(f"Flushed {inserted}/{len(to_flush)} prices to DB")
+            log_debug(f"Flushed {inserted}/{len(to_flush)} prices to DB")
         except Exception as e:  # noqa: BLE001 - DB flush failure
             log_error(f"Failed to flush prices to DB: {e}")
 

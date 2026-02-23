@@ -228,6 +228,10 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
     if not ticker:
         raise ValueError(f"Trade {trade.get('id')} missing required 'ticker' field")
 
+    is_live = trade.get("live", False)
+    backtest_run_id = trade.get("backtest_run_id")
+    trade_mode = "live" if is_live else ("sim" if backtest_run_id else "paper")
+
     return {
         "id": str(trade["id"]),
         "opened_at": trade["opened_at"].isoformat(),
@@ -236,7 +240,8 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "direction": get_direction(trade),
         "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
         "tighter_stop_triggered": trade.get("tighter_stop_triggered", False),
-        "is_live": trade.get("live", False),
+        "is_live": is_live,
+        "trade_mode": trade_mode,
         "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
         "qualification_details": _merge_qualification_trace(
@@ -250,7 +255,7 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "contract_multiplier": get_contract_multiplier(ticker),
         "quantity": trade.get("quantity", 1),
         "initial_quantity": trade.get("initial_quantity") or trade.get("quantity", 1),
-        "backtest_run_id": str(trade["backtest_run_id"]) if trade.get("backtest_run_id") else None,
+        "backtest_run_id": str(backtest_run_id) if backtest_run_id else None,
     }
 
 
