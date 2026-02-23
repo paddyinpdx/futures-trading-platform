@@ -88,13 +88,17 @@ _PUBLIC_PATHS = frozenset(
         "/docs",
         "/openapi.json",
         "/redoc",
+        "/alerts/check-qual-data",
     }
 )
+
+# Path prefixes that never require auth (internal-use endpoints)
+_PUBLIC_PREFIXES = ("/health", "/tts/")
 
 
 def _is_public_path(path: str) -> bool:
     """Check if the request path is public (no auth required)."""
-    return path in _PUBLIC_PATHS or path.startswith("/health")
+    return path in _PUBLIC_PATHS or path.startswith(_PUBLIC_PREFIXES)
 
 
 async def require_auth(request: Request) -> None:

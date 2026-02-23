@@ -150,12 +150,15 @@ PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json"
 async def send_tts(client: httpx.AsyncClient, message: str) -> None:
     """Announce health transition via TTS. Silently fails if API is unreachable."""
     try:
-        await client.post(
+        resp = await client.post(
             f"{API_INTERNAL_URL}/tts/announce",
             json={"message": message},
             timeout=5.0,
         )
-        log_info(f"TTS sent: {message}", "🔊")
+        if resp.status_code == 200:
+            log_info(f"TTS sent: {message}", "🔊")
+        else:
+            log_warning(f"TTS failed: HTTP {resp.status_code}")
     except Exception:
         pass  # API may be down — push notification is the fallback
 
@@ -195,7 +198,7 @@ ALWAYS_ON_MONITORS = {
     "Alerts Webhook": check_webhook,
 }
 
-# Market-hours monitors: only checked when is_trading_day is true
+# Market-hours monitors: only checked when is_market_open is true
 MARKET_HOURS_MONITORS = {
     "IBKR": check_ibkr,
     "Levels Data": check_levels_data,
@@ -209,15 +212,15 @@ ALL_MONITORS = {**ALWAYS_ON_MONITORS, **MARKET_HOURS_MONITORS}
 # ---------------------------------------------------------------------------
 
 
-async def get_trading_day_status(client: httpx.AsyncClient) -> bool | None:
-    """Get is_trading_day from the API health endpoint.
+async def get_market_open_status(client: httpx.AsyncClient) -> bool | None:
+    """Get is_market_open from the API health endpoint.
 
     Returns None if the API is unreachable (checks will still run for always-on monitors).
     """
     try:
         resp = await client.get(f"{API_INTERNAL_URL}/health")
         if resp.status_code == 200:
-            return resp.json().get("is_trading_day", False)
+            return resp.json().get("is_market_open", False)
     except Exception:
         pass
     return None
@@ -226,12 +229,12 @@ async def get_trading_day_status(client: httpx.AsyncClient) -> bool | None:
 async def run_checks(
     states: dict[str, MonitorState],
     client: httpx.AsyncClient,
-    is_trading_day: bool,
+    is_market_open: bool,
 ) -> None:
     """Run health checks and handle state transitions."""
     # Determine which monitors to run
     monitors_to_run = dict(ALWAYS_ON_MONITORS)
-    if is_trading_day:
+    if is_market_open:
         monitors_to_run.update(MARKET_HOURS_MONITORS)
 
     results = await asyncio.gather(
@@ -293,31 +296,31 @@ async def main() -> None:
     else:
         log_warning("Pushover not configured (push notifications disabled)")
 
-    was_non_trading = False
+    was_market_closed = False
 
     async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         while True:
-            # Ask the API if today is a trading day
-            is_trading_day = await get_trading_day_status(client)
+            # Ask the API if the market is currently open
+            is_market_open = await get_market_open_status(client)
 
-            if is_trading_day is None:
+            if is_market_open is None:
                 # API unreachable — run always-on checks (which will catch API being down)
-                await run_checks(states, client, is_trading_day=False)
-                was_non_trading = False
-            elif not is_trading_day:
-                # Non-trading day — only run always-on monitors
-                if not was_non_trading:
-                    log_info("Non-trading day — only checking API & Webhook", "🌙")
-                    was_non_trading = True
-                await run_checks(states, client, is_trading_day=False)
+                await run_checks(states, client, is_market_open=False)
+                was_market_closed = False
+            elif not is_market_open:
+                # Market closed — only run always-on monitors
+                if not was_market_closed:
+                    log_info("Market closed — only checking API & Webhook", "🌙")
+                    was_market_closed = True
+                await run_checks(states, client, is_market_open=False)
             else:
-                if was_non_trading:
-                    log_info("Trading day — running all checks", "☀️")
-                    was_non_trading = False
+                if was_market_closed:
+                    log_info("Market open — running all checks", "☀️")
+                    was_market_closed = False
                     # Reset failure counts to avoid stale transitions
                     for state in states.values():
                         state.consecutive_failures = 0
-                await run_checks(states, client, is_trading_day=True)
+                await run_checks(states, client, is_market_open=True)
 
             await asyncio.sleep(CHECK_INTERVAL)
 
