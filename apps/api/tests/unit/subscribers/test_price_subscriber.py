@@ -6,12 +6,18 @@ Tests:
 - ProfileConfigChangedSubscriber: cache invalidation on config changes
 """
 
+from __future__ import annotations
+
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from events.types import PriceUpdatedEvent, ProfileConfigChangedEvent
+
+if TYPE_CHECKING:
+    from context.time import TimeContext
 
 
 # =============================================================================
@@ -22,7 +28,7 @@ from events.types import PriceUpdatedEvent, ProfileConfigChangedEvent
 def _make_price_event(
     ticker: str = "MES",
     price: float = 6000.0,
-    time_context: object | None = None,
+    time_context: "TimeContext | None" = None,
     backtest_run_id: str | None = None,
 ) -> PriceUpdatedEvent:
     """Create a PriceUpdatedEvent for testing."""

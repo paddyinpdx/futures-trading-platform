@@ -65,6 +65,11 @@ class TestTimeContextCrossTickerLookup:
                     "momentum_state": "BullAccel",
                     "overextension": None,
                     "price_structure": "TrendingUp",
+                    "adx": None,
+                    "adx_exhausted": None,
+                    "choppiness": None,
+                    "bull_conviction_fading": None,
+                    "bear_conviction_fading": None,
                 },
             ],
         )

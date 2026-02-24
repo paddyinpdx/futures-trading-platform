@@ -446,7 +446,7 @@ async def get_open_trades(
         result_trades.append(position)
 
     return OpenTradesResponse(
-        trades=result_trades,  # type: ignore[arg-type]  # Pydantic converts dicts to models
+        trades=result_trades,
         count=len(result_trades),
         total_pnl_pct=round(total_pnl_pct, 2),
         total_pnl_dollars=round(total_pnl_dollars, 2),
@@ -596,10 +596,10 @@ async def get_closed_trades(
         open_positions.append(position)
 
     return ClosedTradesResponse(
-        trades=trades,  # type: ignore[arg-type]  # Pydantic converts dicts
+        trades=trades,
         count=len(trades),
-        carried_over=carried_over,  # type: ignore[arg-type]
-        open_positions=open_positions,  # type: ignore[arg-type]
+        carried_over=carried_over,
+        open_positions=open_positions,
     )
 
 
@@ -613,7 +613,7 @@ async def get_pending_trades(
     # Live context: show non-backtest pending trades only
     pending_raw = await repos.trades.get_pending_trades(today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]
-    return PendingTradesResponse(pending_trades=pending, count=len(pending))  # type: ignore[arg-type]  # Pydantic converts
+    return PendingTradesResponse(pending_trades=pending, count=len(pending))
 
 
 @router.post("/{trade_id}/cancel", response_model=CancelTradeResponse)
@@ -1181,7 +1181,7 @@ async def get_trade_logs(
     return TradeLogsResponse(
         trade_id=trade_id,
         backtest_run_id=str(backtest_run_id) if backtest_run_id else None,
-        logs=log_items,  # type: ignore[arg-type]  # Pydantic converts dicts to models
+        logs=log_items,
     )
 
 
@@ -1228,5 +1228,5 @@ async def get_trade_executions(
 
     return TradeExecutionsResponse(
         trade_id=trade_id,
-        executions=items,  # type: ignore[arg-type]  # Pydantic converts dicts to models
+        executions=items,
     )

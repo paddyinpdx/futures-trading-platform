@@ -114,7 +114,7 @@ class RedisEventBus:
                 decode_responses=True,
             )
             # Test connection
-            await self._redis.ping()
+            await cast("Awaitable[bool]", self._redis.ping())
             log_info(f"Redis connected: {self._redis_url}")
             return True
         except Exception as e:  # noqa: BLE001 - Redis connection failure

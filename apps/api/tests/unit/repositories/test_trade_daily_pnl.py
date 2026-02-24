@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 
 from constants.market import PT_TZ
+from domain.types import TradeCloseInput, TradeCreateInput
 from repositories.trades import (
     TradeRepository,
     disable_backtest_trade_cache,
@@ -40,7 +41,7 @@ async def _create_and_close_trade(
     backtest_run_id=None,
 ) -> None:
     """Helper: create a trade and close it with given P&L."""
-    trade_data = {
+    trade_data: TradeCreateInput = {
         "ticker": "MES",
         "trading_account": "Test",
         "direction": "long",
@@ -55,7 +56,7 @@ async def _create_and_close_trade(
     # Convert dollars to points: pnl_points = pnl_dollars / (multiplier * quantity)
     # MES multiplier = 5, quantity = 1
     pnl_points = pnl_dollars / (5 * 1)
-    close_data = {
+    close_data: TradeCloseInput = {
         "exit_price": Decimal("6010.00") if pnl_dollars >= 0 else Decimal("5990.00"),
         "pnl_points": Decimal(str(pnl_points)),
     }

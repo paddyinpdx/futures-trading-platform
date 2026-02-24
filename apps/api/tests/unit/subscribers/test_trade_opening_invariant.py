@@ -35,7 +35,7 @@ def _make_event(alert_id: str, qual_id: str, **overrides) -> TradeAlertQualified
         "backtest_run_id": None,
     }
     defaults.update(overrides)
-    return TradeAlertQualifiedEvent(**defaults)
+    return TradeAlertQualifiedEvent(**defaults)  # type: ignore[arg-type]  # test dict unpacking
 
 
 async def _insert_alert_and_qualification(db) -> tuple[str, str]:

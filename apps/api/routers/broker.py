@@ -54,7 +54,7 @@ async def get_broker_executions(
     return BrokerExecutionsResponse(
         date=target_date.isoformat(),
         ticker=ticker,
-        executions=items,  # type: ignore[arg-type]  # Pydantic converts dicts to models
+        executions=items,
         count=len(items),
     )
 

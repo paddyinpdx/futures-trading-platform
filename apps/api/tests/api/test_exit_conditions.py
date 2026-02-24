@@ -11,12 +11,15 @@ from uuid import uuid4
 import pytest
 
 
-def _parse_exit_settings(row) -> dict:
+def _parse_exit_settings(row: dict[str, object]) -> dict[str, object]:
     """Parse exit_settings from DB row (may be str or dict)."""
     es = row["exit_settings"]
     if isinstance(es, str):
-        return json.loads(es)
-    return es
+        result: dict[str, object] = json.loads(es)
+        return result
+    if isinstance(es, dict):
+        return es
+    return {}
 
 
 class TestExitConditionsValidation:

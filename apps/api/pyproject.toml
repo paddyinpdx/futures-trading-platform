@@ -75,6 +75,7 @@ forbidden_modules = [
 
 [tool.mypy]
 python_version = "3.13"
+plugins = ["pydantic.mypy"]
 warn_return_any = true
 warn_unused_ignores = true
 show_error_codes = true
