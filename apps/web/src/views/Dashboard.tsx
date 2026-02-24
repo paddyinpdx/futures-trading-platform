@@ -1,6 +1,7 @@
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
 import { EquityCurveChart } from '@/components/trading/EquityCurveChart'
+import { IBKRExecutionsDialog } from '@/components/trading/IBKRExecutionsDialog'
 import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
 import { PositionCard } from '@/components/trading/PositionCard'
 import { StatsGrid } from '@/components/trading/StatsGrid'
@@ -52,6 +53,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
   const [liveOnly, setLiveOnly] = useState(false)
+  const [showIBKRExecutions, setShowIBKRExecutions] = useState(false)
 
   // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
@@ -280,8 +282,17 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {/* Equity Curve Chart - memoised to avoid re-rendering on P&L updates */}
       <EquityCurveChart equityCurve={stats?.equity_curve ?? EMPTY_EQUITY_CURVE} />
 
-      {/* Backtest toggle — applies to all position panes below */}
-      {backtestToggle}
+      {/* Backtest toggle + IBKR Fills button */}
+      <div className='flex items-center gap-3'>
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={() => setShowIBKRExecutions(true)}
+        >
+          IBKR Fills
+        </Button>
+        {backtestToggle}
+      </div>
 
       {/* Pending Orders Grid - only show for today */}
       {isToday && (
@@ -419,6 +430,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         variant='destructive'
         onConfirm={handleCloseAll}
         loading={closingAll}
+      />
+
+      <IBKRExecutionsDialog
+        isOpen={showIBKRExecutions}
+        onClose={() => setShowIBKRExecutions(false)}
+        date={globalDate}
+        ticker='MES'
       />
     </div>
   )

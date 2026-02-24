@@ -75,38 +75,6 @@ function IBKRHealthTooltip({ health }: { health: IBKRHealth | null }) {
         )}
       </div>
 
-      {/* Position Sync */}
-      <div className='space-y-1'>
-        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
-          Positions
-        </div>
-        <div className='flex items-center justify-between gap-3 text-xs'>
-          <div className='flex items-center gap-1.5'>
-            <StatusDot
-              status={health.position_synced == null
-                ? 'warning'
-                : health.position_synced
-                ? 'ok'
-                : 'error'}
-            />
-            <span className='text-blue-200'>Sync</span>
-          </div>
-          <span
-            className={health.position_synced == null
-              ? 'text-blue-200'
-              : health.position_synced
-              ? 'text-white'
-              : 'text-destructive'}
-          >
-            {health.position_synced == null
-              ? 'N/A'
-              : health.position_synced
-              ? 'Synced'
-              : 'Mismatch'}
-          </span>
-        </div>
-      </div>
-
       {/* Overall status hint */}
       {health.connected && !allHaveData && (
         <div className='border-t border-blue-500 pt-2'>

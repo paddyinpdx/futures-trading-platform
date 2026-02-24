@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
+    from services.ibkr_execution_service import IBKRExecutionService
 
 import asyncpg
 import uvicorn
@@ -20,6 +21,7 @@ from routers.accounts import router as accounts_router
 from routers.alerts import router as alerts_router
 from routers.alerts_backfill import router as alerts_backfill_router
 from routers.backtest import router as backtest_router
+from routers.broker import router as broker_router
 from routers.conditions import router as conditions_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
@@ -47,6 +49,7 @@ db_pool: Optional[asyncpg.Pool] = None
 trading_engine: Optional[TradeService] = None
 ibkr_client: Optional["IBKRClient"] = None
 price_provider: Optional[DbPriceProvider] = None
+ibkr_execution_service: Optional["IBKRExecutionService"] = None
 
 # --- Configuration ---
 WS_PORT = 8001
@@ -195,6 +198,17 @@ async def get_db_pool():
 
                     # Wire IBKRClient into TradeService for order management
                     trading_engine._ibkr = ibkr_client
+
+                    # Initialize IBKR execution service for fill capture
+                    from services.ibkr_execution_service import (
+                        IBKRExecutionService as _IBKRExecutionService,
+                    )
+
+                    global ibkr_execution_service
+                    ibkr_execution_service = _IBKRExecutionService(db_pool)
+                    ibkr_client.set_fill_callback(ibkr_execution_service.on_fill)
+                    ibkr_client.set_commission_callback(ibkr_execution_service.on_commission)
+                    log_info("IBKR execution service initialized")
                 except Exception as e:  # noqa: BLE001 - IBKR is optional
                     log_warning(f"IBKRClient not available: {e}")
                     log_info(
@@ -242,6 +256,7 @@ openapi_tags = [
     {"name": "Accounts"},
     {"name": "Alerts"},
     {"name": "Backtest"},
+    {"name": "Broker"},
     {"name": "Conditions"},
     {"name": "Gaps"},
     {"name": "Health"},
@@ -339,6 +354,7 @@ async def announce(body: TTSAnnounceRequest):
 app.include_router(settings_router)
 app.include_router(trading_router)
 app.include_router(alerts_router)
+app.include_router(broker_router)
 app.include_router(levels_router)
 app.include_router(zones_router)
 app.include_router(gaps_router)

@@ -272,6 +272,8 @@ async def insert_test_trade(
     initial_quantity: int | None = None,
     limit_price: float | None = None,
     cancel_pending_price: float | None = None,
+    entry_order_id: str | None = None,
+    stop_order_id: str | None = None,
 ) -> str:
     """Insert a trade into the real test DB and return its UUID string.
 
@@ -291,8 +293,8 @@ async def insert_test_trade(
             id, ticker, direction, entry_price, trading_account,
             status, pnl_points, closed_at, opened_at, backtest_run_id,
             exit_settings, quantity, remaining_quantity, initial_quantity,
-            limit_price, cancel_pending_price
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+            limit_price, cancel_pending_price, entry_order_id, stop_order_id
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         """,
         trade_id,
         ticker,
@@ -310,6 +312,8 @@ async def insert_test_trade(
         initial_quantity,
         Decimal(str(limit_price)) if limit_price is not None else None,
         Decimal(str(cancel_pending_price)) if cancel_pending_price is not None else None,
+        entry_order_id,
+        stop_order_id,
     )
     return str(trade_id)
 

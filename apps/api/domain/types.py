@@ -883,6 +883,56 @@ class TradeLogRow(TypedDict, total=False):
     created_at: Optional[datetime]
 
 
+class TradeExecutionIBKRRow(TypedDict, total=False):
+    """Raw database row from trade_executions_ibkr table."""
+
+    id: UUID
+    trade_id: Optional[UUID]
+    exec_id: str
+    order_id: int
+    perm_id: int
+    acct_number: str
+    ticker: str
+    side: str
+    quantity: Decimal
+    price: Decimal
+    avg_price: Decimal
+    cum_qty: Decimal
+    exchange: str
+    order_ref: Optional[str]
+    commission: Optional[Decimal]
+    commission_currency: Optional[str]
+    realized_pnl: Optional[Decimal]
+    executed_at: datetime
+    created_at: Optional[datetime]
+
+
+class TradeExecutionIBKRInput(TypedDict, total=False):
+    """Input data for upserting an IBKR execution record.
+
+    Required fields use total=False because TypedDict doesn't support
+    mixing required/optional — callers must provide all non-Optional fields.
+    """
+
+    trade_id: Optional[UUID]
+    exec_id: str
+    order_id: int
+    perm_id: int
+    acct_number: str
+    ticker: str
+    side: str
+    quantity: float
+    price: float
+    avg_price: float
+    cum_qty: float
+    exchange: str
+    order_ref: Optional[str]
+    commission: Optional[float]
+    commission_currency: Optional[str]
+    realized_pnl: Optional[float]
+    executed_at: datetime
+
+
 # =============================================================================
 # Price TypedDicts
 # =============================================================================

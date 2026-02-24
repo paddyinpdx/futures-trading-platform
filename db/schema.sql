@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict NyeAmy8yAvcmfPmFwSNNGO7IUcwtVUuJWg0ZgHPHHgLhv1zl8WTZHUIEPS2o3KE
+\restrict jCoruERKBmU5GLdrSF4j2i4arSZGk1W9UaPO62CpYc0z8QCTcfcKgm8KkFbHk5h
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -504,6 +504,35 @@ COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generat
 
 COMMENT ON COLUMN public.trade_alerts.metadata IS 'Alert-specific metadata (FVGREV: cancel_pending_price, zone_low, zone_high)';
 
+
+--
+-- Name: trade_executions_ibkr; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.trade_executions_ibkr (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    trade_id uuid,
+    exec_id text NOT NULL,
+    order_id integer NOT NULL,
+    perm_id integer NOT NULL,
+    acct_number text NOT NULL,
+    ticker text NOT NULL,
+    side text NOT NULL,
+    quantity numeric(10,2) NOT NULL,
+    price numeric(10,4) NOT NULL,
+    avg_price numeric(10,4) NOT NULL,
+    cum_qty numeric(10,2) NOT NULL,
+    exchange text NOT NULL,
+    order_ref text,
+    commission numeric(10,4),
+    commission_currency text,
+    realized_pnl numeric(10,4),
+    executed_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now()
+);
+
+
+ALTER TABLE public.trade_executions_ibkr OWNER TO keryx;
 
 --
 -- Name: trade_exits; Type: TABLE; Schema: public; Owner: keryx
@@ -1059,6 +1088,22 @@ ALTER TABLE ONLY public.trade_alerts
 
 
 --
+-- Name: trade_executions_ibkr trade_executions_ibkr_exec_id_key; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_executions_ibkr
+    ADD CONSTRAINT trade_executions_ibkr_exec_id_key UNIQUE (exec_id);
+
+
+--
+-- Name: trade_executions_ibkr trade_executions_ibkr_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_executions_ibkr
+    ADD CONSTRAINT trade_executions_ibkr_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: trade_exits trade_exits_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1338,6 +1383,27 @@ CREATE INDEX idx_trade_alerts_timestamp ON public.trade_alerts USING btree (crea
 
 
 --
+-- Name: idx_trade_exec_ibkr_executed_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_exec_ibkr_executed_at ON public.trade_executions_ibkr USING btree (executed_at);
+
+
+--
+-- Name: idx_trade_exec_ibkr_order_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_exec_ibkr_order_id ON public.trade_executions_ibkr USING btree (order_id);
+
+
+--
+-- Name: idx_trade_exec_ibkr_trade_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_exec_ibkr_trade_id ON public.trade_executions_ibkr USING btree (trade_id);
+
+
+--
 -- Name: idx_trade_exits_trade_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1467,6 +1533,14 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 
 --
+-- Name: trade_executions_ibkr trade_executions_ibkr_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_executions_ibkr
+    ADD CONSTRAINT trade_executions_ibkr_trade_id_fkey FOREIGN KEY (trade_id) REFERENCES public.trades(id) ON DELETE CASCADE;
+
+
+--
 -- Name: trade_exits trade_exits_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1502,5 +1576,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict NyeAmy8yAvcmfPmFwSNNGO7IUcwtVUuJWg0ZgHPHHgLhv1zl8WTZHUIEPS2o3KE
+\unrestrict jCoruERKBmU5GLdrSF4j2i4arSZGk1W9UaPO62CpYc0z8QCTcfcKgm8KkFbHk5h
 

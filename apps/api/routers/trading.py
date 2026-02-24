@@ -29,6 +29,7 @@ from schemas.responses import (
     TagAnalysisItem,
     TimeOfDayAnalysisItem,
     TradeClosedResponse,
+    TradeExecutionsResponse,
     TradeLogsResponse,
     TradeStatsResponse,
     TradeSummaryItem,
@@ -1166,4 +1167,51 @@ async def get_trade_logs(
         trade_id=trade_id,
         backtest_run_id=str(backtest_run_id) if backtest_run_id else None,
         logs=log_items,  # type: ignore[arg-type]  # Pydantic converts dicts to models
+    )
+
+
+@router.get(
+    "/{trade_id}/executions",
+    summary="IBKR Executions for Trade",
+    response_model=TradeExecutionsResponse,
+)
+async def get_trade_executions(
+    trade_id: str,
+    repos: Repositories = Depends(get_repositories),
+) -> TradeExecutionsResponse:
+    """Get IBKR execution/fill records linked to a trade."""
+    trade_uuid = parse_uuid(trade_id, "trade_id")
+
+    trade = await repos.trades.get_trade_by_id(trade_uuid)
+    if not trade:
+        raise TradeNotFoundError(trade_id)
+
+    executions = await repos.trade_executions_ibkr.get_by_trade_id(trade_uuid)
+
+    items = []
+    for ex in executions:
+        trade_id_val = ex.get("trade_id")
+        commission = ex.get("commission")
+        realized_pnl = ex.get("realized_pnl")
+        items.append(
+            {
+                "id": str(ex["id"]),
+                "exec_id": ex["exec_id"],
+                "order_id": ex["order_id"],
+                "trade_id": str(trade_id_val) if trade_id_val else None,
+                "ticker": ex["ticker"],
+                "side": ex["side"],
+                "quantity": float(ex["quantity"]),
+                "price": float(ex["price"]),
+                "avg_price": float(ex["avg_price"]),
+                "exchange": ex["exchange"],
+                "commission": float(commission) if commission is not None else None,
+                "realized_pnl": float(realized_pnl) if realized_pnl is not None else None,
+                "executed_at": ex["executed_at"].isoformat(),
+            }
+        )
+
+    return TradeExecutionsResponse(
+        trade_id=trade_id,
+        executions=items,  # type: ignore[arg-type]  # Pydantic converts dicts to models
     )

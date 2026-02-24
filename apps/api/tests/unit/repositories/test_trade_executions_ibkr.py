@@ -1,0 +1,452 @@
+"""
+Unit tests for TradeExecutionIBKRRepository.
+
+Tests upsert, update_commission, get_by_trade_id, and get_by_date
+using testcontainers with auto-rollback transactions.
+"""
+
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+
+from domain.types import TradeExecutionIBKRInput
+from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
+from repositories.trades import TradeRepository
+
+from tests.unit.conftest import insert_test_trade
+
+
+def _make_execution_data(
+    *,
+    trade_id=None,
+    exec_id=None,
+    order_id=100,
+    perm_id=200,
+    acct_number="DU12345",
+    ticker="MES",
+    side="BUY",
+    quantity=1.0,
+    price=6000.0,
+    avg_price=6000.0,
+    cum_qty=1.0,
+    exchange="CME",
+    order_ref=None,
+    commission=None,
+    commission_currency=None,
+    realized_pnl=None,
+    executed_at=None,
+) -> TradeExecutionIBKRInput:
+    """Build an execution data dict with sensible defaults."""
+    return {
+        "trade_id": trade_id,
+        "exec_id": exec_id or f"exec-{uuid4().hex[:8]}",
+        "order_id": order_id,
+        "perm_id": perm_id,
+        "acct_number": acct_number,
+        "ticker": ticker,
+        "side": side,
+        "quantity": quantity,
+        "price": price,
+        "avg_price": avg_price,
+        "cum_qty": cum_qty,
+        "exchange": exchange,
+        "order_ref": order_ref,
+        "commission": commission,
+        "commission_currency": commission_currency,
+        "realized_pnl": realized_pnl,
+        "executed_at": executed_at or datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+    }
+
+
+class TestUpsert:
+    """Tests for upsert() — insert and ON CONFLICT behavior."""
+
+    @pytest.mark.asyncio
+    async def test_insert_new_execution(self, db):
+        """Inserting a new execution returns the row ID and stores all fields."""
+        repo = TradeExecutionIBKRRepository(db)
+        data = _make_execution_data(
+            exec_id="exec-new-001",
+            order_id=101,
+            side="BUY",
+            quantity=2.0,
+            price=6050.25,
+            avg_price=6050.25,
+            exchange="GLOBEX",
+        )
+
+        row_id = await repo.upsert(data)
+        assert row_id is not None
+
+        # Verify stored data
+        row = await db.fetchrow(
+            "SELECT * FROM trade_executions_ibkr WHERE exec_id = $1",
+            "exec-new-001",
+        )
+        assert row is not None
+        assert row["order_id"] == 101
+        assert row["side"] == "BUY"
+        assert row["quantity"] == Decimal("2.00")
+        assert row["price"] == Decimal("6050.2500")
+        assert row["exchange"] == "GLOBEX"
+        assert row["trade_id"] is None  # No trade linked
+        assert row["commission"] is None  # Not yet received
+
+    @pytest.mark.asyncio
+    async def test_insert_with_trade_id(self, db):
+        """Execution linked to a Keryx trade stores the FK correctly."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id_str = await insert_test_trade(db, entry_order_id="101")
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        data = _make_execution_data(trade_id=trade_uuid, order_id=101)
+        row_id = await repo.upsert(data)
+        assert row_id is not None
+
+        row = await db.fetchrow("SELECT trade_id FROM trade_executions_ibkr WHERE id = $1", row_id)
+        assert row["trade_id"] == trade_uuid
+
+    @pytest.mark.asyncio
+    async def test_upsert_updates_commission_on_conflict(self, db):
+        """Re-upserting same exec_id updates commission fields (ON CONFLICT)."""
+        repo = TradeExecutionIBKRRepository(db)
+        exec_id = "exec-conflict-001"
+
+        # First insert — no commission
+        data = _make_execution_data(exec_id=exec_id)
+        await repo.upsert(data)
+
+        row = await db.fetchrow(
+            "SELECT commission, realized_pnl FROM trade_executions_ibkr WHERE exec_id = $1",
+            exec_id,
+        )
+        assert row["commission"] is None
+        assert row["realized_pnl"] is None
+
+        # Second upsert — with commission
+        data2 = _make_execution_data(
+            exec_id=exec_id,
+            commission=2.50,
+            commission_currency="USD",
+            realized_pnl=125.00,
+        )
+        await repo.upsert(data2)
+
+        row = await db.fetchrow(
+            "SELECT commission, commission_currency, realized_pnl FROM trade_executions_ibkr WHERE exec_id = $1",
+            exec_id,
+        )
+        assert row["commission"] == Decimal("2.5000")
+        assert row["commission_currency"] == "USD"
+        assert row["realized_pnl"] == Decimal("125.0000")
+
+    @pytest.mark.asyncio
+    async def test_upsert_does_not_overwrite_commission_with_null(self, db):
+        """COALESCE logic: re-upserting with NULL commission keeps existing value."""
+        repo = TradeExecutionIBKRRepository(db)
+        exec_id = "exec-coalesce-001"
+
+        # Insert with commission
+        data = _make_execution_data(
+            exec_id=exec_id,
+            commission=3.25,
+            commission_currency="USD",
+            realized_pnl=50.0,
+        )
+        await repo.upsert(data)
+
+        # Re-upsert without commission (simulates execution details arriving again)
+        data2 = _make_execution_data(exec_id=exec_id)
+        await repo.upsert(data2)
+
+        row = await db.fetchrow(
+            "SELECT commission, commission_currency, realized_pnl FROM trade_executions_ibkr WHERE exec_id = $1",
+            exec_id,
+        )
+        assert row["commission"] == Decimal("3.2500"), (
+            "Commission should not be overwritten with NULL"
+        )
+        assert row["commission_currency"] == "USD"
+        assert row["realized_pnl"] == Decimal("50.0000")
+
+    @pytest.mark.asyncio
+    async def test_upsert_updates_trade_id_on_conflict(self, db):
+        """Re-upserting with a trade_id links an orphan execution to a trade."""
+        repo = TradeExecutionIBKRRepository(db)
+        exec_id = "exec-orphan-link-001"
+
+        # Insert as orphan (no trade_id)
+        data = _make_execution_data(exec_id=exec_id, trade_id=None)
+        await repo.upsert(data)
+
+        row = await db.fetchrow(
+            "SELECT trade_id FROM trade_executions_ibkr WHERE exec_id = $1", exec_id
+        )
+        assert row["trade_id"] is None
+
+        # Re-upsert with trade_id
+        trade_id_str = await insert_test_trade(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        data2 = _make_execution_data(exec_id=exec_id, trade_id=trade_uuid)
+        await repo.upsert(data2)
+
+        row = await db.fetchrow(
+            "SELECT trade_id FROM trade_executions_ibkr WHERE exec_id = $1", exec_id
+        )
+        assert row["trade_id"] == trade_uuid
+
+    @pytest.mark.asyncio
+    async def test_exec_id_uniqueness(self, db):
+        """Two inserts with different exec_ids create separate rows."""
+        repo = TradeExecutionIBKRRepository(db)
+        await repo.upsert(_make_execution_data(exec_id="exec-a"))
+        await repo.upsert(_make_execution_data(exec_id="exec-b"))
+
+        count = await db.fetchval(
+            "SELECT COUNT(*) FROM trade_executions_ibkr WHERE exec_id IN ($1, $2)",
+            "exec-a",
+            "exec-b",
+        )
+        assert count == 2
+
+
+class TestUpdateCommission:
+    """Tests for update_commission() — async commission report updates."""
+
+    @pytest.mark.asyncio
+    async def test_updates_existing_execution(self, db):
+        """update_commission sets commission, currency, and realized_pnl."""
+        repo = TradeExecutionIBKRRepository(db)
+        exec_id = "exec-comm-001"
+        await repo.upsert(_make_execution_data(exec_id=exec_id))
+
+        updated = await repo.update_commission(
+            exec_id=exec_id,
+            commission=1.85,
+            commission_currency="USD",
+            realized_pnl=-25.50,
+        )
+        assert updated is True
+
+        row = await db.fetchrow(
+            "SELECT commission, commission_currency, realized_pnl FROM trade_executions_ibkr WHERE exec_id = $1",
+            exec_id,
+        )
+        assert row["commission"] == Decimal("1.8500")
+        assert row["commission_currency"] == "USD"
+        assert row["realized_pnl"] == Decimal("-25.5000")
+
+    @pytest.mark.asyncio
+    async def test_returns_false_for_nonexistent(self, db):
+        """update_commission returns False when exec_id doesn't exist."""
+        repo = TradeExecutionIBKRRepository(db)
+        updated = await repo.update_commission(
+            exec_id="nonexistent-exec",
+            commission=1.0,
+            commission_currency="USD",
+            realized_pnl=None,
+        )
+        assert updated is False
+
+    @pytest.mark.asyncio
+    async def test_updates_with_null_realized_pnl(self, db):
+        """update_commission handles NULL realized_pnl (e.g. for entry fills)."""
+        repo = TradeExecutionIBKRRepository(db)
+        exec_id = "exec-comm-null-pnl"
+        await repo.upsert(_make_execution_data(exec_id=exec_id))
+
+        updated = await repo.update_commission(
+            exec_id=exec_id,
+            commission=2.00,
+            commission_currency="USD",
+            realized_pnl=None,
+        )
+        assert updated is True
+
+        row = await db.fetchrow(
+            "SELECT commission, realized_pnl FROM trade_executions_ibkr WHERE exec_id = $1",
+            exec_id,
+        )
+        assert row["commission"] == Decimal("2.0000")
+        assert row["realized_pnl"] is None
+
+
+class TestGetByTradeId:
+    """Tests for get_by_trade_id() — per-trade fill lookup."""
+
+    @pytest.mark.asyncio
+    async def test_returns_executions_for_trade(self, db):
+        """get_by_trade_id returns all fills linked to a trade, ordered by executed_at."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id_str = await insert_test_trade(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        # Insert two fills at different times
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_uuid,
+                exec_id="fill-trade-1",
+                side="BUY",
+                price=6000.0,
+                executed_at=datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_uuid,
+                exec_id="fill-trade-2",
+                side="SELL",
+                price=6010.0,
+                executed_at=datetime(2026, 2, 10, 16, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        results = await repo.get_by_trade_id(trade_uuid)
+        assert len(results) == 2
+        assert results[0]["exec_id"] == "fill-trade-1"
+        assert results[1]["exec_id"] == "fill-trade-2"
+        assert results[0]["side"] == "BUY"
+        assert results[1]["side"] == "SELL"
+        assert results[0]["price"] == Decimal("6000.0000")
+        assert results[1]["price"] == Decimal("6010.0000")
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_for_trade_with_no_fills(self, db):
+        """get_by_trade_id returns empty list when no fills exist for trade."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id_str = await insert_test_trade(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        results = await repo.get_by_trade_id(trade_uuid)
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_does_not_return_other_trades_fills(self, db):
+        """get_by_trade_id only returns fills for the requested trade."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_a = await insert_test_trade(db)
+        trade_b = await insert_test_trade(db)
+        uuid_a = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_a))["id"]
+        uuid_b = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_b))["id"]
+
+        await repo.upsert(_make_execution_data(trade_id=uuid_a, exec_id="fill-a"))
+        await repo.upsert(_make_execution_data(trade_id=uuid_b, exec_id="fill-b"))
+
+        results = await repo.get_by_trade_id(uuid_a)
+        assert len(results) == 1
+        assert results[0]["exec_id"] == "fill-a"
+
+
+class TestGetByDate:
+    """Tests for get_by_date() — day-level fill query."""
+
+    @pytest.mark.asyncio
+    async def test_returns_fills_for_date(self, db):
+        """get_by_date returns fills matching the target date and ticker."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        # Insert fill on 2026-02-10 (UTC 15:30 = PT 07:30)
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="date-fill-1",
+                ticker="MES",
+                executed_at=datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+        # Insert fill on different date
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="date-fill-other",
+                ticker="MES",
+                executed_at=datetime(2026, 2, 11, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        results = await repo.get_by_date(date(2026, 2, 10), "MES")
+        assert len(results) == 1
+        assert results[0]["exec_id"] == "date-fill-1"
+
+    @pytest.mark.asyncio
+    async def test_filters_by_ticker(self, db):
+        """get_by_date only returns fills for the requested ticker."""
+        repo = TradeExecutionIBKRRepository(db)
+        ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
+
+        await repo.upsert(_make_execution_data(exec_id="ticker-mes", ticker="MES", executed_at=ts))
+        await repo.upsert(_make_execution_data(exec_id="ticker-mnq", ticker="MNQ", executed_at=ts))
+
+        results = await repo.get_by_date(date(2026, 2, 10), "MES")
+        assert len(results) == 1
+        assert results[0]["ticker"] == "MES"
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_for_date_with_no_fills(self, db):
+        """get_by_date returns empty list when no fills exist for the date."""
+        repo = TradeExecutionIBKRRepository(db)
+        results = await repo.get_by_date(date(2099, 1, 1), "MES")
+        assert results == []
+
+    @pytest.mark.asyncio
+    async def test_ordered_by_executed_at(self, db):
+        """get_by_date returns fills ordered by execution time ascending."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="order-2",
+                executed_at=datetime(2026, 2, 10, 17, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="order-1",
+                executed_at=datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        results = await repo.get_by_date(date(2026, 2, 10), "MES")
+        assert len(results) == 2
+        assert results[0]["exec_id"] == "order-1"
+        assert results[1]["exec_id"] == "order-2"
+
+
+class TestFindByOrderId:
+    """Tests for TradeRepository.find_by_order_id()."""
+
+    @pytest.mark.asyncio
+    async def test_finds_trade_by_entry_order_id(self, db):
+        """find_by_order_id matches on entry_order_id."""
+        trade_id_str = await insert_test_trade(db, entry_order_id="12345")
+        repo = TradeRepository(db)
+
+        trade = await repo.find_by_order_id("12345")
+        assert trade is not None
+        assert str(trade["id"]) == trade_id_str
+
+    @pytest.mark.asyncio
+    async def test_finds_trade_by_stop_order_id(self, db):
+        """find_by_order_id matches on stop_order_id."""
+        trade_id_str = await insert_test_trade(db, stop_order_id="67890")
+        repo = TradeRepository(db)
+
+        trade = await repo.find_by_order_id("67890")
+        assert trade is not None
+        assert str(trade["id"]) == trade_id_str
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_unknown_order_id(self, db):
+        """find_by_order_id returns None when no trade has this order_id."""
+        repo = TradeRepository(db)
+        trade = await repo.find_by_order_id("99999")
+        assert trade is None

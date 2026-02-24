@@ -1,5 +1,6 @@
 import { api } from '@/api/client'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Check, Copy } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
@@ -8,6 +9,22 @@ interface TradeLog {
   log: string
   context_time_at: string
   created_at: string
+}
+
+interface IBKRExecution {
+  id: string
+  exec_id: string
+  order_id: number
+  trade_id: string | null
+  ticker: string
+  side: string
+  quantity: number
+  price: number
+  avg_price: number
+  exchange: string
+  commission: number | null
+  realized_pnl: number | null
+  executed_at: string
 }
 
 interface TradeLogsDialogProps {
@@ -40,11 +57,17 @@ function getLogStyle(log: string): string {
 }
 
 export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsDialogProps) {
+  const [activeTab, setActiveTab] = useState<'logs' | 'fills'>('logs')
   const [logs, setLogs] = useState<TradeLog[]>([])
   const [backtestRunId, setBacktestRunId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<'trade' | 'backtest' | null>(null)
+
+  // IBKR fills state
+  const [executions, setExecutions] = useState<IBKRExecution[]>([])
+  const [fillsLoading, setFillsLoading] = useState(false)
+  const [fillsError, setFillsError] = useState<string | null>(null)
 
   const copyToClipboard = useCallback(async (text: string, type: 'trade' | 'backtest') => {
     try {
@@ -56,6 +79,7 @@ export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsD
     }
   }, [])
 
+  // Fetch logs
   useEffect(() => {
     if (!isOpen || !tradeId) return
 
@@ -88,6 +112,43 @@ export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsD
     }
   }, [isOpen, tradeId])
 
+  // Fetch IBKR fills when tab switches to fills
+  useEffect(() => {
+    if (!isOpen || !tradeId || activeTab !== 'fills') return
+
+    let cancelled = false
+
+    const fetchFills = async () => {
+      setFillsLoading(true)
+      setFillsError(null)
+      try {
+        const response = await api.getTradeExecutions(tradeId)
+        if (!cancelled) {
+          setExecutions(response.executions)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setFillsError(err instanceof Error ? err.message : 'Failed to load fills')
+        }
+      } finally {
+        if (!cancelled) {
+          setFillsLoading(false)
+        }
+      }
+    }
+
+    fetchFills()
+
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, tradeId, activeTab])
+
+  // Reset tab when dialog opens
+  useEffect(() => {
+    if (isOpen) setActiveTab('logs')
+  }, [isOpen])
+
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className='max-w-2xl max-h-[80vh] overflow-hidden flex flex-col'>
@@ -95,38 +156,130 @@ export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsD
           <DialogTitle>Trade Log - {ticker}</DialogTitle>
         </DialogHeader>
 
-        <div className='flex-1 overflow-y-auto'>
-          {loading
-            ? (
-              <div className='flex items-center justify-center py-8'>
-                <span className='text-muted-foreground'>Loading logs...</span>
+        <Tabs>
+          <TabsList>
+            <TabsTrigger active={activeTab === 'logs'} onClick={() => setActiveTab('logs')}>
+              Logs
+            </TabsTrigger>
+            <TabsTrigger active={activeTab === 'fills'} onClick={() => setActiveTab('fills')}>
+              IBKR Fills
+            </TabsTrigger>
+          </TabsList>
+
+          {activeTab === 'logs' && (
+            <TabsContent>
+              <div className='flex-1 overflow-y-auto max-h-[50vh]'>
+                {loading
+                  ? (
+                    <div className='flex items-center justify-center py-8'>
+                      <span className='text-muted-foreground'>Loading logs...</span>
+                    </div>
+                  )
+                  : error
+                  ? (
+                    <div className='flex items-center justify-center py-8'>
+                      <span className='text-red-500'>{error}</span>
+                    </div>
+                  )
+                  : logs.length === 0
+                  ? (
+                    <div className='flex items-center justify-center py-8'>
+                      <span className='text-muted-foreground'>No logs found for this trade</span>
+                    </div>
+                  )
+                  : (
+                    <div className='space-y-2 font-mono text-sm'>
+                      {logs.map((log) => (
+                        <div key={log.id} className='flex gap-3 py-1 border-b border-border/50'>
+                          <span className='text-muted-foreground whitespace-nowrap'>
+                            {formatLogTime(log.context_time_at)}
+                          </span>
+                          <span className={getLogStyle(log.log)}>{log.log}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
               </div>
-            )
-            : error
-            ? (
-              <div className='flex items-center justify-center py-8'>
-                <span className='text-red-500'>{error}</span>
+            </TabsContent>
+          )}
+
+          {activeTab === 'fills' && (
+            <TabsContent>
+              <div className='flex-1 overflow-y-auto max-h-[50vh]'>
+                {fillsLoading
+                  ? (
+                    <div className='flex items-center justify-center py-8'>
+                      <span className='text-muted-foreground'>Loading fills...</span>
+                    </div>
+                  )
+                  : fillsError
+                  ? (
+                    <div className='flex items-center justify-center py-8'>
+                      <span className='text-red-500'>{fillsError}</span>
+                    </div>
+                  )
+                  : executions.length === 0
+                  ? (
+                    <div className='flex items-center justify-center py-8'>
+                      <span className='text-muted-foreground'>
+                        No IBKR fills for this trade
+                      </span>
+                    </div>
+                  )
+                  : (
+                    <div className='overflow-x-auto'>
+                      <table className='w-full text-sm'>
+                        <thead>
+                          <tr className='border-b text-left text-muted-foreground'>
+                            <th className='py-2 pr-3'>Time</th>
+                            <th className='py-2 pr-3'>Side</th>
+                            <th className='py-2 pr-3 text-right'>Qty</th>
+                            <th className='py-2 pr-3 text-right'>Price</th>
+                            <th className='py-2 pr-3 text-right'>Avg Price</th>
+                            <th className='py-2 pr-3'>Exchange</th>
+                            <th className='py-2 pr-3 text-right'>Commission</th>
+                            <th className='py-2 text-right'>P&L</th>
+                          </tr>
+                        </thead>
+                        <tbody className='font-mono'>
+                          {executions.map((ex) => (
+                            <tr key={ex.id} className='border-b border-border/50'>
+                              <td className='py-1.5 pr-3 text-muted-foreground whitespace-nowrap'>
+                                {formatLogTime(ex.executed_at)}
+                              </td>
+                              <td
+                                className={`py-1.5 pr-3 ${
+                                  ex.side === 'BUY' ? 'text-green-400' : 'text-red-400'
+                                }`}
+                              >
+                                {ex.side}
+                              </td>
+                              <td className='py-1.5 pr-3 text-right'>{ex.quantity}</td>
+                              <td className='py-1.5 pr-3 text-right'>{ex.price.toFixed(2)}</td>
+                              <td className='py-1.5 pr-3 text-right'>{ex.avg_price.toFixed(2)}</td>
+                              <td className='py-1.5 pr-3 text-muted-foreground'>{ex.exchange}</td>
+                              <td className='py-1.5 pr-3 text-right'>
+                                {ex.commission != null ? `$${ex.commission.toFixed(2)}` : '-'}
+                              </td>
+                              <td
+                                className={`py-1.5 text-right ${
+                                  ex.realized_pnl != null
+                                    ? ex.realized_pnl >= 0 ? 'text-green-400' : 'text-red-400'
+                                    : ''
+                                }`}
+                              >
+                                {ex.realized_pnl != null ? `$${ex.realized_pnl.toFixed(2)}` : '-'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
               </div>
-            )
-            : logs.length === 0
-            ? (
-              <div className='flex items-center justify-center py-8'>
-                <span className='text-muted-foreground'>No logs found for this trade</span>
-              </div>
-            )
-            : (
-              <div className='space-y-2 font-mono text-sm'>
-                {logs.map((log) => (
-                  <div key={log.id} className='flex gap-3 py-1 border-b border-border/50'>
-                    <span className='text-muted-foreground whitespace-nowrap'>
-                      {formatLogTime(log.context_time_at)}
-                    </span>
-                    <span className={getLogStyle(log.log)}>{log.log}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-        </div>
+            </TabsContent>
+          )}
+        </Tabs>
 
         <div className='text-xs text-muted-foreground pt-2 border-t space-y-1'>
           <div className='flex items-center gap-2'>

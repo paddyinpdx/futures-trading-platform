@@ -21,9 +21,6 @@ class IBKRHealth(BaseModel):
     tickers: dict[str, Optional[float]] = Field(
         description="Subscribed tickers and their latest price (None if no data)"
     )
-    position_synced: Optional[bool] = Field(
-        default=None, description="IBKR positions match DB (None if not connected)"
-    )
 
 
 class HealthResponse(BaseModel):
@@ -38,9 +35,6 @@ class HealthResponse(BaseModel):
         default=None, description="IBKR Gateway connection status"
     )
     ibkr: Optional[IBKRHealth] = Field(default=None, description="IBKR Gateway health details")
-    position_synced: Optional[bool] = Field(
-        default=None, description="IBKR positions match DB (None if IBKR not connected)"
-    )
     is_market_open: bool = Field(default=False, description="Whether the market is open right now")
     is_trading_day: bool = Field(
         default=False, description="Whether today is a trading day (not weekend/holiday)"
@@ -622,6 +616,50 @@ class TradeLogsResponse(BaseModel):
                 ],
             }
         }
+
+
+# --- IBKR Execution Responses ---
+
+
+class TradeExecutionItem(BaseModel):
+    """Single IBKR execution/fill record."""
+
+    id: str = Field(description="Execution record UUID")
+    exec_id: str = Field(description="IBKR execution ID")
+    order_id: int = Field(description="IBKR order ID")
+    trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
+    ticker: str = Field(description="Keryx ticker (MES, MNQ)")
+    side: str = Field(description="BUY or SELL")
+    quantity: float = Field(description="Contracts filled")
+    price: float = Field(description="Fill price")
+    avg_price: float = Field(description="Average fill price")
+    exchange: str = Field(description="Exchange where filled")
+    commission: Optional[float] = Field(default=None, description="Commission charged")
+    realized_pnl: Optional[float] = Field(default=None, description="Realized P&L")
+    executed_at: str = Field(description="Fill timestamp (ISO 8601)")
+
+
+class TradeExecutionsResponse(BaseModel):
+    """Response from GET /trades/{trade_id}/executions."""
+
+    trade_id: str = Field(description="Trade UUID")
+    executions: list[TradeExecutionItem] = Field(description="IBKR fills for this trade")
+
+
+class BrokerExecutionsResponse(BaseModel):
+    """Response from GET /broker/executions."""
+
+    date: str = Field(description="Date (YYYY-MM-DD)")
+    ticker: str = Field(description="Ticker filter")
+    executions: list[TradeExecutionItem] = Field(description="All IBKR fills for the day")
+    count: int = Field(description="Number of executions")
+
+
+class BrokerSyncResponse(BaseModel):
+    """Response from POST /broker/executions/sync."""
+
+    synced: int = Field(description="Number of executions synced from IBKR")
+    error: Optional[str] = Field(default=None, description="Error message if sync failed")
 
 
 # --- Position Responses ---

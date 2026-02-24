@@ -937,7 +937,6 @@ class TradeService:
             if result is None:
                 # Broker exit failed — trade stays open in DB for retry on next tick.
                 # remaining_quantity is already 0, so check_exits won't re-trigger.
-                # reconcile_positions() will catch the discrepancy.
                 log_warning(
                     f"Broker exit failed during final partial close for trade {trade_id} — "
                     f"remaining_quantity=0 but trade still open"
@@ -1586,55 +1585,6 @@ class TradeService:
                                 f"Failed to close trade {trade['id']} after IBKR stop fill: {e}"
                             )
         return updated
-
-    async def reconcile_positions(self, ticker: str) -> Optional[int]:
-        """
-        Compare IBKR net position against DB open trades for a ticker.
-
-        Detect-and-alert only — no auto-correction. Returns the discrepancy
-        (IBKR - DB) or None if IBKR is not connected.
-
-        Args:
-            ticker: Ticker to reconcile
-
-        Returns:
-            Net discrepancy (positive = IBKR has more, negative = DB has more),
-            or None if IBKR not available
-        """
-        if not self._ibkr or not self._ibkr.is_connected():
-            return None
-
-        # Get IBKR net position for this ticker
-        positions = await self._ibkr.get_positions()
-        ibkr_qty = 0
-        for pos in positions:
-            if pos["ticker"] == ticker:
-                ibkr_qty = pos["quantity"]
-                break
-
-        # Get DB net position (sum of remaining_quantity with direction sign)
-        open_trades = await self.trade_repo.get_open_trades_by_ticker(ticker)
-        db_qty = 0
-        for trade in open_trades:
-            if not trade.get("entry_order_id"):
-                continue  # Only count live broker trades
-            remaining = trade.get("remaining_quantity") or trade.get("quantity", 0)
-            direction = trade.get("direction", "")
-            if direction in ("bullish", "long"):
-                db_qty += remaining
-            else:
-                db_qty -= remaining
-
-        discrepancy = ibkr_qty - db_qty
-        if discrepancy != 0:
-            log_error(
-                f"Position mismatch for {ticker}: IBKR={ibkr_qty}, DB={db_qty}, "
-                f"discrepancy={discrepancy}"
-            )
-            notify(
-                f"Position mismatch: {ticker} IBKR={ibkr_qty} vs DB={db_qty} (diff={discrepancy})"
-            )
-        return discrepancy
 
     async def close_all_eod(
         self, current_price: float, simulation_timestamp: Optional[datetime] = None

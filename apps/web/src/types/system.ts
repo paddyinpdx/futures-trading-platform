@@ -20,7 +20,6 @@ export interface MarketStatus {
 export interface IBKRHealth {
   connected: boolean
   tickers: Record<string, number | null>
-  position_synced: boolean | null
 }
 
 export interface SystemStatus {

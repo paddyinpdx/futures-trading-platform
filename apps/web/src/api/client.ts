@@ -673,6 +673,56 @@ class KeryxAPI {
     return response.blob()
   }
 
+  // IBKR Executions
+  async getTradeExecutions(tradeId: string): Promise<{
+    trade_id: string
+    executions: Array<{
+      id: string
+      exec_id: string
+      order_id: number
+      trade_id: string | null
+      ticker: string
+      side: string
+      quantity: number
+      price: number
+      avg_price: number
+      exchange: string
+      commission: number | null
+      realized_pnl: number | null
+      executed_at: string
+    }>
+  }> {
+    return this.request(`/trades/${tradeId}/executions`)
+  }
+
+  async getBrokerExecutions(date: string, ticker: string): Promise<{
+    date: string
+    ticker: string
+    executions: Array<{
+      id: string
+      exec_id: string
+      order_id: number
+      trade_id: string | null
+      ticker: string
+      side: string
+      quantity: number
+      price: number
+      avg_price: number
+      exchange: string
+      commission: number | null
+      realized_pnl: number | null
+      executed_at: string
+    }>
+    count: number
+  }> {
+    return this.request(`/broker/executions?date=${date}&ticker=${ticker}`)
+  }
+
+  async syncBrokerExecutions(ticker = ''): Promise<{ synced: number }> {
+    const params = ticker ? `?ticker=${ticker}` : ''
+    return this.request(`/broker/executions/sync${params}`, { method: 'POST' })
+  }
+
   // Backfill - CSV Upload
   private async getAuthHeaders(): Promise<Record<string, string>> {
     const token = await getAccessToken()

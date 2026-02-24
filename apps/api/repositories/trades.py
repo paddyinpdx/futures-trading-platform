@@ -452,6 +452,22 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(query, trade_id)
         return cast(TradeRow, row) if row else None
 
+    async def find_by_order_id(self, order_id: str) -> Optional[TradeRow]:
+        """
+        Find a trade by IBKR order ID (entry or stop).
+
+        Args:
+            order_id: IBKR order ID string
+
+        Returns:
+            Trade row or None if not found
+        """
+        row = await self.fetchrow(
+            "SELECT * FROM trades WHERE entry_order_id = $1 OR stop_order_id = $1 LIMIT 1",
+            order_id,
+        )
+        return cast(TradeRow, row) if row else None
+
     async def get_pending_trades(
         self, today_start: Optional[datetime] = None
     ) -> List[TradeRowWithContext]:

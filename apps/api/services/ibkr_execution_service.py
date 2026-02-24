@@ -1,0 +1,163 @@
+"""
+IBKR Execution Service
+
+Captures IBKR fill/execution details and persists them to DB.
+Registers as fill/commission callback on IBKRClient.
+"""
+
+import asyncio
+from datetime import datetime, timezone
+from typing import Optional
+from uuid import UUID
+
+from ib_async import CommissionReport, Fill
+from ib_async import Trade as IBTrade
+
+from domain.types import TradeExecutionIBKRInput
+from repositories.base import DbConnection
+from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
+from repositories.trades import TradeRepository
+from utils.logger import log_debug, log_error, log_info
+
+
+# Reverse map: IB symbol → Keryx ticker
+_IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
+
+
+class IBKRExecutionService:
+    """Captures and stores IBKR execution fills."""
+
+    def __init__(self, db: DbConnection) -> None:
+        self._exec_repo = TradeExecutionIBKRRepository(db)
+        self._trade_repo = TradeRepository(db)
+
+    def on_fill(self, fill: Fill) -> None:
+        """
+        Callback for IBKRClient execDetailsEvent.
+
+        Schedules async upsert on the running event loop.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._store_fill(fill))
+        except RuntimeError:
+            log_error("No event loop for storing IBKR fill")
+
+    def on_commission(self, trade: IBTrade, fill: Fill, report: CommissionReport) -> None:
+        """
+        Callback for IBKRClient commissionReportEvent.
+
+        Updates commission/realized_pnl on the matching execution.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._store_commission(report))
+        except RuntimeError:
+            log_error("No event loop for storing IBKR commission")
+
+    async def _store_fill(self, fill: Fill) -> None:
+        """Persist a fill to the database."""
+        execution = fill.execution
+        keryx_ticker = _IB_TO_KERYX.get(execution.symbol, execution.symbol)
+
+        # Resolve trade_id from order_id
+        trade_id = await self._resolve_trade_id(execution.orderId)
+
+        data: TradeExecutionIBKRInput = {
+            "trade_id": trade_id,
+            "exec_id": execution.execId,
+            "order_id": execution.orderId,
+            "perm_id": execution.permId,
+            "acct_number": execution.acctNumber,
+            "ticker": keryx_ticker,
+            "side": execution.side,
+            "quantity": execution.shares,
+            "price": execution.price,
+            "avg_price": execution.avgPrice,
+            "cum_qty": execution.cumQty,
+            "exchange": execution.exchange,
+            "order_ref": execution.orderRef or None,
+            "executed_at": execution.time or datetime.now(timezone.utc),
+        }
+
+        try:
+            row_id = await self._exec_repo.upsert(data)
+            if row_id:
+                log_info(
+                    f"Stored IBKR fill: {execution.side} {execution.shares} "
+                    f"{keryx_ticker} @ {execution.price} "
+                    f"(execId={execution.execId}, trade_id={trade_id})"
+                )
+        except Exception as e:  # noqa: BLE001 - must not crash event loop
+            log_error(f"Failed to store IBKR fill {execution.execId}: {e}")
+
+    async def _store_commission(self, report: CommissionReport) -> None:
+        """Update commission fields on an existing execution."""
+        try:
+            realized_pnl: Optional[float] = None
+            if report.realizedPNL is not None:
+                import math
+
+                if not math.isnan(report.realizedPNL):
+                    realized_pnl = report.realizedPNL
+
+            commission = report.commission
+            if commission is not None:
+                import math
+
+                if math.isnan(commission):
+                    commission = None
+
+            if commission is None:
+                return
+
+            updated = await self._exec_repo.update_commission(
+                exec_id=report.execId,
+                commission=commission,
+                commission_currency=report.currency or "USD",
+                realized_pnl=realized_pnl,
+            )
+            if updated:
+                log_debug(
+                    f"Updated IBKR commission: execId={report.execId} "
+                    f"commission={commission} pnl={realized_pnl}"
+                )
+        except Exception as e:  # noqa: BLE001 - must not crash event loop
+            log_error(f"Failed to update IBKR commission {report.execId}: {e}")
+
+    async def _resolve_trade_id(self, order_id: int) -> Optional[UUID]:
+        """Resolve Keryx trade_id from IBKR order_id."""
+        try:
+            trade = await self._trade_repo.find_by_order_id(str(order_id))
+            if trade:
+                return trade["id"]
+        except Exception as e:  # noqa: BLE001 - resolution failure is non-fatal
+            log_debug(f"Could not resolve trade_id for orderId={order_id}: {e}")
+        return None
+
+    # Empty ticker means "sync all" — intentional for IBKR session-level sync
+    async def sync_executions(self, ticker: str = "") -> int:
+        """
+        Manually sync all executions from IBKR (for refresh/backfill).
+
+        This is called from the API endpoint, not from event callbacks.
+        The IBKRClient is passed in since the service doesn't hold a reference.
+
+        Returns:
+            Number of executions synced.
+        """
+        # Import here to avoid circular dependency — called via API route
+        from main import ibkr_client
+
+        if ibkr_client is None or not ibkr_client.is_connected():
+            return 0
+
+        fills = await ibkr_client.get_executions(ticker)
+        count = 0
+        for fill in fills:
+            await self._store_fill(fill)
+            count += 1
+
+        if count > 0:
+            log_info(f"Synced {count} IBKR executions (ticker={ticker or 'all'})")
+        return count

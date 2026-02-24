@@ -32,6 +32,7 @@ from .gaps import GapRepository
 from .levels import LevelRepository
 from .prices import PriceRepository
 from .system_settings import SystemSettingsRepository
+from .trade_executions_ibkr import TradeExecutionIBKRRepository
 from .trade_logs import TradeLogRepository
 from .trades import TradeRepository
 from .trading_profiles import TradingProfileRepository
@@ -56,6 +57,7 @@ class Repositories:
         self._trade_logs: Optional[TradeLogRepository] = None
         self._system_settings: Optional[SystemSettingsRepository] = None
         self._events: Optional[EventRepository] = None
+        self._trade_executions_ibkr: Optional[TradeExecutionIBKRRepository] = None
 
     @property
     def levels(self) -> LevelRepository:
@@ -134,6 +136,12 @@ class Repositories:
         if self._events is None:
             self._events = EventRepository(self.db)
         return self._events
+
+    @property
+    def trade_executions_ibkr(self) -> TradeExecutionIBKRRepository:
+        if self._trade_executions_ibkr is None:
+            self._trade_executions_ibkr = TradeExecutionIBKRRepository(self.db)
+        return self._trade_executions_ibkr
 
     async def get_trades_for_date(
         self,

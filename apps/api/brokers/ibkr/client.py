@@ -14,9 +14,20 @@ Usage:
 """
 
 import asyncio
+from collections.abc import Callable
 from typing import Optional
 
-from ib_async import ContFuture, Contract, IB, MarketOrder, StopOrder, Ticker
+from ib_async import (
+    CommissionReport,
+    ContFuture,
+    Contract,
+    ExecutionFilter,
+    Fill,
+    IB,
+    MarketOrder,
+    StopOrder,
+    Ticker,
+)
 from ib_async import Trade as IBTrade
 
 from domain.types import BrokerPositionDict, OrderStatusDict
@@ -53,6 +64,11 @@ class IBKRClient:
         # Auto-reconnect state
         self._reconnect_task: Optional[asyncio.Task[None]] = None
         self._shutting_down: bool = False
+        # Fill/execution callbacks
+        self._on_fill_callback: Optional[Callable[[Fill], None]] = None
+        self._on_commission_callback: Optional[
+            Callable[[IBTrade, Fill, CommissionReport], None]
+        ] = None
 
         # Register disconnect handler
         self._ib.disconnectedEvent += self._on_disconnect
@@ -85,6 +101,10 @@ class IBKRClient:
 
             # Recover open orders from previous session (survives restarts)
             await self._recover_open_orders()
+
+            # Register fill/commission event handlers
+            self._ib.execDetailsEvent += self._on_exec_details
+            self._ib.commissionReportEvent += self._on_commission_report
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure
             self._connected = False
@@ -340,6 +360,68 @@ class IBKRClient:
         return cancelled
 
     # =========================================================================
+    # Execution / Fill Events
+    # =========================================================================
+
+    def set_fill_callback(self, callback: Callable[[Fill], None]) -> None:
+        """Register a callback for execution fill events."""
+        self._on_fill_callback = callback
+
+    def set_commission_callback(
+        self, callback: Callable[[IBTrade, Fill, CommissionReport], None]
+    ) -> None:
+        """Register a callback for commission report events."""
+        self._on_commission_callback = callback
+
+    def _on_exec_details(self, trade: IBTrade, fill: Fill) -> None:
+        """Handle execDetailsEvent from ib_async."""
+        log_info(
+            f"IBKR fill: {fill.execution.side} {fill.execution.shares} "
+            f"@ {fill.execution.price} (execId={fill.execution.execId}, "
+            f"orderId={fill.execution.orderId})"
+        )
+        if self._on_fill_callback:
+            try:
+                self._on_fill_callback(fill)
+            except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
+                log_error(f"Fill callback error: {e}")
+
+    def _on_commission_report(self, trade: IBTrade, fill: Fill, report: CommissionReport) -> None:
+        """Handle commissionReportEvent from ib_async."""
+        log_debug(
+            f"IBKR commission: execId={report.execId} "
+            f"commission={report.commission} pnl={report.realizedPNL}"
+        )
+        if self._on_commission_callback:
+            try:
+                self._on_commission_callback(trade, fill, report)
+            except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
+                log_error(f"Commission callback error: {e}")
+
+    async def get_executions(self, ticker: str = "") -> list[Fill]:
+        """
+        Request all executions from IBKR for the current session.
+
+        Args:
+            ticker: Optional ticker filter (empty = all)
+
+        Returns:
+            List of Fill objects
+        """
+        if not self.is_connected():
+            return []
+
+        try:
+            exec_filter = ExecutionFilter()
+            if ticker:
+                exec_filter.symbol = ticker
+            fills: list[Fill] = await self._ib.reqExecutionsAsync(exec_filter)
+            return fills
+        except Exception as e:  # noqa: BLE001 - execution query failure
+            log_error(f"Failed to request IBKR executions: {e}")
+            return []
+
+    # =========================================================================
     # Position Queries
     # =========================================================================
 
@@ -447,6 +529,9 @@ class IBKRClient:
         if self._reconnect_task and not self._reconnect_task.done():
             self._reconnect_task.cancel()
             self._reconnect_task = None
+        # Unregister fill/commission event handlers
+        self._ib.execDetailsEvent -= self._on_exec_details
+        self._ib.commissionReportEvent -= self._on_commission_report
         if self._ib.isConnected():
             self._ib.disconnect()
         self._connected = False
