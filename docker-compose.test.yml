@@ -9,7 +9,7 @@ services:
     image: redis:7-alpine
     container_name: keryx-redis-test
     ports:
-      - "6389:6379"  # Different port from production (6379)
+      - "127.0.0.1:6389:6379"  # Different port from production (6379)
     command: redis-server --appendonly no  # No persistence for tests
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -24,7 +24,7 @@ services:
       context: ./infrastructure/postgres
     container_name: keryx-postgres-test
     ports:
-      - "5441:5432"  # Different port from production (5440)
+      - "127.0.0.1:5441:5432"  # Different port from production (5440)
     volumes:
       # Init script runs first (00- prefix), applies init.sql then migrations
       - ./infrastructure/postgres/init-with-migrations.sh:/docker-entrypoint-initdb.d/00-init-with-migrations.sh:ro
@@ -47,8 +47,8 @@ services:
       dockerfile: Dockerfile
     container_name: keryx-api-test
     ports:
-      - "8100:8000"  # Different port from production (8000)
-      - "8101:8001"  # WebSocket port
+      - "127.0.0.1:8100:8000"  # Different port from production (8000)
+      - "127.0.0.1:8101:8001"  # WebSocket port
     environment:
       - TAKER_SERVICE_PORT=8001
       - DATABASE_URL=postgresql://keryx:keryx_test@postgres-test:5432/keryx_test
@@ -74,7 +74,7 @@ services:
       dockerfile: webhook/Dockerfile
     container_name: keryx-webhook-test
     ports:
-      - "8102:8001"  # Different port from production (8002)
+      - "127.0.0.1:8102:8001"  # Different port from production (8002)
     environment:
       - REDIS_URL=redis://redis-test:6379
       - LOG_LEVEL=WARNING
