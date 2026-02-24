@@ -88,7 +88,7 @@ class RedisEventBus:
             redis_url: Redis connection URL. Defaults to REDIS_URL env var or localhost.
         """
         self._redis_url = redis_url or os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
-        self._redis: Optional[redis.Redis[str]] = None
+        self._redis: Optional[redis.Redis] = None
         self._pubsub: Optional[redis.client.PubSub] = None
         self._pubsub_task: Optional[asyncio.Task[None]] = None
         self._pubsub_handlers: dict[str, list[Callable[..., Awaitable[object]]]] = {}  # type: ignore[explicit-any]  # Generic handler

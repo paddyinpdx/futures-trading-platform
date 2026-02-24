@@ -89,9 +89,10 @@ class IBKRClient:
             for ticker, contract in _CONTRACT_MAP.items():
                 try:
                     qualified = await self._ib.qualifyContractsAsync(contract)
-                    if qualified:
-                        self._qualified_contracts[ticker] = qualified[0]
-                        ib_ticker = self._ib.reqMktData(qualified[0])
+                    first = qualified[0] if qualified else None
+                    if isinstance(first, Contract):
+                        self._qualified_contracts[ticker] = first
+                        ib_ticker = self._ib.reqMktData(first)
                         self._tickers[ticker] = ib_ticker
                         log_info(f"Subscribed to IBKR market data: {ticker} → {qualified[0]}")
                     else:
@@ -442,14 +443,15 @@ class IBKRClient:
         try:
             # Cancel old subscription if it exists
             old_ticker = self._tickers.pop(ticker, None)
-            if old_ticker is not None:
+            if old_ticker is not None and old_ticker.contract is not None:
                 self._ib.cancelMktData(old_ticker.contract)
 
             # Re-qualify and re-subscribe
             qualified = await self._ib.qualifyContractsAsync(contract)
-            if qualified:
-                self._qualified_contracts[ticker] = qualified[0]
-                ib_ticker = self._ib.reqMktData(qualified[0])
+            first = qualified[0] if qualified else None
+            if isinstance(first, Contract):
+                self._qualified_contracts[ticker] = first
+                ib_ticker = self._ib.reqMktData(first)
                 self._tickers[ticker] = ib_ticker
                 log_info(f"Resubscribed to IBKR market data: {ticker} → {qualified[0]}")
                 return True

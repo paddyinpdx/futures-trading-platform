@@ -7,8 +7,9 @@ environments (KERYX_ENVIRONMENT != production).
 
 import os
 import time
-from typing import Any
+from typing import Any, cast
 
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 import httpx
 import jwt
 from fastapi import HTTPException, Request
@@ -71,9 +72,10 @@ def _decode_token(token: str, jwks: dict[str, Any], issuer: str, client_id: str)
 
     public_key = jwt.algorithms.RSAAlgorithm.from_jwk(matching_key)
 
+    # from_jwk returns RSAPrivateKey | RSAPublicKey, but JWKS keys are always public
     claims: dict[str, Any] = jwt.decode(
         token,
-        public_key,
+        cast("RSAPublicKey", public_key),
         algorithms=["RS256"],
         issuer=issuer,
         options={"require": ["exp", "iss", "token_use", "client_id"]},

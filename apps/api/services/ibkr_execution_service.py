@@ -58,7 +58,8 @@ class IBKRExecutionService:
     async def _store_fill(self, fill: Fill) -> None:
         """Persist a fill to the database."""
         execution = fill.execution
-        keryx_ticker = _IB_TO_KERYX.get(execution.symbol, execution.symbol)
+        symbol = fill.contract.symbol if fill.contract else ""
+        keryx_ticker = _IB_TO_KERYX.get(symbol, symbol)
 
         # Resolve trade_id from order_id
         trade_id = await self._resolve_trade_id(execution.orderId)
@@ -101,7 +102,7 @@ class IBKRExecutionService:
                 if not math.isnan(report.realizedPNL):
                     realized_pnl = report.realizedPNL
 
-            commission = report.commission
+            commission: Optional[float] = report.commission
             if commission is not None:
                 import math
 

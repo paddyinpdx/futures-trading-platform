@@ -86,8 +86,8 @@ class OrderStatusDict(TypedDict):
     """IBKR order status returned by IBKRClient.get_order_status()."""
 
     status: str  # e.g. "Submitted", "Filled", "Cancelled"
-    filled: int
-    remaining: int
+    filled: float  # ib_async returns float for contract counts
+    remaining: float
     avgFillPrice: float
 
 
