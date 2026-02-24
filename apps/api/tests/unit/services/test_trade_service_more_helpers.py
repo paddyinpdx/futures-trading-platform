@@ -101,26 +101,26 @@ class TestBuildTickerPrices:
 
         mock_price_provider.get_price = AsyncMock(side_effect=get_price_by_ticker)
 
-        # Mock settlement from levels table (get_level_by_name returns full row)
+        # Mock prior RTH close from levels table (get_level_by_name returns full row)
         today = date(2026, 1, 23)
 
-        async def get_settlement_row(ticker, level_name):
-            settlements = {"SPX": 6940.0, "MES": 6970.0, "MNQ": 20500.0}
-            price = settlements.get(ticker)
+        async def get_close_row(ticker, level_name):
+            closes = {"SPX": 6940.0, "MES": 6970.0, "MNQ": 20500.0}
+            price = closes.get(ticker)
             if price is None:
                 return None
             return {
                 "id": 1,
                 "created_at": datetime(2026, 1, 22, 22, 0, 0),  # Yesterday (within 4 days)
                 "ticker": ticker,
-                "name": "settlement",
+                "name": "prior_rth_close",
                 "price": price,
                 "source": "KDL",
-                "display_name": "Settlement",
+                "display_name": "Prior RTH Close",
                 "tv_alert_message": "",
             }
 
-        mock_repos.levels.get_level_by_name = AsyncMock(side_effect=get_settlement_row)
+        mock_repos.levels.get_level_by_name = AsyncMock(side_effect=get_close_row)
 
         result = await service._build_ticker_prices(today)
 
@@ -130,7 +130,7 @@ class TestBuildTickerPrices:
 
         assert result["SPX"]["current"] == 6950.0
         assert result["SPX"]["reference"] == 6940.0
-        assert result["SPX"]["reference_type"] == "settlement"
+        assert result["SPX"]["reference_type"] == "prior_rth_close"
 
     @pytest.mark.asyncio
     async def test_handles_missing_prices(self, mock_db_pool, mock_system_config, mock_repos):

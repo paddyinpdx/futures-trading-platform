@@ -2779,16 +2779,16 @@ class TradeService:
 
     async def _build_ticker_prices(self, today_date: date) -> dict[str, TickerPriceInfoDict]:
         """
-        Build ticker_prices dict with current price and settlement reference.
+        Build ticker_prices dict with current price and prior RTH close reference.
 
-        Uses the settlement price from the levels table (KDL alert) as the
+        Uses the prior RTH close from the levels table (KDL alert) as the
         reference for daily % change, matching TradingView's default behavior
-        for continuous futures contracts. Shows no % until settlement arrives.
+        for continuous futures contracts (CME settlement ≈ RTH close).
 
         Returns dict like:
         {
-            "SPX": {"current": 6957.37, "reference": 6940.25, "reference_type": "settlement"},
-            "MES": {"current": 6987.75, "reference": 6970.50, "reference_type": "settlement"},
+            "SPX": {"current": 6957.37, "reference": 6940.25, "reference_type": "prior_rth_close"},
+            "MES": {"current": 6987.75, "reference": 6970.50, "reference_type": "prior_rth_close"},
         }
         """
         tickers = ["SPX", "MES", "MNQ"]
@@ -2800,21 +2800,21 @@ class TradeService:
             if self.price_provider:
                 current = await self.price_provider.get_price(ticker)
 
-            # Get settlement price from levels table (populated by KDL alert)
-            # Check freshness: settlement must be from last 4 calendar days
+            # Get prior RTH close from levels table (populated by KDL alert)
+            # Check freshness: must be from last 4 calendar days
             reference: float | None = None
-            settlement_row = await self.repos.levels.get_level_by_name(ticker, "settlement")
-            if settlement_row is not None:
-                created_at = settlement_row["created_at"]
+            close_row = await self.repos.levels.get_level_by_name(ticker, "prior_rth_close")
+            if close_row is not None:
+                created_at = close_row["created_at"]
                 if isinstance(created_at, datetime):
                     age_days = (today_date - created_at.date()).days
                     if age_days <= 4:
-                        reference = float(settlement_row["price"])
+                        reference = float(close_row["price"])
 
             ticker_prices[ticker] = {
                 "current": current,
                 "reference": reference,
-                "reference_type": "settlement",
+                "reference_type": "prior_rth_close",
             }
 
         return ticker_prices
