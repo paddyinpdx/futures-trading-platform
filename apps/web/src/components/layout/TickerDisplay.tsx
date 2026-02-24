@@ -60,7 +60,10 @@ export function TickerDisplay(
         </TooltipTrigger>
         <TooltipContent className='bg-blue-600 text-white border-blue-700'>
           <div className='text-xs'>
-            <div>Previous {referenceType}: {hasReference ? `$${reference.toFixed(2)}` : 'N/A'}</div>
+            <div>
+              {referenceType === 'settlement' ? 'Settlement' : `Previous ${referenceType}`}:{' '}
+              {hasReference ? `$${reference.toFixed(2)}` : 'N/A'}
+            </div>
             {timestamp && <div className='text-blue-100'>{formatTimestamp(timestamp)}</div>}
           </div>
         </TooltipContent>
