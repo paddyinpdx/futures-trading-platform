@@ -13,6 +13,7 @@ Usage:
     await client.disconnect()
 """
 
+import asyncio
 from typing import Optional
 
 from ib_async import ContFuture, Contract, IB, MarketOrder, StopOrder, Ticker
@@ -49,12 +50,16 @@ class IBKRClient:
         self._orders: dict[int, IBTrade] = {}
         # Cache qualified contracts so order methods don't need to re-qualify
         self._qualified_contracts: dict[str, Contract] = {}
+        # Auto-reconnect state
+        self._reconnect_task: Optional[asyncio.Task[None]] = None
+        self._shutting_down: bool = False
 
         # Register disconnect handler
         self._ib.disconnectedEvent += self._on_disconnect
 
     async def connect(self) -> None:
         """Connect to IB Gateway and subscribe to market data."""
+        self._shutting_down = False
         try:
             await self._ib.connectAsync(
                 host=self._host,
@@ -438,6 +443,10 @@ class IBKRClient:
 
     async def disconnect(self) -> None:
         """Disconnect from IB Gateway."""
+        self._shutting_down = True
+        if self._reconnect_task and not self._reconnect_task.done():
+            self._reconnect_task.cancel()
+            self._reconnect_task = None
         if self._ib.isConnected():
             self._ib.disconnect()
         self._connected = False
@@ -447,6 +456,43 @@ class IBKRClient:
         log_info("Disconnected from IBKR Gateway")
 
     def _on_disconnect(self) -> None:
-        """Handle unexpected disconnection."""
+        """Handle unexpected disconnection — schedules auto-reconnect."""
         self._connected = False
+        if self._shutting_down:
+            log_info("IBKR Gateway disconnected (intentional)")
+            return
         log_warning("IBKR Gateway disconnected unexpectedly")
+        self._schedule_reconnect()
+
+    def _schedule_reconnect(self) -> None:
+        """Launch background reconnect task if not already running."""
+        if self._reconnect_task and not self._reconnect_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+            self._reconnect_task = loop.create_task(self._reconnect_loop())
+        except RuntimeError:
+            log_warning("No event loop available for IBKR auto-reconnect")
+
+    async def _reconnect_loop(self) -> None:
+        """Exponential backoff reconnect: 5s → 10s → 20s → 40s → 60s cap."""
+        delay = 5
+        max_delay = 60
+        first_attempt = True
+        try:
+            while not self._shutting_down and not self.is_connected():
+                if first_attempt:
+                    log_info(f"IBKR auto-reconnect starting (initial delay {delay}s)")
+                    first_attempt = False
+                await asyncio.sleep(delay)
+                if self._shutting_down or self.is_connected():
+                    break
+                try:
+                    await self.connect()
+                    if self.is_connected():
+                        log_info("IBKR auto-reconnect succeeded")
+                        return
+                except Exception:  # noqa: BLE001 - reconnect attempt
+                    delay = min(delay * 2, max_delay)
+        except asyncio.CancelledError:
+            pass

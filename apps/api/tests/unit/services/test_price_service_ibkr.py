@@ -1,7 +1,7 @@
 """
 Unit tests for PriceService IBKR integration.
 
-Tests the IBKR-specific price fetching, polling, and reconnection.
+Tests the IBKR-specific price fetching and polling.
 Mock IBKRClient at the accessor boundary (get_ibkr_client callback).
 """
 
@@ -106,44 +106,3 @@ class TestPriceServicePolling:
         assert svc.on_price_update.call_count >= 1
         call_args = svc.on_price_update.call_args_list[0]
         assert call_args.kwargs.get("source") or call_args[0][2] == "IBKR"
-
-    @pytest.mark.asyncio
-    async def test_polling_attempts_reconnect_when_disconnected(self, mock_ibkr_client):
-        """Client disconnected → connect() called."""
-        mock_ibkr_client.is_connected.return_value = False
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
-
-        async def run_one_iteration():
-            task = asyncio.create_task(svc.start_polling())
-            await asyncio.sleep(0.05)
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-
-        await run_one_iteration()
-
-        mock_ibkr_client.connect.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_polling_continues_after_reconnect_failure(self, mock_ibkr_client):
-        """Reconnect raises → no crash, loop resumes."""
-        mock_ibkr_client.is_connected.return_value = False
-        mock_ibkr_client.connect.side_effect = ConnectionRefusedError("Gateway down")
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
-
-        # The polling loop should not crash — it catches reconnect exceptions
-        async def run_one_iteration():
-            task = asyncio.create_task(svc.start_polling())
-            await asyncio.sleep(0.05)
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-
-        # Should not raise
-        await run_one_iteration()
-
-        mock_ibkr_client.connect.assert_called_once()

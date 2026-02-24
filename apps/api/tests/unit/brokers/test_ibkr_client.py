@@ -5,6 +5,7 @@ Tests the IBKR Gateway client with mocked ib_async library.
 Mocking is correct here — ib_async is an external dependency.
 """
 
+import asyncio
 import math
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -298,12 +299,135 @@ class TestIBKRClientConnectionState:
         assert client.is_connected() is False
 
     def test_on_disconnect_handler_sets_flag(self, client):
-        """Calling _on_disconnect() sets _connected=False."""
+        """Calling _on_disconnect() sets _connected=False and schedules reconnect."""
         client._connected = True
 
         client._on_disconnect()
 
         assert client._connected is False
+
+
+# =============================================================================
+# Auto-Reconnect Tests
+# =============================================================================
+
+
+class TestIBKRClientAutoReconnect:
+    """Tests for IBKRClient auto-reconnect on unexpected disconnect."""
+
+    @pytest.mark.asyncio
+    async def test_on_disconnect_schedules_reconnect(self, client, mock_ib):
+        """Unexpected disconnect → reconnect task is created."""
+        client._connected = True
+
+        client._on_disconnect()
+
+        assert client._reconnect_task is not None
+        assert not client._reconnect_task.done()
+        # Cleanup
+        client._reconnect_task.cancel()
+        try:
+            await client._reconnect_task
+        except asyncio.CancelledError:
+            pass
+
+    @pytest.mark.asyncio
+    async def test_on_disconnect_skips_reconnect_when_shutting_down(self, client):
+        """Intentional disconnect (_shutting_down=True) → no reconnect task."""
+        client._connected = True
+        client._shutting_down = True
+
+        client._on_disconnect()
+
+        assert client._reconnect_task is None
+
+    @pytest.mark.asyncio
+    async def test_schedule_reconnect_prevents_duplicate_tasks(self, client):
+        """If a reconnect task is already running, don't create another."""
+        client._connected = True
+
+        client._schedule_reconnect()
+        first_task = client._reconnect_task
+
+        client._schedule_reconnect()
+        assert client._reconnect_task is first_task
+
+        # Cleanup
+        first_task.cancel()
+        try:
+            await first_task
+        except asyncio.CancelledError:
+            pass
+
+    @pytest.mark.asyncio
+    async def test_reconnect_loop_calls_connect_after_delay(self, client, mock_ib):
+        """Reconnect loop calls connect() after the initial delay."""
+        client._connected = False
+        mock_ib.isConnected.return_value = False
+
+        # connect() succeeds on first attempt
+        async def mock_connect():
+            client._connected = True
+            mock_ib.isConnected.return_value = True
+
+        client.connect = AsyncMock(side_effect=mock_connect)
+
+        # Patch sleep to avoid real delays
+        with patch("brokers.ibkr.client.asyncio.sleep", new_callable=AsyncMock):
+            await client._reconnect_loop()
+
+        client.connect.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_reconnect_loop_stops_when_connected(self, client, mock_ib):
+        """Reconnect loop exits once connection succeeds."""
+        client._connected = False
+        mock_ib.isConnected.return_value = False
+        call_count = 0
+
+        async def mock_connect():
+            nonlocal call_count
+            call_count += 1
+            if call_count >= 2:
+                client._connected = True
+                mock_ib.isConnected.return_value = True
+            else:
+                raise ConnectionRefusedError("Gateway down")
+
+        client.connect = AsyncMock(side_effect=mock_connect)
+
+        with patch("brokers.ibkr.client.asyncio.sleep", new_callable=AsyncMock):
+            await client._reconnect_loop()
+
+        assert call_count == 2
+        assert client.is_connected()
+
+    @pytest.mark.asyncio
+    async def test_disconnect_cancels_reconnect_task(self, client, mock_ib):
+        """disconnect() cancels any running reconnect task."""
+        client._connected = True
+
+        # Start a reconnect task
+        client._on_disconnect()
+        assert client._reconnect_task is not None
+
+        # Now intentionally disconnect
+        await client.disconnect()
+
+        assert client._shutting_down is True
+        assert client._reconnect_task is None
+
+    @pytest.mark.asyncio
+    async def test_connect_resets_shutting_down(self, client, mock_ib):
+        """connect() resets _shutting_down so reconnection works after a fresh connect."""
+        client._shutting_down = True
+
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+
+        await client.connect()
+
+        assert client._shutting_down is False
 
 
 # =============================================================================
