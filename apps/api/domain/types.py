@@ -1005,7 +1005,6 @@ class SystemConfigDict(TypedDict, total=False):
     logging: JsonValue  # Logging configuration
 
     # Flattened trading config fields (from SystemConfig.model_dump())
-    live_trading: bool
     timezone: str
     market_open: str
     market_close: str

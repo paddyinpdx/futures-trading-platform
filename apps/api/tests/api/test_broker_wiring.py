@@ -15,10 +15,9 @@ from schemas.system_config import AccountConfig, SystemConfig
 from services.trading.trade_service import TradeService
 
 
-def _live_config() -> SystemConfig:
-    """SystemConfig with live_trading=True for broker tests."""
+def _broker_config() -> SystemConfig:
+    """SystemConfig for broker tests."""
     return SystemConfig(
-        live_trading=True,
         accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES")],
         active_account="Test",
     )
@@ -60,7 +59,7 @@ class TestCloseTradeDBState:
         )
 
         ibkr = _mock_ibkr()
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.close_trade(trade_uuid, 6060.0, "take_profit")
 
@@ -101,7 +100,7 @@ class TestCloseTradeDBState:
         )
 
         ibkr = _mock_ibkr()
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.close_trade(trade_uuid, 6040.0, "stop_loss")
 
@@ -136,7 +135,7 @@ class TestCloseTradeDBState:
 
         ibkr = _mock_ibkr()
         ibkr.place_market_order = AsyncMock(return_value=None)  # Exit fails
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.close_trade(trade_uuid, 6060.0, "take_profit")
 
@@ -184,7 +183,7 @@ class TestCheckLiveOrdersDB:
 
         ibkr = _mock_ibkr()
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.check_live_orders("MES")
 
@@ -216,7 +215,7 @@ class TestCheckLiveOrdersDB:
 
         ibkr = _mock_ibkr()
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         await svc.check_live_orders("MES")
 
@@ -247,7 +246,7 @@ class TestCheckLiveOrdersDB:
 
         ibkr = _mock_ibkr()
         ibkr.get_order_status = AsyncMock(side_effect=status_side_effect)
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.check_live_orders("MES")
 
@@ -292,7 +291,7 @@ class TestReconcilePositionsDB:
         ibkr.get_positions = AsyncMock(
             return_value=[{"ticker": "MES", "quantity": 1, "avg_cost": 6050.0}]
         )
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.reconcile_positions("MES")
 
@@ -314,7 +313,7 @@ class TestReconcilePositionsDB:
         ibkr.get_positions = AsyncMock(
             return_value=[{"ticker": "MES", "quantity": 2, "avg_cost": 6050.0}]
         )
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.reconcile_positions("MES")
 
@@ -331,7 +330,7 @@ class TestReconcilePositionsDB:
 
         ibkr = _mock_ibkr()
         ibkr.get_positions = AsyncMock(return_value=[])
-        svc = TradeService(db_pool, _live_config(), ibkr_client=ibkr)
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.reconcile_positions("MES")
 

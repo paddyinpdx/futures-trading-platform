@@ -3,10 +3,6 @@
 # This file contains SYSTEM-LEVEL settings that rarely change:
 
 trading:
-  # Live order execution
-  # Set to true to place real orders, false for simulation only
-  live_trading: false
-
   # Multi-account configuration
   accounts:
     - name: "Demo"

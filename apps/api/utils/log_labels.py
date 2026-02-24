@@ -79,10 +79,12 @@ def pnl_icon(profitable: bool) -> str:
     return "💰" if profitable else "💸"
 
 
-def exec_context_label(*, is_backtest: bool, live_trading: bool) -> str:
-    """Get execution context label: [BACKTEST], [LIVE], or [SIM]."""
+def exec_context_label(*, is_backtest: bool, ibkr_mode: str | None = None) -> str:
+    """Get execution context label: [BACKTEST], [LIVE], [PAPER], or [SIM]."""
     if is_backtest:
         return "[BACKTEST]"
-    if live_trading:
+    if ibkr_mode == "live":
         return "[LIVE]"
+    if ibkr_mode == "paper":
+        return "[PAPER]"
     return "[SIM]"

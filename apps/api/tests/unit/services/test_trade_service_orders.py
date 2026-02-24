@@ -21,13 +21,6 @@ from services.trading.trade_service import TradeService
 # =============================================================================
 
 _CONFIG = SystemConfig(
-    live_trading=True,
-    accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES")],
-    active_account="Test",
-)
-
-_CONFIG_PAPER = SystemConfig(
-    live_trading=False,
     accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES")],
     active_account="Test",
 )
@@ -70,8 +63,8 @@ def mock_ibkr():
 
 @pytest.fixture
 def service(mock_db_pool, mock_repos, mock_ibkr):
-    """TradeService wired with mock repos and IBKR client (live_trading=True)."""
-    svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+    """TradeService wired with mock repos and IBKR client."""
+    svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
     svc.repos = mock_repos
     svc.trade_repo = mock_repos.trades
     return svc
@@ -79,8 +72,8 @@ def service(mock_db_pool, mock_repos, mock_ibkr):
 
 @pytest.fixture
 def paper_service(mock_db_pool, mock_repos, mock_ibkr):
-    """TradeService in paper mode (live_trading=False)."""
-    svc = TradeService(mock_db_pool, _CONFIG_PAPER, ibkr_client=mock_ibkr)
+    """TradeService without IBKR client (no broker interaction)."""
+    svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=None)
     svc.repos = mock_repos
     svc.trade_repo = mock_repos.trades
     return svc
@@ -170,7 +163,7 @@ class TestPlaceBrokerOrdersForTrade:
     async def test_entry_failure_returns_none_none(self, mock_db_pool, mock_repos, mock_ibkr):
         """Entry order fails → returns (None, None), no stop placed."""
         mock_ibkr.place_market_order = AsyncMock(return_value=None)
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
@@ -189,7 +182,7 @@ class TestPlaceBrokerOrdersForTrade:
     ):
         """Stop order fails twice → retries once, notifies, returns entry + None."""
         mock_ibkr.place_stop_order = AsyncMock(return_value=None)
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
@@ -212,7 +205,7 @@ class TestPlaceBrokerOrdersForTrade:
     ):
         """Stop order fails first time, succeeds on retry."""
         mock_ibkr.place_stop_order = AsyncMock(side_effect=[None, 201])
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
@@ -229,7 +222,7 @@ class TestPlaceBrokerOrdersForTrade:
     async def test_not_connected_returns_none_none(self, mock_db_pool, mock_repos, mock_ibkr):
         """IBKR not connected → returns (None, None)."""
         mock_ibkr.is_connected.return_value = False
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
@@ -282,7 +275,7 @@ class TestCancelBrokerOrdersForTrade:
     async def test_not_connected_returns_true(self, mock_db_pool, mock_repos, mock_ibkr):
         """IBKR not connected → returns True (nothing to cancel, proceed with DB close)."""
         mock_ibkr.is_connected.return_value = False
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
@@ -301,7 +294,7 @@ class TestCancelBrokerOrdersForTrade:
     ):
         """Exit order fails twice → retries once, notifies, returns False."""
         mock_ibkr.place_market_order = AsyncMock(return_value=None)
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
@@ -322,7 +315,7 @@ class TestCancelBrokerOrdersForTrade:
     ):
         """Exit order fails first time, succeeds on retry → returns True."""
         mock_ibkr.place_market_order = AsyncMock(side_effect=[None, 300])
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
@@ -351,7 +344,7 @@ class TestCloseTradeExitFailure:
     ):
         """Broker exit fails → close_trade returns None, DB trade stays open."""
         mock_ibkr.place_market_order = AsyncMock(return_value=None)
-        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 

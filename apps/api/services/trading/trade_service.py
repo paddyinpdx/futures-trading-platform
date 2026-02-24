@@ -69,7 +69,7 @@ from schemas.trading_profiles import (
 )
 from services.profile_config import get_profile_config_service
 from utils.config import TradingConfig
-from utils.exceptions import CircuitBreakerBlockedError
+from utils.exceptions import AlertStopExceedsProfileError, CircuitBreakerBlockedError
 from utils.instruments import get_contract_multiplier
 from events import (
     TradeClosedEvent,
@@ -146,12 +146,13 @@ class TradeService:
         price_provider: Optional[PriceProvider] = None,
         qualification_config: Optional[QualificationConfigDict] = None,
         ibkr_client: Optional["IBKRClient"] = None,
+        ibkr_mode: Optional[str] = None,
     ):
         self.db = db_pool
         self.system_config = system_config
         self.tz: pytz.BaseTzInfo = pytz.timezone(system_config.timezone)
-        self.live_trading = system_config.live_trading
         self._ibkr = ibkr_client
+        self._ibkr_mode = ibkr_mode
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
@@ -185,9 +186,9 @@ class TradeService:
         # Initialize trade monitoring service (exit checking)
         self._monitoring = TradeMonitoringService(db_pool, system_config)
 
-        execution_mode = "LIVE" if self.live_trading else "PAPER"
+        ibkr_label = self._ibkr_mode.upper() if self._ibkr_mode else "NONE"
         log_info(
-            f"TradeService initialized: execution={execution_mode}, "
+            f"TradeService initialized: ibkr={ibkr_label}, "
             f"active={self.trading_config.active_account_name}"
         )
 
@@ -287,18 +288,29 @@ class TradeService:
                 }
 
             # Open the trade
-            trade = await self._create_trade(
-                alert_id,
-                alert,
-                trade_alert_qualification_id=result.trade_alert_qualification_id,
-                qualification_tags=result.qualification_tags,
-                qualification_result=result.qualification_result,
-                time_context=time_context,
-                account_name=account_name,
-                backtest_run_id=backtest_run_id,
-                position_config=position_config,
-                profile_name=profile_name,
-            )
+            try:
+                trade = await self._create_trade(
+                    alert_id,
+                    alert,
+                    trade_alert_qualification_id=result.trade_alert_qualification_id,
+                    qualification_tags=result.qualification_tags,
+                    qualification_result=result.qualification_result,
+                    time_context=time_context,
+                    account_name=account_name,
+                    backtest_run_id=backtest_run_id,
+                    position_config=position_config,
+                    profile_name=profile_name,
+                )
+            except (CircuitBreakerBlockedError, AlertStopExceedsProfileError) as e:
+                log_info(f"Trade skipped: {e}")
+                return {
+                    "action": "skip",
+                    "alert_id": str(result.alert_id),
+                    "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
+                    if result.trade_alert_qualification_id
+                    else None,
+                    "reason": str(e),
+                }
             return {
                 "action": "opened",
                 "trade_id": str(trade["id"]),
@@ -400,6 +412,16 @@ class TradeService:
         except CircuitBreakerBlockedError as e:
             return {
                 "action": "circuit_breaker_blocked",
+                "alert_id": str(alert_id),
+                "trade_alert_qualification_id": str(trade_alert_qualification_id)
+                if trade_alert_qualification_id
+                else None,
+                "reason": str(e),
+            }
+        except AlertStopExceedsProfileError as e:
+            log_info(f"Trade skipped: {e}")
+            return {
+                "action": "skip",
                 "alert_id": str(alert_id),
                 "trade_alert_qualification_id": str(trade_alert_qualification_id)
                 if trade_alert_qualification_id
@@ -553,9 +575,7 @@ class TradeService:
         # Create pending trade via repository
         trade = await self.trade_repo.create_pending_trade(trade_data)
 
-        ctx = exec_context_label(
-            is_backtest=account_name == "Backtest", live_trading=self.live_trading
-        )
+        ctx = exec_context_label(is_backtest=account_name == "Backtest", ibkr_mode=self._ibkr_mode)
         log_info(
             f"TradePendingEvent: {ctx} {ticker} {direction} at ${limit_price}",
             "🔜",
@@ -679,9 +699,9 @@ class TradeService:
             log_error(f"Cannot close trade: trade {trade_id} not found")
             raise ValueError(f"Trade {trade_id} not found")
 
-        # Cancel broker stop order and place exit order FIRST (if live trading).
+        # Cancel broker stop order and place exit order FIRST (if IBKR connected).
         # If exit order fails, keep trade open so next tick retries.
-        if self.live_trading and self._ibkr and not trade.get("backtest_run_id"):
+        if self._ibkr and not trade.get("backtest_run_id"):
             exit_success = await self._cancel_broker_orders_for_trade(trade)
             if not exit_success:
                 log_warning(
@@ -777,7 +797,7 @@ class TradeService:
         )
 
         ctx = exec_context_label(
-            is_backtest=bool(trade.get("backtest_run_id")), live_trading=self.live_trading
+            is_backtest=bool(trade.get("backtest_run_id")), ibkr_mode=self._ibkr_mode
         )
         ticker_val = trade["ticker"]
         direction_val = trade.get("direction", "unknown")
@@ -883,7 +903,7 @@ class TradeService:
         await self.trade_repo.update_remaining_quantity(trade_id, new_remaining)
 
         ctx = exec_context_label(
-            is_backtest=bool(trade.get("backtest_run_id")), live_trading=self.live_trading
+            is_backtest=bool(trade.get("backtest_run_id")), ibkr_mode=self._ibkr_mode
         )
         label = exit_label(exit_reason)
         initial = trade.get("initial_quantity", trade.get("quantity", 1))
@@ -1096,8 +1116,8 @@ class TradeService:
         for trade_id, stop_points in result.tighter_stop_triggers:
             await self.trade_repo.activate_tighter_stop(trade_id, stop_points)
 
-            # Modify broker stop order if live trading
-            if self.live_trading and self._ibkr:
+            # Modify broker stop order if IBKR connected
+            if self._ibkr:
                 ts_trade = await self.trade_repo.get_trade_by_id(trade_id)
                 if ts_trade:
                     stop_oid = ts_trade.get("stop_order_id")
@@ -1136,7 +1156,7 @@ class TradeService:
             )
 
             # Place broker exit order for scale-out and modify stop quantity
-            if self.live_trading and self._ibkr:
+            if self._ibkr:
                 so_trade = scale_out_decision.trade
                 so_trade_id = scale_out_decision.trade_id
                 so_dir = so_trade["direction"]
@@ -1488,7 +1508,7 @@ class TradeService:
         Returns:
             List of trades with updated status (if any changes applied)
         """
-        if not self.live_trading or not self._ibkr:
+        if not self._ibkr:
             return []
 
         logger = TradeLogger(Repositories(self.db))
@@ -2091,11 +2111,13 @@ class TradeService:
             log_debug(
                 f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
-        # For alerts with cancel_pending_price metadata, use the alert's extreme as
-        # the stop loss baseline. Profile's stop_loss_points can only tighten (reduce),
-        # never widen beyond the extreme.
-        # - FVGREV: always uses alert stop (original behavior)
-        # - REV: only when profile has use_alert_stop: true
+        # For alerts with cancel_pending_price metadata, validate the alert's
+        # extreme distance against the profile stop loss.
+        # - If extreme_delta > profile_stop → skip the trade (entry too far from zone)
+        # - If extreme_delta <= profile_stop → always use profile_stop (never tighten)
+        # - If no profile stop → use extreme as fallback
+        # - FVGREV: always uses alert stop logic
+        # - REV/REVM: only when profile has use_alert_stop: true
         alert_source = alert.get("source", "")
         use_alert_stop = alert_source == "FVGREV" or (
             alert_source in ("REV", "REVM")
@@ -2116,14 +2138,21 @@ class TradeService:
                     exit_settings_resolved = {}
                 profile_stop = exit_settings_resolved.get("stop_loss_points")
                 if profile_stop is not None:
-                    exit_settings_resolved["stop_loss_points"] = min(profile_stop, extreme_delta)
+                    if extreme_delta > profile_stop:
+                        raise AlertStopExceedsProfileError(
+                            extreme_delta, profile_stop, alert_source or ""
+                        )
+                    # extreme_delta <= profile_stop: use profile stop (never tighten)
+                    log_info(
+                        f"{alert_source} trade: extreme={extreme_delta:.2f}pts <= "
+                        f"profile={profile_stop:.2f}pts → using profile stop"
+                    )
                 else:
                     exit_settings_resolved["stop_loss_points"] = extreme_delta
-                log_info(
-                    f"{alert_source} trade: stop from extreme={extreme_delta:.2f}pts"
-                    f"{f', profile={profile_stop:.2f}pts' if profile_stop is not None else ''}"
-                    f" → {exit_settings_resolved['stop_loss_points']:.2f}pts"
-                )
+                    log_info(
+                        f"{alert_source} trade: no profile stop, "
+                        f"using extreme={extreme_delta:.2f}pts"
+                    )
 
         # For HLS alerts, inject scale-out exit strategy from hls_strategy
         if alert_source == "HLS":
@@ -2270,7 +2299,7 @@ class TradeService:
         trade = await self.trade_repo.create_trade(trade_data)
 
         # Place broker orders if live trading is enabled (not backtest, not paper)
-        if self.live_trading and self._ibkr and not backtest_run_id:
+        if self._ibkr and not backtest_run_id:
             stop_loss_pts_for_broker = (
                 exit_settings_resolved.get("stop_loss_points") if exit_settings_resolved else None
             )
@@ -2283,12 +2312,12 @@ class TradeService:
                 await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
                 raise ValueError("Broker entry order failed — trade cancelled")
 
-            # Persist broker order IDs and set live=True
+            # Persist broker order IDs; live=True only for live IBKR mode
             updated_trade = await self.trade_repo.update_broker_order_ids(
                 trade["id"],
                 entry_order_id=str(entry_oid),
                 stop_order_id=str(stop_oid) if stop_oid else None,
-                live=True,
+                live=(self._ibkr_mode == "live"),
             )
             if updated_trade:
                 trade = updated_trade
@@ -2333,7 +2362,7 @@ class TradeService:
         exit_info += kl_tp_info
 
         is_backtest = bool(backtest_run_id)
-        ctx = exec_context_label(is_backtest=is_backtest, live_trading=self.live_trading)
+        ctx = exec_context_label(is_backtest=is_backtest, ibkr_mode=self._ibkr_mode)
         src_icon = source_icon(alert.get("source"))
         src_prefix = f"{src_icon} " if src_icon else ""
         alert_source = (alert.get("source") or "").upper()
@@ -2434,7 +2463,7 @@ class TradeService:
         Place entry market order + stop order for a live trade.
 
         Called from _create_trade() and trigger_pending_orders() when
-        live_trading is enabled and IBKR is connected.
+        IBKR is connected.
 
         Returns:
             (entry_order_id, stop_order_id) — either may be None on failure
@@ -2513,7 +2542,7 @@ class TradeService:
         """
         Cancel stop order and place exit market order for a trade being closed.
 
-        Called from close_trade() when live_trading is enabled. Returns True
+        Called from close_trade() when IBKR is connected. Returns True
         if exit order was placed successfully, False on failure after retry.
         """
         if not self._ibkr or not self._ibkr.is_connected():

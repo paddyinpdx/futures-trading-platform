@@ -2,9 +2,11 @@
 Integration tests for FVGREV and REV stop loss derivation.
 
 Verifies that:
-- FVGREV trades derive their stop loss from the alert's extreme
-  (cancel_pending_price), and that profile stop_loss_points can only tighten it.
-- REV trades with use_alert_stop: true tighten stop to min(profile, alert extreme).
+- FVGREV trades validate extreme distance against profile stop:
+  - If extreme_delta > profile_stop → trade is skipped (AlertStopExceedsProfileError)
+  - If extreme_delta <= profile_stop → trade opens with profile stop (never tightened)
+  - If no profile stop → extreme is used as fallback
+- REV trades with use_alert_stop: true follow the same logic.
 - REV trades without use_alert_stop use profile stop as-is.
 
 Uses real database (db_pool fixture), real TradeService, real Repositories.
@@ -25,6 +27,7 @@ import pytest
 from repositories import Repositories
 from schemas.trading_profiles import PositionSettings
 from services.trading.trade_service import TradeService
+from utils.exceptions import AlertStopExceedsProfileError
 
 # Minimal profile settings for tests (no stop_loss_points)
 PROFILE_SETTINGS_NO_STOP = {
@@ -63,6 +66,20 @@ PROFILE_SETTINGS_STOP_15 = {
     },
     "management": {
         "exit_settings": {"stop_loss_points": 15.0},
+        "max_open_trades": 1,
+        "last_entry_time_during_rth": "12:30",
+    },
+}
+
+# Profile with stop_loss_points = 20 (wider than typical extreme, for skip test)
+PROFILE_SETTINGS_STOP_20 = {
+    "position": {"ticker": "MES", "quantity": 1},
+    "qualification": {
+        "gates": {},
+        "alert_types": {"rev": {"enabled": True}},
+    },
+    "management": {
+        "exit_settings": {"stop_loss_points": 20.0},
         "max_open_trades": 1,
         "last_entry_time_during_rth": "12:30",
     },
@@ -213,10 +230,11 @@ def _make_service(db_pool, system_config, entry_price: float = 6912.0):
 
 class TestFVGREVStopLossDerivation:
     """
-    Test that FVGREV trades derive stop loss from the alert's extreme.
+    Test that FVGREV trades validate extreme distance against profile stop.
 
-    The alert's cancel_pending_price (extreme) is the natural stop level.
-    Profile stop can only tighten it, never widen.
+    - extreme_delta > profile_stop → trade is skipped (AlertStopExceedsProfileError)
+    - extreme_delta <= profile_stop → trade opens with profile stop (never tightened)
+    - no profile stop → extreme is used as fallback
     """
 
     PROFILE = "test_fvgrev_stop"
@@ -257,8 +275,8 @@ class TestFVGREVStopLossDerivation:
             await _cleanup(db_pool, trade_ids, self.PROFILE)
 
     @pytest.mark.asyncio
-    async def test_fvgrev_profile_stop_tighter_than_extreme(self, db_pool, system_config):
-        """Profile stop (5pts) is tighter than extreme (7pts) -> use profile."""
+    async def test_fvgrev_extreme_exceeds_profile_stop_skips_trade(self, db_pool, system_config):
+        """Profile stop (5pts) < extreme (7pts) -> trade skipped."""
         trade_ids = []
         try:
             await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_STOP_5)
@@ -268,30 +286,25 @@ class TestFVGREVStopLossDerivation:
                 direction="bullish", price=6912.0, cancel_pending_price=6905.0
             )
 
-            trade = await service._create_trade(
-                alert_id=uuid4(),
-                alert=alert,
-                account_name="Backtest",
-                ticker="MES",
-                profile_name=self.PROFILE,
-                position_config=POSITION_CONFIG,
-            )
-            trade_ids.append(trade["id"])
+            with pytest.raises(AlertStopExceedsProfileError) as exc_info:
+                await service._create_trade(
+                    alert_id=uuid4(),
+                    alert=alert,
+                    account_name="Backtest",
+                    ticker="MES",
+                    profile_name=self.PROFILE,
+                    position_config=POSITION_CONFIG,
+                )
 
-            row = await db_pool.fetchrow(
-                "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
-            )
-            exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss_points"] == pytest.approx(5.0), (
-                f"Profile (5) tighter than extreme (7), expected 5.0, got {exit_settings['stop_loss_points']}"
-            )
+            assert exc_info.value.details["extreme_delta"] == pytest.approx(7.0)
+            assert exc_info.value.details["profile_stop"] == pytest.approx(5.0)
 
         finally:
             await _cleanup(db_pool, trade_ids, self.PROFILE)
 
     @pytest.mark.asyncio
-    async def test_fvgrev_profile_stop_wider_than_extreme(self, db_pool, system_config):
-        """Profile stop (15pts) is wider than extreme (7pts) -> use extreme."""
+    async def test_fvgrev_extreme_within_profile_uses_profile_stop(self, db_pool, system_config):
+        """Extreme (7pts) <= profile stop (15pts) -> trade opens with profile stop (15)."""
         trade_ids = []
         try:
             await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_STOP_15)
@@ -315,8 +328,44 @@ class TestFVGREVStopLossDerivation:
                 "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss_points"] == pytest.approx(7.0), (
-                f"Extreme (7) tighter than profile (15), expected 7.0, got {exit_settings['stop_loss_points']}"
+            assert exit_settings["stop_loss_points"] == pytest.approx(15.0), (
+                f"Extreme (7) <= profile (15), expected profile stop 15.0, "
+                f"got {exit_settings['stop_loss_points']}"
+            )
+
+        finally:
+            await _cleanup(db_pool, trade_ids, self.PROFILE)
+
+    @pytest.mark.asyncio
+    async def test_fvgrev_extreme_equals_profile_uses_profile_stop(self, db_pool, system_config):
+        """Extreme == profile stop -> trade opens with profile stop."""
+        trade_ids = []
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_STOP_20)
+            service = _make_service(db_pool, system_config, entry_price=6912.0)
+
+            # cancel_pending_price 20pts away from entry
+            alert = _make_fvgrev_alert(
+                direction="bullish", price=6912.0, cancel_pending_price=6892.0
+            )
+
+            trade = await service._create_trade(
+                alert_id=uuid4(),
+                alert=alert,
+                account_name="Backtest",
+                ticker="MES",
+                profile_name=self.PROFILE,
+                position_config=POSITION_CONFIG,
+            )
+            trade_ids.append(trade["id"])
+
+            row = await db_pool.fetchrow(
+                "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
+            )
+            exit_settings = _parse_jsonb(row["exit_settings"])
+            assert exit_settings["stop_loss_points"] == pytest.approx(20.0), (
+                f"Extreme (20) == profile (20), expected 20.0, "
+                f"got {exit_settings['stop_loss_points']}"
             )
 
         finally:
@@ -419,10 +468,12 @@ class TestFVGREVStopLossDerivation:
 
 class TestRevAlertStop:
     """
-    Test REV alert stop tightening via use_alert_stop profile setting.
+    Test REV alert stop validation via use_alert_stop profile setting.
 
     When use_alert_stop is true:
-    - Stop is tightened to min(profile_stop, |entry - cancel_pending_price|)
+    - extreme_delta > profile_stop → trade skipped
+    - extreme_delta <= profile_stop → trade opens with profile stop (never tightened)
+    - no profile stop → extreme used as fallback
 
     When use_alert_stop is false/unset:
     - Profile stop is used as-is, alert metadata ignored for stop calculation
@@ -431,8 +482,8 @@ class TestRevAlertStop:
     PROFILE = "test_rev_alert_stop"
 
     @pytest.mark.asyncio
-    async def test_rev_use_alert_stop_tightens_stop(self, db_pool, system_config):
-        """REV with use_alert_stop=true: alert extreme (5pts) < profile (10pts) -> use 5."""
+    async def test_rev_use_alert_stop_extreme_within_profile(self, db_pool, system_config):
+        """REV with use_alert_stop=true: extreme (5pts) <= profile (10pts) -> use profile 10."""
         trade_ids = []
         try:
             await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_ALERT_STOP_10)
@@ -457,16 +508,17 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss_points"] == pytest.approx(5.0), (
-                f"Alert extreme (5) tighter than profile (10), expected 5.0, got {exit_settings['stop_loss_points']}"
+            assert exit_settings["stop_loss_points"] == pytest.approx(10.0), (
+                f"Extreme (5) <= profile (10), expected profile stop 10.0, "
+                f"got {exit_settings['stop_loss_points']}"
             )
 
         finally:
             await _cleanup(db_pool, trade_ids, self.PROFILE)
 
     @pytest.mark.asyncio
-    async def test_rev_use_alert_stop_profile_tighter(self, db_pool, system_config):
-        """REV with use_alert_stop=true: profile (10pts) < alert extreme (12pts) -> use 10."""
+    async def test_rev_use_alert_stop_extreme_exceeds_profile_skips(self, db_pool, system_config):
+        """REV with use_alert_stop=true: extreme (12pts) > profile (10pts) -> skipped."""
         trade_ids = []
         try:
             await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_ALERT_STOP_10)
@@ -478,24 +530,18 @@ class TestRevAlertStop:
                 cancel_pending_price=6038.0,  # 12 pts
             )
 
-            trade = await service._create_trade(
-                alert_id=uuid4(),
-                alert=alert,
-                account_name="Backtest",
-                ticker="MES",
-                profile_name=self.PROFILE,
-                position_config=POSITION_CONFIG,
-            )
-            trade_ids.append(trade["id"])
+            with pytest.raises(AlertStopExceedsProfileError) as exc_info:
+                await service._create_trade(
+                    alert_id=uuid4(),
+                    alert=alert,
+                    account_name="Backtest",
+                    ticker="MES",
+                    profile_name=self.PROFILE,
+                    position_config=POSITION_CONFIG,
+                )
 
-            row = await db_pool.fetchrow(
-                "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
-            )
-            exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings is not None
-            assert exit_settings["stop_loss_points"] == pytest.approx(10.0), (
-                f"Profile (10) tighter than extreme (12), expected 10.0, got {exit_settings['stop_loss_points']}"
-            )
+            assert exc_info.value.details["extreme_delta"] == pytest.approx(12.0)
+            assert exc_info.value.details["profile_stop"] == pytest.approx(10.0)
 
         finally:
             await _cleanup(db_pool, trade_ids, self.PROFILE)
@@ -576,7 +622,7 @@ class TestRevAlertStop:
 
     @pytest.mark.asyncio
     async def test_rev_use_alert_stop_bearish(self, db_pool, system_config):
-        """Bearish REV with use_alert_stop: extreme above entry, tightened correctly."""
+        """Bearish REV with use_alert_stop: extreme (6) <= profile (10) -> use profile 10."""
         trade_ids = []
         try:
             await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_ALERT_STOP_10)
@@ -603,8 +649,9 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss_points"] == pytest.approx(6.0), (
-                f"Bearish extreme (6) < profile (10), expected 6.0, got {exit_settings['stop_loss_points']}"
+            assert exit_settings["stop_loss_points"] == pytest.approx(10.0), (
+                f"Bearish extreme (6) <= profile (10), expected profile 10.0, "
+                f"got {exit_settings['stop_loss_points']}"
             )
 
         finally:

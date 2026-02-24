@@ -5,8 +5,8 @@ Provides database access for runtime system settings.
 These settings persist across restarts (unlike the previous in-memory approach).
 
 Usage:
-    settings = await repos.system_settings.get("live_trading")  # Returns True/False
-    await repos.system_settings.set("live_trading", True)
+    settings = await repos.system_settings.get("some_key")  # Returns value
+    await repos.system_settings.set("some_key", True)
     all_settings = await repos.system_settings.get_all()  # Returns dict
 """
 
@@ -26,7 +26,7 @@ class SystemSettingsRepository(BaseRepository):
         Get a setting value by key.
 
         Args:
-            key: Setting key (e.g., 'live_trading')
+            key: Setting key (e.g., 'active_account')
             default: Default value if key not found
 
         Returns:

@@ -149,12 +149,21 @@ async def get_db_pool():
                 log_error("Fix the active profile or activate a valid profile before starting")
                 raise SystemExit(1) from e
 
+            # Determine IBKR trading mode from env/config (paper or live)
+            broker_config = config.get("broker", {})
+            ibkr_mode: str | None = (
+                os.environ.get("IBKR_TRADING_MODE", broker_config.get("mode"))
+                if (os.environ.get("IBKR_GATEWAY_HOST") or broker_config.get("gateway_host"))
+                else None
+            )
+
             trading_engine = TradeService(
                 db_pool,
                 system_config,
                 price_provider,
                 qualification_config,
                 ibkr_client=None,  # Set after IBKRClient is created below
+                ibkr_mode=ibkr_mode,
             )
 
             # Initialize IBKRClient from broker config (optional — app works without IBKR)

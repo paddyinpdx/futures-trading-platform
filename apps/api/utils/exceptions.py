@@ -264,6 +264,27 @@ class CircuitBreakerBlockedError(TradeError):
         )
 
 
+class AlertStopExceedsProfileError(TradeError):
+    """Trade skipped because alert extreme distance exceeds profile stop loss."""
+
+    def __init__(
+        self, extreme_delta: float, profile_stop: float, source: str, **kwargs: Any
+    ) -> None:
+        super().__init__(
+            message=(
+                f"{source} trade skipped: extreme delta {extreme_delta:.1f}pts "
+                f"exceeds profile stop {profile_stop:.1f}pts"
+            ),
+            code="ALERT_STOP_EXCEEDS_PROFILE",
+            details={
+                "extreme_delta": extreme_delta,
+                "profile_stop": profile_stop,
+                "source": source,
+            },
+            **kwargs,
+        )
+
+
 class ConfigurationError(KeryxError):
     """
     Configuration error.

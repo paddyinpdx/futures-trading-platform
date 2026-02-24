@@ -14,7 +14,6 @@ Usage:
 
     # Typed access - IDE autocomplete works
     tz = system_config.timezone  # "America/Los_Angeles"
-    live = system_config.live_trading  # False
 """
 
 from typing import Literal
@@ -56,13 +55,7 @@ class SystemConfig(BaseModel):
 
     All fields have sensible defaults, so a minimal config works:
         SystemConfig()  # Uses all defaults
-        SystemConfig(live_trading=True)  # Override specific field
     """
-
-    # Core settings
-    live_trading: bool = Field(
-        default=False, description="If true, place real orders via broker API"
-    )
 
     # Market timing (all in Pacific Time)
     timezone: str = Field(default=TIMEZONE_PT, description="Timezone for market hours")

@@ -252,7 +252,6 @@ async def system_config(db_pool):
         market_close=MARKET_CLOSE,
         accounts=accounts,
         active_account=yaml_config.get("active_account", "Test"),
-        live_trading=False,  # Always False for tests
     )
 
 

@@ -67,7 +67,6 @@ class TestSystemConfig:
         """Empty config should use all defaults."""
         config = SystemConfig()
 
-        assert config.live_trading is False
         assert config.timezone == "America/Los_Angeles"
         assert config.market_open == "06:30"
         assert config.market_close == "13:00"
@@ -77,7 +76,6 @@ class TestSystemConfig:
     def test_parses_from_dict(self):
         """Should parse from raw YAML-like dict."""
         raw = {
-            "live_trading": True,
             "timezone": "America/New_York",
             "market_open": "09:30",
             "market_close": "16:00",
@@ -89,7 +87,6 @@ class TestSystemConfig:
 
         config = SystemConfig.model_validate(raw)
 
-        assert config.live_trading is True
         assert config.timezone == "America/New_York"
         assert config.market_open == "09:30"
         assert len(config.accounts) == 1

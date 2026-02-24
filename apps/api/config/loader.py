@@ -3,8 +3,8 @@ Configuration Loader
 
 Loads SystemConfig from multiple sources:
 1. Constants (market hours, timezone)
-2. Database (runtime settings like live_trading)
-3. Environment variables (KERYX_LIVE_TRADING, KERYX_ACTIVE_ACCOUNT)
+2. Database (runtime settings)
+3. Environment variables (KERYX_ACTIVE_ACCOUNT)
 4. YAML file (accounts, allowed_tickers)
 
 This eliminates the need to restart the API to change runtime settings.
@@ -44,14 +44,6 @@ def _load_yaml_config() -> dict[str, JsonValue]:
     return {}
 
 
-def _get_env_bool(key: str, default: bool = False) -> Optional[bool]:
-    """Get boolean from environment variable (returns None if not set)."""
-    value = os.getenv(key)
-    if value is None:
-        return None
-    return value.lower() in ("true", "1", "yes")
-
-
 async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemConfig:
     """
     Load SystemConfig from env vars + database + constants + YAML.
@@ -83,10 +75,6 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
             settings_repo = SystemSettingsRepository(db_pool)
             db_settings = await settings_repo.get_all()
 
-            # Map database keys to SystemConfig fields
-            if "live_trading" in db_settings:
-                config["live_trading"] = db_settings["live_trading"]
-
             log_debug(f"Loaded {len(db_settings)} settings from database")
         except asyncpg.PostgresError as e:
             log_warning(f"Could not load database settings: {e}")
@@ -101,11 +89,6 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
         config["active_account"] = yaml_config["active_account"]
 
     # Environment variable overrides (highest priority)
-    env_live_trading = _get_env_bool("KERYX_LIVE_TRADING")
-    if env_live_trading is not None:
-        config["live_trading"] = env_live_trading
-        log_info(f"KERYX_LIVE_TRADING override: {env_live_trading}")
-
     env_active_account = os.getenv("KERYX_ACTIVE_ACCOUNT")
     if env_active_account:
         config["active_account"] = env_active_account
@@ -140,14 +123,8 @@ def load_system_config_sync() -> SystemConfig:
         config["allowed_tickers"] = yaml_config["allowed_tickers"]
     if yaml_config.get("active_account"):
         config["active_account"] = yaml_config["active_account"]
-    if yaml_config.get("live_trading") is not None:
-        config["live_trading"] = yaml_config["live_trading"]
 
     # Environment variable overrides
-    env_live_trading = _get_env_bool("KERYX_LIVE_TRADING")
-    if env_live_trading is not None:
-        config["live_trading"] = env_live_trading
-
     env_active_account = os.getenv("KERYX_ACTIVE_ACCOUNT")
     if env_active_account:
         config["active_account"] = env_active_account
