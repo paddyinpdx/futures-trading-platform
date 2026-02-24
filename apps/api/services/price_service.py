@@ -46,6 +46,10 @@ PRICE_DB_STORAGE_INTERVAL_SECONDS = 5
 # Tickers to poll for prices (IBKR supports MES/MNQ)
 PRICE_POLLING_TICKERS = ["MES", "MNQ"]
 
+# Market data recovery: resubscribe after this many consecutive null readings.
+# At 1s polling interval, 30 = 30 seconds of no data before recovery attempt.
+PRICE_MISSING_RESUBSCRIBE_THRESHOLD = 30
+
 
 class PriceService:
     """
@@ -74,6 +78,8 @@ class PriceService:
         # Shared with DbPriceProvider so alert qualification can check memory
         # before falling back to DB (avoids 60s flush-interval gaps).
         self.latest_prices: dict[str, tuple[float, datetime]] = {}
+        # Market data recovery: consecutive null readings per ticker
+        self._consecutive_missing: dict[str, int] = {}
 
     async def start_polling(self) -> None:
         """
@@ -123,8 +129,11 @@ class PriceService:
                             self.latest_prices[ticker] = (price, now_utc)
                             # Broadcast + trade monitoring (no DB write)
                             await self.on_price_update(ticker, price, "IBKR")
+                            # Reset missing counter on successful read
+                            self._consecutive_missing[ticker] = 0
                         else:
                             log_debug(f"No IBKR price available for {ticker}")
+                            await self._check_resubscribe(ticker)
 
                     except Exception as e:  # noqa: BLE001 - IBKR price read failure
                         log_error(f"IBKR price fetch failed for {ticker}: {e}")
@@ -275,6 +284,31 @@ class PriceService:
                 prev_cum[ticker] = cum_vol
             result.append((ticker, price, source, ts, delta_vol))
         return result
+
+    # =========================================================================
+    # Market data recovery
+    # =========================================================================
+
+    async def _check_resubscribe(self, ticker: str) -> None:
+        """Resubscribe to market data if prices have been missing too long."""
+        count = self._consecutive_missing.get(ticker, 0) + 1
+        self._consecutive_missing[ticker] = count
+
+        if count < PRICE_MISSING_RESUBSCRIBE_THRESHOLD:
+            return
+
+        # Reset counter so we wait another full threshold before retrying
+        self._consecutive_missing[ticker] = 0
+
+        ibkr_client = self._get_ibkr_client_instance()
+        if not ibkr_client or not ibkr_client.is_connected():
+            return
+
+        log_warning(
+            f"No price data for {ticker} after {PRICE_MISSING_RESUBSCRIBE_THRESHOLD}s, "
+            f"resubscribing to market data"
+        )
+        await ibkr_client.resubscribe_market_data(ticker)
 
     # =========================================================================
     # Private methods - Price lookup implementations

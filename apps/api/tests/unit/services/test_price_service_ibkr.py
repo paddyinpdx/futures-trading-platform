@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from services.price_service import PriceService
+from services.price_service import PRICE_MISSING_RESUBSCRIBE_THRESHOLD, PriceService
 
 
 # =============================================================================
@@ -106,3 +106,77 @@ class TestPriceServicePolling:
         assert svc.on_price_update.call_count >= 1
         call_args = svc.on_price_update.call_args_list[0]
         assert call_args.kwargs.get("source") or call_args[0][2] == "IBKR"
+
+
+# =============================================================================
+# Market Data Recovery
+# =============================================================================
+
+
+class TestPriceServiceResubscribe:
+    """Tests for PriceService market data recovery via resubscription."""
+
+    @pytest.mark.asyncio
+    async def test_resubscribe_triggers_after_threshold(self, mock_ibkr_client):
+        """After PRICE_MISSING_RESUBSCRIBE_THRESHOLD consecutive nulls, resubscribe is called."""
+        mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=True)
+        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+
+        # Simulate consecutive missing prices up to threshold - 1
+        for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD - 1):
+            await svc._check_resubscribe("MES")
+
+        # Should not have triggered yet
+        mock_ibkr_client.resubscribe_market_data.assert_not_called()
+
+        # One more triggers it
+        await svc._check_resubscribe("MES")
+        mock_ibkr_client.resubscribe_market_data.assert_called_once_with("MES")
+
+    @pytest.mark.asyncio
+    async def test_resubscribe_resets_counter_after_trigger(self, mock_ibkr_client):
+        """After resubscribe triggers, counter resets so next trigger requires full threshold."""
+        mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=True)
+        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+
+        # Trigger first resubscribe
+        for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD):
+            await svc._check_resubscribe("MES")
+
+        assert mock_ibkr_client.resubscribe_market_data.call_count == 1
+
+        # Next call should NOT trigger (counter was reset)
+        await svc._check_resubscribe("MES")
+        assert mock_ibkr_client.resubscribe_market_data.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_successful_price_resets_missing_counter(self, mock_ibkr_client):
+        """A successful price read resets the consecutive missing counter."""
+        mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=True)
+        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+
+        # Accumulate some missing counts (but below threshold)
+        for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD - 5):
+            await svc._check_resubscribe("MES")
+
+        # Simulate a successful price read (resets counter)
+        svc._consecutive_missing["MES"] = 0
+
+        # Need full threshold again to trigger
+        for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD - 1):
+            await svc._check_resubscribe("MES")
+
+        mock_ibkr_client.resubscribe_market_data.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_resubscribe_skipped_when_disconnected(self, mock_ibkr_client):
+        """No resubscribe attempt when IBKR client is disconnected."""
+        mock_ibkr_client.is_connected.return_value = False
+        mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=False)
+        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+
+        for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD):
+            await svc._check_resubscribe("MES")
+
+        # Should not call resubscribe when disconnected
+        mock_ibkr_client.resubscribe_market_data.assert_not_called()

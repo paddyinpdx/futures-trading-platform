@@ -422,6 +422,45 @@ class IBKRClient:
             return []
 
     # =========================================================================
+    # Market Data Recovery
+    # =========================================================================
+
+    async def resubscribe_market_data(self, ticker: str) -> bool:
+        """Cancel existing market data subscription and re-subscribe.
+
+        Used for recovery when the connection is active but no price ticks
+        are flowing (e.g., after IBKR's iserver restarts or "Book is absent" errors).
+        """
+        if not self.is_connected():
+            return False
+
+        contract = _CONTRACT_MAP.get(ticker)
+        if not contract:
+            log_warning(f"Cannot resubscribe: unknown ticker {ticker}")
+            return False
+
+        try:
+            # Cancel old subscription if it exists
+            old_ticker = self._tickers.pop(ticker, None)
+            if old_ticker is not None:
+                self._ib.cancelMktData(old_ticker.contract)
+
+            # Re-qualify and re-subscribe
+            qualified = await self._ib.qualifyContractsAsync(contract)
+            if qualified:
+                self._qualified_contracts[ticker] = qualified[0]
+                ib_ticker = self._ib.reqMktData(qualified[0])
+                self._tickers[ticker] = ib_ticker
+                log_info(f"Resubscribed to IBKR market data: {ticker} → {qualified[0]}")
+                return True
+            else:
+                log_warning(f"Failed to qualify IBKR contract for {ticker} during resubscribe")
+                return False
+        except Exception as e:  # noqa: BLE001 - resubscription failure
+            log_error(f"Failed to resubscribe to {ticker}: {e}")
+            return False
+
+    # =========================================================================
     # Position Queries
     # =========================================================================
 
