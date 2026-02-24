@@ -145,11 +145,11 @@ class KeryxAPI {
 
   async getClosedPositions(
     date?: string,
-    liveOnly?: boolean,
+    excludeBacktest?: boolean,
   ): Promise<{ trades: Position[]; carried_over: Position[]; open_positions: Position[] }> {
     const params = new URLSearchParams()
     if (date) params.append('date', date)
-    if (liveOnly) params.append('live_only', 'true')
+    if (excludeBacktest) params.append('exclude_backtest', 'true')
     const qs = params.toString()
     const path = qs ? `/trades/closed?${qs}` : '/trades/closed'
     const response = await this.request<{
@@ -165,7 +165,7 @@ class KeryxAPI {
   }
 
   // Full trade stats (unified endpoint) - SINGLE SOURCE OF TRUTH for all stats
-  async getTradeStats(date?: string, liveOnly?: boolean): Promise<{
+  async getTradeStats(date?: string, excludeBacktest?: boolean): Promise<{
     date: string
     backtest_run_id: string | null
     total_trades: number
@@ -227,7 +227,7 @@ class KeryxAPI {
   }> {
     const params = new URLSearchParams()
     if (date) params.append('date', date)
-    if (liveOnly) params.append('live_only', 'true')
+    if (excludeBacktest) params.append('exclude_backtest', 'true')
     const qs = params.toString()
     const path = qs ? `/trades/stats?${qs}` : '/trades/stats'
     return this.request(path)

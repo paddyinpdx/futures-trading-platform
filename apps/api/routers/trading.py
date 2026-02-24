@@ -143,9 +143,9 @@ async def get_trade_stats(
         default=None,
         description="Date in YYYY-MM-DD format. Defaults to today.",
     ),
-    live_only: bool = Query(
+    exclude_backtest: bool = Query(
         default=False,
-        description="When true, bypass Effective State and show only live/sim trades (no backtest).",
+        description="When true, show only non-backtest trades. When false, show latest backtest run's trades if one exists.",
     ),
     repos: Repositories = Depends(get_repositories),
     engine=Depends(get_trading_engine),
@@ -155,6 +155,9 @@ async def get_trade_stats(
 
     This is the SINGLE SOURCE OF TRUTH for trade statistics.
     Used by both Dashboard and Backtester for on-demand stats.
+
+    Either/or toggle: shows EITHER the latest backtest run's trades OR
+    non-backtest trades. Never mixed.
 
     For today: includes open_count for live positions.
     For historical dates: only closed trade stats (no open positions).
@@ -188,26 +191,34 @@ async def get_trade_stats(
     day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=engine.tz)
     day_end = day_start + timedelta(days=1)
 
-    if live_only:
-        # Bypass Effective State: show only live/sim trades (no backtest)
+    # Determine backtest context: either/or (never mixed)
+    backtest_run_id = None
+    latest_run = None
+    if not exclude_backtest:
+        latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+        if latest_run:
+            backtest_run_id = latest_run["id"]
+
+    if backtest_run_id is not None:
+        # Show backtest trades only
+        closed_trades = await repos.trades.get_trades_by_run(
+            ["closed"], backtest_run_id, day_start, day_end, date_field="closed_at"
+        )
+        carried_over = await repos.trades.get_carried_over_trades(
+            day_start, day_end, backtest_run_id=backtest_run_id
+        )
+        if is_today:
+            open_trades = await repos.trades.get_trades_by_run(["open"], backtest_run_id)
+        else:
+            open_trades = []
+    else:
+        # Show non-backtest trades only
         closed_trades = await repos.trades.get_non_backtest_trades(
             ["closed"], day_start, day_end, date_field="closed_at"
         )
         carried_over = await repos.trades.get_carried_over_trades(day_start, day_end)
         if is_today:
             open_trades = await repos.trades.get_non_backtest_trades(["open"])
-        else:
-            open_trades = []
-    else:
-        # Get closed trades for this date
-        closed_trades = await repos.get_trades_for_date("closed", target_date, day_start)
-
-        # Get carried-over trades (opened this day, closed on a later day)
-        carried_over = await repos.get_carried_over_trades_for_date(target_date, day_start)
-
-        # Get open trade info — uses unified effective-state logic
-        if is_today:
-            open_trades = await repos.get_trades_for_date("open", target_date, day_start)
         else:
             open_trades = []
 
@@ -218,13 +229,17 @@ async def get_trade_stats(
     # Compute full stats using shared function
     stats = compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=engine.tz)
 
-    # Determine latest_run for equity curve / backtest_run_id display
-    latest_run = None if live_only else await repos.backtest_runs.get_latest_for_date(target_date)
-
     open_count = len(open_trades)
 
-    # Get alert stats for this date (follows Effective State)
-    alert_stats = await repos.get_alert_stats_for_date(target_date, day_start)
+    # Get alert stats: match the backtest context
+    if latest_run:
+        alert_stats = await repos.alerts.get_qualification_stats_for_run(
+            latest_run["id"], day_start=day_start, day_end=day_end
+        )
+    else:
+        alert_stats = await repos.alerts.get_qualification_stats_for_day(
+            day_start=day_start, day_end=day_end
+        )
 
     # Equity curve: prefer backtest tick-by-tick, fall back to trade-level steps
     equity_curve: list[list[float]] = []
@@ -334,11 +349,8 @@ async def get_open_trades(
         transform_target_fields,
     )
 
-    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    today_date = today_start.date()
-
-    # Use unified effective-state logic
-    trades = await repos.get_trades_for_date("open", today_date, today_start)
+    # Live context: show non-backtest open trades only
+    trades = await repos.trades.get_non_backtest_trades(["open"])
 
     # Batch fetch partial exits for all trades
     trade_ids = [trade["id"] for trade in trades]
@@ -447,9 +459,9 @@ async def get_closed_trades(
         default=None,
         description="Date in YYYY-MM-DD format. Defaults to today.",
     ),
-    live_only: bool = Query(
+    exclude_backtest: bool = Query(
         default=False,
-        description="When true, bypass Effective State and show only live/sim trades (no backtest).",
+        description="When true, show only non-backtest trades. When false, show latest backtest run's trades if one exists.",
     ),
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
@@ -457,9 +469,8 @@ async def get_closed_trades(
     """
     Closed trades for a date.
 
-    Returns closed trades for the specified date (defaults to today).
-    Uses latest backtest run logic: if a backtest exists for the date,
-    shows only trades from that run.
+    Either/or toggle: shows EITHER the latest backtest run's trades OR
+    non-backtest trades. Never mixed.
     Includes scale-out exit breakdown when applicable.
     """
     from utils.transformers import (
@@ -487,18 +498,25 @@ async def get_closed_trades(
     date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
     date_end = date_start + timedelta(days=1)
 
-    if live_only:
-        # Bypass Effective State: show only live/sim trades (no backtest)
+    # Determine backtest context: either/or (never mixed)
+    backtest_run_id = None
+    if not exclude_backtest:
+        latest_run = await repos.backtest_runs.get_latest_for_date(target_date.date())
+        if latest_run:
+            backtest_run_id = latest_run["id"]
+
+    if backtest_run_id is not None:
+        closed_trades = await repos.trades.get_trades_by_run(
+            ["closed"], backtest_run_id, date_start, date_end, date_field="closed_at"
+        )
+        carried_over_raw = await repos.trades.get_carried_over_trades(
+            date_start, date_end, backtest_run_id=backtest_run_id
+        )
+    else:
         closed_trades = await repos.trades.get_non_backtest_trades(
             ["closed"], date_start, date_end, date_field="closed_at"
         )
         carried_over_raw = await repos.trades.get_carried_over_trades(date_start, date_end)
-    else:
-        closed_trades = await repos.get_trades_for_date("closed", target_date.date(), date_start)
-        # Get carried-over trades (opened this day, closed on a later day)
-        carried_over_raw = await repos.get_carried_over_trades_for_date(
-            target_date.date(), date_start
-        )
 
     # Batch fetch exits for all trades (closed + carried-over)
     trade_ids = [trade["id"] for trade in closed_trades]
@@ -539,12 +557,9 @@ async def get_closed_trades(
         carried_over.append(result)
 
     # Get open trades that carried in from prior days
-    if live_only:
-        carried_in_from_prior = await repos.trades.get_open_trades_carried_in(date_start)
-    else:
-        carried_in_from_prior = await repos.get_open_positions_carried_in_for_date(
-            target_date.date(), date_start
-        )
+    carried_in_from_prior = await repos.trades.get_open_trades_carried_in(
+        date_start, backtest_run_id=backtest_run_id
+    )
 
     # Combine: trades opened today that are still open + trades carried in from prior days
     all_open = still_open_from_today + carried_in_from_prior
@@ -595,8 +610,8 @@ async def get_pending_trades(
 ) -> PendingTradesResponse:
     """Pending limit orders for today."""
     today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    today_date = today_start.date()
-    pending_raw = await repos.get_trades_for_date("pending", today_date, today_start)
+    # Live context: show non-backtest pending trades only
+    pending_raw = await repos.trades.get_pending_trades(today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]
     return PendingTradesResponse(pending_trades=pending, count=len(pending))  # type: ignore[arg-type]  # Pydantic converts
 

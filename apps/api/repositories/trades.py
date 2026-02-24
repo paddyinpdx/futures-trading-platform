@@ -403,35 +403,6 @@ class TradeRepository(BaseRepository):
                 await self.fetch(query, statuses),
             )
 
-    async def get_non_backtest_trades_after(
-        self,
-        statuses: list[str],
-        opened_after: datetime,
-        day_start: datetime,
-        day_end: datetime,
-        date_field: Literal["opened_at", "closed_at"] = "opened_at",
-    ) -> List[TradeRowWithContext]:
-        """Get live/sim trades opened after a timestamp (post-backtest effective state).
-
-        Args:
-            date_field: Column to use for day filtering ("opened_at" or "closed_at").
-                        Use "closed_at" for closed trades so date matches when trade closed.
-        """
-        date_col = f"t.{date_field}"
-        query = f"""
-            {self._TRADE_SELECT}
-            WHERE t.status = ANY($1)
-            AND t.backtest_run_id IS NULL
-            AND {date_col} >= $2
-            AND {date_col} < $3
-            AND t.opened_at > $4
-            ORDER BY t.opened_at ASC
-        """
-        return cast(
-            List[TradeRowWithContext],
-            await self.fetch(query, statuses, day_start, day_end, opened_after),
-        )
-
     async def get_trade_by_id(self, trade_id: UUID) -> Optional[TradeRow]:
         """
         Get a trade by ID.
@@ -636,43 +607,6 @@ class TradeRepository(BaseRepository):
             if opened_after:
                 params.append(opened_after)
             rows = await self.fetch(query, *params)
-        return sum(get_trade_pnl_dollars(r) for r in rows)
-
-    async def get_non_backtest_realized_pnl_after(
-        self,
-        day_start: datetime,
-        day_end: datetime,
-        created_after: datetime,
-    ) -> float:
-        """
-        Get realized P&L from non-backtest closed trades opened after a timestamp.
-
-        Used for effective state: gets live/sim trades P&L AFTER a backtest completed.
-
-        Args:
-            day_start: Start of day
-            day_end: End of day
-            created_after: Only include trades opened after this timestamp
-
-        Returns:
-            Sum of pnl_dollars (derived from pnl_points), 0.0 if none
-        """
-        from utils.instruments import get_trade_pnl_dollars
-
-        rows = await self.fetch(
-            """
-            SELECT pnl_points, ticker, initial_quantity
-            FROM trades
-            WHERE status = 'closed'
-            AND closed_at >= $1
-            AND closed_at < $2
-            AND opened_at > $3
-            AND backtest_run_id IS NULL
-            """,
-            day_start,
-            day_end,
-            created_after,
-        )
         return sum(get_trade_pnl_dollars(r) for r in rows)
 
     async def get_daily_combined_pnl(
@@ -1884,7 +1818,6 @@ class TradeRepository(BaseRepository):
         day_start: datetime,
         day_end: datetime,
         backtest_run_id: Optional[UUID] = None,
-        opened_after: Optional[datetime] = None,
     ) -> List[TradeRowWithContext]:
         """
         Get trades opened on this day that weren't closed until a later day.
@@ -1897,8 +1830,6 @@ class TradeRepository(BaseRepository):
             day_end: End of the day
             backtest_run_id: If provided, filter to this backtest run.
                              If None, filter to non-backtest trades.
-            opened_after: If provided, only include trades opened after this time
-                          (for post-backtest effective state)
 
         Returns:
             List of carried-over trade rows with context
@@ -1919,11 +1850,6 @@ class TradeRepository(BaseRepository):
         else:
             conditions.append("t.backtest_run_id IS NULL")
 
-        if opened_after is not None:
-            conditions.append(f"t.opened_at > ${param_idx}")
-            params.append(opened_after)
-            param_idx += 1
-
         where_clause = " AND ".join(conditions)
         query = f"""
             {self._TRADE_SELECT}
@@ -1939,7 +1865,6 @@ class TradeRepository(BaseRepository):
         self,
         day_start: datetime,
         backtest_run_id: Optional[UUID] = None,
-        opened_after: Optional[datetime] = None,
     ) -> List[TradeRowWithContext]:
         """
         Get trades that were open at the start of this day, opened on a prior day.
@@ -1951,8 +1876,6 @@ class TradeRepository(BaseRepository):
             day_start: Start of the day being viewed
             backtest_run_id: If provided, filter to this backtest run.
                              If None, filter to non-backtest trades.
-            opened_after: If provided, only include trades opened after this time
-                          (for post-backtest effective state)
 
         Returns:
             List of carried-in trade rows with context
@@ -1971,11 +1894,6 @@ class TradeRepository(BaseRepository):
             param_idx += 1
         else:
             conditions.append("t.backtest_run_id IS NULL")
-
-        if opened_after is not None:
-            conditions.append(f"t.opened_at > ${param_idx}")
-            params.append(opened_after)
-            param_idx += 1
 
         where_clause = " AND ".join(conditions)
         query = f"""

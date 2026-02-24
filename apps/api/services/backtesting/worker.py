@@ -115,7 +115,7 @@ async def _async_worker(run_config_json: str) -> str:
         )
         trading_engine = TradeService(pool, system_config, price_provider, qualification_config)
 
-        # 6. Register subscribers (live_only handlers auto-skipped in backtest mode)
+        # 6. Register subscribers (skip_during_backtest handlers auto-skipped in backtest mode)
         register_subscribers(
             event_bus=event_bus,
             get_trading_engine=lambda: trading_engine,

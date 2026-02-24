@@ -85,8 +85,8 @@ class EventBus:
         self._event_repo: EventRepository | None = None
         self._redis_enabled = os.environ.get("REDIS_URL") is not None
         self._backtest_mode = False
-        # Handlers that only run in live mode (WebSocket, TTS, etc.)
-        self._live_only_handlers: set[int] = set()
+        # Handlers that are skipped during backtest replay (WebSocket, TTS, etc.)
+        self._skip_during_backtest_handlers: set[int] = set()
         # Pre-filtered handler dict for backtest fast path (built on mode switch)
         self._backtest_handlers: dict[str, list[_EventHandler]] = {}
 
@@ -135,7 +135,7 @@ class EventBus:
             # Pre-build filtered handler list (excludes live-only handlers)
             self._backtest_handlers = {}
             for event_type, handlers in self._subscribers.items():
-                filtered = [h for h in handlers if id(h) not in self._live_only_handlers]
+                filtered = [h for h in handlers if id(h) not in self._skip_during_backtest_handlers]
                 if filtered:
                     self._backtest_handlers[event_type] = filtered
         else:
@@ -146,7 +146,7 @@ class EventBus:
         event_type: str,
         handler: _EventHandler,
         *,
-        live_only: bool = False,
+        skip_during_backtest: bool = False,
     ) -> None:
         """
         Subscribe to an event type.
@@ -155,14 +155,14 @@ class EventBus:
             event_type: Event class name (e.g., "PriceUpdatedEvent")
             handler: Async function to call when event is published.
                      Signature: async def handler(event_data) -> None
-            live_only: If True, handler is skipped during backtest mode.
+            skip_during_backtest: If True, handler is skipped during backtest mode.
                        Use for WebSocket broadcasts, TTS, and other UI-only handlers.
         """
         if event_type not in self._subscribers:
             self._subscribers[event_type] = []
         self._subscribers[event_type].append(handler)
-        if live_only:
-            self._live_only_handlers.add(id(handler))
+        if skip_during_backtest:
+            self._skip_during_backtest_handlers.add(id(handler))
         log_debug(f"Subscribed {getattr(handler, '__name__', repr(handler))} to {event_type}")
 
     def unsubscribe(self, event_type: str, handler: _EventHandler) -> None:

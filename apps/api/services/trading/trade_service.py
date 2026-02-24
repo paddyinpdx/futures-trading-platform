@@ -22,7 +22,7 @@ Usage:
 import asyncio
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Dict, List, Optional, cast
 from uuid import UUID
@@ -1662,21 +1662,21 @@ class TradeService:
         today_start: Optional[datetime] = None,
     ) -> list[TradeRowWithContext]:
         """
-        Get open trades using EFFECTIVE STATE.
-
-        Backtest mode: strict scoping via cache-aware repo method.
-        SIM/live mode: latest backtest's open trades + post-backtest SIM trades.
+        Get open trades. Backtest mode uses cache-aware repo; live mode uses non-backtest query.
 
         Args:
             ticker: Filter by ticker (optional)
-            backtest_run_id: If None, uses effective state. If set, strict backtest scoping.
+            backtest_run_id: If set, strict backtest scoping (cache-aware).
+                             If None, returns non-backtest open trades.
             today_start: Only return trades opened on or after this time
 
         Returns:
             List of open trade dicts
         """
-        return await self.repos.get_effective_open_trades(
-            backtest_run_id=backtest_run_id, ticker=ticker, today_start=today_start
+        return await self.repos.trades.get_open_trades_by_ticker(
+            ticker=ticker,
+            backtest_run_id=backtest_run_id,
+            today_start=today_start,
         )
 
     async def get_trade(self, trade_id: UUID) -> Optional[Trade]:
@@ -2010,16 +2010,12 @@ class TradeService:
                 assert current_time is not None
                 today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
 
-                repos = Repositories(self.db)
-                realized_pnl = await repos.get_effective_daily_realized_pnl(
-                    target_date=current_time.date(),
-                    day_start=today_start,
-                    backtest_run_id=backtest_run_uuid,
-                    opened_after=today_start,
+                realized_pnl = await self.repos.trades.get_daily_realized_pnl(
+                    today_start, backtest_run_uuid, opened_after=today_start
                 )
 
-                remaining_open = await self.repos.get_effective_open_trades(
-                    backtest_run_id=backtest_run_uuid, ticker=ticker, today_start=today_start
+                remaining_open = await self.repos.trades.get_open_trades_by_ticker(
+                    ticker=ticker, backtest_run_id=backtest_run_uuid, today_start=today_start
                 )
                 combined_pnl = await self.trade_repo.get_daily_combined_pnl(
                     today_start=today_start,
@@ -2774,17 +2770,12 @@ class TradeService:
 
     async def get_open_trades_filtered(self) -> list[TradeRowWithContext]:
         """
-        Get open trades with backtest run filtering applied.
-
-        Delegates to Repositories.get_trades_for_date which is the SINGLE SOURCE
-        OF TRUTH for effective-state trade display.
+        Get non-backtest open trades for live display.
 
         Returns:
             List of open trade rows
         """
-        today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
-        today_date = today_start.date()
-        return await self.repos.get_trades_for_date("open", today_date, today_start)
+        return await self.repos.trades.get_non_backtest_trades(["open"])
 
     async def _build_ticker_prices(self, today_date: date) -> dict[str, TickerPriceInfoDict]:
         """
@@ -2907,9 +2898,11 @@ class TradeService:
                     }
                 )
 
-            # Get closed trades using Effective State logic (matches REST endpoint)
-            # This properly filters by latest backtest run, avoiding P&L from old runs
-            closed_trades = await self.repos.get_trades_for_date("closed", today_date, today_start)
+            # Get non-backtest closed trades for today (live context)
+            day_end = today_start + timedelta(days=1)
+            closed_trades = await self.repos.trades.get_non_backtest_trades(
+                ["closed"], today_start, day_end, date_field="closed_at"
+            )
             closed_count = len(closed_trades)
 
             # Sum P&L and points from the properly filtered closed trades

@@ -652,35 +652,6 @@ class TestDateFieldFiltering:
         assert len(trades_by_closed) == 1
         assert trades_by_closed[0]["id"] == trade_id
 
-    @pytest.mark.asyncio
-    async def test_date_field_works_on_non_backtest_trades_after(self, db):
-        """date_field='closed_at' should work on get_non_backtest_trades_after."""
-        repo = TradeRepository(db)
-        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = today_start + timedelta(days=1)
-        backtest_completed = today_start + timedelta(hours=6)
-
-        trade_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, exit_price, status, opened_at, closed_at,
-                pnl_points)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 6020.00, 'closed',
-                    $2, $3, 10.0)
-            """,
-            trade_id,
-            today_start + timedelta(hours=7),  # opened after backtest
-            today_start + timedelta(hours=9),  # closed today
-        )
-
-        # With closed_at filter
-        trades = await repo.get_non_backtest_trades_after(
-            CLOSED_STATUSES, backtest_completed, today_start, day_end, date_field="closed_at"
-        )
-        assert len(trades) == 1
-        assert trades[0]["id"] == trade_id
-
 
 class TestGetCarriedOverTrades:
     """Tests for get_carried_over_trades method.
@@ -908,43 +879,6 @@ class TestGetCarriedOverTrades:
         assert trades[0]["id"] == live_trade_id
 
     @pytest.mark.asyncio
-    async def test_opened_after_filter(self, db):
-        """opened_after should only include trades opened after the timestamp."""
-        repo = TradeRepository(db)
-        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = today_start + timedelta(days=1)
-        cutoff = today_start + timedelta(hours=12)
-
-        # Trade opened before cutoff (should be excluded)
-        early_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
-            """,
-            early_id,
-            today_start + timedelta(hours=8),
-        )
-
-        # Trade opened after cutoff (should be included)
-        late_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
-            """,
-            late_id,
-            today_start + timedelta(hours=14),
-        )
-
-        trades = await repo.get_carried_over_trades(today_start, day_end, opened_after=cutoff)
-
-        assert len(trades) == 1
-        assert trades[0]["id"] == late_id
-
-    @pytest.mark.asyncio
     async def test_returns_context_fields(self, db):
         """Should return trades with JOIN'd context fields (alert_source, etc.)."""
         repo = TradeRepository(db)
@@ -1154,42 +1088,6 @@ class TestGetOpenTradesCarriedIn:
 
         assert len(trades) == 1
         assert trades[0]["id"] == bt_trade_id
-
-    @pytest.mark.asyncio
-    async def test_opened_after_filter(self, db):
-        """opened_after should only include trades opened after the timestamp."""
-        repo = TradeRepository(db)
-        today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        cutoff = today_start - timedelta(hours=12)
-
-        # Trade opened before cutoff (should be excluded)
-        early_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
-            """,
-            early_id,
-            today_start - timedelta(hours=20),
-        )
-
-        # Trade opened after cutoff (should be included)
-        late_id = uuid4()
-        await db.execute(
-            """
-            INSERT INTO trades (id, ticker, trading_account, direction,
-                entry_price, status, opened_at)
-            VALUES ($1, 'MES', 'Test', 'long', 6000.00, 'open', $2)
-            """,
-            late_id,
-            today_start - timedelta(hours=8),
-        )
-
-        trades = await repo.get_open_trades_carried_in(today_start, opened_after=cutoff)
-
-        assert len(trades) == 1
-        assert trades[0]["id"] == late_id
 
     @pytest.mark.asyncio
     async def test_returns_context_fields(self, db):

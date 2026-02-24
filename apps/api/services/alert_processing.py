@@ -306,7 +306,7 @@ class TradeAlertProcessingService:
         # Live mode: time_context.current_time is None, check max trades
         # Backtest mode: time_context.current_time is set, skip check
         if time_context.current_time is None:
-            open_trades = await self.repos.get_effective_open_trades()
+            open_trades = await self.repos.trades.get_non_backtest_trades(["open"])
             max_trades = management.max_open_trades if management else 1
             if len(open_trades) >= max_trades:
                 skip_reason = f"max_trades_{max_trades}_reached"

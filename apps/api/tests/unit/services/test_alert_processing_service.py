@@ -172,9 +172,9 @@ def service_with_mocks(
         service.zone_repo = mock_zone_repo
         service.conditions_repo = mock_conditions_repo
 
-        # Mock the Repositories container used for effective state queries
+        # Mock the Repositories container for open trade queries
         mock_repos_container = MagicMock()
-        mock_repos_container.get_effective_open_trades = AsyncMock(return_value=[])
+        mock_repos_container.trades.get_non_backtest_trades = AsyncMock(return_value=[])
         service.repos = mock_repos_container
 
         return service
@@ -579,7 +579,7 @@ class TestMaxOpenTrades:
         time_context,
     ):
         service = service_with_mocks(base_config, qualification_config)
-        service.repos.get_effective_open_trades = AsyncMock(
+        service.repos.trades.get_non_backtest_trades = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
@@ -611,7 +611,7 @@ class TestMaxOpenTrades:
         time_context,
     ):
         service = service_with_mocks(base_config, qualification_config)
-        service.repos.get_effective_open_trades = AsyncMock(
+        service.repos.trades.get_non_backtest_trades = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},
@@ -776,7 +776,7 @@ class TestSkipReasonPersistence:
     ):
         """When max trades reached, skip reason should be persisted via alert repo."""
         service = service_with_mocks(base_config, qualification_config)
-        service.repos.get_effective_open_trades = AsyncMock(
+        service.repos.trades.get_non_backtest_trades = AsyncMock(
             return_value=[
                 {"id": uuid4(), "ticker": "SPX"},
                 {"id": uuid4(), "ticker": "SPX"},

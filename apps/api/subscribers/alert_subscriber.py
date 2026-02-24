@@ -309,22 +309,19 @@ class AlertQualifierSubscriber:
                 else effective_backtest_run_id
             )
 
-            # Get realized P&L (handles both backtest and live effective state).
+            # Get realized P&L for this backtest scope (or non-backtest trades).
             # opened_after excludes carryover trades from previous days — their
             # lifetime P&L would artificially buffer the daily loss calculation.
             repos = Repositories(db_pool)
-            realized_pnl = await repos.get_effective_daily_realized_pnl(
-                target_date=current_time.date(),
-                day_start=today_start,
-                backtest_run_id=backtest_run_uuid,
-                opened_after=today_start,
+            realized_pnl = await repos.trades.get_daily_realized_pnl(
+                today_start, backtest_run_uuid, opened_after=today_start
             )
 
             # Get open trades opened today for unrealized P&L calculation.
             # Carryover trades are excluded to match the realized P&L baseline.
             alert_price = event.price or 0.0
-            open_trades = await repos.get_effective_open_trades(
-                backtest_run_id=backtest_run_uuid, ticker=position_ticker, today_start=today_start
+            open_trades = await repos.trades.get_open_trades_by_ticker(
+                ticker=position_ticker, backtest_run_id=backtest_run_uuid, today_start=today_start
             )
             combined_pnl = await trade_repo.get_daily_combined_pnl(
                 today_start=today_start,
@@ -829,7 +826,7 @@ class AlertQualifierSubscriber:
             backtest_run_uuid = (
                 UUID(event.backtest_run_id) if is_backtest and event.backtest_run_id else None
             )
-            open_trades = await repos.get_effective_open_trades(
+            open_trades = await repos.trades.get_open_trades_by_ticker(
                 backtest_run_id=backtest_run_uuid,
             )
             open_trade_count = len(open_trades)

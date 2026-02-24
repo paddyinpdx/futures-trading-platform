@@ -295,13 +295,13 @@ class TestBuildHlsScaleOutSettings:
 
 
 class TestGetOpenTradesFiltered:
-    """Test get_open_trades_filtered delegates to repos.get_trades_for_date."""
+    """Test get_open_trades_filtered delegates to repos.trades.get_non_backtest_trades."""
 
     @pytest.mark.asyncio
-    async def test_delegates_to_repos_with_open_category(
+    async def test_delegates_to_non_backtest_trades(
         self, mock_db_pool, mock_system_config, mock_repos
     ):
-        """Should delegate to repos.get_trades_for_date with 'open' category and today's date."""
+        """Should delegate to repos.trades.get_non_backtest_trades with open status."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
@@ -312,21 +312,12 @@ class TestGetOpenTradesFiltered:
             {"id": uuid4(), "ticker": "MES", "status": "open"},
             {"id": uuid4(), "ticker": "MES", "status": "open"},
         ]
-        mock_repos.get_trades_for_date = AsyncMock(return_value=trades)
-
-        pt_tz = PT_TZ
-        service.tz = pt_tz
+        mock_repos.trades.get_non_backtest_trades = AsyncMock(return_value=trades)
 
         result = await service.get_open_trades_filtered()
 
         assert result == trades
-        mock_repos.get_trades_for_date.assert_called_once()
-        call_args = mock_repos.get_trades_for_date.call_args
-        assert call_args[0][0] == "open"
-        # Verify today_date and today_start are passed (positional args [1] and [2])
-        today_date = call_args[0][1]
-        today_start = call_args[0][2]
-        assert today_date == today_start.date()
+        mock_repos.trades.get_non_backtest_trades.assert_called_once_with(["open"])
 
 
 # =============================================================================

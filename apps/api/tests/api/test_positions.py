@@ -15,6 +15,8 @@ These tests validate that trade data is logically consistent.
 """
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4, UUID
+
 from dateutil import parser as date_parser
 
 import pytest
@@ -454,11 +456,12 @@ class TestClosedPositionsSanityValidation:
             )
 
 
-class TestLiveOnlyParameter:
-    """Tests for the live_only query parameter on /trades/closed and /trades/stats.
+class TestExcludeBacktestParameter:
+    """Tests for the exclude_backtest query parameter on /trades/closed and /trades/stats.
 
     Creates a backtest run + backtest trades + non-backtest trades, then verifies
-    that live_only=true bypasses Effective State and excludes backtest trades.
+    that exclude_backtest=true shows only non-backtest trades, and exclude_backtest=false
+    shows only the latest backtest run's trades (never mixed).
     """
 
     @pytest.fixture(autouse=True)
@@ -517,39 +520,179 @@ class TestLiveOnlyParameter:
         )
 
     @pytest.mark.asyncio
-    async def test_closed_without_live_only_includes_backtest(self, client):
-        """GET /trades/closed without live_only returns backtest trades (Effective State)."""
+    async def test_closed_without_exclude_backtest_shows_backtest_only(self, client):
+        """GET /trades/closed (default) returns only backtest trades when a run exists."""
         response = await client.get("trades/closed")
         assert response.status_code == 200
         data = response.json()
 
-        # Should include backtest trades via Effective State
+        # Should show backtest trades only (no mixing with non-backtest)
         bt_trades = [t for t in data["trades"] if t.get("backtest_run_id")]
-        assert len(bt_trades) >= 2, "Expected backtest trades in Effective State mode"
+        non_bt_trades = [t for t in data["trades"] if not t.get("backtest_run_id")]
+        assert len(bt_trades) >= 2, "Expected backtest trades when backtest run exists"
+        assert len(non_bt_trades) == 0, "Should not mix non-backtest trades with backtest"
 
     @pytest.mark.asyncio
-    async def test_closed_with_live_only_excludes_backtest(self, client):
-        """GET /trades/closed?live_only=true excludes backtest trades."""
-        response = await client.get("trades/closed", params={"live_only": "true"})
+    async def test_closed_with_exclude_backtest_shows_non_backtest_only(self, client):
+        """GET /trades/closed?exclude_backtest=true returns only non-backtest trades."""
+        response = await client.get("trades/closed", params={"exclude_backtest": "true"})
         assert response.status_code == 200
         data = response.json()
 
         # No backtest trades should be present
         for trade in data["trades"]:
             assert trade.get("backtest_run_id") is None, (
-                f"live_only=true should exclude backtest trades, found backtest_run_id={trade['backtest_run_id']}"
+                f"exclude_backtest=true should exclude backtest trades, found backtest_run_id={trade['backtest_run_id']}"
             )
 
     @pytest.mark.asyncio
-    async def test_stats_with_live_only_excludes_backtest(self, client):
-        """GET /trades/stats?live_only=true excludes backtest trades from stats."""
-        response = await client.get("trades/stats", params={"live_only": "true"})
+    async def test_stats_without_exclude_backtest_shows_backtest_only(self, client):
+        """GET /trades/stats (default) returns stats from backtest trades when a run exists."""
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        # Should include backtest_run_id
+        assert data["backtest_run_id"] is not None, (
+            "Default stats should include backtest_run_id when a run exists"
+        )
+
+        # Should reflect backtest trades: we created 2 backtest closed trades (both winners)
+        # and 1 non-backtest trade. Stats should count only the 2 backtest trades.
+        assert data["total_trades"] == 2, (
+            f"Expected 2 backtest trades in stats, got {data['total_trades']}"
+        )
+        assert data["wins"] == 2, "Both backtest trades are winners (positive pnl_points)"
+
+    @pytest.mark.asyncio
+    async def test_stats_with_exclude_backtest_excludes_backtest(self, client):
+        """GET /trades/stats?exclude_backtest=true excludes backtest trades from stats."""
+        response = await client.get("trades/stats", params={"exclude_backtest": "true"})
         assert response.status_code == 200
         data = response.json()
 
         # Stats should only count non-backtest trades
-        # We created 1 non-backtest closed trade, so total_trades should reflect that
-        assert data["backtest_run_id"] is None, "live_only should not include backtest_run_id"
+        assert data["backtest_run_id"] is None, (
+            "exclude_backtest should not include backtest_run_id"
+        )
+
+
+class TestAlertStatsInStats:
+    """Tests verifying alert stats (alerts_total/traded/skipped) in /trades/stats response."""
+
+    @pytest.fixture(autouse=True)
+    async def _create_alert_data(self, test_data, db_pool):
+        """Create trade alerts and qualifications with both backtest and non-backtest scoping."""
+        import pytz
+
+        pt = pytz.timezone("America/Los_Angeles")
+        now = datetime.now(pt)
+        self.today = now.strftime("%Y-%m-%d")
+
+        # Create a backtest run for today
+        self.run_id = await test_data.insert_backtest_run(date_start=self.today)
+
+        run_uuid = UUID(self.run_id)
+
+        # Create 2 trade alerts for today (different prices to avoid unique constraint)
+        alert1_id = uuid4()
+        alert2_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, 'MES', 'REV', 'bullish', 6000.00, 'REV|MES|bullish|test|6000')
+            """,
+            alert1_id,
+            now,
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, 'MES', 'REV', 'bullish', 6010.00, 'REV|MES|bullish|test|6010')
+            """,
+            alert2_id,
+            now + timedelta(minutes=5),
+        )
+
+        # Qualification 1: traded (linked to a trade via the qualification)
+        self.qual1_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, backtest_run_id, qualification_details)
+            VALUES ($1, $2, $3, '{"tags": [], "action": "trade"}')
+            """,
+            self.qual1_id,
+            alert1_id,
+            run_uuid,
+        )
+
+        # Create a trade linked to this qualification
+        trade_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trades (id, trade_alert_qualification_id, ticker, trading_account, direction,
+                entry_price, status, backtest_run_id, price_source, quantity, initial_quantity, remaining_quantity)
+            VALUES ($1, $2, 'MES', 'Test', 'long', 6000.00, 'closed', $3, 'backtest', 1, 1, 0)
+            """,
+            trade_id,
+            self.qual1_id,
+            run_uuid,
+        )
+
+        # Qualification 2: skipped (has trade_skip_reason)
+        self.qual2_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, backtest_run_id,
+                qualification_details, trade_skip_reason)
+            VALUES ($1, $2, $3, '{"tags": [], "action": "skip"}', 'max_trades_3_reached')
+            """,
+            self.qual2_id,
+            alert2_id,
+            run_uuid,
+        )
+
+        # Store IDs for cleanup
+        self._alert_ids = [alert1_id, alert2_id]
+        self._qual_ids = [self.qual1_id, self.qual2_id]
+        self._trade_ids = [trade_id]
+
+        yield
+
+        # Cleanup in reverse FK order
+        await db_pool.execute("DELETE FROM trades WHERE id = ANY($1::uuid[])", self._trade_ids)
+        await db_pool.execute(
+            "DELETE FROM trade_alert_qualifications WHERE id = ANY($1::uuid[])", self._qual_ids
+        )
+        await db_pool.execute(
+            "DELETE FROM trade_alerts WHERE id = ANY($1::uuid[])", self._alert_ids
+        )
+        await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", UUID(self.run_id))
+
+    @pytest.mark.asyncio
+    async def test_stats_alert_counts_from_backtest_run(self, client):
+        """Alert stats should reflect qualifications from the backtest run."""
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["alerts_total"] == 2, f"Expected 2 qualified alerts, got {data['alerts_total']}"
+        assert data["alerts_traded"] == 1, f"Expected 1 traded alert, got {data['alerts_traded']}"
+        assert data["alerts_skipped"] == 1, (
+            f"Expected 1 skipped alert, got {data['alerts_skipped']}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_stats_alert_counts_zero_when_exclude_backtest(self, client):
+        """With exclude_backtest=true, alert stats should use day-scoped (non-backtest) counts."""
+        response = await client.get("trades/stats", params={"exclude_backtest": "true"})
+        assert response.status_code == 200
+        data = response.json()
+
+        # All qualifications have backtest_run_id set, so day-scoped query should find 0
+        assert data["alerts_total"] == 0, (
+            f"Expected 0 non-backtest alerts, got {data['alerts_total']}"
+        )
 
 
 class TestCarriedOverContent:

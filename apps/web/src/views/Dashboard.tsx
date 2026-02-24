@@ -52,7 +52,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const { globalDate, isGlobalDateToday } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
-  const [liveOnly, setLiveOnly] = useState(false)
+  const [excludeBacktest, setExcludeBacktest] = useState(false)
   const [showIBKRExecutions, setShowIBKRExecutions] = useState(false)
 
   // Unified stats - used for both today and historical (same format)
@@ -71,14 +71,14 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   // Track the current request to prevent race conditions when switching dates quickly
   const abortControllerRef = useRef<AbortController | null>(null)
 
-  // Persist backtest run ID across toggle — liveOnly stats won't include it
+  // Persist backtest run ID across toggle — excludeBacktest stats won't include it
   const backtestRunIdRef = useRef<string | null>(null)
 
   const isToday = isGlobalDateToday()
 
-  // Reset liveOnly and cached backtest run ID when date changes
+  // Reset excludeBacktest and cached backtest run ID when date changes
   useEffect(() => {
-    setLiveOnly(false)
+    setExcludeBacktest(false)
     backtestRunIdRef.current = null
   }, [globalDate])
 
@@ -95,7 +95,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
     setStatsLoading(true)
     try {
-      if (liveOnly) {
+      if (excludeBacktest) {
         // Live-Only mode: bypass Effective State, fetch directly from API
         const dateParam = isToday ? undefined : globalDate
         const [positionData, statsData] = await Promise.all([
@@ -143,7 +143,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setStatsLoading(false)
       }
     }
-  }, [globalDate, isToday, liveOnly, fetchAll])
+  }, [globalDate, isToday, excludeBacktest, fetchAll])
 
   useEffect(() => {
     fetchData()
@@ -156,12 +156,12 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
   }, [fetchData])
 
-  // Re-fetch stats when positions change (for today only, not in liveOnly mode)
+  // Re-fetch stats when positions change (for today only, not in excludeBacktest mode)
   // This ensures stats update when trades open/close via WebSocket
   const openCount = openPositions.length
   const closedCount = closedPositions.length
   useEffect(() => {
-    if (!isToday || liveOnly) return
+    if (!isToday || excludeBacktest) return
     // Skip initial render (fetchData already handles that)
     if (stats === null) return
 
@@ -176,7 +176,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
     refetchStats()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
-  }, [isToday, liveOnly, openCount, closedCount])
+  }, [isToday, excludeBacktest, openCount, closedCount])
 
   const handleCloseAll = async () => {
     setClosingAll(true)
@@ -191,7 +191,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   }
 
   // Loading state
-  const isLoading = (isToday && !liveOnly)
+  const isLoading = (isToday && !excludeBacktest)
     ? (loading && openPositions.length === 0 && closedPositions.length === 0) || statsLoading
     : statsLoading
 
@@ -203,12 +203,12 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     )
   }
 
-  // Positions to display — liveOnly always uses API-fetched positions
-  const useStorePositions = isToday && !liveOnly
+  // Positions to display — excludeBacktest always uses API-fetched positions
+  const useStorePositions = isToday && !excludeBacktest
   const displayedClosedPositions = useStorePositions ? closedPositions : historicalPositions
   const displayedCarriedOver = useStorePositions ? storeCarriedOver : carriedOverPositions
 
-  // Resolve points/P&L: use real-time WebSocket summary for today (non-liveOnly), stats for historical
+  // Resolve points/P&L: use real-time WebSocket summary for today (non-excludeBacktest), stats for historical
   const resolvedPoints = useStorePositions && summary?.total_points !== undefined
     ? summary.total_points
     : (stats?.total_points ?? 0)
@@ -224,25 +224,25 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           Include Trades from Latest Backtest Run
         </span>
         <button
-          onClick={() => setLiveOnly(!liveOnly)}
+          onClick={() => setExcludeBacktest(!excludeBacktest)}
           className='flex items-center gap-1.5'
-          title={liveOnly ? 'Include backtest trades' : 'Exclude backtest trades'}
+          title={excludeBacktest ? 'Include backtest trades' : 'Exclude backtest trades'}
         >
           <div
             className={`relative w-8 h-4 rounded-full transition-colors ${
-              !liveOnly ? 'bg-emerald-500' : 'bg-muted'
+              !excludeBacktest ? 'bg-emerald-500' : 'bg-muted'
             }`}
           >
             <div
               className={`absolute top-[1px] left-[1px] w-3.5 h-3.5 rounded-full bg-white transition-transform ${
-                !liveOnly ? 'translate-x-4' : 'translate-x-0'
+                !excludeBacktest ? 'translate-x-4' : 'translate-x-0'
               }`}
             />
           </div>
         </button>
         <span
           className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
-            liveOnly
+            excludeBacktest
               ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
               : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
           }`}

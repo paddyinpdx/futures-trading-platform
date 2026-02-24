@@ -188,9 +188,9 @@ class TradeMonitoringService:
 
         result = TradeMonitoringResult()
 
-        # Get all open trades using effective state
-        open_trades = await self.repos.get_effective_open_trades(
-            backtest_run_id=backtest_run_id, ticker=ticker
+        # Get all open trades for this ticker/backtest scope
+        open_trades = await self.repos.trades.get_open_trades_by_ticker(
+            ticker=ticker, backtest_run_id=backtest_run_id
         )
         log_debug(f"Found {len(open_trades)} open trades for {ticker}")
 
@@ -208,16 +208,13 @@ class TradeMonitoringService:
             today_start = current_timestamp.replace(hour=0, minute=0, second=0, microsecond=0)
 
             # Get realized P&L excluding carryover trades
-            realized_pnl = await self.repos.get_effective_daily_realized_pnl(
-                target_date=current_timestamp.date(),
-                day_start=today_start,
-                backtest_run_id=backtest_run_id,
-                opened_after=today_start,
+            realized_pnl = await self.repos.trades.get_daily_realized_pnl(
+                today_start, backtest_run_id, opened_after=today_start
             )
 
             # Get only today's open trades for P&L calculation
-            todays_open_trades = await self.repos.get_effective_open_trades(
-                backtest_run_id=backtest_run_id, ticker=ticker, today_start=today_start
+            todays_open_trades = await self.repos.trades.get_open_trades_by_ticker(
+                ticker=ticker, backtest_run_id=backtest_run_id, today_start=today_start
             )
 
             # Combined P&L: realized + unrealized + partial exits (today's trades only)
