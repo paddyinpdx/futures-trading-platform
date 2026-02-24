@@ -170,7 +170,7 @@ class TestOpenTradesScaleOut:
         )
 
         # Create partial exit record
-        exit_time = datetime.utcnow() - timedelta(minutes=5)
+        exit_time = datetime.now(timezone.utc) - timedelta(minutes=5)
         await db_pool.execute(
             """
             INSERT INTO trade_exits (
@@ -718,7 +718,7 @@ class TestScaleOutDataTypes:
             Decimal("6010.50"),  # Use decimal to ensure proper conversion
             "remainder_tp",
             Decimal("10.50"),
-            datetime.utcnow(),
+            datetime.now(timezone.utc),
         )
 
         try:
@@ -923,7 +923,7 @@ class TestShortPositionScaleOut:
         )
 
         # Create partial exit - for short, exit below entry is profit
-        exit_time = datetime.utcnow() - timedelta(minutes=5)
+        exit_time = datetime.now(timezone.utc) - timedelta(minutes=5)
         await db_pool.execute(
             """
             INSERT INTO trade_exits (
@@ -1262,7 +1262,7 @@ class TestShortPositionScaleOut:
         )
 
         # Partial exit at a LOSS for short (exit above entry)
-        exit_time = datetime.utcnow() - timedelta(minutes=5)
+        exit_time = datetime.now(timezone.utc) - timedelta(minutes=5)
         await db_pool.execute(
             """
             INSERT INTO trade_exits (

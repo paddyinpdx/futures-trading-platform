@@ -365,6 +365,14 @@ async def startup_event():
 
     log_debug("startup_event starting")
 
+    # Initialize Pushover push notifications
+    from services.pushover_service import configure as configure_pushover
+
+    configure_pushover(
+        app_token=os.environ.get("PUSHOVER_APP_TOKEN", ""),
+        user_key=os.environ.get("PUSHOVER_USER_KEY", ""),
+    )
+
     # Initialize TTS (AWS Polly)
     tts_enabled = os.environ.get("DISABLE_TTS", "").lower() not in ("true", "1", "yes")
     if tts_enabled:

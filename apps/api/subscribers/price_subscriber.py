@@ -47,8 +47,9 @@ from events import (
     TradeTriggeredEvent,
     TradeSettingsChangedEvent,
 )
-from utils.instruments import is_market_hours_for_ticker
+from utils.instruments import get_trade_pnl_dollars, is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info, log_warning
+from services.pushover_service import send_push
 from services.tts_service import announce
 from utils.transformers import serialize_for_json
 from utils.tts_formatters import (
@@ -348,6 +349,23 @@ class TradeOpenedSubscriber:
             # Log is handled by trade_service.py (canonical log point)
             announce(format_trade_open_for_tts(event.trade), icons="🎯")
 
+            # Push notification
+            try:
+                trade = event.trade
+                ticker = trade.get("ticker", "?")
+                direction = trade.get("direction", "?")
+                entry_price = float(trade.get("entry_price", 0) or 0)
+                trade_id = str(trade.get("id", ""))[:8]
+                source = event.alert_source or "?"
+                ibkr_id = trade.get("entry_order_id")
+                body = f"{ticker} {direction.capitalize()} @ {entry_price:.2f}\n"
+                body += f"Source: {source} | ID: {trade_id}"
+                if ibkr_id:
+                    body += f" | IBKR: {ibkr_id}"
+                await send_push("Trade Opened", body)
+            except Exception:  # noqa: BLE001 - push must never block
+                log_error("Failed to send trade opened push notification")
+
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeOpenedSubscriber: {e}")
 
@@ -375,6 +393,29 @@ class TradeClosedSubscriber:
 
             # Log is handled by trade_service.py close_trade (canonical log point)
             announce(format_trade_close_for_tts(event.trade))
+
+            # Push notification
+            try:
+                trade = event.trade
+                ticker = trade.get("ticker", "?")
+                direction = trade.get("direction", "?")
+                exit_price = float(trade.get("exit_price", 0) or 0)
+                pnl_points = float(trade.get("pnl_points", 0) or 0)
+                pnl_dollars = get_trade_pnl_dollars(trade)
+                trade_id = str(trade.get("id", ""))[:8]
+                ibkr_id = trade.get("entry_order_id")
+                exit_reason = event.exit_reason
+                sign = "+" if pnl_points >= 0 else ""
+                body = (
+                    f"{ticker} {direction.capitalize()} closed @ {exit_price:.2f} ({exit_reason})\n"
+                )
+                body += f"{sign}{pnl_points:.2f} pts / {sign}${pnl_dollars:.2f}\n"
+                body += f"ID: {trade_id}"
+                if ibkr_id:
+                    body += f" | IBKR: {ibkr_id}"
+                await send_push("Trade Closed", body)
+            except Exception:  # noqa: BLE001 - push must never block
+                log_error("Failed to send trade closed push notification")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeClosedSubscriber: {e}")
@@ -425,6 +466,21 @@ class TradeScaleOutSubscriber:
                 ),
                 icons="📤",
             )
+
+            # Push notification
+            try:
+                trade_id = str(event.trade_id)[:8]
+                sign = "+" if event.pnl_points >= 0 else ""
+                body = (
+                    f"{event.ticker} {event.direction.capitalize()}: "
+                    f"{event.quantity} contracts @ {event.exit_price:.2f} ({event.exit_reason})\n"
+                    f"{sign}{event.pnl_points:.2f} pts / {sign}${event.pnl_dollars:.2f} | "
+                    f"{event.remaining_quantity} remaining\n"
+                    f"ID: {trade_id}"
+                )
+                await send_push("Scale-Out", body)
+            except Exception:  # noqa: BLE001 - push must never block
+                log_error("Failed to send scale-out push notification")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeScaleOutSubscriber: {e}")

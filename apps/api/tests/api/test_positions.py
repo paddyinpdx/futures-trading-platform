@@ -464,7 +464,14 @@ class TestLiveOnlyParameter:
     @pytest.fixture(autouse=True)
     async def _create_mixed_trades(self, test_data):
         """Create a backtest run with backtest trades and non-backtest trades."""
-        now = datetime.now(timezone.utc)
+        import pytz
+
+        # Use Pacific time for the date string — the API endpoint determines
+        # "today" using engine.tz (America/Los_Angeles).  Using UTC here causes
+        # a date mismatch after 5 PM PT (midnight UTC) when UTC is already the
+        # next calendar day.
+        pt = pytz.timezone("America/Los_Angeles")
+        now = datetime.now(pt)
         today = now.strftime("%Y-%m-%d")
 
         # Create a backtest run for today
@@ -709,7 +716,12 @@ class TestTradeMode:
     @pytest.fixture(autouse=True)
     async def _create_trades_with_modes(self, test_data):
         """Create trades that should map to different trade modes."""
-        now = datetime.now(timezone.utc)
+        import pytz
+
+        # Use Pacific time — the API determines "today" via engine.tz (America/Los_Angeles).
+        # UTC diverges from PT after 5 PM PT, causing date string mismatches.
+        pt = pytz.timezone("America/Los_Angeles")
+        now = datetime.now(pt)
 
         # Paper trade (no backtest, not live)
         self.paper_id = await test_data.create_trade(
