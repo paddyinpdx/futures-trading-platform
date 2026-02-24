@@ -1,3 +1,4 @@
+import { useSystemStore } from '@/stores/useSystemStore'
 import { AlertTriangle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
@@ -44,7 +45,10 @@ export function PriceAge({
     return () => clearInterval(interval)
   }, [timestamp])
 
+  const marketOpen = useSystemStore((s) => s.marketStatus?.is_open ?? false)
+
   if (!timestamp) return null
+  if (age < 60 || !marketOpen) return null
 
   const isStale = age >= staleThreshold
 
