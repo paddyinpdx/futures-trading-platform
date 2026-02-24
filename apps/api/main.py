@@ -401,7 +401,14 @@ async def startup_event():
 
     async def run_ws_server():
         try:
-            async with ws_serve(audio_websocket_handler, WS_HOST, WS_PORT):
+            async with ws_serve(
+                audio_websocket_handler,
+                WS_HOST,
+                WS_PORT,
+                # Ping every 30s, allow 10s for pong — keeps alive through Cloudflare (100s idle timeout)
+                ping_interval=30,
+                ping_timeout=10,
+            ):
                 log_info(f"WebSocket server running on {WS_HOST}:{WS_PORT}")
                 await asyncio.Future()
         except Exception as e:  # noqa: BLE001 - WebSocket server failure

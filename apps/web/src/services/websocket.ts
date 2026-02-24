@@ -24,20 +24,29 @@ export class WebSocketService {
   private reconnectDelay = 1000
   private maxReconnectDelay = 30000 // Cap at 30 seconds
   private handlers: WebSocketMessageHandlers = {}
-  private url: string = ''
+  private urlBuilder: (() => Promise<string>) | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private intentionalDisconnect = false
 
-  connect(url: string, handlers: WebSocketMessageHandlers) {
+  connect(urlBuilder: () => Promise<string>, handlers: WebSocketMessageHandlers) {
     // Cancel any pending reconnect from a previous connection
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
 
-    this.url = url
+    this.urlBuilder = urlBuilder
     this.handlers = handlers
+    this.intentionalDisconnect = false
+
+    this.openConnection()
+  }
+
+  private async openConnection() {
+    if (!this.urlBuilder) return
 
     try {
+      const url = await this.urlBuilder()
       this.ws = new WebSocket(url)
 
       this.ws.onopen = () => {
@@ -71,14 +80,18 @@ export class WebSocketService {
         this.handlers.onError?.(error)
       }
 
-      this.ws.onclose = () => {
-        console.log('[WS] Disconnected')
+      this.ws.onclose = (event) => {
+        console.log(`[WS] Disconnected (code=${event.code}, reason=${event.reason || 'none'})`)
         this.handlers.onDisconnect?.()
-        this.attemptReconnect()
+        if (!this.intentionalDisconnect) {
+          this.attemptReconnect()
+        }
       }
     } catch (error) {
       console.error('[WS] Connection failed:', error)
-      this.attemptReconnect()
+      if (!this.intentionalDisconnect) {
+        this.attemptReconnect()
+      }
     }
   }
 
@@ -147,6 +160,7 @@ export class WebSocketService {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       // Double-check we still need to reconnect
+      if (this.intentionalDisconnect) return
       if (
         this.ws
         && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
@@ -155,11 +169,12 @@ export class WebSocketService {
         return
       }
       this.reconnectAttempts++
-      this.connect(this.url, this.handlers)
+      this.openConnection()
     }, delay)
   }
 
   disconnect() {
+    this.intentionalDisconnect = true
     // Cancel any pending reconnect
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
