@@ -335,6 +335,7 @@ class TradeAlertQualifier:
                 direction=direction,
                 reference_price=level_price,
                 current_date=congestion_date,
+                ticker=level_ticker or "MES",
             )
             if congestion_reason:
                 tags.append("gate:level_congestion:blocked")

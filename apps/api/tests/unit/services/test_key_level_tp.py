@@ -4,6 +4,7 @@ Unit tests for key level take profit resolution and level tier system.
 Tests:
 - resolve_key_level_target() — finds best structural level ahead of trade
 - check_congestion() — tier-aware level congestion detection
+- is_level_fresh_for_date() — RTH day-shift freshness semantics
 - Tier classification, cluster promotion, FVG boundary injection
 """
 
@@ -18,6 +19,7 @@ from services.trading._level_tiers import (
     get_tier,
     inject_fvg_boundaries,
     is_eligible_level,
+    is_level_fresh_for_date,
     promote_clusters,
 )
 
@@ -471,8 +473,8 @@ class TestLevelFreshness:
 
     # --- Tier 2: Key structural levels ---
 
-    def test_stale_prior_rth_high_is_skipped(self):
-        """prior_rth_high from yesterday should now be excluded (broadened freshness)."""
+    def test_prior_rth_high_from_prev_trading_day_is_fresh(self):
+        """prior_rth_high from yesterday (prev trading day) is fresh — day-shift semantics."""
         levels = {
             "prior_rth_high": _make_level(
                 6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
@@ -486,7 +488,8 @@ class TestLevelFreshness:
             quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"
 
     def test_fresh_prior_rth_high_is_eligible(self):
         """prior_rth_high from today should be included."""
@@ -506,8 +509,8 @@ class TestLevelFreshness:
         assert result is not None
         assert result["level_name"] == "prior_rth_high"
 
-    def test_stale_settlement_is_skipped(self):
-        """settlement from yesterday should be excluded."""
+    def test_settlement_from_prev_trading_day_is_fresh(self):
+        """settlement from yesterday (prev trading day) is fresh — day-shift semantics."""
         levels = {
             "settlement": _make_level(
                 6050.0, dt=datetime(2026, 2, 17, 20, 0, 0, tzinfo=timezone.utc)
@@ -521,7 +524,8 @@ class TestLevelFreshness:
             quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result is not None
+        assert result["level_name"] == "settlement"
 
     # --- Tier 3/4: VWAPs (the bug that triggered this fix) ---
 
@@ -678,8 +682,26 @@ class TestLevelFreshness:
         assert result is not None
         assert result["level_name"] == "prior_rth_high"  # D8EMA (stale) skipped
 
-    def test_all_levels_stale_returns_none(self):
-        """When every level is stale, no target can be resolved."""
+    def test_all_non_rth_levels_stale_returns_none(self):
+        """When every non-RTH level is stale, no target can be resolved."""
+        stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "D8EMA": _make_level(6050.0, dt=stale_dt),
+            "rvw_d": _make_level(6070.0, dt=stale_dt),
+            "poc": _make_level(6080.0, dt=stale_dt),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    def test_rth_level_survives_when_others_stale(self):
+        """RTH levels from prev trading day stay fresh when other levels are stale."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
             "D8EMA": _make_level(6050.0, dt=stale_dt),
@@ -695,14 +717,15 @@ class TestLevelFreshness:
             quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"
 
-    def test_fvg_survives_when_all_regular_levels_stale(self):
-        """FVG boundary is the only option when all regular levels are stale."""
+    def test_fvg_survives_when_all_non_rth_levels_stale(self):
+        """FVG boundary is used when all non-RTH regular levels are stale."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
             "D8EMA": _make_level(6050.0, dt=stale_dt),
-            "prior_rth_high": _make_level(6060.0, dt=stale_dt),
+            "on_high": _make_level(6060.0, dt=stale_dt),
         }
         zones = [_make_zone("supply", 6055.0, 6050.0, dt=stale_dt)]
         result = resolve_key_level_target(
@@ -1207,8 +1230,8 @@ class TestCongestion:
         assert "rvw_d" in reason
         assert "rvw_dalt" in reason
 
-    def test_stale_structural_not_counted(self):
-        """Stale prior_rth_high (yesterday) should not trigger congestion."""
+    def test_rth_structural_from_prev_day_counted(self):
+        """prior_rth_high from prev trading day IS fresh — triggers congestion."""
         levels = {
             "prior_rth_high": _make_level(
                 6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
@@ -1220,7 +1243,8 @@ class TestCongestion:
             reference_price=6030.0,
             current_date=TODAY,
         )
-        assert reason is None
+        assert reason is not None
+        assert "prior_rth_high" in reason
 
     def test_mix_stale_fresh_only_fresh_evaluated(self):
         """Stale Tier 1 + fresh single Tier 3 → no block (stale dropped, single T3 passes)."""
@@ -1238,8 +1262,24 @@ class TestCongestion:
         )
         assert reason is None  # D8EMA dropped, single T3 doesn't block
 
-    def test_all_stale_returns_none(self):
-        """When every level is stale, congestion returns None."""
+    def test_all_non_rth_stale_returns_none(self):
+        """When every non-RTH level is stale, congestion returns None."""
+        stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "D8EMA": _make_level(6035.0, dt=stale_dt),
+            "rvw_d": _make_level(6040.0, dt=stale_dt),
+            "poc": _make_level(6042.0, dt=stale_dt),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None
+
+    def test_rth_level_survives_stale_mix_in_congestion(self):
+        """RTH level from prev day is fresh, triggers congestion among stale non-RTH."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
             "D8EMA": _make_level(6035.0, dt=stale_dt),
@@ -1253,7 +1293,8 @@ class TestCongestion:
             reference_price=6030.0,
             current_date=TODAY,
         )
-        assert reason is None
+        assert reason is not None
+        assert "prior_rth_high" in reason
 
     def test_fvg_boundary_still_blocks_when_levels_stale(self):
         """FVG boundary (exempt from freshness) should still block even when all regular levels stale."""
@@ -1576,15 +1617,16 @@ class TestBuildOpposingCandidates:
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 0
 
-    def test_stale_structural_excluded(self):
-        """Stale prior_rth_high (yesterday) should be excluded from candidates."""
+    def test_rth_structural_from_prev_day_included(self):
+        """prior_rth_high from prev trading day IS fresh — included in candidates."""
         levels = {
             "prior_rth_high": _make_level(
                 6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
             ),
         }
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
-        assert len(candidates) == 0
+        assert len(candidates) == 1
+        assert candidates[0][0] == "prior_rth_high"
 
     def test_fresh_rvw_included(self):
         """Fresh rvw_d (today) should be included."""
@@ -2109,3 +2151,285 @@ class TestResolveComplexScenarios:
         )
         assert result is not None
         assert result["level_price"] == 6040.0  # bottom of nearer zone
+
+
+# =============================================================================
+# is_level_fresh_for_date() — Direct Tests
+# =============================================================================
+
+
+class TestIsLevelFreshForDate:
+    """Direct tests for is_level_fresh_for_date() — RTH day-shift semantics."""
+
+    # --- RTH levels from previous trading day → fresh ---
+
+    def test_rth_level_from_prev_trading_day_fresh(self):
+        """Tuesday trading, Monday's RTH levels → fresh."""
+        # Feb 17 (Tue) is prev trading day for Feb 18 (Wed)
+        created = datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
+        assert is_level_fresh_for_date("prior_rth_high", created, date(2026, 2, 18), "MES")
+
+    def test_rth_level_same_day_fresh(self):
+        """Tuesday trading, Tuesday 6:35 AM level (old KDL format) → fresh."""
+        created = datetime(2026, 2, 18, 14, 35, 0, tzinfo=timezone.utc)  # 6:35 AM PT
+        assert is_level_fresh_for_date("prior_rth_high", created, date(2026, 2, 18), "MES")
+
+    def test_rth_level_from_two_days_ago_stale(self):
+        """Wednesday trading, Monday's RTH levels → stale."""
+        created = datetime(2026, 2, 16, 22, 0, 0, tzinfo=timezone.utc)  # Monday Feb 16
+        assert not is_level_fresh_for_date("prior_rth_high", created, date(2026, 2, 18), "MES")
+
+    def test_friday_to_monday_weekend_skip(self):
+        """Monday trading, Friday's RTH levels → fresh (weekend skip)."""
+        # Feb 20 (Fri) → Feb 23 (Mon): prev trading day = Feb 20
+        created = datetime(2026, 2, 20, 22, 0, 0, tzinfo=timezone.utc)
+        assert is_level_fresh_for_date("settlement", created, date(2026, 2, 23), "MES")
+
+    def test_friday_rth_not_fresh_on_tuesday(self):
+        """Tuesday trading, Friday's RTH levels → stale (Monday was prev day)."""
+        created = datetime(2026, 2, 20, 22, 0, 0, tzinfo=timezone.utc)  # Friday
+        assert not is_level_fresh_for_date("prior_rth_low", created, date(2026, 2, 24), "MES")
+
+    def test_all_four_rth_level_names_accepted(self):
+        """All 4 RTH level names should have day-shift semantics."""
+        prev_day_dt = datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
+        for name in ("prior_rth_high", "prior_rth_low", "settlement", "prior_halfback"):
+            assert is_level_fresh_for_date(name, prev_day_dt, date(2026, 2, 18), "MES"), (
+                f"{name} from prev day should be fresh"
+            )
+
+    # --- Non-RTH levels: same-day only ---
+
+    def test_on_level_from_yesterday_stale(self):
+        """ON level from yesterday → stale (no day-shift)."""
+        created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        assert not is_level_fresh_for_date("on_high", created, date(2026, 2, 18), "MES")
+
+    def test_on_level_from_today_fresh(self):
+        """ON level from today → fresh."""
+        created = datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc)
+        assert is_level_fresh_for_date("on_low", created, date(2026, 2, 18), "MES")
+
+    def test_poc_from_yesterday_stale(self):
+        """POC from yesterday → stale (no day-shift)."""
+        created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        assert not is_level_fresh_for_date("poc", created, date(2026, 2, 18), "MES")
+
+    def test_d8ema_from_yesterday_stale(self):
+        """D8EMA from yesterday → stale (no day-shift)."""
+        created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        assert not is_level_fresh_for_date("D8EMA", created, date(2026, 2, 18), "MES")
+
+    def test_rvw_d_from_yesterday_stale(self):
+        """rvw_d from yesterday → stale (no day-shift)."""
+        created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        assert not is_level_fresh_for_date("rvw_d", created, date(2026, 2, 18), "MES")
+
+
+# =============================================================================
+# Day Boundary Edge Cases
+# =============================================================================
+
+
+class TestDayBoundaryEdgeCases:
+    """Edge cases around day boundaries and timezones."""
+
+    def test_rth_level_created_2230_utc_winter(self):
+        """Level created at 22:30 UTC (14:30 PT winter) — UTC date matches."""
+        created = datetime(2026, 2, 17, 22, 30, 0, tzinfo=timezone.utc)
+        assert is_level_fresh_for_date("prior_rth_high", created, date(2026, 2, 18), "MES")
+
+    def test_rth_level_created_2130_utc_summer(self):
+        """Level created at 21:30 UTC (14:30 PT summer) — UTC date matches."""
+        # Summer: PT = UTC-7, so 14:30 PT = 21:30 UTC
+        created = datetime(2026, 7, 20, 21, 30, 0, tzinfo=timezone.utc)  # Monday
+        assert is_level_fresh_for_date(
+            "settlement",
+            created,
+            date(2026, 7, 21),
+            "MES",  # Tuesday trading
+        )
+
+    def test_rth_level_old_format_morning_delivery(self):
+        """Level created at 14:35 UTC (6:35 AM PT winter) — old format same-day."""
+        created = datetime(2026, 2, 18, 14, 35, 0, tzinfo=timezone.utc)
+        assert is_level_fresh_for_date("prior_rth_high", created, date(2026, 2, 18), "MES")
+
+    def test_truly_stale_rth_level(self):
+        """RTH level from 2+ trading days ago is stale regardless."""
+        # Feb 14 (Fri) level for Feb 18 (Tue) trading — prev trading day is Feb 17 (Mon)
+        created = datetime(2026, 2, 14, 22, 0, 0, tzinfo=timezone.utc)
+        assert not is_level_fresh_for_date("settlement", created, date(2026, 2, 18), "MES")
+
+
+# =============================================================================
+# Integration: LC Gate with Day-Shifted Levels
+# =============================================================================
+
+
+class TestCongestionWithDayShiftedLevels:
+    """Level Congestion gate with RTH levels from previous trading day."""
+
+    def test_prev_day_rth_high_blocks_bullish(self):
+        """prior_rth_high from prev day within 10 pts blocks bullish."""
+        levels = {
+            "prior_rth_high": _make_level(
+                6038.0, dt=datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is not None
+        assert "prior_rth_high" in reason
+
+    def test_settlement_from_prev_day_blocks_bearish(self):
+        """Settlement from prev day within 10 pts blocks bearish."""
+        levels = {
+            "settlement": _make_level(
+                6022.0, dt=datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bearish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is not None
+        assert "settlement" in reason
+
+    def test_rth_high_from_two_days_ago_not_blocked(self):
+        """prior_rth_high from 2 days ago → stale, no block."""
+        levels = {
+            "prior_rth_high": _make_level(
+                6035.0, dt=datetime(2026, 2, 16, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is None
+
+    def test_mix_prev_day_rth_and_same_day_on_levels(self):
+        """Both prev-day RTH and same-day ON levels participate in congestion."""
+        levels = {
+            "prior_rth_high": _make_level(
+                6036.0, dt=datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason is not None
+        assert "prior_rth_high" in reason
+
+    def test_friday_settlement_blocks_monday_bullish(self):
+        """Friday settlement blocks Monday bullish (weekend transition)."""
+        # Friday Feb 20 settlement, trading Monday Feb 23
+        monday = date(2026, 2, 23)
+        levels = {
+            "settlement": _make_level(
+                6035.0, dt=datetime(2026, 2, 20, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=monday,
+        )
+        assert reason is not None
+        assert "settlement" in reason
+
+
+# =============================================================================
+# Integration: KL TP with Day-Shifted Levels
+# =============================================================================
+
+
+class TestKLTPWithDayShiftedLevels:
+    """Key Level TP resolution with RTH levels from previous trading day."""
+
+    def test_prior_rth_high_as_tp_from_prev_day(self):
+        """prior_rth_high from prev day resolves as TP target."""
+        levels = {
+            "prior_rth_high": _make_level(
+                6050.0, dt=datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"
+        assert result["target_points"] == 20.0
+
+    def test_settlement_as_tp_from_prev_day(self):
+        """Settlement from prev day resolves as TP target."""
+        levels = {
+            "settlement": _make_level(
+                6010.0, dt=datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="short",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is not None
+        assert result["level_name"] == "settlement"
+        assert result["target_points"] == 20.0
+
+    def test_prior_halfback_from_two_days_ago_excluded(self):
+        """prior_halfback from 2 days ago → stale, not a valid target."""
+        levels = {
+            "prior_halfback": _make_level(
+                6050.0, dt=datetime(2026, 2, 16, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+        )
+        assert result is None
+
+    def test_friday_rth_high_as_target_on_monday(self):
+        """Friday's RTH high resolves as TP on Monday (weekend transition)."""
+        monday = date(2026, 2, 23)
+        levels = {
+            "prior_rth_high": _make_level(
+                6050.0, dt=datetime(2026, 2, 20, 22, 0, 0, tzinfo=timezone.utc)
+            ),
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=monday,
+        )
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"

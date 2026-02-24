@@ -101,14 +101,27 @@ class TestBuildTickerPrices:
 
         mock_price_provider.get_price = AsyncMock(side_effect=get_price_by_ticker)
 
-        # Mock previous close
-        async def get_prev_close(ticker, today_date):
-            closes = {"SPX": 6940.0, "MES": 6970.0, "MNQ": 20500.0}
-            return closes.get(ticker)
-
-        mock_repos.prices.get_previous_close = AsyncMock(side_effect=get_prev_close)
-
+        # Mock settlement from levels table (get_level_by_name returns full row)
         today = date(2026, 1, 23)
+
+        async def get_settlement_row(ticker, level_name):
+            settlements = {"SPX": 6940.0, "MES": 6970.0, "MNQ": 20500.0}
+            price = settlements.get(ticker)
+            if price is None:
+                return None
+            return {
+                "id": 1,
+                "created_at": datetime(2026, 1, 22, 22, 0, 0),  # Yesterday (within 4 days)
+                "ticker": ticker,
+                "name": "settlement",
+                "price": price,
+                "source": "KDL",
+                "display_name": "Settlement",
+                "tv_alert_message": "",
+            }
+
+        mock_repos.levels.get_level_by_name = AsyncMock(side_effect=get_settlement_row)
+
         result = await service._build_ticker_prices(today)
 
         assert "SPX" in result
@@ -117,7 +130,7 @@ class TestBuildTickerPrices:
 
         assert result["SPX"]["current"] == 6950.0
         assert result["SPX"]["reference"] == 6940.0
-        assert result["SPX"]["reference_type"] == "prev_close"
+        assert result["SPX"]["reference_type"] == "settlement"
 
     @pytest.mark.asyncio
     async def test_handles_missing_prices(self, mock_db_pool, mock_system_config, mock_repos):
@@ -128,7 +141,7 @@ class TestBuildTickerPrices:
         service.repos = mock_repos
         service.price_provider = None  # No price provider
 
-        mock_repos.prices.get_previous_close = AsyncMock(return_value=None)
+        mock_repos.levels.get_level_by_name = AsyncMock(return_value=None)
 
         today = date(2026, 1, 23)
         result = await service._build_ticker_prices(today)

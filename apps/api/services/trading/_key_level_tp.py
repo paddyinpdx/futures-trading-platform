@@ -28,6 +28,7 @@ def resolve_key_level_target(
     quantity: int,
     current_date: date,
     zones: Sequence[ZoneLikeDict] | None = None,
+    ticker: str = "MES",
 ) -> ResolvedKeyLevelTargetDict | None:
     """
     Find the best key level ahead of the trade and return a resolved target.
@@ -40,6 +41,7 @@ def resolve_key_level_target(
         quantity: Exact contracts to close at the key level
         current_date: Current trading date (for MPL freshness check)
         zones: Optional list of active FVG zones (boundaries added as Tier 2)
+        ticker: Ticker for holiday-aware freshness check (default MES)
 
     Returns:
         ResolvedKeyLevelTargetDict if a target was found, None otherwise.
@@ -48,7 +50,9 @@ def resolve_key_level_target(
     enriched = inject_fvg_boundaries(levels, zones)
 
     # Build candidates sorted by distance (shared with congestion gate)
-    candidates = build_opposing_candidates(enriched, direction, entry_price, current_date)
+    candidates = build_opposing_candidates(
+        enriched, direction, entry_price, current_date, ticker=ticker
+    )
 
     # Filter by minimum profit threshold
     candidates = [(n, p, t, d) for n, p, t, d in candidates if d >= min_profit_points]

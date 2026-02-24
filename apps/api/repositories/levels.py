@@ -4,9 +4,10 @@ Level Repository
 Handles all database operations for levels (static and dynamic price levels).
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import List, Optional, cast
 
+from constants.levels import RTH_SESSION_LEVELS
 from domain.types import (
     LevelAtTimeRow,
     LevelLookupDict,
@@ -14,6 +15,8 @@ from domain.types import (
     LevelRow,
     LevelSummaryRow,
 )
+from utils.instruments import get_most_recent_trading_day
+
 from .base import BaseRepository
 
 
@@ -91,7 +94,10 @@ class LevelRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         if target_date:
-            # Get most recent level per name on the specific date
+            # Get most recent level per name on the specific date,
+            # plus prior-day RTH levels (stored on day N, relevant for day N+1)
+            prev_trading_day = get_most_recent_trading_day(ticker, target_date - timedelta(days=1))
+            rth_level_names = list(RTH_SESSION_LEVELS)
             query = """
                 SELECT DISTINCT ON (name)
                     name,
@@ -101,10 +107,16 @@ class LevelRepository(BaseRepository):
                     created_at AS timestamp
                 FROM levels
                 WHERE ticker = $1
-                  AND created_at::date = $2
+                  AND (
+                    created_at::date = $2
+                    OR (created_at::date = $3 AND name = ANY($4))
+                  )
                 ORDER BY name, created_at DESC
             """
-            return cast(List[LevelSummaryRow], await self.fetch(query, ticker, target_date))
+            return cast(
+                List[LevelSummaryRow],
+                await self.fetch(query, ticker, target_date, prev_trading_day, rth_level_names),
+            )
         else:
             # Get overall most recent level per name
             query = """
@@ -393,7 +405,8 @@ class LevelRepository(BaseRepository):
         """
         Get levels that existed on a specific historical date.
 
-        Returns the most recent value for each level name on that date.
+        Returns the most recent value for each level name on that date,
+        plus prior-day RTH levels (stored on day N, relevant for day N+1).
         Used by check_day() for backtest data availability checks.
 
         Args:
@@ -405,16 +418,27 @@ class LevelRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        prev_trading_day = get_most_recent_trading_day(ticker, check_date - timedelta(days=1))
+        rth_level_names = list(RTH_SESSION_LEVELS)
+
         rows = await self.fetch(
             """
             SELECT DISTINCT ON (name) name, price, display_name, created_at
             FROM levels
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND (
+                DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+                OR (
+                  DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $3
+                  AND name = ANY($4)
+                )
+              )
             ORDER BY name, created_at DESC
             """,
             ticker,
             check_date,
+            prev_trading_day,
+            rth_level_names,
         )
 
         return {

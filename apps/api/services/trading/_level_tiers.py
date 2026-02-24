@@ -19,15 +19,17 @@ deeper through damaged zones).
 """
 
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from constants.levels import (
     ALL_TIERED_LEVELS,
+    RTH_SESSION_LEVELS,
     TIER_1_LEVELS,
     TIER_2_LEVELS,
     TIER_3_LEVELS,
     TIER_4_LEVELS,
 )
+from utils.instruments import get_most_recent_trading_day
 from domain.types import EnrichedLevelDict, LevelValue, LevelsDict, ZoneLikeDict
 
 # FVG zone boundaries injected as synthetic levels use this prefix
@@ -79,6 +81,35 @@ def get_tier(name: str) -> int:
 def is_eligible_level(name: str) -> bool:
     """Check if a level name is eligible for tier-based analysis."""
     return name in ALL_TIERED_LEVELS or name.startswith(FVG_LEVEL_PREFIX)
+
+
+def is_level_fresh_for_date(
+    level_name: str,
+    created_at: datetime,
+    trading_date: date,
+    ticker: str,
+) -> bool:
+    """Check if a level is fresh for the given trading date.
+
+    RTH session levels (prior_rth_high, prior_rth_low, settlement, prior_halfback)
+    are stored on day N but relevant for trading on day N+1. They're considered
+    fresh if created on the previous trading day or the trading date itself.
+
+    The dual check handles both:
+    - Old format: KDL sends all levels at 6:35 AM next morning (created_at on trading_date)
+    - New format: KDL sends RTH levels at 14:30 PT same day (created_at on prev_trading_day)
+
+    All other levels must be from the trading date to be considered fresh.
+    """
+    level_date = created_at.date()
+
+    if level_name in RTH_SESSION_LEVELS:
+        if level_date == trading_date:
+            return True
+        prev_day = get_most_recent_trading_day(ticker, trading_date - timedelta(days=1))
+        return level_date == prev_day
+
+    return level_date == trading_date
 
 
 def resample_to_5m_closes(
@@ -220,6 +251,7 @@ def build_opposing_candidates(
     direction: str,
     reference_price: float,
     current_date: date,
+    ticker: str = "MES",
 ) -> list[Candidate]:
     """Build sorted list of eligible opposing levels with tier classification.
 
@@ -248,11 +280,13 @@ def build_opposing_candidates(
 
         tier = get_tier(name)
 
-        # Level freshness: all levels must be from current trading date
+        # Level freshness: RTH levels allow prev-day, others require same-day
         # FVG zone boundaries exempt — zones have their own health lifecycle
         if isinstance(level_data, dict) and not name.startswith(FVG_LEVEL_PREFIX):
             created_at = level_data.get("created_at")
-            if isinstance(created_at, datetime) and created_at.date() != current_date:
+            if isinstance(created_at, datetime) and not is_level_fresh_for_date(
+                name, created_at, current_date, ticker
+            ):
                 continue
 
         # Opposing direction filter
@@ -328,6 +362,7 @@ def check_congestion(
     reference_price: float,
     current_date: date,
     zones: Sequence[ZoneLikeDict] | None = None,
+    ticker: str = "MES",
 ) -> str | None:
     """Check opposing levels for structural congestion.
 
@@ -341,7 +376,9 @@ def check_congestion(
     # Enrich with FVG boundaries
     enriched = inject_fvg_boundaries(dict(levels), zones)
 
-    candidates = build_opposing_candidates(enriched, direction, reference_price, current_date)
+    candidates = build_opposing_candidates(
+        enriched, direction, reference_price, current_date, ticker=ticker
+    )
     if not candidates:
         return None
 

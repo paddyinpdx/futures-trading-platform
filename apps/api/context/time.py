@@ -1070,17 +1070,33 @@ async def load_time_context(
     # Load levels from database
     # Use pre-computed UTC range instead of DATE(AT TIME ZONE) for index usage
     levels_start, levels_end = date_to_utc_range(backtest_date, tz)
+
+    # Also load prior-day RTH levels (stored on day N, relevant for trading day N+1)
+    from constants.levels import RTH_SESSION_LEVELS
+    from utils.instruments import get_most_recent_trading_day
+
+    prev_trading_day = get_most_recent_trading_day(ticker, backtest_date - timedelta(days=1))
+    prev_start, prev_end = date_to_utc_range(prev_trading_day, tz)
+    rth_level_names = list(RTH_SESSION_LEVELS)
+
     levels_raw = await db_pool.fetch(
         """
         SELECT name, price, display_name, created_at as timestamp
         FROM levels
         WHERE ticker = $1
-          AND created_at >= $2 AND created_at < $3
+          AND (
+            (created_at >= $2 AND created_at < $3)
+            OR
+            (created_at >= $4 AND created_at < $5 AND name = ANY($6))
+          )
         ORDER BY created_at
         """,
         ticker,
         levels_start,
         levels_end,
+        prev_start,
+        prev_end,
+        rth_level_names,
     )
     levels: list[TimeContextLevelDict] = [
         TimeContextLevelDict(
