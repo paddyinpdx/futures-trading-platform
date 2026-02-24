@@ -304,6 +304,10 @@ class PriceService:
         if not ibkr_client or not ibkr_client.is_connected():
             return
 
+        # Skip if auto-reconnect is already in progress — it will re-subscribe
+        if ibkr_client._reconnect_task and not ibkr_client._reconnect_task.done():
+            return
+
         log_warning(
             f"No price data for {ticker} after {PRICE_MISSING_RESUBSCRIBE_THRESHOLD}s, "
             f"resubscribing to market data"

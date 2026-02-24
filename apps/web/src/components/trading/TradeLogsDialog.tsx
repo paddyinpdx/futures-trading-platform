@@ -161,9 +161,14 @@ export function TradeLogsDialog({ isOpen, onClose, tradeId, ticker }: TradeLogsD
             <TabsTrigger active={activeTab === 'logs'} onClick={() => setActiveTab('logs')}>
               Logs
             </TabsTrigger>
-            <TabsTrigger active={activeTab === 'fills'} onClick={() => setActiveTab('fills')}>
-              IBKR Fills
-            </TabsTrigger>
+            {!backtestRunId && (
+              <TabsTrigger
+                active={activeTab === 'fills'}
+                onClick={() => setActiveTab('fills')}
+              >
+                IBKR Fills
+              </TabsTrigger>
+            )}
           </TabsList>
 
           {activeTab === 'logs' && (

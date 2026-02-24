@@ -54,7 +54,7 @@ export function PriceTargetEditor({
       setCustomPrice('')
       setEmaEnabled(emaExitEnabled)
     }
-  }, [isOpen, initialMode, emaExitEnabled])
+  }, [isOpen, initialMode, emaExitEnabled]) // eslint-disable-line react-hooks/exhaustive-deps -- loadData is stable (no reactive deps)
 
   // Reload data when mode changes
   useEffect(() => {

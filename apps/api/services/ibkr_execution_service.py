@@ -6,6 +6,7 @@ Registers as fill/commission callback on IBKRClient.
 """
 
 import asyncio
+import math
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
@@ -81,6 +82,15 @@ class IBKRExecutionService:
             "executed_at": execution.time or datetime.now(timezone.utc),
         }
 
+        # Extract commission from fill's commissionReport if available
+        cr = fill.commissionReport
+        if cr:
+            if cr.commission is not None and not math.isnan(cr.commission):
+                data["commission"] = cr.commission
+                data["commission_currency"] = cr.currency or "USD"
+            if cr.realizedPNL is not None and not math.isnan(cr.realizedPNL):
+                data["realized_pnl"] = cr.realizedPNL
+
         try:
             row_id = await self._exec_repo.upsert(data)
             if row_id:
@@ -89,6 +99,9 @@ class IBKRExecutionService:
                     f"{keryx_ticker} @ {execution.price} "
                     f"(execId={execution.execId}, trade_id={trade_id})"
                 )
+                # Reconcile exit price if this fill is for an exit order
+                if trade_id:
+                    await self._reconcile_exit_fill(trade_id, execution.orderId, execution.price)
         except Exception as e:  # noqa: BLE001 - must not crash event loop
             log_error(f"Failed to store IBKR fill {execution.execId}: {e}")
 
@@ -97,15 +110,11 @@ class IBKRExecutionService:
         try:
             realized_pnl: Optional[float] = None
             if report.realizedPNL is not None:
-                import math
-
                 if not math.isnan(report.realizedPNL):
                     realized_pnl = report.realizedPNL
 
             commission: Optional[float] = report.commission
             if commission is not None:
-                import math
-
                 if math.isnan(commission):
                     commission = None
 
@@ -135,6 +144,41 @@ class IBKRExecutionService:
         except Exception as e:  # noqa: BLE001 - resolution failure is non-fatal
             log_debug(f"Could not resolve trade_id for orderId={order_id}: {e}")
         return None
+
+    async def _reconcile_exit_fill(self, trade_id: UUID, order_id: int, fill_price: float) -> None:
+        """
+        Update trade exit_price if this fill is from an exit order.
+
+        Entry and stop orders don't need reconciliation here — entry price
+        reconciliation is handled by check_live_orders(), and stop fills
+        close the trade at the stop level already.
+
+        Scope: full closes only (single exit order → update trades.exit_price).
+        """
+        try:
+            trade = await self._trade_repo.get_trade_by_id(trade_id)
+            if not trade:
+                return
+
+            order_id_str = str(order_id)
+            # Skip if this is an entry or stop order — not an exit fill
+            if order_id_str == trade.get("entry_order_id"):
+                return
+            if order_id_str == trade.get("stop_order_id"):
+                return
+
+            # This is an exit order fill — reconcile the exit price
+            exit_order_ids = trade.get("exit_order_ids", [])
+            if order_id_str in exit_order_ids:
+                updated = await self._trade_repo.update_exit_price(trade_id, fill_price)
+                if updated:
+                    old_price = trade.get("exit_price")
+                    log_info(
+                        f"Reconciled exit price for trade {trade_id}: "
+                        f"{old_price} → {fill_price} (orderId={order_id})"
+                    )
+        except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
+            log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")
 
     # Empty ticker means "sync all" — intentional for IBKR session-level sync
     async def sync_executions(self, ticker: str = "") -> int:

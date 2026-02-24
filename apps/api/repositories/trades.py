@@ -425,7 +425,7 @@ class TradeRepository(BaseRepository):
 
     async def find_by_order_id(self, order_id: str) -> Optional[TradeRow]:
         """
-        Find a trade by IBKR order ID (entry or stop).
+        Find a trade by IBKR order ID (entry, stop, or exit).
 
         Args:
             order_id: IBKR order ID string
@@ -434,10 +434,28 @@ class TradeRepository(BaseRepository):
             Trade row or None if not found
         """
         row = await self.fetchrow(
-            "SELECT * FROM trades WHERE entry_order_id = $1 OR stop_order_id = $1 LIMIT 1",
+            """
+            SELECT * FROM trades
+            WHERE entry_order_id = $1
+               OR stop_order_id = $1
+               OR $1 = ANY(exit_order_ids)
+            LIMIT 1
+            """,
             order_id,
         )
         return cast(TradeRow, row) if row else None
+
+    async def append_exit_order_id(self, trade_id: UUID, order_id: str) -> None:
+        """Append an exit order ID to the trade's exit_order_ids array."""
+        await self.execute(
+            """
+            UPDATE trades
+            SET exit_order_ids = array_append(exit_order_ids, $2)
+            WHERE id = $1
+            """,
+            trade_id,
+            order_id,
+        )
 
     async def get_pending_trades(
         self, today_start: Optional[datetime] = None
@@ -839,6 +857,31 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(
             "UPDATE trades SET entry_price = $1 WHERE id = $2 RETURNING *",
             Decimal(str(new_entry_price)),
+            trade_id,
+        )
+        return cast(TradeRow, row) if row else None
+
+    async def update_exit_price(
+        self,
+        trade_id: UUID,
+        new_exit_price: float,
+    ) -> Optional[TradeRow]:
+        """
+        Update trade exit price after broker fill price reconciliation.
+
+        Called when the actual IBKR fill price differs from the theoretical
+        exit price (stop level, target level, current_price at trigger time).
+
+        Args:
+            trade_id: The trade UUID
+            new_exit_price: Actual fill price from IBKR
+
+        Returns:
+            Updated trade row, or None if not found
+        """
+        row = await self.fetchrow(
+            "UPDATE trades SET exit_price = $1 WHERE id = $2 AND status = 'closed' RETURNING *",
+            Decimal(str(new_exit_price)),
             trade_id,
         )
         return cast(TradeRow, row) if row else None

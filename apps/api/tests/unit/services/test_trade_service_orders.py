@@ -327,6 +327,36 @@ class TestCancelBrokerOrdersForTrade:
         mock_sleep.assert_called_once_with(1)
         mock_notify.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_persists_exit_order_id(self, service, mock_repos, mock_ibkr):
+        """Successful exit order → appends order ID to trade's exit_order_ids."""
+        mock_ibkr.place_market_order = AsyncMock(return_value=500)
+        mock_repos.trades.append_exit_order_id = AsyncMock()
+
+        trade = make_trade(direction="long", stop_order_id="101")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is True
+        mock_repos.trades.append_exit_order_id.assert_called_once_with(trade["id"], "500")
+
+    @pytest.mark.asyncio
+    @patch("services.trading.trade_service.asyncio.sleep", new_callable=AsyncMock)
+    @patch("services.trading.trade_service.notify")
+    async def test_does_not_persist_exit_order_id_on_failure(
+        self, mock_notify, mock_sleep, mock_db_pool, mock_repos, mock_ibkr
+    ):
+        """Exit order fails → does NOT persist exit order ID."""
+        mock_ibkr.place_market_order = AsyncMock(return_value=None)
+        mock_repos.trades.append_exit_order_id = AsyncMock()
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
+        svc.repos = mock_repos
+        svc.trade_repo = mock_repos.trades
+
+        trade = make_trade(direction="long", stop_order_id="101")
+        await svc._cancel_broker_orders_for_trade(trade)
+
+        mock_repos.trades.append_exit_order_id.assert_not_called()
+
 
 # =============================================================================
 # close_trade() — Broker Exit Failure Keeps Trade Open

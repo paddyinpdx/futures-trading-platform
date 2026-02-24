@@ -1173,6 +1173,7 @@ class TradeService:
                         scale_out_decision.quantity,
                         so_exit_oid,
                     )
+                    await self.trade_repo.append_exit_order_id(so_trade_id, str(so_exit_oid))
                 else:
                     await so_logger.log_broker_error(
                         so_trade_id,
@@ -2533,6 +2534,7 @@ class TradeService:
                 return False
             else:
                 await logger.log_broker_exit_order(trade_id, exit_action, quantity, exit_oid)
+                await self.trade_repo.append_exit_order_id(trade_id, str(exit_oid))
 
         return True
 

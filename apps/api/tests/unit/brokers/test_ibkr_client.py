@@ -431,6 +431,209 @@ class TestIBKRClientAutoReconnect:
 
 
 # =============================================================================
+# Event Handler Registration Tests
+# =============================================================================
+
+
+class _FakeEvent:
+    """Mimics ib_async's Event: supports += and -= for handler registration."""
+
+    def __init__(self):
+        self._handlers: list = []
+
+    def __iadd__(self, handler):
+        self._handlers.append(handler)
+        return self
+
+    def __isub__(self, handler):
+        if handler in self._handlers:
+            self._handlers.remove(handler)
+        return self
+
+    @property
+    def handler_count(self) -> int:
+        return len(self._handlers)
+
+
+class TestEventHandlerRegistration:
+    """Tests for fill/commission event handler dedup on reconnect."""
+
+    @pytest.mark.asyncio
+    async def test_connect_registers_event_handlers(self, client, mock_ib):
+        """connect() registers execDetailsEvent and commissionReportEvent handlers."""
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+        exec_event = _FakeEvent()
+        comm_event = _FakeEvent()
+        mock_ib.execDetailsEvent = exec_event
+        mock_ib.commissionReportEvent = comm_event
+
+        await client.connect()
+
+        assert exec_event.handler_count == 1
+        assert comm_event.handler_count == 1
+
+    @pytest.mark.asyncio
+    async def test_reconnect_does_not_duplicate_handlers(self, client, mock_ib):
+        """Two connect() calls → still only one handler each (dedup via -= before +=)."""
+        mock_ib.qualifyContractsAsync.return_value = [MagicMock()]
+        mock_ib.reqMktData.return_value = make_ticker(last=6050.0)
+        exec_event = _FakeEvent()
+        comm_event = _FakeEvent()
+        mock_ib.execDetailsEvent = exec_event
+        mock_ib.commissionReportEvent = comm_event
+
+        await client.connect()
+        await client.connect()
+
+        # Should still be exactly 1 handler each, not 2
+        assert exec_event.handler_count == 1
+        assert comm_event.handler_count == 1
+
+
+# =============================================================================
+# Fill Callback Tests
+# =============================================================================
+
+
+class TestFillCallbacks:
+    """Tests for _on_exec_details and _on_commission_report callback dispatch."""
+
+    def test_on_exec_details_invokes_callback(self, client):
+        """_on_exec_details invokes the registered fill callback."""
+        callback = MagicMock()
+        client.set_fill_callback(callback)
+
+        mock_trade = MagicMock()
+        mock_fill = MagicMock()
+        mock_fill.execution.side = "BUY"
+        mock_fill.execution.shares = 1
+        mock_fill.execution.price = 6050.0
+        mock_fill.execution.execId = "exec-001"
+        mock_fill.execution.orderId = 100
+
+        client._on_exec_details(mock_trade, mock_fill)
+
+        callback.assert_called_once_with(mock_fill)
+
+    def test_on_commission_report_invokes_callback(self, client):
+        """_on_commission_report invokes the registered commission callback."""
+        callback = MagicMock()
+        client.set_commission_callback(callback)
+
+        mock_trade = MagicMock()
+        mock_fill = MagicMock()
+        mock_report = MagicMock()
+        mock_report.execId = "exec-001"
+        mock_report.commission = 2.50
+        mock_report.realizedPNL = 125.0
+
+        client._on_commission_report(mock_trade, mock_fill, mock_report)
+
+        callback.assert_called_once_with(mock_trade, mock_fill, mock_report)
+
+    def test_on_exec_details_handles_callback_error(self, client):
+        """Callback error in _on_exec_details does not propagate."""
+        callback = MagicMock(side_effect=Exception("Callback boom"))
+        client.set_fill_callback(callback)
+
+        mock_trade = MagicMock()
+        mock_fill = MagicMock()
+        mock_fill.execution.side = "BUY"
+        mock_fill.execution.shares = 1
+        mock_fill.execution.price = 6050.0
+        mock_fill.execution.execId = "exec-001"
+        mock_fill.execution.orderId = 100
+
+        # Should not raise
+        client._on_exec_details(mock_trade, mock_fill)
+
+
+# =============================================================================
+# _sync_missed_fills() Tests
+# =============================================================================
+
+
+class TestSyncMissedFills:
+    """Tests for _sync_missed_fills() called during reconnect."""
+
+    @pytest.mark.asyncio
+    async def test_sync_missed_fills_invokes_callback(self, client):
+        """_sync_missed_fills fetches executions and calls fill callback for each."""
+        mock_fill_1 = MagicMock()
+        mock_fill_2 = MagicMock()
+        client.get_executions = AsyncMock(return_value=[mock_fill_1, mock_fill_2])
+
+        callback = MagicMock()
+        client.set_fill_callback(callback)
+
+        await client._sync_missed_fills()
+
+        assert callback.call_count == 2
+        callback.assert_any_call(mock_fill_1)
+        callback.assert_any_call(mock_fill_2)
+
+    @pytest.mark.asyncio
+    async def test_sync_missed_fills_no_fills(self, client):
+        """No fills from IBKR → callback not called."""
+        client.get_executions = AsyncMock(return_value=[])
+
+        callback = MagicMock()
+        client.set_fill_callback(callback)
+
+        await client._sync_missed_fills()
+
+        callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_sync_missed_fills_handles_callback_error(self, client):
+        """Single callback failure doesn't stop processing remaining fills."""
+        mock_fill_1 = MagicMock()
+        mock_fill_2 = MagicMock()
+        client.get_executions = AsyncMock(return_value=[mock_fill_1, mock_fill_2])
+
+        callback = MagicMock(side_effect=[Exception("Fail"), None])
+        client.set_fill_callback(callback)
+
+        # Should not raise
+        await client._sync_missed_fills()
+
+        # Both fills attempted
+        assert callback.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_sync_missed_fills_handles_get_executions_error(self, client):
+        """get_executions failure → doesn't crash."""
+        client.get_executions = AsyncMock(side_effect=Exception("IBKR down"))
+
+        callback = MagicMock()
+        client.set_fill_callback(callback)
+
+        # Should not raise
+        await client._sync_missed_fills()
+
+        callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_reconnect_loop_syncs_fills_on_success(self, client, mock_ib):
+        """Reconnect loop calls _sync_missed_fills after successful reconnect."""
+        client._connected = False
+        mock_ib.isConnected.return_value = False
+
+        async def mock_connect():
+            client._connected = True
+            mock_ib.isConnected.return_value = True
+
+        client.connect = AsyncMock(side_effect=mock_connect)
+        client._sync_missed_fills = AsyncMock()
+
+        with patch("brokers.ibkr.client.asyncio.sleep", new_callable=AsyncMock):
+            await client._reconnect_loop()
+
+        client._sync_missed_fills.assert_called_once()
+
+
+# =============================================================================
 # Helper: Connected client with qualified contracts
 # =============================================================================
 

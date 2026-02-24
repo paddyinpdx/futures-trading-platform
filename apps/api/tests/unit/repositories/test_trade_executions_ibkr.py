@@ -450,3 +450,118 @@ class TestFindByOrderId:
         repo = TradeRepository(db)
         trade = await repo.find_by_order_id("99999")
         assert trade is None
+
+    @pytest.mark.asyncio
+    async def test_finds_trade_by_exit_order_id(self, db):
+        """find_by_order_id matches on exit_order_ids array."""
+        trade_id_str = await insert_test_trade(db)
+        repo = TradeRepository(db)
+
+        # Append an exit order ID
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+        await repo.append_exit_order_id(trade_uuid, "77777")
+
+        trade = await repo.find_by_order_id("77777")
+        assert trade is not None
+        assert str(trade["id"]) == trade_id_str
+
+    @pytest.mark.asyncio
+    async def test_finds_trade_with_multiple_exit_order_ids(self, db):
+        """find_by_order_id matches any of the exit_order_ids in the array."""
+        trade_id_str = await insert_test_trade(db)
+        repo = TradeRepository(db)
+
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+        await repo.append_exit_order_id(trade_uuid, "111")
+        await repo.append_exit_order_id(trade_uuid, "222")
+
+        # Should find by either exit order ID
+        trade1 = await repo.find_by_order_id("111")
+        assert trade1 is not None
+        assert str(trade1["id"]) == trade_id_str
+
+        trade2 = await repo.find_by_order_id("222")
+        assert trade2 is not None
+        assert str(trade2["id"]) == trade_id_str
+
+
+class TestAppendExitOrderId:
+    """Tests for TradeRepository.append_exit_order_id()."""
+
+    @pytest.mark.asyncio
+    async def test_appends_to_empty_array(self, db):
+        """Appending to a trade with no exit order IDs creates a single-element array."""
+        trade_id_str = await insert_test_trade(db)
+        repo = TradeRepository(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        await repo.append_exit_order_id(trade_uuid, "300")
+
+        row = await db.fetchrow("SELECT exit_order_ids FROM trades WHERE id = $1", trade_uuid)
+        assert row["exit_order_ids"] == ["300"]
+
+    @pytest.mark.asyncio
+    async def test_appends_multiple(self, db):
+        """Multiple appends accumulate in the array in order."""
+        trade_id_str = await insert_test_trade(db)
+        repo = TradeRepository(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        await repo.append_exit_order_id(trade_uuid, "400")
+        await repo.append_exit_order_id(trade_uuid, "401")
+
+        row = await db.fetchrow("SELECT exit_order_ids FROM trades WHERE id = $1", trade_uuid)
+        assert row["exit_order_ids"] == ["400", "401"]
+
+
+class TestUpdateExitPrice:
+    """Tests for TradeRepository.update_exit_price()."""
+
+    @pytest.mark.asyncio
+    async def test_updates_closed_trade_exit_price(self, db):
+        """update_exit_price updates exit_price on a closed trade."""
+        trade_id_str = await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=10.0,
+            closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+        repo = TradeRepository(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        result = await repo.update_exit_price(trade_uuid, 6010.50)
+
+        assert result is not None
+        assert result["exit_price"] == Decimal("6010.50")
+
+    @pytest.mark.asyncio
+    async def test_does_not_update_open_trade(self, db):
+        """update_exit_price returns None for open trades (WHERE status='closed')."""
+        trade_id_str = await insert_test_trade(db, status="open")
+        repo = TradeRepository(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        result = await repo.update_exit_price(trade_uuid, 6010.50)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_nonexistent_trade(self, db):
+        """update_exit_price returns None for a nonexistent trade ID."""
+        repo = TradeRepository(db)
+        from uuid import uuid4
+
+        result = await repo.update_exit_price(uuid4(), 6010.50)
+        assert result is None

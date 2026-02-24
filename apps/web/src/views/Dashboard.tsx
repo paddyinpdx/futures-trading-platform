@@ -52,7 +52,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const { globalDate, isGlobalDateToday } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
-  const [excludeBacktest, setExcludeBacktest] = useState(false)
+  const [excludeBacktest, setExcludeBacktest] = useState(true)
   const [showIBKRExecutions, setShowIBKRExecutions] = useState(false)
 
   // Unified stats - used for both today and historical (same format)
@@ -78,7 +78,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   // Reset excludeBacktest and cached backtest run ID when date changes
   useEffect(() => {
-    setExcludeBacktest(false)
+    setExcludeBacktest(true)
     backtestRunIdRef.current = null
   }, [globalDate])
 
@@ -284,14 +284,17 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
       {/* Backtest toggle + IBKR Fills button */}
       <div className='flex items-center gap-3'>
+        {backtestToggle}
         <Button
           variant='outline'
           size='sm'
           onClick={() => setShowIBKRExecutions(true)}
+          disabled={!excludeBacktest}
+          title={!excludeBacktest ? 'IBKR fills not available for backtest trades' : undefined}
+          className={btRunId ? '' : 'ml-auto'}
         >
           IBKR Fills
         </Button>
-        {backtestToggle}
       </div>
 
       {/* Pending Orders Grid - only show for today */}

@@ -85,6 +85,12 @@ class IBKRClient:
             self._connected = True
             log_info(f"Connected to IBKR Gateway at {self._host}:{self._port}")
 
+            # Cancel any existing subscriptions before (re-)subscribing
+            for old_ticker in self._tickers.values():
+                if old_ticker.contract is not None:
+                    self._ib.cancelMktData(old_ticker.contract)
+            self._tickers.clear()
+
             # Qualify and subscribe to contracts
             for ticker, contract in _CONTRACT_MAP.items():
                 try:
@@ -103,9 +109,12 @@ class IBKRClient:
             # Recover open orders from previous session (survives restarts)
             await self._recover_open_orders()
 
-            # Register fill/commission event handlers
+            # Register fill/commission event handlers (remove first to prevent duplicates on reconnect)
+            self._ib.execDetailsEvent -= self._on_exec_details
+            self._ib.commissionReportEvent -= self._on_commission_report
             self._ib.execDetailsEvent += self._on_exec_details
             self._ib.commissionReportEvent += self._on_commission_report
+            log_info("IBKR fill/commission event handlers registered")
 
         except Exception as e:  # noqa: BLE001 - IBKR connection failure
             self._connected = False
@@ -399,6 +408,22 @@ class IBKRClient:
             except Exception as e:  # noqa: BLE001 - callback failure must not crash event loop
                 log_error(f"Commission callback error: {e}")
 
+    async def _sync_missed_fills(self) -> None:
+        """Sync fills missed during disconnection by requesting all session executions."""
+        try:
+            fills = await self.get_executions()
+            if not fills:
+                return
+            log_info(f"IBKR reconnect: syncing {len(fills)} fills from current session")
+            for fill in fills:
+                if self._on_fill_callback:
+                    try:
+                        self._on_fill_callback(fill)
+                    except Exception as e:  # noqa: BLE001 - callback failure must not crash reconnect
+                        log_error(f"Fill sync callback error: {e}")
+        except Exception as e:  # noqa: BLE001 - sync failure is non-fatal
+            log_warning(f"Failed to sync missed fills after reconnect: {e}")
+
     async def get_executions(self, ticker: str = "") -> list[Fill]:
         """
         Request all executions from IBKR for the current session.
@@ -445,6 +470,7 @@ class IBKRClient:
             old_ticker = self._tickers.pop(ticker, None)
             if old_ticker is not None and old_ticker.contract is not None:
                 self._ib.cancelMktData(old_ticker.contract)
+                await asyncio.sleep(0.1)  # Allow cancellation to process before re-subscribing
 
             # Re-qualify and re-subscribe
             qualified = await self._ib.qualifyContractsAsync(contract)
@@ -617,6 +643,8 @@ class IBKRClient:
                     await self.connect()
                     if self.is_connected():
                         log_info("IBKR auto-reconnect succeeded")
+                        # Sync any fills missed during disconnection
+                        await self._sync_missed_fills()
                         return
                 except Exception:  # noqa: BLE001 - reconnect attempt
                     delay = min(delay * 2, max_delay)

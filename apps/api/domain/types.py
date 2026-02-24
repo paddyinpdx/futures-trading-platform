@@ -139,6 +139,8 @@ class TradeRow(TypedDict, total=False):
     # Scale-out fields
     remaining_quantity: int
     initial_quantity: int
+    # Exit order tracking
+    exit_order_ids: list[str]
 
 
 class TradeRowWithContext(TradeRow):
