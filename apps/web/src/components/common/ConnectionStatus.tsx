@@ -227,8 +227,58 @@ function DataHealthTooltip(
   )
 }
 
+function ApiHealthTooltip(
+  { apiHealthy, wsConnected }: { apiHealthy: boolean; wsConnected: boolean },
+) {
+  return (
+    <div className='space-y-2.5'>
+      {/* REST API */}
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          REST API
+        </div>
+        <div className='flex items-center justify-between gap-3 text-xs'>
+          <div className='flex items-center gap-1.5'>
+            <StatusDot status={apiHealthy ? 'ok' : 'error'} />
+            <span className='text-blue-200'>Status</span>
+          </div>
+          <span className={apiHealthy ? 'text-white' : 'text-destructive'}>
+            {apiHealthy ? 'Connected' : 'Unreachable'}
+          </span>
+        </div>
+      </div>
+
+      {/* WebSocket */}
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          WebSocket
+        </div>
+        <div className='flex items-center justify-between gap-3 text-xs'>
+          <div className='flex items-center gap-1.5'>
+            <StatusDot status={wsConnected ? 'ok' : 'warning'} />
+            <span className='text-blue-200'>Status</span>
+          </div>
+          <span className={wsConnected ? 'text-white' : 'text-warning'}>
+            {wsConnected ? 'Connected' : 'Reconnecting'}
+          </span>
+        </div>
+      </div>
+
+      {/* Hint when WS is down but API is up */}
+      {!wsConnected && apiHealthy && (
+        <div className='border-t border-blue-500 pt-2'>
+          <div className='text-[10px] text-warning'>
+            Real-time updates paused — reconnecting...
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ConnectionStatus() {
   const { connected } = useSystemStore()
+  const [apiHealthy, setApiHealthy] = useState(true)
   const [ibkrConnected, setIbkrConnected] = useState(false)
   const [ibkrHealth, setIbkrHealth] = useState<IBKRHealth | null>(null)
   const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
@@ -250,11 +300,13 @@ export function ConnectionStatus() {
       let marketOpen = false
       try {
         const status = await api.getStatus(true)
+        setApiHealthy(true)
         setIbkrConnected(status.ibkr_connected === true)
         setIbkrHealth(status.ibkr ?? null)
         marketOpen = status.is_market_open === true
         setIsMarketOpen(marketOpen)
       } catch {
+        setApiHealthy(false)
         setIbkrConnected(false)
         setIbkrHealth(null)
         setIsMarketOpen(null)
@@ -319,15 +371,30 @@ export function ConnectionStatus() {
       </TooltipProvider>
 
       {/* API Connection */}
-      <div className='flex items-center gap-2'>
-        <div
-          className={cn(
-            'h-2 w-2 rounded-full',
-            connected ? 'bg-success animate-pulse' : 'bg-destructive',
-          )}
-        />
-        <span className='text-xs text-muted-foreground'>Keryx API</span>
-      </div>
+      <TooltipProvider delayDuration={200}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className='flex items-center gap-2 cursor-default'>
+              <div
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  !apiHealthy && 'bg-destructive',
+                  apiHealthy && connected && 'bg-success animate-pulse',
+                  apiHealthy && !connected && 'bg-warning',
+                )}
+              />
+              <span className='text-xs text-muted-foreground'>Keryx API</span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent
+            side='bottom'
+            align='end'
+            className='w-64 p-3 bg-blue-600 text-white border-blue-700'
+          >
+            <ApiHealthTooltip apiHealthy={apiHealthy} wsConnected={connected} />
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
 
       {/* Qualification Data Availability */}
       <TooltipProvider delayDuration={200}>
