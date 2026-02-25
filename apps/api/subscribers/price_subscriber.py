@@ -51,7 +51,7 @@ from utils.instruments import get_trade_pnl_dollars, is_market_hours_for_ticker
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.pushover_service import send_push
 from services.tts_service import announce
-from utils.transformers import serialize_for_json
+from utils.transformers import serialize_for_json, transform_target_fields
 from utils.tts_formatters import (
     format_pending_trade_for_tts,
     format_qualification_result_for_tts,
@@ -493,7 +493,9 @@ class TradeSettingsChangedSubscriber:
         """Handle trade update: broadcast only."""
         try:
             if not should_suppress_broadcast():
-                await send_to_frontend("TradeSettingsChangedEvent", serialize_for_json(event.trade))
+                trade_data = serialize_for_json(event.trade)
+                trade_data.update(transform_target_fields(event.trade))
+                await send_to_frontend("TradeSettingsChangedEvent", trade_data)
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeSettingsChangedSubscriber: {e}")
 

@@ -4,6 +4,7 @@ Unit tests for price_subscriber.py event handlers.
 Tests:
 - TradeMonitoringSubscriber: safe behavior when settings fail to load
 - ProfileConfigChangedSubscriber: cache invalidation on config changes
+- TradeSettingsChangedSubscriber: WebSocket broadcast includes transformed fields
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from events.types import PriceUpdatedEvent, ProfileConfigChangedEvent
+from events.types import PriceUpdatedEvent, ProfileConfigChangedEvent, TradeSettingsChangedEvent
 
 if TYPE_CHECKING:
     from context.time import TimeContext
@@ -254,3 +255,140 @@ class TestProfileConfigChangedSubscriber:
         )
         # Should not raise
         await subscriber.handle(event)
+
+
+# =============================================================================
+# TradeSettingsChangedSubscriber Tests
+# =============================================================================
+
+
+def _make_trade_row(
+    entry_price: float = 6000.0,
+    direction: str = "long",
+    stop_loss_points: float | None = 10.0,
+    remainder_points: float | None = None,
+) -> dict:
+    """Create a minimal TradeRow-like dict for testing."""
+    exit_settings: dict = {}
+    if stop_loss_points is not None:
+        exit_settings["stop_loss_points"] = stop_loss_points
+    if remainder_points is not None:
+        exit_settings["take_profit"] = {
+            "remainder": {"enabled": True, "points": remainder_points},
+        }
+    return {
+        "id": "trade-123",
+        "entry_price": entry_price,
+        "direction": direction,
+        "exit_settings": exit_settings,
+        "status": "open",
+    }
+
+
+class TestTradeSettingsChangedSubscriber:
+    """Tests for TradeSettingsChangedSubscriber WebSocket broadcast.
+
+    The subscriber must apply transform_target_fields() before broadcasting,
+    so the frontend receives computed fields (price_stop_loss, price_profit_target)
+    rather than raw exit_settings JSONB.
+    """
+
+    @pytest.mark.asyncio
+    @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=False)
+    @patch("subscribers.price_subscriber.send_to_frontend", new_callable=AsyncMock)
+    async def test_broadcast_includes_price_stop_loss(
+        self, mock_send: AsyncMock, _mock_suppress: MagicMock
+    ):
+        """WebSocket payload must include price_stop_loss computed from exit_settings."""
+        from subscribers.price_subscriber import TradeSettingsChangedSubscriber
+
+        trade = _make_trade_row(entry_price=6000.0, direction="long", stop_loss_points=10.0)
+        event = TradeSettingsChangedEvent(trade=trade, timestamp=datetime.now(timezone.utc))
+
+        subscriber = TradeSettingsChangedSubscriber()
+        await subscriber.handle(event)
+
+        mock_send.assert_called_once()
+        payload = mock_send.call_args[0][1]
+        assert payload["price_stop_loss"] == 5990.0  # 6000 - 10
+
+    @pytest.mark.asyncio
+    @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=False)
+    @patch("subscribers.price_subscriber.send_to_frontend", new_callable=AsyncMock)
+    async def test_broadcast_includes_price_stop_loss_short(
+        self, mock_send: AsyncMock, _mock_suppress: MagicMock
+    ):
+        """Short trade: stop loss price = entry + points."""
+        from subscribers.price_subscriber import TradeSettingsChangedSubscriber
+
+        trade = _make_trade_row(entry_price=6000.0, direction="short", stop_loss_points=8.0)
+        event = TradeSettingsChangedEvent(trade=trade, timestamp=datetime.now(timezone.utc))
+
+        subscriber = TradeSettingsChangedSubscriber()
+        await subscriber.handle(event)
+
+        payload = mock_send.call_args[0][1]
+        assert payload["price_stop_loss"] == 6008.0  # 6000 + 8
+
+    @pytest.mark.asyncio
+    @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=False)
+    @patch("subscribers.price_subscriber.send_to_frontend", new_callable=AsyncMock)
+    async def test_broadcast_includes_profit_target(
+        self, mock_send: AsyncMock, _mock_suppress: MagicMock
+    ):
+        """WebSocket payload must include price_profit_target from remainder TP."""
+        from subscribers.price_subscriber import TradeSettingsChangedSubscriber
+
+        trade = _make_trade_row(
+            entry_price=6000.0,
+            direction="long",
+            stop_loss_points=10.0,
+            remainder_points=30.0,
+        )
+        event = TradeSettingsChangedEvent(trade=trade, timestamp=datetime.now(timezone.utc))
+
+        subscriber = TradeSettingsChangedSubscriber()
+        await subscriber.handle(event)
+
+        payload = mock_send.call_args[0][1]
+        assert payload["price_profit_target"] == 6030.0  # 6000 + 30
+        assert payload["price_stop_loss"] == 5990.0  # 6000 - 10
+
+    @pytest.mark.asyncio
+    @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=False)
+    @patch("subscribers.price_subscriber.send_to_frontend", new_callable=AsyncMock)
+    async def test_broadcast_preserves_raw_fields(
+        self, mock_send: AsyncMock, _mock_suppress: MagicMock
+    ):
+        """Broadcast should include both raw trade fields and transformed fields."""
+        from subscribers.price_subscriber import TradeSettingsChangedSubscriber
+
+        trade = _make_trade_row(entry_price=6000.0, stop_loss_points=10.0)
+        event = TradeSettingsChangedEvent(trade=trade, timestamp=datetime.now(timezone.utc))
+
+        subscriber = TradeSettingsChangedSubscriber()
+        await subscriber.handle(event)
+
+        payload = mock_send.call_args[0][1]
+        # Raw fields preserved
+        assert payload["id"] == "trade-123"
+        assert payload["entry_price"] == 6000.0
+        # Transformed field added
+        assert payload["price_stop_loss"] == 5990.0
+
+    @pytest.mark.asyncio
+    @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=True)
+    @patch("subscribers.price_subscriber.send_to_frontend", new_callable=AsyncMock)
+    async def test_no_broadcast_when_suppressed(
+        self, mock_send: AsyncMock, _mock_suppress: MagicMock
+    ):
+        """No broadcast during backtest (suppressed)."""
+        from subscribers.price_subscriber import TradeSettingsChangedSubscriber
+
+        trade = _make_trade_row()
+        event = TradeSettingsChangedEvent(trade=trade, timestamp=datetime.now(timezone.utc))
+
+        subscriber = TradeSettingsChangedSubscriber()
+        await subscriber.handle(event)
+
+        mock_send.assert_not_called()
