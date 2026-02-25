@@ -20,6 +20,10 @@ from events.types import PriceUpdatedEvent, ProfileConfigChangedEvent, TradeSett
 if TYPE_CHECKING:
     from context.time import TimeContext
 
+from typing import cast
+
+from domain.types import TradeRow
+
 
 # =============================================================================
 # TradeMonitoringSubscriber Tests
@@ -267,7 +271,7 @@ def _make_trade_row(
     direction: str = "long",
     stop_loss_points: float | None = 10.0,
     remainder_points: float | None = None,
-) -> dict:
+) -> TradeRow:
     """Create a minimal TradeRow-like dict for testing."""
     exit_settings: dict = {}
     if stop_loss_points is not None:
@@ -276,13 +280,16 @@ def _make_trade_row(
         exit_settings["take_profit"] = {
             "remainder": {"enabled": True, "points": remainder_points},
         }
-    return {
-        "id": "trade-123",
-        "entry_price": entry_price,
-        "direction": direction,
-        "exit_settings": exit_settings,
-        "status": "open",
-    }
+    return cast(
+        TradeRow,
+        {
+            "id": "trade-123",
+            "entry_price": entry_price,
+            "direction": direction,
+            "exit_settings": exit_settings,
+            "status": "open",
+        },
+    )
 
 
 class TestTradeSettingsChangedSubscriber:
