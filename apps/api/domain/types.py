@@ -62,7 +62,15 @@ class TradingEngineProtocol(Protocol):
     async def check_pending_trades(
         self, ticker: str, price: float, time_context: Optional["TimeContext"] = None
     ) -> list["TradeRow"]: ...
-    async def check_open_trades(self, ticker: str, price: float) -> list["TradeRow"]: ...
+    async def check_open_trades(
+        self,
+        ticker: str,
+        price: float,
+        time_context: Optional["TimeContext"] = None,
+        close_trades_at_end_of_rth: bool = False,
+        daily_loss_limit: Optional[float] = None,
+        backtest_run_id: Optional[UUID] = None,
+    ) -> list["TradeRow"]: ...
     async def check_live_trades(self, ticker: str) -> list["TradeRow"]: ...
 
     # Methods for backtest safety net (force-close leaked trades between days)
@@ -312,9 +320,6 @@ class PriceUpdateResultDict(TypedDict):
     source: str
     stored: bool
     broadcast: bool
-    trades_checked: bool
-    pending_triggered: int
-    trades_closed: int
 
 
 # =============================================================================

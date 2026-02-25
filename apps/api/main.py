@@ -225,7 +225,6 @@ async def get_db_pool():
             ps = init_price_service(
                 get_db_pool=_get_db_pool,
                 get_ibkr_client=_get_ibkr_client,
-                get_trading_engine=_get_trading_engine,
             )
 
             # Create price provider with in-memory latest_prices from PriceService.

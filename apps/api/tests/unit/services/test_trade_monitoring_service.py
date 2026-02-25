@@ -757,3 +757,66 @@ class TestEodCloseExtendedHours:
 
         assert len(result.exits) == 1
         assert result.exits[0].reason == "stop_loss"
+
+
+class TestEodCloseDefaultSafe:
+    """
+    Verify close_trades_at_end_of_rth defaults to False (safe).
+
+    The default must be False (don't close) rather than True (force-close),
+    so that any caller that forgets to pass the parameter doesn't accidentally
+    close trades the user intended to keep open.
+    """
+
+    @pytest.mark.asyncio
+    async def test_default_does_not_eod_close(self, db):
+        """Without explicit close_trades_at_end_of_rth, trades stay open at EOD."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        await insert_test_trade(
+            db,
+            status="open",
+            entry_price=6950.0,
+            exit_settings='{"stop_loss_points": 15.0}',
+            opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
+        )
+
+        # 12:59 PT = EOD close time
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 12, 59, 0)))
+
+        # Call without close_trades_at_end_of_rth — should default to False
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6960.0,
+            time_context=tc,
+        )
+
+        # No EOD close — default is safe (False)
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_explicit_true_still_closes(self, db):
+        """Explicit close_trades_at_end_of_rth=True still closes at EOD."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        await insert_test_trade(
+            db,
+            status="open",
+            entry_price=6950.0,
+            exit_settings='{"stop_loss_points": 15.0}',
+            opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 12, 59, 0)))
+
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6960.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=True,
+        )
+
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "eod_close"

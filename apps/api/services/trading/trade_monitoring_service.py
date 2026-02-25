@@ -146,7 +146,7 @@ class TradeMonitoringService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = True,
+        close_trades_at_end_of_rth: bool = False,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
     ) -> TradeMonitoringResult:

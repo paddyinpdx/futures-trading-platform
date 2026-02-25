@@ -22,7 +22,6 @@ from constants.market import PT_TZ
 from domain.types import (
     PriceTimestampRow,
     PriceUpdateResultDict,
-    TradingEngineProtocol,
 )
 
 if TYPE_CHECKING:
@@ -65,11 +64,9 @@ class PriceService:
         self,
         get_db_pool: Optional[Callable[[], "asyncpg.Pool[asyncpg.Record]"]] = None,
         get_ibkr_client: Optional[Callable[[], Optional["IBKRClient"]]] = None,
-        get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
     ):
         self.get_db_pool = get_db_pool
         self.get_ibkr_client = get_ibkr_client
-        self.get_trading_engine = get_trading_engine
         self._polling_task: Optional[asyncio.Task[None]] = None
         self._flush_task: Optional[asyncio.Task[None]] = None
         # Buffer: list of (ticker, price, source, timestamp, cumulative_volume) tuples
@@ -148,36 +145,28 @@ class PriceService:
         ticker: str,
         price: float,
         source: str,
-        trigger_trade_monitoring: bool = True,
     ) -> PriceUpdateResultDict:
         """
-        Handle price update - triggers downstream events (no DB write).
+        Handle price update - publishes PriceUpdatedEvent (no DB write).
 
-        DB writes are handled by the batch flush loop. This method handles:
-        1. Broadcast to WebSocket clients
-        2. Trigger trade monitoring (if enabled)
+        DB writes are handled by the batch flush loop. All downstream logic
+        (WebSocket broadcast, trade monitoring, P&L snapshots) is handled by
+        event subscribers.
 
         Args:
             ticker: Ticker symbol
             price: Current price
             source: Price source (e.g., "IBKR", "DATABENTO")
-            trigger_trade_monitoring: Whether to check trades (default True)
 
         Returns:
             Dict with processing results
         """
         from services.price_processor import process_price_update
 
-        trading_engine = (
-            self.get_trading_engine()
-            if self.get_trading_engine and trigger_trade_monitoring
-            else None
-        )
         return await process_price_update(
             ticker=ticker,
             price=price,
             source=source,
-            trading_engine=trading_engine,
         )
 
     async def get_historical_prices(
@@ -371,14 +360,12 @@ def get_price_service() -> Optional[PriceService]:
 def init_price_service(
     get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
     get_ibkr_client: Optional[Callable[[], Optional["IBKRClient"]]] = None,
-    get_trading_engine: Optional[Callable[[], TradingEngineProtocol]] = None,
 ) -> PriceService:
     """Initialize global PriceService instance."""
     global _price_service
     _price_service = PriceService(
         get_db_pool=get_db_pool,
         get_ibkr_client=get_ibkr_client,
-        get_trading_engine=get_trading_engine,
     )
     log_info(f"PriceService initialized (interval={PRICE_POLLING_INTERVAL_SECONDS}s)")
     return _price_service
