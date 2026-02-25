@@ -66,7 +66,7 @@ function getDateKey(timestamp: string): string {
 function getLogStyle(message: string): string {
   // Strategy — why the trade happened
   if (
-    message.startsWith('QUALIFIED:') || message.startsWith('KL TP:')
+    message.startsWith('QUALIFIED:')
     || message.startsWith('PENDING:') || message.startsWith('CIRCUIT BREAKER:')
   ) return 'text-green-400'
 
@@ -95,9 +95,10 @@ function getLogStyle(message: string): string {
     return 'text-amber-400'
   }
 
-  // Monitoring — ongoing events
+  // Informational plumbing — trade setup details, monitoring
   if (
-    message.startsWith('EMA TRACKING:') || message.startsWith('EMA RECLAIM')
+    message.startsWith('KL TP:')
+    || message.startsWith('EMA TRACKING:') || message.startsWith('EMA RECLAIM')
     || message.startsWith('EMA LOST') || message.startsWith('TIGHTER STOP')
   ) return 'text-muted-foreground'
 
@@ -108,11 +109,13 @@ function getLogStyle(message: string): string {
 /** Causal priority for same-second sorting (lower = earlier). */
 function getLogPriority(message: string): number {
   // Strategy — why the trade happened
-  if (message.startsWith('QUALIFIED:') || message.startsWith('KL TP:')) return 0
+  if (message.startsWith('QUALIFIED:')) return 0
   if (message.startsWith('PENDING:')) return 1
 
   // Lifecycle — trade created
   if (message.startsWith('OPENED:')) return 5
+  // Trade setup details (resolved at creation time, plumbing)
+  if (message.startsWith('KL TP:')) return 6
 
   // Exit decisions — user-initiated manual close is the cause, before broker plumbing
   if (message.startsWith('CLOSED: manual')) return 9
@@ -151,9 +154,9 @@ function getLogPriority(message: string): number {
   return 99
 }
 
-/** Whether a log line is "plumbing" (broker mechanics) that should be indented. */
+/** Whether a log line is "plumbing" (broker/setup mechanics) that should be indented. */
 function isPlumbingLine(message: string): boolean {
-  return message.startsWith('BROKER ')
+  return message.startsWith('BROKER ') || message.startsWith('KL TP:')
 }
 
 function formatFillMessage(ex: IBKRExecution, label: string = 'FILL'): string {
@@ -287,19 +290,30 @@ export function TradeLogsDialog({
       })
     }
 
-    // Group into 5-second buckets, then sort by causal priority within each bucket.
-    // This handles clock drift between IBKR (broker timestamps) and the API server
-    // (trade log timestamps) which are typically 1-2 seconds apart for the same event.
-    const BUCKET_MS = 5000
+    // Proximity-based clustering: group consecutive events within 5s of each other,
+    // then sort by causal priority within each cluster. This handles clock drift
+    // between IBKR (broker timestamps) and the API server (trade log timestamps).
+    const CLUSTER_GAP_MS = 5000
+    entries.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+    const clusterIds = new Map<string, number>()
+    let clusterStart = -Infinity
+    let clusterId = 0
+    for (const entry of entries) {
+      const time = new Date(entry.timestamp).getTime()
+      if (time - clusterStart > CLUSTER_GAP_MS) {
+        clusterStart = time
+        clusterId++
+      }
+      clusterIds.set(entry.id, clusterId)
+    }
+
     entries.sort((a, b) => {
-      const aTime = new Date(a.timestamp).getTime()
-      const bTime = new Date(b.timestamp).getTime()
-      const aBucket = Math.floor(aTime / BUCKET_MS)
-      const bBucket = Math.floor(bTime / BUCKET_MS)
-      if (aBucket !== bBucket) return aBucket - bBucket
+      const aCluster = clusterIds.get(a.id)!
+      const bCluster = clusterIds.get(b.id)!
+      if (aCluster !== bCluster) return aCluster - bCluster
       const priorityDiff = getLogPriority(a.message) - getLogPriority(b.message)
       if (priorityDiff !== 0) return priorityDiff
-      return aTime - bTime
+      return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
     })
 
     return entries
