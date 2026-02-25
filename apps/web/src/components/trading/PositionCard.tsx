@@ -313,7 +313,7 @@ export function PositionCard({
                   </div>
                 )}
               {/* Split P&L: Realized + Unrealized */}
-              {position.realized_pnl_dollars !== undefined && (
+              {position.realized_pnl_dollars != null && (
                 <div className='mt-2 pt-2 border-t border-dashed text-xs space-y-1'>
                   <div className='flex justify-between'>
                     <span className='text-muted-foreground'>Realized:</span>
