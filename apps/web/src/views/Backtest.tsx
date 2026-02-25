@@ -307,9 +307,15 @@ export function Backtest() {
   // Initialize page on mount - use cached store data or fetch from API
   useEffect(() => {
     const initialize = async () => {
-      // If store has cached results, just refresh profiles
+      // If store has cached results, just refresh profiles + dropdown
       if (result && currentRunId) {
-        const profilesData = await api.getTradingProfiles()
+        const [profilesData] = await Promise.all([
+          api.getTradingProfiles(),
+          // Always refresh recent runs (component unmounts on tab switch, so dropdown goes stale)
+          api.getBacktestRuns(20, 0, 'completed', true)
+            .then(res => store.setRecentRuns(res.runs))
+            .catch(() => {}),
+        ])
         setProfiles(profilesData.profiles)
         setIsRehydrating(false)
         return
@@ -776,30 +782,46 @@ export function Backtest() {
               >
                 <option value="">Select a run...</option>
                 {(() => {
-                  // Group runs by group_id for display
-                  const grouped = new Map<string | null, BacktestRun[]>()
-                  const soloRuns: BacktestRun[] = []
+                  // Group runs by group_id, collect solo runs, then merge chronologically
+                  const grouped = new Map<string, { runs: BacktestRun[]; startedAt: string }>()
+                  const entries: { key: string; startedAt: string; node: React.ReactNode }[] = []
 
                   for (const run of recentRuns) {
                     if (run.group_id) {
                       if (!grouped.has(run.group_id)) {
-                        grouped.set(run.group_id, [])
+                        grouped.set(run.group_id, { runs: [], startedAt: run.started_at })
                       }
-                      grouped.get(run.group_id)!.push(run)
+                      grouped.get(run.group_id)!.runs.push(run)
                     } else {
-                      soloRuns.push(run)
+                      // Solo run — build option immediately
+                      const dateRange = run.date_range_start === run.date_range_end
+                        ? run.date_range_start
+                        : `${run.date_range_start} \u2192 ${run.date_range_end}`
+                      const pts = run.summary?.total_points
+                      const ptsLabel = pts != null ? `${(pts as number) >= 0 ? '+' : ''}${Number(pts).toFixed(1)}pts` : ''
+                      const alerts = getEnabledAlertTypes(run.config_snapshot)
+                      const alertsLabel = alerts.length > 0 ? alerts.join('/') : ''
+                      const idShort = run.id.slice(0, 8)
+                      const parts = [idShort, dateRange, ptsLabel, alertsLabel].filter(Boolean)
+                      entries.push({
+                        key: run.id,
+                        startedAt: run.started_at,
+                        node: (
+                          <option key={run.id} value={run.id}>
+                            {parts.join(' \u2014 ')}
+                          </option>
+                        ),
+                      })
                     }
                   }
 
-                  const options: React.ReactNode[] = []
-
-                  // Render grouped runs as single entries
-                  for (const [, groupRuns] of grouped) {
+                  // Build group entries
+                  for (const [, group] of grouped) {
+                    const groupRuns = group.runs
                     const representative = groupRuns[0]
                     const dateRange = representative.date_range_start === representative.date_range_end
                       ? representative.date_range_start
                       : `${representative.date_range_start} \u2192 ${representative.date_range_end}`
-                    // Find best P&L among group members
                     const points = groupRuns.map(r => {
                       const pts = r.summary?.total_points
                       return typeof pts === 'number' ? pts : null
@@ -808,32 +830,21 @@ export function Backtest() {
                     const ptsLabel = bestPts != null ? `best: ${bestPts >= 0 ? '+' : ''}${bestPts.toFixed(1)}pts` : ''
                     const idShort = representative.id.slice(0, 8)
                     const parts = [`[${groupRuns.length} runs]`, idShort, dateRange, ptsLabel].filter(Boolean)
-                    options.push(
-                      <option key={representative.id} value={representative.id}>
-                        {parts.join(' \u2014 ')}
-                      </option>
-                    )
+                    entries.push({
+                      key: representative.id,
+                      startedAt: group.startedAt,
+                      node: (
+                        <option key={representative.id} value={representative.id}>
+                          {parts.join(' \u2014 ')}
+                        </option>
+                      ),
+                    })
                   }
 
-                  // Render solo runs
-                  for (const run of soloRuns) {
-                    const dateRange = run.date_range_start === run.date_range_end
-                      ? run.date_range_start
-                      : `${run.date_range_start} \u2192 ${run.date_range_end}`
-                    const pts = run.summary?.total_points
-                    const ptsLabel = pts != null ? `${(pts as number) >= 0 ? '+' : ''}${Number(pts).toFixed(1)}pts` : ''
-                    const alerts = getEnabledAlertTypes(run.config_snapshot)
-                    const alertsLabel = alerts.length > 0 ? alerts.join('/') : ''
-                    const idShort = run.id.slice(0, 8)
-                    const parts = [idShort, dateRange, ptsLabel, alertsLabel].filter(Boolean)
-                    options.push(
-                      <option key={run.id} value={run.id}>
-                        {parts.join(' \u2014 ')}
-                      </option>
-                    )
-                  }
+                  // Sort all entries chronologically (most recent first)
+                  entries.sort((a, b) => b.startedAt.localeCompare(a.startedAt))
 
-                  return options
+                  return entries.map(e => e.node)
                 })()}
               </Select>
               <Button
