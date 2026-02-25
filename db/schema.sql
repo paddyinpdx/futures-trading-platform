@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict jCoruERKBmU5GLdrSF4j2i4arSZGk1W9UaPO62CpYc0z8QCTcfcKgm8KkFbHk5h
+\restrict JycMUWj63b10jmqTGbrZg9PbVxbdc65hvhbUP6pgpaeRmChjgWwV3Gg73IFPtUQ
 
 -- Dumped from database version 16.11
 -- Dumped by pg_dump version 16.11
@@ -655,6 +655,7 @@ CREATE TABLE public.trades (
     pnl_points numeric(10,2),
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
     stop_order_id text,
+    exit_order_ids text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY[('open'::character varying)::text, ('closed'::character varying)::text, ('pending'::character varying)::text, ('cancelled'::character varying)::text, ('expired'::character varying)::text, ('invalidated'::character varying)::text])))
@@ -1576,5 +1577,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict jCoruERKBmU5GLdrSF4j2i4arSZGk1W9UaPO62CpYc0z8QCTcfcKgm8KkFbHk5h
+\unrestrict JycMUWj63b10jmqTGbrZg9PbVxbdc65hvhbUP6pgpaeRmChjgWwV3Gg73IFPtUQ
 
