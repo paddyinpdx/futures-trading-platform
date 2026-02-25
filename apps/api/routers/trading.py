@@ -285,7 +285,7 @@ async def get_trade_stats(
     return TradeStatsResponse(
         date=target_date.isoformat(),
         backtest_run_id=str(latest_run["id"]) if latest_run else None,
-        total_trades=stats["total_trades"] + open_count + len(carried_over),
+        total_trades=stats["total_trades"] + open_count + (0 if is_today else len(carried_over)),
         wins=stats["wins"],
         losses=stats["losses"],
         open_count=open_count,
