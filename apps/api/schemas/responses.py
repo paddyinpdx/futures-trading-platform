@@ -662,6 +662,17 @@ class BrokerSyncResponse(BaseModel):
     error: Optional[str] = Field(default=None, description="Error message if sync failed")
 
 
+class BrokerDailyPnlResponse(BaseModel):
+    """Response from GET /broker/daily-pnl."""
+
+    date: str = Field(description="Date (YYYY-MM-DD)")
+    ticker: str = Field(description="Ticker filter")
+    realized_pnl: float = Field(description="Total realized P&L from IBKR fills")
+    commission: float = Field(description="Total commission paid")
+    net_pnl: float = Field(description="Realized P&L minus commission")
+    points: float = Field(description="Net P&L expressed in points (net_pnl / contract_multiplier)")
+
+
 # --- Position Responses ---
 
 

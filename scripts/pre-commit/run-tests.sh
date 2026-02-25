@@ -125,6 +125,9 @@ cleanup() {
         docker-compose -f "$COMPOSE_FILE" down -v --remove-orphans 2>/dev/null || true
         # Remove dangling images to prevent disk bloat from repeated builds
         docker image prune -f 2>/dev/null || true
+        # Remove BuildKit cache — this is the main source of Docker disk bloat.
+        # Each rebuild creates cached layers that accumulate to tens of GB.
+        docker builder prune -f 2>/dev/null || true
     fi
 }
 

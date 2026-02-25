@@ -861,27 +861,82 @@ class TradeRepository(BaseRepository):
         )
         return cast(TradeRow, row) if row else None
 
-    async def update_exit_price(
+    async def reconcile_exit_price(
         self,
         trade_id: UUID,
         new_exit_price: float,
     ) -> Optional[TradeRow]:
         """
-        Update trade exit price after broker fill price reconciliation.
+        Reconcile trade exit price and pnl_points after broker fill.
 
         Called when the actual IBKR fill price differs from the theoretical
-        exit price (stop level, target level, current_price at trigger time).
+        exit price. Updates the last trade_exits row, recalculates aggregate
+        pnl_points across all exits, and updates the trades row.
 
         Args:
             trade_id: The trade UUID
             new_exit_price: Actual fill price from IBKR
 
         Returns:
-            Updated trade row, or None if not found
+            Updated trade row, or None if not found/not closed
         """
-        row = await self.fetchrow(
-            "UPDATE trades SET exit_price = $1 WHERE id = $2 AND status = 'closed' RETURNING *",
+        from utils.instruments import get_contract_multiplier
+
+        # Fetch the trade to get direction, entry_price, ticker, initial_quantity
+        trade = await self.fetchrow(
+            "SELECT id, direction, entry_price, ticker, initial_quantity "
+            "FROM trades WHERE id = $1 AND status = 'closed'",
+            trade_id,
+        )
+        if not trade:
+            return None
+
+        direction = trade["direction"]
+        entry_price = float(trade["entry_price"])
+        ticker = trade["ticker"]
+        initial_quantity = int(trade["initial_quantity"])
+        multiplier = get_contract_multiplier(ticker)
+
+        # Recalculate pnl_points for the final exit
+        if direction in ("long", "bullish"):
+            new_exit_pnl_points = new_exit_price - entry_price
+        else:
+            new_exit_pnl_points = entry_price - new_exit_price
+
+        # Update the last trade_exits row (highest exit_sequence) with new price/pnl
+        await self.execute(
+            """
+            UPDATE trade_exits SET exit_price = $1, pnl_points = $2
+            WHERE id = (
+                SELECT id FROM trade_exits
+                WHERE trade_id = $3
+                ORDER BY exit_sequence DESC
+                LIMIT 1
+            )
+            """,
             Decimal(str(new_exit_price)),
+            Decimal(str(round(new_exit_pnl_points, 2))),
+            trade_id,
+        )
+
+        # Recalculate aggregate pnl_dollars from all exits
+        total_pnl_dollars = await self.fetchval(
+            "SELECT COALESCE(SUM(pnl_points * $2 * quantity), 0) "
+            "FROM trade_exits WHERE trade_id = $1",
+            trade_id,
+            multiplier,
+        )
+
+        # Derive weighted pnl_points for the trade
+        divisor = multiplier * initial_quantity
+        pnl_points_value = float(total_pnl_dollars) / divisor if divisor else 0.0
+
+        # Update both exit_price and pnl_points on the trade
+        row = await self.fetchrow(
+            "UPDATE trades SET exit_price = $1, pnl_points = $2 "
+            "WHERE id = $3 AND status = 'closed' RETURNING *",
+            Decimal(str(new_exit_price)),
+            Decimal(str(round(pnl_points_value, 2))),
             trade_id,
         )
         return cast(TradeRow, row) if row else None

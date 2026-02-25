@@ -107,6 +107,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setCarriedOverPositions(positionData.carried_over)
         setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
+        backtestRunIdRef.current = statsData.backtest_run_id ?? null
       } else if (isToday) {
         // For today: fetch positions from store + stats from API
         fetchAll()
@@ -217,46 +218,73 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     : (stats?.total_pnl_dollars ?? 0)
 
   const btRunId = backtestRunIdRef.current
-  const backtestToggle = btRunId
-    ? (
-      <div className='flex items-center gap-2 ml-auto'>
-        <span className='text-sm text-muted-foreground'>
-          Include Trades from Latest Backtest Run
-        </span>
-        <button
-          onClick={() => setExcludeBacktest(!excludeBacktest)}
-          className='flex items-center gap-1.5'
-          title={excludeBacktest ? 'Include backtest trades' : 'Exclude backtest trades'}
-        >
-          <div
-            className={`relative w-8 h-4 rounded-full transition-colors ${
-              !excludeBacktest ? 'bg-emerald-500' : 'bg-muted'
-            }`}
-          >
-            <div
-              className={`absolute top-[1px] left-[1px] w-3.5 h-3.5 rounded-full bg-white transition-transform ${
-                !excludeBacktest ? 'translate-x-4' : 'translate-x-0'
-              }`}
-            />
-          </div>
-        </button>
-        <span
-          className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
-            excludeBacktest
-              ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
-              : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
-          }`}
-          onClick={() => navigator.clipboard.writeText(btRunId)}
-          title={`Backtest: ${btRunId}`}
-        >
-          {btRunId.substring(0, 8)}
-        </span>
-      </div>
-    )
-    : null
 
   return (
     <div className='space-y-6'>
+      {/* Data source selector + IBKR Fills button */}
+      <div className='flex items-center gap-3'>
+        {btRunId && (
+          <div className='flex items-center gap-4'>
+            <label className='flex items-center gap-1.5 cursor-pointer'>
+              <input
+                type='radio'
+                name='data-source'
+                checked={excludeBacktest}
+                onChange={() => setExcludeBacktest(true)}
+                className='accent-emerald-500'
+              />
+              <span
+                className={`text-sm ${
+                  excludeBacktest ? 'text-foreground font-medium' : 'text-muted-foreground'
+                }`}
+              >
+                IBKR
+              </span>
+            </label>
+            <label className='flex items-center gap-1.5 cursor-pointer'>
+              <input
+                type='radio'
+                name='data-source'
+                checked={!excludeBacktest}
+                onChange={() => setExcludeBacktest(false)}
+                className='accent-purple-500'
+              />
+              <span
+                className={`text-sm ${
+                  !excludeBacktest ? 'text-foreground font-medium' : 'text-muted-foreground'
+                }`}
+              >
+                Backtest
+              </span>
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                  excludeBacktest
+                    ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
+                    : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
+                }`}
+                onClick={(e) => {
+                  e.preventDefault()
+                  navigator.clipboard.writeText(btRunId)
+                }}
+                title={`Click to copy: ${btRunId}`}
+              >
+                {btRunId.substring(0, 8)}
+              </span>
+            </label>
+          </div>
+        )}
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={() => setShowIBKRExecutions(true)}
+          disabled={!excludeBacktest}
+          title={!excludeBacktest ? 'IBKR fills not available for backtest trades' : undefined}
+          className={btRunId ? 'ml-auto' : 'ml-auto'}
+        >
+          IBKR Fills
+        </Button>
+      </div>
+
       {/* Stats Row */}
       <StatsGrid
         totalTrades={stats?.total_trades ?? 0}
@@ -281,21 +309,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
       {/* Equity Curve Chart - memoised to avoid re-rendering on P&L updates */}
       <EquityCurveChart equityCurve={stats?.equity_curve ?? EMPTY_EQUITY_CURVE} />
-
-      {/* Backtest toggle + IBKR Fills button */}
-      <div className='flex items-center gap-3'>
-        {backtestToggle}
-        <Button
-          variant='outline'
-          size='sm'
-          onClick={() => setShowIBKRExecutions(true)}
-          disabled={!excludeBacktest}
-          title={!excludeBacktest ? 'IBKR fills not available for backtest trades' : undefined}
-          className={btRunId ? '' : 'ml-auto'}
-        >
-          IBKR Fills
-        </Button>
-      </div>
 
       {/* Pending Orders Grid - only show for today */}
       {isToday && (

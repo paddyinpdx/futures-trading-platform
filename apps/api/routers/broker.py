@@ -9,10 +9,36 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
-from schemas.responses import BrokerExecutionsResponse, BrokerSyncResponse
+from schemas.responses import BrokerDailyPnlResponse, BrokerExecutionsResponse, BrokerSyncResponse
 from utils.dependencies import get_repositories
+from utils.instruments import get_contract_multiplier
 
 router = APIRouter(prefix="/broker", tags=["Broker"])
+
+
+@router.get(
+    "/daily-pnl",
+    summary="IBKR Daily P&L",
+    response_model=BrokerDailyPnlResponse,
+)
+async def get_broker_daily_pnl(
+    ticker: str = Query(..., description="Ticker to filter by"),
+    target_date: date = Query(alias="date", description="Date (YYYY-MM-DD)"),
+    repos: Repositories = Depends(get_repositories),
+) -> BrokerDailyPnlResponse:
+    """Get aggregated IBKR P&L for a given date and ticker."""
+    result = await repos.trade_executions_ibkr.get_daily_pnl(target_date, ticker)
+    multiplier = get_contract_multiplier(ticker)
+    points = result.net_pnl / multiplier if multiplier else 0.0
+
+    return BrokerDailyPnlResponse(
+        date=target_date.isoformat(),
+        ticker=ticker,
+        realized_pnl=result.realized_pnl,
+        commission=result.commission,
+        net_pnl=result.net_pnl,
+        points=round(points, 2),
+    )
 
 
 @router.get(

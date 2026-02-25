@@ -571,9 +571,10 @@ class TestExcludeBacktestParameter:
         assert response.status_code == 200
         data = response.json()
 
-        # Stats should only count non-backtest trades
-        assert data["backtest_run_id"] is None, (
-            "exclude_backtest should not include backtest_run_id"
+        # backtest_run_id is always returned (so frontend can show toggle),
+        # but stats should only count non-backtest trades
+        assert data["backtest_run_id"] is not None, (
+            "backtest_run_id should always be returned when a backtest exists"
         )
 
 

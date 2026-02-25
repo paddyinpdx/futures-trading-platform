@@ -938,6 +938,63 @@
         }
       }
     },
+    "/broker/daily-pnl": {
+      "get": {
+        "tags": [
+          "Broker"
+        ],
+        "summary": "IBKR Daily P&L",
+        "description": "Get aggregated IBKR P&L for a given date and ticker.",
+        "operationId": "get_broker_daily_pnl_broker_daily_pnl_get",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Ticker to filter by",
+              "title": "Ticker"
+            },
+            "description": "Ticker to filter by"
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Date (YYYY-MM-DD)",
+              "title": "Date"
+            },
+            "description": "Date (YYYY-MM-DD)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerDailyPnlResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/broker/executions": {
       "get": {
         "tags": [
@@ -3026,6 +3083,51 @@
           "file"
         ],
         "title": "Body_preview_csv_upload_alerts_backfill_preview_post"
+      },
+      "BrokerDailyPnlResponse": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "description": "Date (YYYY-MM-DD)"
+          },
+          "ticker": {
+            "type": "string",
+            "title": "Ticker",
+            "description": "Ticker filter"
+          },
+          "realized_pnl": {
+            "type": "number",
+            "title": "Realized Pnl",
+            "description": "Total realized P&L from IBKR fills"
+          },
+          "commission": {
+            "type": "number",
+            "title": "Commission",
+            "description": "Total commission paid"
+          },
+          "net_pnl": {
+            "type": "number",
+            "title": "Net Pnl",
+            "description": "Realized P&L minus commission"
+          },
+          "points": {
+            "type": "number",
+            "title": "Points",
+            "description": "Net P&L expressed in points (net_pnl / contract_multiplier)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "ticker",
+          "realized_pnl",
+          "commission",
+          "net_pnl",
+          "points"
+        ],
+        "title": "BrokerDailyPnlResponse",
+        "description": "Response from GET /broker/daily-pnl."
       },
       "BrokerExecutionsResponse": {
         "properties": {

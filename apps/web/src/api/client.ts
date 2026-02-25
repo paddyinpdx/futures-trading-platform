@@ -723,6 +723,17 @@ class KeryxAPI {
     return this.request(`/broker/executions/sync${params}`, { method: 'POST' })
   }
 
+  async getBrokerDailyPnl(date: string, ticker: string): Promise<{
+    date: string
+    ticker: string
+    realized_pnl: number
+    commission: number
+    net_pnl: number
+    points: number
+  }> {
+    return this.request(`/broker/daily-pnl?date=${date}&ticker=${ticker}`)
+  }
+
   // Backfill - CSV Upload
   private async getAuthHeaders(): Promise<Record<string, string>> {
     const token = await getAccessToken()

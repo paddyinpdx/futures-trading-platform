@@ -5,7 +5,6 @@ import { ConnectionStatus } from '@/components/common/ConnectionStatus'
 import { SettingsModal } from '@/components/common/SettingsModal'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
-import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Settings } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -17,45 +16,46 @@ const formatDate = (dateStr: string): string => {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
+// Get today's date in YYYY-MM-DD format (local timezone)
+const getTodayDate = (): string => {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export function Header() {
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { summary, fetchAll } = usePositionsStore()
   const {
     tickerPrices,
     globalDate,
     isHistoricalMode,
-    historicalPnL,
-    setHistoricalPnL,
-    historicalPoints,
-    setHistoricalPoints,
   } = useSystemStore()
   const isHistorical = isHistoricalMode()
 
-  useEffect(() => {
-    // Fetch all positions data immediately on mount
-    // Real-time updates are now handled by WebSocket positions_snapshot messages
-    fetchAll()
-  }, [fetchAll])
+  // IBKR P&L state
+  const [ibkrPnl, setIbkrPnl] = useState<number | null>(null)
+  const [ibkrPoints, setIbkrPoints] = useState<number | null>(null)
 
-  // Fetch historical P&L and points when in historical mode
+  // Fetch IBKR P&L — always from broker/daily-pnl endpoint
   useEffect(() => {
-    if (isHistorical) {
-      api.getTradeStats(globalDate)
-        .then(data => {
-          setHistoricalPnL(data.total_pnl_dollars)
-          setHistoricalPoints(data.total_points)
-        })
-        .catch(() => {
-          setHistoricalPnL(null)
-          setHistoricalPoints(null)
-        })
-    }
-  }, [isHistorical, globalDate, setHistoricalPnL, setHistoricalPoints])
+    const dateParam = globalDate || getTodayDate()
+    // TODO: Use active profile ticker instead of hardcoded MES
+    api.getBrokerDailyPnl(dateParam, 'MES')
+      .then(data => {
+        setIbkrPnl(data.net_pnl)
+        setIbkrPoints(data.points)
+      })
+      .catch(() => {
+        setIbkrPnl(null)
+        setIbkrPoints(null)
+      })
+  }, [globalDate])
 
-  // Determine which P&L and points values to show
-  const displayPnL = isHistorical ? historicalPnL : summary?.total_pnl_dollars
-  const displayPoints = isHistorical ? historicalPoints : summary?.total_points
-  const pnlLabel = isHistorical ? `P&L for ${formatDate(globalDate)}` : "Today's P&L"
+  const pnlLabel = isHistorical && globalDate
+    ? `IBKR P&L for ${formatDate(globalDate)}`
+    : 'IBKR P&L'
 
   return (
     <header className='border-b bg-card'>
@@ -97,17 +97,17 @@ export function Header() {
         </div>
         <div className='ml-auto flex items-center space-x-6'>
           <div className='flex items-center space-x-6'>
-            {(summary || displayPnL !== undefined) && (
+            {ibkrPnl !== null && (
               <div className='flex flex-col items-center'>
                 <span className='text-xs text-muted-foreground'>{pnlLabel}</span>
                 <div className='flex items-baseline gap-2 text-lg font-semibold'>
-                  <PnLDisplay value={displayPnL ?? 0} type='currency' />
-                  {displayPoints !== undefined && displayPoints !== null && (
+                  <PnLDisplay value={ibkrPnl} type='currency' />
+                  {ibkrPoints !== null && (
                     <>
                       <span className='text-muted-foreground font-normal'>/</span>
-                      <span className={displayPoints >= 0 ? 'text-success' : 'text-destructive'}>
-                        {displayPoints >= 0 ? '+' : ''}
-                        {displayPoints.toFixed(2)}
+                      <span className={ibkrPoints >= 0 ? 'text-success' : 'text-destructive'}>
+                        {ibkrPoints >= 0 ? '+' : ''}
+                        {ibkrPoints.toFixed(2)}
                       </span>
                     </>
                   )}

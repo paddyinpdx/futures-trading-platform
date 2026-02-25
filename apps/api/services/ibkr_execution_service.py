@@ -167,15 +167,18 @@ class IBKRExecutionService:
             if order_id_str == trade.get("stop_order_id"):
                 return
 
-            # This is an exit order fill — reconcile the exit price
+            # This is an exit order fill — reconcile exit price and pnl_points
             exit_order_ids = trade.get("exit_order_ids", [])
             if order_id_str in exit_order_ids:
-                updated = await self._trade_repo.update_exit_price(trade_id, fill_price)
+                updated = await self._trade_repo.reconcile_exit_price(trade_id, fill_price)
                 if updated:
                     old_price = trade.get("exit_price")
+                    old_pnl = trade.get("pnl_points")
+                    new_pnl = updated.get("pnl_points")
                     log_info(
-                        f"Reconciled exit price for trade {trade_id}: "
-                        f"{old_price} → {fill_price} (orderId={order_id})"
+                        f"Reconciled exit for trade {trade_id}: "
+                        f"price {old_price} → {fill_price}, "
+                        f"pnl_points {old_pnl} → {new_pnl} (orderId={order_id})"
                     )
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")

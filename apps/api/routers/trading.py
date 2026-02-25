@@ -191,13 +191,10 @@ async def get_trade_stats(
     day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=engine.tz)
     day_end = day_start + timedelta(days=1)
 
-    # Determine backtest context: either/or (never mixed)
-    backtest_run_id = None
-    latest_run = None
-    if not exclude_backtest:
-        latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
-        if latest_run:
-            backtest_run_id = latest_run["id"]
+    # Always check for a backtest run (so frontend can show toggle),
+    # but only use its trades when exclude_backtest is false
+    latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+    backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
 
     if backtest_run_id is not None:
         # Show backtest trades only
@@ -232,9 +229,9 @@ async def get_trade_stats(
     open_count = len(open_trades)
 
     # Get alert stats: match the backtest context
-    if latest_run:
+    if backtest_run_id is not None:
         alert_stats = await repos.alerts.get_qualification_stats_for_run(
-            latest_run["id"], day_start=day_start, day_end=day_end
+            backtest_run_id, day_start=day_start, day_end=day_end
         )
     else:
         alert_stats = await repos.alerts.get_qualification_stats_for_day(

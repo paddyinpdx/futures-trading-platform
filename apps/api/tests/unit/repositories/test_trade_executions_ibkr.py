@@ -522,46 +522,97 @@ class TestAppendExitOrderId:
         assert row["exit_order_ids"] == ["400", "401"]
 
 
-class TestUpdateExitPrice:
-    """Tests for TradeRepository.update_exit_price()."""
+class TestReconcileExitPrice:
+    """Tests for TradeRepository.reconcile_exit_price()."""
 
     @pytest.mark.asyncio
-    async def test_updates_closed_trade_exit_price(self, db):
-        """update_exit_price updates exit_price on a closed trade."""
+    async def test_reconciles_exit_price_and_pnl(self, db):
+        """reconcile_exit_price updates exit_price, pnl_points, and trade_exits."""
         trade_id_str = await insert_test_trade(
             db,
             status="closed",
+            entry_price=6000.0,
+            direction="long",
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
         )
-        repo = TradeRepository(db)
         trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
             "id"
         ]
 
-        result = await repo.update_exit_price(trade_uuid, 6010.50)
+        # Insert a trade_exits row (the final close)
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason, pnl_points, closed_at)
+            VALUES ($1, 1, 1, 6010.00, 'stop_loss', 10.0, $2)
+            """,
+            trade_uuid,
+            datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        result = await repo.reconcile_exit_price(trade_uuid, 6012.50)
 
         assert result is not None
-        assert result["exit_price"] == Decimal("6010.50")
+        assert result["exit_price"] == Decimal("6012.50")
+        # pnl_points should be recalculated: (6012.50 - 6000) = 12.50
+        assert result["pnl_points"] == Decimal("12.50")
+
+        # Verify trade_exits row was also updated
+        exit_row = await db.fetchrow(
+            "SELECT exit_price, pnl_points FROM trade_exits WHERE trade_id = $1", trade_uuid
+        )
+        assert exit_row["exit_price"] == Decimal("6012.50")
+        assert exit_row["pnl_points"] == Decimal("12.50")
+
+    @pytest.mark.asyncio
+    async def test_reconciles_short_direction(self, db):
+        """reconcile_exit_price correctly handles short trades."""
+        trade_id_str = await insert_test_trade(
+            db,
+            status="closed",
+            entry_price=6000.0,
+            direction="short",
+            pnl_points=10.0,
+            closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason, pnl_points, closed_at)
+            VALUES ($1, 1, 1, 5990.00, 'stop_loss', 10.0, $2)
+            """,
+            trade_uuid,
+            datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        result = await repo.reconcile_exit_price(trade_uuid, 5985.00)
+
+        assert result is not None
+        assert result["exit_price"] == Decimal("5985.00")
+        # pnl_points for short: (6000 - 5985) = 15.0
+        assert result["pnl_points"] == Decimal("15.00")
 
     @pytest.mark.asyncio
     async def test_does_not_update_open_trade(self, db):
-        """update_exit_price returns None for open trades (WHERE status='closed')."""
+        """reconcile_exit_price returns None for open trades."""
         trade_id_str = await insert_test_trade(db, status="open")
         repo = TradeRepository(db)
         trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
             "id"
         ]
 
-        result = await repo.update_exit_price(trade_uuid, 6010.50)
+        result = await repo.reconcile_exit_price(trade_uuid, 6010.50)
 
         assert result is None
 
     @pytest.mark.asyncio
     async def test_returns_none_for_nonexistent_trade(self, db):
-        """update_exit_price returns None for a nonexistent trade ID."""
+        """reconcile_exit_price returns None for a nonexistent trade ID."""
         repo = TradeRepository(db)
-        from uuid import uuid4
 
-        result = await repo.update_exit_price(uuid4(), 6010.50)
+        result = await repo.reconcile_exit_price(uuid4(), 6010.50)
         assert result is None
