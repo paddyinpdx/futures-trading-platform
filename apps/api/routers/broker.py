@@ -38,6 +38,7 @@ async def get_broker_daily_pnl(
         commission=result.commission,
         net_pnl=result.net_pnl,
         points=round(points, 2),
+        unlinked_fill_count=result.unlinked_fill_count,
     )
 
 

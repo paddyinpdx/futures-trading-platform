@@ -421,6 +421,261 @@ class TestGetByDate:
         assert results[1]["exec_id"] == "order-2"
 
 
+class TestGetDailyPnl:
+    """Tests for get_daily_pnl() — aggregated daily P&L and unlinked fill count."""
+
+    @pytest.mark.asyncio
+    async def test_returns_zeros_for_date_with_no_fills(self, db):
+        """Date with no fills returns zero P&L and zero unlinked count."""
+        repo = TradeExecutionIBKRRepository(db)
+        result = await repo.get_daily_pnl(date(2099, 1, 1), "MES")
+
+        assert result.realized_pnl == 0.0
+        assert result.commission == 0.0
+        assert result.net_pnl == 0.0
+        assert result.unlinked_fill_count == 0
+
+    @pytest.mark.asyncio
+    async def test_sums_realized_pnl_and_commission(self, db):
+        """Multiple fills on same date: P&L and commission are summed correctly."""
+        repo = TradeExecutionIBKRRepository(db)
+        ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="pnl-fill-1",
+                realized_pnl=100.0,
+                commission=2.50,
+                commission_currency="USD",
+                executed_at=ts,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="pnl-fill-2",
+                realized_pnl=50.0,
+                commission=2.50,
+                commission_currency="USD",
+                executed_at=datetime(2026, 2, 10, 16, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.realized_pnl == 150.0
+        assert result.commission == 5.0
+        assert result.net_pnl == 145.0
+
+    @pytest.mark.asyncio
+    async def test_net_pnl_is_realized_minus_commission(self, db):
+        """net_pnl = realized_pnl - commission."""
+        repo = TradeExecutionIBKRRepository(db)
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="net-calc",
+                realized_pnl=200.0,
+                commission=8.25,
+                commission_currency="USD",
+                executed_at=datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.net_pnl == pytest.approx(191.75)
+
+    @pytest.mark.asyncio
+    async def test_filters_by_ticker(self, db):
+        """Only fills matching the requested ticker are included."""
+        repo = TradeExecutionIBKRRepository(db)
+        ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="pnl-mes",
+                ticker="MES",
+                realized_pnl=100.0,
+                commission=2.0,
+                commission_currency="USD",
+                executed_at=ts,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="pnl-mnq",
+                ticker="MNQ",
+                realized_pnl=500.0,
+                commission=3.0,
+                commission_currency="USD",
+                executed_at=ts,
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.realized_pnl == 100.0
+        assert result.commission == 2.0
+
+    @pytest.mark.asyncio
+    async def test_filters_by_date(self, db):
+        """Only fills on the target date (in PT) are included."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="pnl-day-10",
+                realized_pnl=100.0,
+                commission=2.0,
+                commission_currency="USD",
+                executed_at=datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="pnl-day-11",
+                realized_pnl=999.0,
+                commission=9.0,
+                commission_currency="USD",
+                executed_at=datetime(2026, 2, 11, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.realized_pnl == 100.0
+
+    @pytest.mark.asyncio
+    async def test_unlinked_fill_count_all_unlinked(self, db):
+        """Fills with trade_id IS NULL are counted as unlinked."""
+        repo = TradeExecutionIBKRRepository(db)
+        ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
+
+        # Two orphan fills (no trade_id)
+        await repo.upsert(_make_execution_data(exec_id="orphan-1", trade_id=None, executed_at=ts))
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="orphan-2",
+                trade_id=None,
+                executed_at=datetime(2026, 2, 10, 16, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.unlinked_fill_count == 2
+
+    @pytest.mark.asyncio
+    async def test_unlinked_fill_count_mixed(self, db):
+        """Mix of linked and unlinked fills: only unlinked are counted."""
+        repo = TradeExecutionIBKRRepository(db)
+        ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
+
+        # Create a trade to link to
+        trade_id_str = await insert_test_trade(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        # Linked fill
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="linked-fill",
+                trade_id=trade_uuid,
+                executed_at=ts,
+            )
+        )
+        # Unlinked fill
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="unlinked-fill",
+                trade_id=None,
+                executed_at=datetime(2026, 2, 10, 16, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.unlinked_fill_count == 1
+
+    @pytest.mark.asyncio
+    async def test_unlinked_fill_count_all_linked(self, db):
+        """All fills linked to trades: unlinked count is zero."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id_str = await insert_test_trade(db)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="all-linked",
+                trade_id=trade_uuid,
+                executed_at=datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.unlinked_fill_count == 0
+
+    @pytest.mark.asyncio
+    async def test_unlinked_count_filtered_by_ticker(self, db):
+        """Unlinked fill count respects ticker filter."""
+        repo = TradeExecutionIBKRRepository(db)
+        ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
+
+        await repo.upsert(
+            _make_execution_data(exec_id="orphan-mes", ticker="MES", trade_id=None, executed_at=ts)
+        )
+        await repo.upsert(
+            _make_execution_data(exec_id="orphan-mnq", ticker="MNQ", trade_id=None, executed_at=ts)
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.unlinked_fill_count == 1
+
+    @pytest.mark.asyncio
+    async def test_handles_negative_pnl(self, db):
+        """Losing day: negative realized_pnl is summed correctly."""
+        repo = TradeExecutionIBKRRepository(db)
+        ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="loss-fill-1",
+                realized_pnl=-200.0,
+                commission=5.0,
+                commission_currency="USD",
+                executed_at=ts,
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="loss-fill-2",
+                realized_pnl=50.0,
+                commission=5.0,
+                commission_currency="USD",
+                executed_at=datetime(2026, 2, 10, 16, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.realized_pnl == -150.0
+        assert result.commission == 10.0
+        assert result.net_pnl == -160.0
+
+    @pytest.mark.asyncio
+    async def test_null_pnl_and_commission_treated_as_zero(self, db):
+        """Fills with NULL realized_pnl and NULL commission → treated as 0 by COALESCE."""
+        repo = TradeExecutionIBKRRepository(db)
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="null-fields",
+                realized_pnl=None,
+                commission=None,
+                executed_at=datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        assert result.realized_pnl == 0.0
+        assert result.commission == 0.0
+        assert result.net_pnl == 0.0
+
+
 class TestFindByOrderId:
     """Tests for TradeRepository.find_by_order_id()."""
 

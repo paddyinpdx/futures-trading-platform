@@ -1,8 +1,9 @@
 """
-API tests for broker endpoints (IBKR executions).
+API tests for broker endpoints (IBKR executions and daily P&L).
 
-Tests GET /trades/{id}/executions (per-trade fills)
-and GET /broker/executions (day-level fills).
+Tests GET /trades/{id}/executions (per-trade fills),
+GET /broker/executions (day-level fills),
+and GET /broker/daily-pnl (aggregated P&L).
 """
 
 from datetime import datetime, timezone
@@ -341,3 +342,281 @@ class TestBrokerExecutionsEndpoint:
             assert our_fill["trade_id"] is None
         finally:
             await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
+
+
+class TestBrokerDailyPnlEndpoint:
+    """Tests for GET /broker/daily-pnl?date=...&ticker=..."""
+
+    @pytest.mark.asyncio
+    async def test_returns_zeros_for_date_with_no_fills(self, client):
+        """Date with no fills returns zero P&L."""
+        response = await client.get(
+            "broker/daily-pnl",
+            params={"date": "2099-01-01", "ticker": "MES"},
+        )
+        assert response.status_code == 200
+
+        data = response.json()
+        assert data["date"] == "2099-01-01"
+        assert data["ticker"] == "MES"
+        assert data["realized_pnl"] == 0.0
+        assert data["commission"] == 0.0
+        assert data["net_pnl"] == 0.0
+        assert data["points"] == 0.0
+        assert data["unlinked_fill_count"] == 0
+
+    @pytest.mark.asyncio
+    async def test_missing_ticker_returns_422(self, client):
+        """Missing required ticker param returns validation error."""
+        response = await client.get(
+            "broker/daily-pnl",
+            params={"date": "2026-02-10"},
+        )
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_missing_date_returns_422(self, client):
+        """Missing required date param returns validation error."""
+        response = await client.get(
+            "broker/daily-pnl",
+            params={"ticker": "MES"},
+        )
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_response_structure(self, client):
+        """Response has all expected fields with correct types."""
+        response = await client.get(
+            "broker/daily-pnl",
+            params={"date": "2026-02-10", "ticker": "MES"},
+        )
+        assert response.status_code == 200
+
+        data = response.json()
+        assert "date" in data
+        assert "ticker" in data
+        assert "realized_pnl" in data
+        assert "commission" in data
+        assert "net_pnl" in data
+        assert "points" in data
+        assert "unlinked_fill_count" in data
+        assert isinstance(data["realized_pnl"], (int, float))
+        assert isinstance(data["commission"], (int, float))
+        assert isinstance(data["net_pnl"], (int, float))
+        assert isinstance(data["points"], (int, float))
+        assert isinstance(data["unlinked_fill_count"], int)
+
+    @pytest.mark.asyncio
+    async def test_aggregates_pnl_from_fills(self, client, db_pool):
+        """Fills with realized_pnl and commission are summed correctly."""
+        exec_ids = [f"pnl-api-{uuid4().hex[:8]}" for _ in range(2)]
+
+        await db_pool.execute(
+            """
+            INSERT INTO trade_executions_ibkr (
+                exec_id, order_id, perm_id, acct_number,
+                ticker, side, quantity, price, avg_price, cum_qty,
+                exchange, commission, realized_pnl, executed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            """,
+            exec_ids[0],
+            100,
+            200,
+            "DU12345",
+            "MES",
+            "SELL",
+            Decimal("1.00"),
+            Decimal("6060.0000"),
+            Decimal("6060.0000"),
+            Decimal("1.00"),
+            "CME",
+            Decimal("2.5000"),
+            Decimal("125.0000"),
+            datetime(2026, 2, 10, 18, 0, 0, tzinfo=timezone.utc),
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trade_executions_ibkr (
+                exec_id, order_id, perm_id, acct_number,
+                ticker, side, quantity, price, avg_price, cum_qty,
+                exchange, commission, realized_pnl, executed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            """,
+            exec_ids[1],
+            101,
+            201,
+            "DU12345",
+            "MES",
+            "SELL",
+            Decimal("1.00"),
+            Decimal("6070.0000"),
+            Decimal("6070.0000"),
+            Decimal("1.00"),
+            "CME",
+            Decimal("2.5000"),
+            Decimal("-50.0000"),
+            datetime(2026, 2, 10, 19, 0, 0, tzinfo=timezone.utc),
+        )
+
+        try:
+            response = await client.get(
+                "broker/daily-pnl",
+                params={"date": "2026-02-10", "ticker": "MES"},
+            )
+            assert response.status_code == 200
+
+            data = response.json()
+            # realized_pnl: 125 + (-50) = 75
+            assert data["realized_pnl"] == 75.0
+            # commission: 2.5 + 2.5 = 5.0
+            assert data["commission"] == 5.0
+            # net_pnl: 75 - 5 = 70
+            assert data["net_pnl"] == 70.0
+            # MES multiplier is 5, so points = 70 / 5 = 14.0
+            assert data["points"] == 14.0
+        finally:
+            await db_pool.execute(
+                "DELETE FROM trade_executions_ibkr WHERE exec_id = ANY($1::text[])",
+                exec_ids,
+            )
+
+    @pytest.mark.asyncio
+    async def test_unlinked_fill_count_with_orphan_fills(self, client, db_pool):
+        """Fills without trade_id are counted as unlinked."""
+        exec_ids = [f"unlinked-api-{uuid4().hex[:8]}" for _ in range(3)]
+
+        for i, exec_id in enumerate(exec_ids):
+            await db_pool.execute(
+                """
+                INSERT INTO trade_executions_ibkr (
+                    exec_id, order_id, perm_id, acct_number,
+                    ticker, side, quantity, price, avg_price, cum_qty,
+                    exchange, executed_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                """,
+                exec_id,
+                300 + i,
+                400 + i,
+                "DU12345",
+                "MES",
+                "BUY",
+                Decimal("1.00"),
+                Decimal("6000.0000"),
+                Decimal("6000.0000"),
+                Decimal("1.00"),
+                "CME",
+                datetime(2026, 2, 10, 15 + i, 0, 0, tzinfo=timezone.utc),
+            )
+
+        try:
+            response = await client.get(
+                "broker/daily-pnl",
+                params={"date": "2026-02-10", "ticker": "MES"},
+            )
+            assert response.status_code == 200
+
+            data = response.json()
+            assert data["unlinked_fill_count"] >= 3
+        finally:
+            await db_pool.execute(
+                "DELETE FROM trade_executions_ibkr WHERE exec_id = ANY($1::text[])",
+                exec_ids,
+            )
+
+    @pytest.mark.asyncio
+    async def test_linked_fill_does_not_increase_unlinked_count(self, client, test_data, db_pool):
+        """Adding a linked fill does not increase unlinked_fill_count."""
+        # Get baseline unlinked count on a far-future date (no existing data)
+        baseline_resp = await client.get(
+            "broker/daily-pnl",
+            params={"date": "2098-06-15", "ticker": "MES"},
+        )
+        assert baseline_resp.status_code == 200
+        baseline_count = baseline_resp.json()["unlinked_fill_count"]
+        assert baseline_count == 0
+
+        # Add a linked fill
+        trade_id = await test_data.create_trade()
+        exec_id = f"linked-api-{uuid4().hex[:8]}"
+        await db_pool.execute(
+            """
+            INSERT INTO trade_executions_ibkr (
+                trade_id, exec_id, order_id, perm_id, acct_number,
+                ticker, side, quantity, price, avg_price, cum_qty,
+                exchange, executed_at
+            ) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            """,
+            trade_id,
+            exec_id,
+            500,
+            600,
+            "DU12345",
+            "MES",
+            "BUY",
+            Decimal("1.00"),
+            Decimal("6000.0000"),
+            Decimal("6000.0000"),
+            Decimal("1.00"),
+            "CME",
+            datetime(2098, 6, 15, 15, 0, 0, tzinfo=timezone.utc),
+        )
+
+        try:
+            response = await client.get(
+                "broker/daily-pnl",
+                params={"date": "2098-06-15", "ticker": "MES"},
+            )
+            assert response.status_code == 200
+            assert response.json()["unlinked_fill_count"] == 0, (
+                "Linked fill should not increase unlinked count"
+            )
+        finally:
+            await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
+
+    @pytest.mark.asyncio
+    async def test_filters_by_ticker(self, client, db_pool):
+        """Only fills for the requested ticker are included in P&L."""
+        exec_id_mes = f"ticker-pnl-mes-{uuid4().hex[:8]}"
+        exec_id_mnq = f"ticker-pnl-mnq-{uuid4().hex[:8]}"
+        ts = datetime(2026, 2, 10, 18, 0, 0, tzinfo=timezone.utc)
+
+        for exec_id, ticker, pnl in [(exec_id_mes, "MES", 100.0), (exec_id_mnq, "MNQ", 999.0)]:
+            await db_pool.execute(
+                """
+                INSERT INTO trade_executions_ibkr (
+                    exec_id, order_id, perm_id, acct_number,
+                    ticker, side, quantity, price, avg_price, cum_qty,
+                    exchange, realized_pnl, commission, executed_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                """,
+                exec_id,
+                100,
+                200,
+                "DU12345",
+                ticker,
+                "SELL",
+                Decimal("1.00"),
+                Decimal("6000.0000"),
+                Decimal("6000.0000"),
+                Decimal("1.00"),
+                "CME",
+                Decimal(str(pnl)),
+                Decimal("2.0000"),
+                ts,
+            )
+
+        try:
+            response = await client.get(
+                "broker/daily-pnl",
+                params={"date": "2026-02-10", "ticker": "MES"},
+            )
+            assert response.status_code == 200
+
+            data = response.json()
+            # Should NOT include MNQ's 999.0 pnl
+            assert data["realized_pnl"] < 999.0
+        finally:
+            await db_pool.execute(
+                "DELETE FROM trade_executions_ibkr WHERE exec_id = ANY($1::text[])",
+                [exec_id_mes, exec_id_mnq],
+            )

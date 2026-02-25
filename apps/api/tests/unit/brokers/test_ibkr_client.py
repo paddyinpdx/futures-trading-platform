@@ -570,8 +570,8 @@ class TestSyncMissedFills:
         await client._sync_missed_fills()
 
         assert callback.call_count == 2
-        callback.assert_any_call(mock_fill_1)
-        callback.assert_any_call(mock_fill_2)
+        callback.assert_any_call(mock_fill_1, from_sync=True)
+        callback.assert_any_call(mock_fill_2, from_sync=True)
 
     @pytest.mark.asyncio
     async def test_sync_missed_fills_no_fills(self, client):

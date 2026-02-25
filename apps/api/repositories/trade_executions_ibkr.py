@@ -17,16 +17,31 @@ from .base import BaseRepository
 class BrokerDailyPnlResult:
     """Result of a daily P&L query."""
 
-    __slots__ = ("realized_pnl", "commission", "net_pnl")
+    __slots__ = ("realized_pnl", "commission", "net_pnl", "unlinked_fill_count")
 
-    def __init__(self, realized_pnl: float, commission: float, net_pnl: float) -> None:
+    def __init__(
+        self,
+        realized_pnl: float,
+        commission: float,
+        net_pnl: float,
+        unlinked_fill_count: int,
+    ) -> None:
         self.realized_pnl = realized_pnl
         self.commission = commission
         self.net_pnl = net_pnl
+        self.unlinked_fill_count = unlinked_fill_count
 
 
 class TradeExecutionIBKRRepository(BaseRepository):
     """Repository for IBKR trade execution/fill records."""
+
+    async def exists(self, exec_id: str) -> bool:
+        """Check if an execution with this exec_id already exists."""
+        row = await self.fetchrow(
+            "SELECT 1 FROM trade_executions_ibkr WHERE exec_id = $1",
+            exec_id,
+        )
+        return row is not None
 
     async def upsert(self, data: TradeExecutionIBKRInput) -> Optional[UUID]:
         """
@@ -154,8 +169,23 @@ class TradeExecutionIBKRRepository(BaseRepository):
         )
         realized = float(row["realized_pnl"]) if row else 0.0
         commission = float(row["commission"]) if row else 0.0
+
+        unlinked = await self.fetchrow(
+            f"""
+            SELECT COUNT(*) as cnt
+            FROM trade_executions_ibkr
+            WHERE DATE(executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
+              AND ticker = $2
+              AND trade_id IS NULL
+            """,
+            target_date,
+            ticker,
+        )
+        unlinked_count = int(unlinked["cnt"]) if unlinked else 0
+
         return BrokerDailyPnlResult(
             realized_pnl=realized,
             commission=commission,
             net_pnl=realized - commission,
+            unlinked_fill_count=unlinked_count,
         )

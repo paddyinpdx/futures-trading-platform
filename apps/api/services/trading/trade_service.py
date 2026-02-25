@@ -1155,7 +1155,7 @@ class TradeService:
             )
 
             # Place broker exit order for scale-out and modify stop quantity
-            if self._ibkr:
+            if self._ibkr and scale_out_decision.trade.get("entry_order_id"):
                 so_trade = scale_out_decision.trade
                 so_trade_id = scale_out_decision.trade_id
                 so_dir = so_trade["direction"]
@@ -2494,6 +2494,10 @@ class TradeService:
         """
         if not self._ibkr or not self._ibkr.is_connected():
             return True  # Not connected — nothing to cancel, proceed with DB close
+
+        # Don't send IBKR orders for trades that were never placed through IBKR
+        if not trade.get("entry_order_id"):
+            return True
 
         logger = TradeLogger(Repositories(self.db))
         trade_id = trade["id"]

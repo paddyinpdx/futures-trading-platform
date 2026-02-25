@@ -671,6 +671,9 @@ class BrokerDailyPnlResponse(BaseModel):
     commission: float = Field(description="Total commission paid")
     net_pnl: float = Field(description="Realized P&L minus commission")
     points: float = Field(description="Net P&L expressed in points (net_pnl / contract_multiplier)")
+    unlinked_fill_count: int = Field(
+        default=0, description="Number of fills with no matching Keryx trade"
+    )
 
 
 # --- Position Responses ---

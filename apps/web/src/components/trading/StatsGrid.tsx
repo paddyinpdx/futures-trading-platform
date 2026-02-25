@@ -25,6 +25,9 @@ interface StatsGridProps {
   carriedOverCount?: number
   circuitBreaker?: CircuitBreakerDisplay | null
   days?: number
+  ibkrPnl?: number | null
+  ibkrPoints?: number | null
+  unlinkedFillCount?: number
 }
 
 export function StatsGrid({
@@ -40,19 +43,32 @@ export function StatsGrid({
   maxDrawdownPoints,
   circuitBreaker,
   days,
+  ibkrPnl,
+  ibkrPoints,
+  unlinkedFillCount,
 }: StatsGridProps) {
   const showEquity = (maxProfit != null && maxProfit > 0)
     || (maxDrawdown != null && maxDrawdown < 0)
+  const showIbkr = ibkrPnl != null
+
+  // Base: 4 cards (Trades, W/L, Points, Trade P&L)
+  // +1 for IBKR P&L, +2 for equity (peak + drawdown), +1 for circuit breaker
+  let cols = 4
+  if (showIbkr) cols++
+  if (showEquity) cols += 2
+  if (circuitBreaker?.triggered) cols++
+
+  const gridColsClass: Record<number, string> = {
+    4: 'md:grid-cols-4',
+    5: 'md:grid-cols-5',
+    6: 'md:grid-cols-6',
+    7: 'md:grid-cols-7',
+    8: 'md:grid-cols-8',
+  }
 
   return (
     <div
-      className={`grid gap-4 ${
-        circuitBreaker?.triggered
-          ? (showEquity ? 'md:grid-cols-7' : 'md:grid-cols-5')
-          : showEquity
-          ? 'md:grid-cols-6'
-          : 'md:grid-cols-4'
-      }`}
+      className={`grid gap-4 ${gridColsClass[cols] ?? 'md:grid-cols-4'}`}
     >
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
@@ -105,7 +121,7 @@ export function StatsGrid({
 
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-          <CardTitle className='text-sm font-medium'>Total P&L</CardTitle>
+          <CardTitle className='text-sm font-medium'>Trade P&L</CardTitle>
         </CardHeader>
         <CardContent>
           <div className='text-2xl font-bold'>
@@ -113,6 +129,37 @@ export function StatsGrid({
           </div>
         </CardContent>
       </Card>
+
+      {showIbkr && (
+        <Card>
+          <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+            <CardTitle className='text-sm font-medium'>
+              IBKR P&L
+              {unlinkedFillCount != null && unlinkedFillCount > 0 && (
+                <span
+                  className='ml-2 text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                  title={`${unlinkedFillCount} fill${
+                    unlinkedFillCount !== 1 ? 's' : ''
+                  } not linked to a Keryx trade`}
+                >
+                  {unlinkedFillCount} unlinked
+                </span>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className='text-2xl font-bold'>
+              <PnLDisplay value={ibkrPnl!} type='currency' />
+            </div>
+            {ibkrPoints != null && (
+              <p className='text-xs text-muted-foreground'>
+                {ibkrPoints >= 0 ? '+' : ''}
+                {ibkrPoints.toFixed(2)} pts
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {maxProfit != null && maxProfit > 0 && (
         <Card>

@@ -15,7 +15,7 @@ Usage:
 
 import asyncio
 from collections.abc import Callable
-from typing import Optional
+from typing import Optional, Protocol
 
 from ib_async import (
     CommissionReport,
@@ -32,6 +32,12 @@ from ib_async import Trade as IBTrade
 
 from domain.types import BrokerPositionDict, OrderStatusDict
 from utils.logger import log_debug, log_error, log_info, log_warning
+
+
+class FillCallback(Protocol):
+    """Callback for IBKR fill events. from_sync=True when replaying fills on reconnect."""
+
+    def __call__(self, fill: Fill, *, from_sync: bool = False) -> None: ...
 
 
 # Internal ticker → IBKR contract mapping
@@ -65,7 +71,7 @@ class IBKRClient:
         self._reconnect_task: Optional[asyncio.Task[None]] = None
         self._shutting_down: bool = False
         # Fill/execution callbacks
-        self._on_fill_callback: Optional[Callable[[Fill], None]] = None
+        self._on_fill_callback: Optional[FillCallback] = None
         self._on_commission_callback: Optional[
             Callable[[IBTrade, Fill, CommissionReport], None]
         ] = None
@@ -373,7 +379,7 @@ class IBKRClient:
     # Execution / Fill Events
     # =========================================================================
 
-    def set_fill_callback(self, callback: Callable[[Fill], None]) -> None:
+    def set_fill_callback(self, callback: FillCallback) -> None:
         """Register a callback for execution fill events."""
         self._on_fill_callback = callback
 
@@ -418,7 +424,7 @@ class IBKRClient:
             for fill in fills:
                 if self._on_fill_callback:
                     try:
-                        self._on_fill_callback(fill)
+                        self._on_fill_callback(fill, from_sync=True)
                     except Exception as e:  # noqa: BLE001 - callback failure must not crash reconnect
                         log_error(f"Fill sync callback error: {e}")
         except Exception as e:  # noqa: BLE001 - sync failure is non-fatal

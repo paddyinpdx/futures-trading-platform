@@ -59,6 +59,11 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [stats, setStats] = useState<TradeStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(false)
 
+  // IBKR broker P&L (only in non-backtest mode)
+  const [ibkrPnl, setIbkrPnl] = useState<number | null>(null)
+  const [ibkrPoints, setIbkrPoints] = useState<number | null>(null)
+  const [unlinkedFillCount, setUnlinkedFillCount] = useState(0)
+
   // Historical positions (for the positions grid when viewing past dates)
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
 
@@ -98,9 +103,10 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       if (excludeBacktest) {
         // Live-Only mode: bypass Effective State, fetch directly from API
         const dateParam = isToday ? undefined : globalDate
-        const [positionData, statsData] = await Promise.all([
+        const [positionData, statsData, brokerPnl] = await Promise.all([
           api.getClosedPositions(dateParam, true),
           api.getTradeStats(dateParam, true),
+          api.getBrokerDailyPnl(globalDate, 'MES'),
         ])
         if (abortController.signal.aborted) return
         setHistoricalPositions(positionData.trades)
@@ -108,6 +114,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
         backtestRunIdRef.current = statsData.backtest_run_id ?? null
+        setIbkrPnl(brokerPnl.net_pnl)
+        setIbkrPoints(brokerPnl.points)
+        setUnlinkedFillCount(brokerPnl.unlinked_fill_count)
       } else if (isToday) {
         // For today: fetch positions from store + stats from API
         fetchAll()
@@ -117,6 +126,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         backtestRunIdRef.current = statsData.backtest_run_id ?? null
         setHistoricalPositions([])
         setHistoricalOpenPositions([])
+        setIbkrPnl(null)
+        setIbkrPoints(null)
+        setUnlinkedFillCount(0)
       } else {
         // For historical: fetch both positions and stats from API
         const [positionData, statsData] = await Promise.all([
@@ -131,6 +143,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
         backtestRunIdRef.current = statsData.backtest_run_id ?? null
+        setIbkrPnl(null)
+        setIbkrPoints(null)
+        setUnlinkedFillCount(0)
       }
     } catch (error) {
       if (abortController.signal.aborted) return
@@ -299,6 +314,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         maxDrawdownPoints={stats?.max_drawdown_points}
         openCount={stats?.open_count ?? 0}
         carriedOverCount={stats?.carried_over_count ?? 0}
+        ibkrPnl={ibkrPnl}
+        ibkrPoints={ibkrPoints}
+        unlinkedFillCount={unlinkedFillCount}
       />
 
       {/* Trade Alert Types + Exit Breakdown */}

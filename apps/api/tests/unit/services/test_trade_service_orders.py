@@ -244,7 +244,7 @@ class TestCancelBrokerOrdersForTrade:
     @pytest.mark.asyncio
     async def test_cancels_stop_and_places_exit(self, service, mock_ibkr):
         """Close long trade → cancel stop + SELL exit → returns True."""
-        trade = make_trade(direction="long", stop_order_id="101")
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
         result = await service._cancel_broker_orders_for_trade(trade)
 
         assert result is True
@@ -254,7 +254,7 @@ class TestCancelBrokerOrdersForTrade:
     @pytest.mark.asyncio
     async def test_cancels_stop_and_places_exit_short(self, service, mock_ibkr):
         """Close short trade → cancel stop + BUY exit → returns True."""
-        trade = make_trade(direction="short", stop_order_id="102")
+        trade = make_trade(direction="short", stop_order_id="102", entry_order_id="100")
         result = await service._cancel_broker_orders_for_trade(trade)
 
         assert result is True
@@ -264,7 +264,7 @@ class TestCancelBrokerOrdersForTrade:
     @pytest.mark.asyncio
     async def test_no_stop_order_only_places_exit(self, service, mock_ibkr):
         """No stop_order_id → skip cancel, still places exit."""
-        trade = make_trade(direction="long", stop_order_id=None)
+        trade = make_trade(direction="long", stop_order_id=None, entry_order_id="100")
         result = await service._cancel_broker_orders_for_trade(trade)
 
         assert result is True
@@ -298,7 +298,7 @@ class TestCancelBrokerOrdersForTrade:
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
-        trade = make_trade(direction="long", stop_order_id="101")
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
         result = await svc._cancel_broker_orders_for_trade(trade)
 
         assert result is False
@@ -319,7 +319,7 @@ class TestCancelBrokerOrdersForTrade:
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
-        trade = make_trade(direction="long", stop_order_id="101")
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
         result = await svc._cancel_broker_orders_for_trade(trade)
 
         assert result is True
@@ -333,7 +333,7 @@ class TestCancelBrokerOrdersForTrade:
         mock_ibkr.place_market_order = AsyncMock(return_value=500)
         mock_repos.trades.append_exit_order_id = AsyncMock()
 
-        trade = make_trade(direction="long", stop_order_id="101")
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
         result = await service._cancel_broker_orders_for_trade(trade)
 
         assert result is True
@@ -352,10 +352,30 @@ class TestCancelBrokerOrdersForTrade:
         svc.repos = mock_repos
         svc.trade_repo = mock_repos.trades
 
-        trade = make_trade(direction="long", stop_order_id="101")
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id="100")
         await svc._cancel_broker_orders_for_trade(trade)
 
         mock_repos.trades.append_exit_order_id.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_skips_broker_for_paper_trade(self, service, mock_ibkr):
+        """Trade without entry_order_id → no IBKR orders, returns True."""
+        trade = make_trade(direction="long", stop_order_id="101", entry_order_id=None)
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is True
+        mock_ibkr.cancel_order.assert_not_called()
+        mock_ibkr.place_market_order.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_skips_broker_for_empty_entry_order_id(self, service, mock_ibkr):
+        """Trade with empty string entry_order_id → no IBKR orders."""
+        trade = make_trade(direction="short", stop_order_id="102", entry_order_id="")
+        result = await service._cancel_broker_orders_for_trade(trade)
+
+        assert result is True
+        mock_ibkr.cancel_order.assert_not_called()
+        mock_ibkr.place_market_order.assert_not_called()
 
 
 # =============================================================================

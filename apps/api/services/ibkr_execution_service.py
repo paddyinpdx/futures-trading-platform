@@ -32,15 +32,16 @@ class IBKRExecutionService:
         self._exec_repo = TradeExecutionIBKRRepository(db)
         self._trade_repo = TradeRepository(db)
 
-    def on_fill(self, fill: Fill) -> None:
+    def on_fill(self, fill: Fill, *, from_sync: bool = False) -> None:
         """
         Callback for IBKRClient execDetailsEvent.
 
         Schedules async upsert on the running event loop.
+        When from_sync=True (reconnect sync), skips fills that already exist.
         """
         try:
             loop = asyncio.get_running_loop()
-            loop.create_task(self._store_fill(fill))
+            loop.create_task(self._store_fill(fill, skip_existing=from_sync))
         except RuntimeError:
             log_error("No event loop for storing IBKR fill")
 
@@ -56,9 +57,13 @@ class IBKRExecutionService:
         except RuntimeError:
             log_error("No event loop for storing IBKR commission")
 
-    async def _store_fill(self, fill: Fill) -> None:
-        """Persist a fill to the database."""
+    async def _store_fill(self, fill: Fill, *, skip_existing: bool = False) -> None:
+        """Persist a fill to the database. When skip_existing=True, skip if already stored."""
         execution = fill.execution
+
+        if skip_existing and await self._exec_repo.exists(execution.execId):
+            return
+
         symbol = fill.contract.symbol if fill.contract else ""
         keryx_ticker = _IB_TO_KERYX.get(symbol, symbol)
 
@@ -147,13 +152,10 @@ class IBKRExecutionService:
 
     async def _reconcile_exit_fill(self, trade_id: UUID, order_id: int, fill_price: float) -> None:
         """
-        Update trade exit_price if this fill is from an exit order.
+        Update trade exit_price and pnl_points if this fill is from an exit or stop order.
 
-        Entry and stop orders don't need reconciliation here — entry price
-        reconciliation is handled by check_live_orders(), and stop fills
-        close the trade at the stop level already.
-
-        Scope: full closes only (single exit order → update trades.exit_price).
+        Entry price reconciliation is handled by check_live_orders().
+        Stop and exit order fills are reconciled here to capture slippage.
         """
         try:
             trade = await self._trade_repo.get_trade_by_id(trade_id)
@@ -161,22 +163,24 @@ class IBKRExecutionService:
                 return
 
             order_id_str = str(order_id)
-            # Skip if this is an entry or stop order — not an exit fill
+
+            # Skip entry orders — not an exit fill
             if order_id_str == trade.get("entry_order_id"):
                 return
-            if order_id_str == trade.get("stop_order_id"):
-                return
 
-            # This is an exit order fill — reconcile exit price and pnl_points
-            exit_order_ids = trade.get("exit_order_ids", [])
-            if order_id_str in exit_order_ids:
+            # Reconcile stop order fills (slippage) and exit order fills
+            is_stop = order_id_str == trade.get("stop_order_id")
+            is_exit = order_id_str in (trade.get("exit_order_ids") or [])
+
+            if is_stop or is_exit:
                 updated = await self._trade_repo.reconcile_exit_price(trade_id, fill_price)
                 if updated:
                     old_price = trade.get("exit_price")
                     old_pnl = trade.get("pnl_points")
                     new_pnl = updated.get("pnl_points")
+                    fill_type = "stop" if is_stop else "exit"
                     log_info(
-                        f"Reconciled exit for trade {trade_id}: "
+                        f"Reconciled {fill_type} for trade {trade_id}: "
                         f"price {old_price} → {fill_price}, "
                         f"pnl_points {old_pnl} → {new_pnl} (orderId={order_id})"
                     )
@@ -202,10 +206,18 @@ class IBKRExecutionService:
 
         fills = await ibkr_client.get_executions(ticker)
         count = 0
+        skipped = 0
         for fill in fills:
+            exec_id = fill.execution.execId
+            if await self._exec_repo.exists(exec_id):
+                skipped += 1
+                continue
             await self._store_fill(fill)
             count += 1
 
-        if count > 0:
-            log_info(f"Synced {count} IBKR executions (ticker={ticker or 'all'})")
+        if count > 0 or skipped > 0:
+            log_info(
+                f"Synced {count} new IBKR executions, skipped {skipped} existing "
+                f"(ticker={ticker or 'all'})"
+            )
         return count

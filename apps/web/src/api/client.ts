@@ -730,6 +730,7 @@ class KeryxAPI {
     commission: number
     net_pnl: number
     points: number
+    unlinked_fill_count: number
   }> {
     return this.request(`/broker/daily-pnl?date=${date}&ticker=${ticker}`)
   }
