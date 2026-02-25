@@ -321,6 +321,96 @@ class TestPartialCloseTrade:
         )
         assert row["remaining_quantity"] == 3
 
+    @pytest.mark.asyncio
+    async def test_kl_tp_exit_clears_key_level_from_exit_settings(self, db):
+        """KL TP partial close should remove take_profit.key_level from exit_settings."""
+        import json
+
+        exit_settings = json.dumps(
+            {
+                "stop_loss_points": 20.0,
+                "take_profit": {
+                    "key_level": {
+                        "level_name": "D50EMA",
+                        "target_price": 6970.0,
+                        "target_points": 20.0,
+                        "quantity": 1,
+                    },
+                    "remainder": {"enabled": True, "points": 40.0},
+                },
+            }
+        )
+        trade_id = await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6950.0,
+            quantity=2,
+            exit_settings=exit_settings,
+        )
+        service = TradeService(db, _CONFIG)
+
+        await service.partial_close_trade(
+            trade_id=UUID(trade_id),
+            quantity=1,
+            exit_price=6970.0,
+            exit_reason="key_level_tp:D50EMA",
+            time_context=None,
+        )
+
+        # Verify key_level is gone from exit_settings
+        row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        es = row["exit_settings"]
+        if isinstance(es, str):
+            es = json.loads(es)
+        tp = es.get("take_profit", {})
+        assert "key_level" not in tp, "key_level should be removed after KL TP fires"
+        # Other exit settings should be preserved
+        assert tp.get("remainder", {}).get("enabled") is True
+        assert es.get("stop_loss_points") == 20.0
+
+    @pytest.mark.asyncio
+    async def test_non_kl_tp_exit_preserves_key_level(self, db):
+        """Non-KL-TP exit reasons should NOT clear take_profit.key_level."""
+        import json
+
+        exit_settings = json.dumps(
+            {
+                "stop_loss_points": 20.0,
+                "take_profit": {
+                    "key_level": {
+                        "level_name": "D50EMA",
+                        "target_price": 6970.0,
+                        "target_points": 20.0,
+                        "quantity": 1,
+                    },
+                },
+            }
+        )
+        trade_id = await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6950.0,
+            quantity=3,
+            exit_settings=exit_settings,
+        )
+        service = TradeService(db, _CONFIG)
+
+        await service.partial_close_trade(
+            trade_id=UUID(trade_id),
+            quantity=1,
+            exit_price=6990.0,
+            exit_reason="remainder_tp",
+            time_context=None,
+        )
+
+        # Verify key_level is still present
+        row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
+        es = row["exit_settings"]
+        if isinstance(es, str):
+            es = json.loads(es)
+        tp = es.get("take_profit", {})
+        assert "key_level" in tp, "key_level should be preserved for non-KL-TP exits"
+
 
 # =============================================================================
 # Test: check_restrictions

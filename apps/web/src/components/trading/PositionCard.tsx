@@ -270,33 +270,48 @@ export function PositionCard({
             </div>
           </div>
 
-          {/* Scale-out: Partial Exits for open trades */}
-          {!isClosed && isScaleOutTrade(position) && position.partial_exits
-            && position.partial_exits.length > 0 && (
+          {/* Partial Exits for open trades — always shown */}
+          {!isClosed && (
             <div className='border-t pt-2'>
               <div className='text-xs text-muted-foreground mb-1'>Partial Exits</div>
-              <div className='space-y-1'>
-                {position.partial_exits.map((exit: PartialExit) => (
-                  <div key={exit.sequence} className='flex items-center justify-between text-xs'>
-                    <div className='flex items-center gap-2'>
-                      <span className='text-muted-foreground'>{exit.quantity}×</span>
-                      <span>${formatPrice(exit.exit_price)}</span>
-                      <span className={getExitReasonColor(exit.exit_reason)}>
-                        {formatExitReason(exit.exit_reason)}
-                      </span>
-                    </div>
-                    <div className='flex items-center gap-2'>
-                      <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                        {exit.points >= 0 ? '+' : ''}
-                        {exit.points.toFixed(2)} pts
-                      </span>
-                      <span className={exit.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
-                        {exit.pnl_dollars >= 0 ? '+' : ''}${exit.pnl_dollars.toFixed(2)}
-                      </span>
-                    </div>
+              {position.partial_exits && position.partial_exits.length > 0
+                ? (
+                  <div className='space-y-1'>
+                    {position.partial_exits.map((exit: PartialExit) => (
+                      <div
+                        key={exit.sequence}
+                        className='flex items-center justify-between text-xs'
+                      >
+                        <div className='flex items-center gap-2'>
+                          <span className='text-muted-foreground'>{exit.quantity}×</span>
+                          <span>${formatPrice(exit.exit_price)}</span>
+                          <span className={getExitReasonColor(exit.exit_reason)}>
+                            {formatExitReason(exit.exit_reason)}
+                          </span>
+                        </div>
+                        <div className='flex items-center gap-2'>
+                          <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
+                            {exit.points >= 0 ? '+' : ''}
+                            {exit.points.toFixed(2)} pts
+                          </span>
+                          <span
+                            className={exit.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}
+                          >
+                            {exit.pnl_dollars >= 0 ? '+' : ''}${exit.pnl_dollars.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                )
+                : (
+                  <div className='text-xs text-muted-foreground/60 ml-2'>
+                    {(position.scale_out_targets && position.scale_out_targets.length > 0)
+                        || position.price_profit_target
+                      ? 'Pending'
+                      : 'N/A: No target set'}
+                  </div>
+                )}
               {/* Split P&L: Realized + Unrealized */}
               {position.realized_pnl_dollars !== undefined && (
                 <div className='mt-2 pt-2 border-t border-dashed text-xs space-y-1'>
@@ -518,58 +533,56 @@ export function PositionCard({
             )}
           </div>
 
-          {isClosed && !hasExitsBreakdown
-            ? (
-              <div className='text-sm'>
-                <p className='text-muted-foreground'>Exit Reason</p>
-                <p className={cn('font-medium', getExitReasonColor(position.exit_reason || ''))}>
-                  {formatExitReason(position.exit_reason || '')}
-                </p>
-              </div>
-            )
-            : !isClosed && onClose
-            ? (
-              <>
-                <Button
-                  variant='destructive'
-                  size='sm'
-                  className='w-full'
-                  onClick={() => setShowCloseConfirm(true)}
-                >
-                  Close Position
-                </Button>
+          {isClosed && !hasExitsBreakdown && (
+            <div className='text-sm'>
+              <p className='text-muted-foreground'>Exit Reason</p>
+              <p className={cn('font-medium', getExitReasonColor(position.exit_reason || ''))}>
+                {formatExitReason(position.exit_reason || '')}
+              </p>
+            </div>
+          )}
 
-                <ConfirmDialog
-                  open={showCloseConfirm}
-                  onOpenChange={setShowCloseConfirm}
-                  title='Close Position'
-                  description={`Are you sure you want to close this ${position.ticker} ${
-                    direction === 'long' ? 'LONG' : 'SHORT'
-                  } position?`}
-                  confirmText='Close Position'
-                  cancelText='Keep Open'
-                  variant='destructive'
-                  onConfirm={handleClose}
-                  loading={closing}
-                />
+          {!isClosed && onClose && (
+            <>
+              <Button
+                variant='destructive'
+                size='sm'
+                className='w-full'
+                onClick={() => setShowCloseConfirm(true)}
+              >
+                Close Position
+              </Button>
 
-                <PriceTargetEditor
-                  isOpen={showPriceEditor}
-                  onClose={() => setShowPriceEditor(false)}
-                  tradeId={position.id}
-                  ticker={position.ticker}
-                  currentPrice={position.current_price || position.entry_price}
-                  direction={direction}
-                  currentTarget={position.price_profit_target}
-                  currentStop={position.price_stop_loss}
-                  initialMode={priceEditorMode}
-                  emaLevel={position.ema_level}
-                  emaExitEnabled={position.ema_exit_enabled}
-                  onUpdate={() => onClose?.()}
-                />
-              </>
-            )
-            : null}
+              <ConfirmDialog
+                open={showCloseConfirm}
+                onOpenChange={setShowCloseConfirm}
+                title='Close Position'
+                description={`Are you sure you want to close this ${position.ticker} ${
+                  direction === 'long' ? 'LONG' : 'SHORT'
+                } position?`}
+                confirmText='Close Position'
+                cancelText='Keep Open'
+                variant='destructive'
+                onConfirm={handleClose}
+                loading={closing}
+              />
+
+              <PriceTargetEditor
+                isOpen={showPriceEditor}
+                onClose={() => setShowPriceEditor(false)}
+                tradeId={position.id}
+                ticker={position.ticker}
+                currentPrice={position.current_price || position.entry_price}
+                direction={direction}
+                currentTarget={position.price_profit_target}
+                currentStop={position.price_stop_loss}
+                initialMode={priceEditorMode}
+                emaLevel={position.ema_level}
+                emaExitEnabled={position.ema_exit_enabled}
+                onUpdate={() => onClose?.()}
+              />
+            </>
+          )}
         </div>
       </CardContent>
 

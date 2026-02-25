@@ -1799,6 +1799,37 @@ class TradeRepository(BaseRepository):
             trade_id,
         )
 
+    async def clear_key_level_tp(self, trade_id: UUID) -> None:
+        """
+        Remove the resolved key_level target from exit_settings after KL TP fires.
+
+        Prevents the frontend from showing a stale target that has already been executed.
+
+        In backtest mode, only updates cache (final state written at trade close).
+
+        Args:
+            trade_id: The trade UUID
+        """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                exit_settings = cached.get("exit_settings")
+                if isinstance(exit_settings, dict):
+                    tp = exit_settings.get("take_profit")
+                    if isinstance(tp, dict) and "key_level" in tp:
+                        del tp["key_level"]
+            return
+
+        await self.execute(
+            """
+            UPDATE trades
+            SET exit_settings = exit_settings #- '{take_profit,key_level}'
+            WHERE id = $1
+              AND exit_settings->'take_profit' ? 'key_level'
+            """,
+            trade_id,
+        )
+
     async def get_exits_for_trade(self, trade_id: UUID) -> List[TradeExitRow]:
         """
         Get all partial exits for a trade.
