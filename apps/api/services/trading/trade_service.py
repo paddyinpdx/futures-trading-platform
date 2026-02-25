@@ -2269,6 +2269,17 @@ class TradeService:
             if updated_trade:
                 trade = updated_trade
 
+            # Link any orphaned fills that arrived before order IDs were persisted
+            # (race condition: fill callback fires before update_broker_order_ids)
+            order_ids_to_link = [entry_oid]
+            if stop_oid:
+                order_ids_to_link.append(stop_oid)
+            linked = await self.repos.trade_executions_ibkr.link_orphaned_fills(
+                trade["id"], order_ids_to_link, trade["opened_at"]
+            )
+            if linked:
+                log_info(f"Linked {linked} orphaned fill(s) to trade {trade['id']}")
+
         # Log the trade with exit_settings info
         stop_price: Optional[float] = None
         target_price: Optional[float] = None

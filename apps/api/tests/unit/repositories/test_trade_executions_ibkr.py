@@ -7,7 +7,7 @@ using testcontainers with auto-rollback transactions.
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -871,3 +871,122 @@ class TestReconcileExitPrice:
 
         result = await repo.reconcile_exit_price(uuid4(), 6010.50)
         assert result is None
+
+
+class TestLinkOrphanedFills:
+    """Tests for link_orphaned_fills() — retroactive fill-to-trade linking."""
+
+    @pytest.mark.asyncio
+    async def test_links_orphaned_fill_by_order_id(self, db):
+        """Orphaned fill matching order_id and time gets linked to trade."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+        opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
+
+        # Insert orphaned fill (trade_id=None)
+        data = _make_execution_data(
+            exec_id="orphan-001",
+            order_id=35,
+            executed_at=datetime(2026, 2, 10, 15, 0, 5, tzinfo=timezone.utc),
+        )
+        await repo.upsert(data)
+
+        linked = await repo.link_orphaned_fills(trade_id, [35], opened_at)
+        assert linked == 1
+
+        # Verify fill is now linked
+        row = await db.fetchrow(
+            "SELECT trade_id FROM trade_executions_ibkr WHERE exec_id = $1",
+            "orphan-001",
+        )
+        assert row["trade_id"] == trade_id
+
+    @pytest.mark.asyncio
+    async def test_ignores_fills_before_since(self, db):
+        """Fills executed before 'since' are not linked (stale session protection)."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+        opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
+
+        # Insert fill from BEFORE opened_at (stale session)
+        data = _make_execution_data(
+            exec_id="stale-001",
+            order_id=35,
+            executed_at=datetime(2026, 2, 10, 14, 0, 0, tzinfo=timezone.utc),
+        )
+        await repo.upsert(data)
+
+        linked = await repo.link_orphaned_fills(trade_id, [35], opened_at)
+        assert linked == 0
+
+        # Verify fill still orphaned
+        row = await db.fetchrow(
+            "SELECT trade_id FROM trade_executions_ibkr WHERE exec_id = $1",
+            "stale-001",
+        )
+        assert row["trade_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_skips_already_linked_fills(self, db):
+        """Fills already linked to another trade are not re-linked."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_1 = UUID(await insert_test_trade(db))
+        trade_2 = UUID(await insert_test_trade(db))
+        opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
+
+        # Insert fill already linked to trade_1
+        data = _make_execution_data(
+            exec_id="linked-001",
+            order_id=35,
+            trade_id=trade_1,
+            executed_at=datetime(2026, 2, 10, 15, 0, 5, tzinfo=timezone.utc),
+        )
+        await repo.upsert(data)
+
+        linked = await repo.link_orphaned_fills(trade_2, [35], opened_at)
+        assert linked == 0
+
+        # Verify fill still linked to trade_1
+        row = await db.fetchrow(
+            "SELECT trade_id FROM trade_executions_ibkr WHERE exec_id = $1",
+            "linked-001",
+        )
+        assert row["trade_id"] == trade_1
+
+    @pytest.mark.asyncio
+    async def test_links_multiple_order_ids(self, db):
+        """Links fills for both entry and stop order IDs."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+        opened_at = datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
+
+        # Entry fill
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="entry-fill",
+                order_id=35,
+                executed_at=datetime(2026, 2, 10, 15, 0, 5, tzinfo=timezone.utc),
+            )
+        )
+        # Stop fill
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="stop-fill",
+                order_id=36,
+                executed_at=datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        linked = await repo.link_orphaned_fills(trade_id, [35, 36], opened_at)
+        assert linked == 2
+
+    @pytest.mark.asyncio
+    async def test_empty_order_ids_returns_zero(self, db):
+        """Empty order_ids list returns 0 without querying."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+
+        linked = await repo.link_orphaned_fills(
+            trade_id, [], datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
+        )
+        assert linked == 0

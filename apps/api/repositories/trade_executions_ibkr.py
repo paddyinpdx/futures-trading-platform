@@ -4,7 +4,7 @@ IBKR Trade Executions Repository
 Stores and queries IBKR fill/execution data.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Optional, cast
 from uuid import UUID
 
@@ -118,6 +118,36 @@ class TradeExecutionIBKRRepository(BaseRepository):
             realized_pnl,
         )
         return result.endswith("1")
+
+    async def link_orphaned_fills(
+        self, trade_id: UUID, order_ids: list[int], since: datetime
+    ) -> int:
+        """
+        Link orphaned fills (trade_id IS NULL) to a trade by order_id.
+
+        Uses a time filter (executed_at >= since) to avoid matching fills from
+        previous IBKR sessions that reused the same order IDs.
+
+        Returns:
+            Number of fills linked.
+        """
+        if not order_ids:
+            return 0
+        result = await self.execute(
+            """
+            UPDATE trade_executions_ibkr
+            SET trade_id = $1
+            WHERE trade_id IS NULL
+              AND order_id = ANY($2)
+              AND executed_at >= $3
+            """,
+            trade_id,
+            order_ids,
+            since,
+        )
+        # Result is like "UPDATE N"
+        count = int(result.split()[-1])
+        return count
 
     async def get_by_trade_id(self, trade_id: UUID) -> list[TradeExecutionIBKRRow]:
         """Get all executions for a trade, ordered by executed_at."""
