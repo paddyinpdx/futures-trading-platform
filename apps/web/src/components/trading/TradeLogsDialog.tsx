@@ -42,16 +42,25 @@ interface TradeLogsDialogProps {
   direction: string
   quantity: number
   entryPrice: number
+  pnlDollars?: number
 }
 
 function formatLogTime(timestamp: string): string {
   const date = new Date(timestamp)
-  return date.toLocaleTimeString('en-US', {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  const time = date.toLocaleTimeString('en-US', {
     hour: 'numeric',
     minute: '2-digit',
     second: '2-digit',
     hour12: true,
   })
+  return `${month}/${day} ${time}`
+}
+
+function getDateKey(timestamp: string): string {
+  const date = new Date(timestamp)
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
 }
 
 function getLogStyle(message: string): string {
@@ -91,6 +100,54 @@ function getLogStyle(message: string): string {
   return 'text-foreground'
 }
 
+/** Causal priority for same-second sorting (lower = earlier). */
+function getLogPriority(message: string): number {
+  // Strategy — why the trade happened
+  if (message.startsWith('QUALIFIED:') || message.startsWith('KL TP:')) return 0
+  if (message.startsWith('PENDING:')) return 1
+
+  // Lifecycle — trade created
+  if (message.startsWith('OPENED:')) return 5
+
+  // Exit decisions
+  if (message.startsWith('EXIT TRIGGERED:')) return 10
+  if (message.startsWith('CIRCUIT BREAKER:')) return 11
+  if (message.startsWith('PENDING EXPIRED:') || message.startsWith('PENDING INVALIDATED:')) {
+    return 12
+  }
+
+  // Broker plumbing — orders placed/cancelled
+  if (message.startsWith('BROKER ENTRY:')) return 20
+  if (message.startsWith('BROKER STOP CANCELLED:')) return 21
+  if (message.startsWith('BROKER EXIT:')) return 22
+  if (message.startsWith('BROKER STOP MODIFIED:')) return 23
+  if (message.startsWith('BROKER STOP:')) return 24
+
+  // Fills
+  if (message.startsWith('FILL:')) return 30
+  if (message.startsWith('BROKER FILL:')) return 31
+
+  // Manual edits
+  if (message.startsWith('STOP EDITED:') || message.startsWith('TARGET EDITED:')) return 40
+
+  // Monitoring
+  if (message.startsWith('EMA') || message.startsWith('TIGHTER STOP')) return 50
+
+  // Reconciliation
+  if (message.startsWith('EXIT RECONCILED:')) return 60
+
+  // Final outcomes
+  if (message.startsWith('Partial exit')) return 70
+  if (message.startsWith('CLOSED:')) return 80
+
+  return 99
+}
+
+/** Whether a log line is "plumbing" (broker mechanics) that should be indented. */
+function isPlumbingLine(message: string): boolean {
+  return message.startsWith('BROKER ')
+}
+
 function formatFillMessage(ex: IBKRExecution): string {
   const side = ex.side === 'BUY' ? 'BOT' : 'SLD'
   const commission = ex.commission != null ? `, commission: $${ex.commission.toFixed(2)}` : ''
@@ -105,6 +162,7 @@ export function TradeLogsDialog({
   direction,
   quantity,
   entryPrice,
+  pnlDollars,
 }: TradeLogsDialogProps) {
   const [logs, setLogs] = useState<TradeLog[]>([])
   const [backtestRunId, setBacktestRunId] = useState<string | null>(null)
@@ -203,14 +261,11 @@ export function TradeLogsDialog({
       })
     }
 
-    // Sort by timestamp, then logs before fills for same-second (matches real causality)
+    // Sort by timestamp, then causal priority for same-second entries
     entries.sort((a, b) => {
       const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
       if (timeDiff !== 0) return timeDiff
-      // Same second: logs first, then fills
-      if (a.type === 'log' && b.type === 'fill') return -1
-      if (a.type === 'fill' && b.type === 'log') return 1
-      return 0
+      return getLogPriority(a.message) - getLogPriority(b.message)
     })
 
     return entries
@@ -238,6 +293,11 @@ export function TradeLogsDialog({
               <span className='text-muted-foreground'>
                 @ ${formatPrice(entryPrice)}
               </span>
+              {pnlDollars != null && (
+                <span className={pnlDollars >= 0 ? 'text-green-500' : 'text-red-500'}>
+                  {pnlDollars >= 0 ? '+' : ''}${pnlDollars.toFixed(2)}
+                </span>
+              )}
             </DialogTitle>
             <div className='flex items-center gap-3 text-xs shrink-0'>
               <button
@@ -292,14 +352,29 @@ export function TradeLogsDialog({
             )
             : (
               <div className='space-y-2 font-mono text-sm'>
-                {timeline.map((entry) => (
-                  <div key={entry.id} className='flex gap-3 py-1 border-b border-border/50'>
-                    <span className='text-muted-foreground whitespace-nowrap'>
-                      {formatLogTime(entry.timestamp)}
-                    </span>
-                    <span className={getLogStyle(entry.message)}>{entry.message}</span>
-                  </div>
-                ))}
+                {timeline.map((entry, i) => {
+                  const prevEntry = i > 0 ? timeline[i - 1] : null
+                  const showDayBreak = prevEntry
+                    && getDateKey(entry.timestamp) !== getDateKey(prevEntry.timestamp)
+                  return (
+                    <div key={entry.id}>
+                      {showDayBreak && <div className='border-t-2 border-foreground/40 my-2' />}
+                      <div className='flex gap-3 py-1 border-b border-border/50'>
+                        <span className='text-muted-foreground whitespace-nowrap'>
+                          {formatLogTime(entry.timestamp)}
+                        </span>
+                        {isPlumbingLine(entry.message)
+                          ? (
+                            <span className='text-muted-foreground/60'>
+                              <span className='mr-1'>↳</span>
+                              <span className={getLogStyle(entry.message)}>{entry.message}</span>
+                            </span>
+                          )
+                          : <span className={getLogStyle(entry.message)}>{entry.message}</span>}
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             )}
         </div>

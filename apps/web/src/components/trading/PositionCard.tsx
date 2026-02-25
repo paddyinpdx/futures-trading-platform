@@ -581,6 +581,7 @@ export function PositionCard({
         direction={direction}
         quantity={position.initial_quantity ?? position.quantity}
         entryPrice={position.entry_price}
+        pnlDollars={isClosed ? position.pnl_dollars : undefined}
       />
     </Card>
   )
