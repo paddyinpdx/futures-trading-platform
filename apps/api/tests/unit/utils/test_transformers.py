@@ -392,6 +392,170 @@ class TestTransformTargetFields:
         assert result["price_stop_loss"] is None
         assert result["price_profit_target"] is None
 
+    def test_extracts_from_key_level_tp_long(self):
+        """Resolved KL TP for long trade produces correct scale_out_targets and price_profit_target."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "take_profit": {
+                    "key_level": {
+                        "enabled": True,
+                        "quantity": 2,
+                        "target_price": 6018.75,
+                        "target_points": 18.75,
+                        "level_name": "prev_rth_high",
+                        "level_price": 6018.75,
+                    }
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        assert result["scale_out_targets"] == [{"points": 18.75, "quantity": 2, "price": 6018.75}]
+        assert result["price_profit_target"] == 6018.75
+
+    def test_extracts_from_key_level_tp_short(self):
+        """Resolved KL TP for short trade produces correct targets."""
+        trade = {
+            "entry_price": Decimal("6050.00"),
+            "direction": "short",
+            "exit_settings": {
+                "take_profit": {
+                    "key_level": {
+                        "enabled": True,
+                        "quantity": 1,
+                        "target_price": 6030.50,
+                        "target_points": 19.50,
+                        "level_name": "settlement",
+                        "level_price": 6030.50,
+                    }
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        assert result["scale_out_targets"] == [{"points": 19.50, "quantity": 1, "price": 6030.50}]
+        assert result["price_profit_target"] == 6030.50
+
+    def test_key_level_tp_config_only_ignored(self):
+        """Config-only key_level (no target_points) produces no targets."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "take_profit": {
+                    "key_level": {
+                        "enabled": True,
+                        "quantity": 1,
+                    }
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        assert result["scale_out_targets"] is None
+        assert result["price_profit_target"] is None
+
+    def test_key_level_tp_with_zone_health_adjustment(self):
+        """Resolved target with zone_health uses target_price (adjusted), not level_price."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "take_profit": {
+                    "key_level": {
+                        "enabled": True,
+                        "quantity": 2,
+                        "target_price": 6015.00,
+                        "target_points": 15.0,
+                        "level_name": "fvg_zone_upper",
+                        "level_price": 6020.00,
+                        "zone_health": 0.75,
+                    }
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        assert result["scale_out_targets"] == [{"points": 15.0, "quantity": 2, "price": 6015.00}]
+        assert result["price_profit_target"] == 6015.00
+
+    def test_remainder_wins_profit_target_over_key_level_tp(self):
+        """When both remainder and resolved KL TP exist, remainder wins for price_profit_target."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "take_profit": {
+                    "remainder": {"enabled": True, "points": 30},
+                    "key_level": {
+                        "enabled": True,
+                        "quantity": 2,
+                        "target_price": 6018.75,
+                        "target_points": 18.75,
+                        "level_name": "prev_rth_high",
+                        "level_price": 6018.75,
+                    },
+                }
+            },
+        }
+        result = transform_target_fields(trade)
+
+        # remainder sets price_profit_target (6000 + 30 = 6030)
+        assert result["price_profit_target"] == 6030.0
+        # KL TP still populates scale_out_targets
+        assert result["scale_out_targets"] == [{"points": 18.75, "quantity": 2, "price": 6018.75}]
+
+    def test_scale_out_overrides_remainder_profit_target(self):
+        """When both remainder and scale_out exist, scale_out wins for price_profit_target."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "take_profit": {
+                    "remainder": {"enabled": True, "points": 30},
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 40, "quantity": 3}],
+                },
+            },
+        }
+        result = transform_target_fields(trade)
+
+        # scale_out overrides remainder's price_profit_target
+        assert result["price_profit_target"] == 6040.0
+        assert result["scale_out_targets"] == [{"points": 40.0, "quantity": 3, "price": 6040.0}]
+
+    def test_scale_out_overrides_key_level_tp(self):
+        """When both KL TP and scale_out exist, scale_out wins (HLS has its own targets)."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "take_profit": {
+                    "key_level": {
+                        "enabled": True,
+                        "quantity": 2,
+                        "target_price": 6018.75,
+                        "target_points": 18.75,
+                        "level_name": "prev_rth_high",
+                        "level_price": 6018.75,
+                    }
+                },
+                "scale_out": {
+                    "enabled": True,
+                    "targets": [{"points": 40, "quantity": 3}],
+                },
+            },
+        }
+        result = transform_target_fields(trade)
+
+        # scale_out overwrites the KL TP targets
+        assert result["scale_out_targets"] == [{"points": 40.0, "quantity": 3, "price": 6040.0}]
+        assert result["price_profit_target"] == 6040.0
+
 
 class TestTransformPartialExit:
     """Tests for transform_partial_exit function."""

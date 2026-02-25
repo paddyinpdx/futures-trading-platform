@@ -335,6 +335,24 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                             entry_price + points if is_long else entry_price - points
                         )
 
+                # Extract resolved key level TP target
+                kl = take_profit.get("key_level")
+                if kl and isinstance(kl, dict) and "target_points" in kl:
+                    kl_points = safe_float(kl.get("target_points"))
+                    kl_qty_raw = kl.get("quantity", 1)
+                    kl_qty = int(kl_qty_raw) if isinstance(kl_qty_raw, (int, float)) else 1
+                    kl_price = safe_float(kl.get("target_price"))
+                    if kl_qty > 0 and kl_points and kl_price:
+                        scale_out_targets = [
+                            {
+                                "points": kl_points,
+                                "quantity": kl_qty,
+                                "price": round(kl_price, 2),
+                            }
+                        ]
+                        if price_profit_target is None:
+                            price_profit_target = round(kl_price, 2)
+
             # Extract profit targets from scale_out.targets (HLS)
             scale_out = exit_settings.get("scale_out")
             if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
@@ -356,7 +374,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                                     }
                                 )
 
-                    if scale_out_targets and price_profit_target is None:
+                    if scale_out_targets:
                         price_profit_target = scale_out_targets[0]["price"]
 
     return {
