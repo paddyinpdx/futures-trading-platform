@@ -15,6 +15,7 @@ import pytest
 from constants.market import PT_TZ
 from context import TimeContext
 from schemas.system_config import SystemConfig
+from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
 from services.trading.trade_monitoring_service import TradeMonitoringService
 
 
@@ -72,6 +73,14 @@ async def _insert_trade(
         '{"stop_loss": {"static_price": 5900}}',
     )
     return str(trade_id)
+
+
+@pytest.fixture(autouse=True)
+def _skip_trade_logs():
+    """Skip trade log writes — TradeLogRepository needs a pool, tests use a single connection."""
+    enable_skip_mode()
+    yield
+    disable_skip_mode()
 
 
 class TestCircuitBreakerIntegration:

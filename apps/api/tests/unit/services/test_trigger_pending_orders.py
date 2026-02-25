@@ -19,6 +19,7 @@ from uuid import UUID
 import pytest
 
 from schemas.system_config import AccountConfig, SystemConfig
+from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
 from services.trading.trade_service import TradeService
 from tests.unit.conftest import insert_test_trade
 
@@ -26,6 +27,14 @@ _CONFIG = SystemConfig(
     accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES")],
     active_account="Test",
 )
+
+
+@pytest.fixture(autouse=True)
+def _skip_trade_logs():
+    """Skip trade log writes — TradeLogRepository needs a pool, tests use a single connection."""
+    enable_skip_mode()
+    yield
+    disable_skip_mode()
 
 
 # =============================================================================

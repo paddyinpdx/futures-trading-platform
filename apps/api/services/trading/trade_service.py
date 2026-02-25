@@ -581,6 +581,15 @@ class TradeService:
             "🔜",
         )
 
+        # Log to trade_logs
+        pending_logger = TradeLogger(Repositories(self.db))
+        pending_context_time = simulation_timestamp or datetime.now(pytz.UTC)
+        await pending_logger.log(
+            trade["id"],
+            f"PENDING: limit {direction} @ ${limit_price:.2f}",
+            pending_context_time,
+        )
+
         # Publish TradePendingEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
         # Skip during backtesting to avoid noise
         is_backtest = account_name == "Backtest"
@@ -1374,6 +1383,12 @@ class TradeService:
                         f"Pending {direction} order expired: expires_at={expires_at.isoformat()}",
                         "⏰",
                     )
+                    exp_logger = TradeLogger(Repositories(self.db))
+                    await exp_logger.log(
+                        pending["id"],
+                        f"PENDING EXPIRED: time limit reached ({expires_at.isoformat()})",
+                        now,
+                    )
                     continue
 
             # Check for invalidation (e.g., cancel_pending_price violated)
@@ -1393,6 +1408,18 @@ class TradeService:
                     log_info(
                         f"Pending {direction} order invalidated: "
                         f"price ${current_price:.2f} violated cancel_pending_price ${cancel_price_float:.2f}"
+                    )
+                    inv_now = (
+                        time_context.current_time
+                        if time_context and time_context.current_time
+                        else datetime.now(pytz.UTC)
+                    )
+                    inv_logger = TradeLogger(Repositories(self.db))
+                    await inv_logger.log(
+                        pending["id"],
+                        f"PENDING INVALIDATED: price ${current_price:.2f} "
+                        f"violated cancel price ${cancel_price_float:.2f}",
+                        inv_now,
                     )
                     continue  # Don't check for triggering if invalidated
 
@@ -1419,6 +1446,17 @@ class TradeService:
                     f"TradeTriggeredEvent: {ticker} {direction} | "
                     f"limit ${limit_price} hit at ${current_price}",
                     "⚡",
+                )
+                trig_now = (
+                    time_context.current_time
+                    if time_context and time_context.current_time
+                    else datetime.now(pytz.UTC)
+                )
+                trig_logger = TradeLogger(Repositories(self.db))
+                await trig_logger.log(
+                    pending["id"],
+                    f"PENDING TRIGGERED: price ${current_price:.2f} hit limit ${limit_price:.2f}",
+                    trig_now,
                 )
 
         # Resolve simulation timestamp for closed_at (backtest uses sim time)
@@ -1572,6 +1610,12 @@ class TradeService:
                         log_info(
                             f"IBKR stop order {stop_oid} filled @ ${float(stop_fill_price):.2f} "
                             f"for trade {trade['id']} — closing DB trade"
+                        )
+                        stop_logger = TradeLogger(Repositories(self.db))
+                        await stop_logger.log(
+                            trade["id"],
+                            f"IBKR STOP FILLED: orderId={stop_oid} "
+                            f"@ ${float(stop_fill_price):.2f} — closing trade",
                         )
                         try:
                             closed_trade = await self.close_trade(
@@ -2178,6 +2222,7 @@ class TradeService:
                         f"{kl_target['target_price']:.2f} "
                         f"({kl_target['target_points']:.1f}pts{health_str})"
                     )
+                    # Deferred: log to trade_logs after trade is created (see below)
                 elif exit_settings_resolved is not None and tp_dict is not None:
                     # No eligible level found — remove key_level from take_profit
                     tp_dict.pop("key_level", None)
@@ -2357,6 +2402,22 @@ class TradeService:
             target_price=target_price,
             context_time=context_time,
         )
+
+        # Log KL TP target to trade_logs (resolved earlier, deferred until trade exists)
+        if exit_settings_resolved:
+            tp_kl = exit_settings_resolved.get("take_profit")
+            if tp_kl and isinstance(tp_kl, dict):
+                kl_log = tp_kl.get("key_level")
+                if kl_log and isinstance(kl_log, dict) and "target_price" in kl_log:
+                    resolved_kl = cast(ResolvedKeyLevelTargetDict, kl_log)
+                    await logger.log(
+                        trade["id"],
+                        f"KL TP: {resolved_kl['level_name']} @ "
+                        f"${resolved_kl['target_price']:.2f} "
+                        f"({resolved_kl['target_points']:.1f} pts, "
+                        f"qty={resolved_kl['quantity']})",
+                        context_time,
+                    )
 
         # Log initial EMA state if EMA exit is enabled
         if ema_at_open is not None and ema_exit_settings:

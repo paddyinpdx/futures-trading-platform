@@ -232,6 +232,15 @@ class TradeMonitoringService:
                     f"combined loss (limit: ${daily_loss_limit:.0f}), closing {len(open_trades)} trades"
                 )
                 result.circuit_breaker_triggered = True
+                # Log circuit breaker on each affected trade
+                cb_logger = TradeLogger(self.repos)
+                for trade in open_trades:
+                    await cb_logger.log(
+                        trade["id"],
+                        f"CIRCUIT BREAKER: daily loss ${abs(combined_pnl):.0f} "
+                        f"exceeded limit ${daily_loss_limit:.0f}",
+                        current_timestamp,
+                    )
                 # Close ALL open trades (including carryover) to stop all bleeding
                 for trade in open_trades:
                     result.exits.append(

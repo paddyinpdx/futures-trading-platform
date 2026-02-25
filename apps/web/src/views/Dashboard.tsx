@@ -154,19 +154,21 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
   }, [fetchData])
 
-  // Re-fetch stats when positions change (for today only, not in excludeBacktest mode)
+  // Re-fetch stats when positions change (for today only)
   // This ensures stats update when trades open/close via WebSocket
   const openCount = openPositions.length
   const closedCount = closedPositions.length
   useEffect(() => {
-    if (!isToday || excludeBacktest) return
+    if (!isToday) return
     // Skip initial render (fetchData already handles that)
     if (stats === null) return
 
     // Re-fetch stats when position counts change
     const refetchStats = async () => {
       try {
-        const statsData = await api.getTradeStats()
+        const statsData = excludeBacktest
+          ? await api.getTradeStats(undefined, true)
+          : await api.getTradeStats()
         setStats(statsData)
       } catch (error) {
         console.error('Failed to refresh stats:', error)
@@ -206,11 +208,12 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const displayedClosedPositions = useStorePositions ? closedPositions : historicalPositions
   const displayedCarriedOver = useStorePositions ? storeCarriedOver : carriedOverPositions
 
-  // Resolve points/P&L: use real-time WebSocket summary for today (non-excludeBacktest), stats for historical
-  const resolvedPoints = useStorePositions && summary?.total_points !== undefined
+  // Resolve points/P&L: use real-time WebSocket summary for today (any mode), stats for historical
+  // WebSocket summary from get_positions_pnl_update() already shows non-backtest data
+  const resolvedPoints = isToday && summary?.total_points !== undefined
     ? summary.total_points
     : (stats?.total_points ?? 0)
-  const resolvedPnl = useStorePositions && summary
+  const resolvedPnl = isToday && summary
     ? summary.total_pnl_dollars
     : (stats?.total_pnl_dollars ?? 0)
 

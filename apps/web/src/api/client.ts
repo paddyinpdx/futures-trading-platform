@@ -364,6 +364,18 @@ class KeryxAPI {
   }
 
   // Gaps
+  async getActiveGaps(): Promise<
+    Array<{
+      ticker: string
+      distance: number
+      direction: 'up' | 'down'
+      fill_price: number
+      created_at: string
+    }>
+  > {
+    return this.request('/gaps/active')
+  }
+
   async getCurrentGap(ticker: string): Promise<
     {
       ticker: string

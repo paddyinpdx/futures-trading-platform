@@ -18,6 +18,8 @@ from domain.types import TradeExecutionIBKRInput
 from repositories.base import DbConnection
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trades import TradeRepository
+from repositories import Repositories
+from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info
 
 
@@ -29,6 +31,7 @@ class IBKRExecutionService:
     """Captures and stores IBKR execution fills."""
 
     def __init__(self, db: DbConnection) -> None:
+        self._db = db
         self._exec_repo = TradeExecutionIBKRRepository(db)
         self._trade_repo = TradeRepository(db)
 
@@ -184,6 +187,17 @@ class IBKRExecutionService:
                         f"price {old_price} → {fill_price}, "
                         f"pnl_points {old_pnl} → {new_pnl} (orderId={order_id})"
                     )
+                    # Log slippage to trade_logs for UI visibility
+                    if old_price is not None and float(old_price) != fill_price:
+                        slippage = fill_price - float(old_price)
+                        logger = TradeLogger(Repositories(self._db))
+                        await logger.log(
+                            trade_id,
+                            f"EXIT RECONCILED: {fill_type} fill ${fill_price:.2f} "
+                            f"vs expected ${float(old_price):.2f} "
+                            f"({slippage:+.2f} pts slippage), "
+                            f"P&L corrected {old_pnl} → {new_pnl} pts",
+                        )
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")
 

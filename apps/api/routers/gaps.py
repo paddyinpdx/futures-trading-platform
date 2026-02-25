@@ -14,6 +14,14 @@ from utils.validation import parse_date_param
 router = APIRouter(prefix="/gaps", tags=["Gaps"])
 
 
+@router.get("/active", summary="Active Gaps")
+async def get_active_gaps(
+    repos: Repositories = Depends(get_repositories),
+):
+    """All active (unfilled) gaps across all tickers."""
+    return await repos.gaps.get_active_gaps()
+
+
 @router.get("/current", summary="Current Gap")
 async def get_current_gap(
     ticker: str = Query(..., description="Ticker symbol (e.g., MES, MNQ)"),

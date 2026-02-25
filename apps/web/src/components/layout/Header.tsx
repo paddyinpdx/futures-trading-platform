@@ -7,6 +7,7 @@ import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { IBKRExecutionsDialog } from '@/components/trading/IBKRExecutionsDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { AlertTriangle, Settings } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -36,6 +37,9 @@ export function Header() {
     isHistoricalMode,
   } = useSystemStore()
   const isHistorical = isHistoricalMode()
+  // Track trade lifecycle changes to refresh IBKR P&L
+  const closedCount = usePositionsStore(s => s.closedPositions.length)
+  const openCount = usePositionsStore(s => s.openPositions.length)
 
   // IBKR FIFO P&L state
   const [ibkrPnl, setIbkrPnl] = useState<number | null>(null)
@@ -43,6 +47,7 @@ export function Header() {
   const [unlinkedFillCount, setUnlinkedFillCount] = useState(0)
 
   // Fetch IBKR FIFO P&L — always from broker/daily-pnl endpoint
+  // Re-fetches when trades open/close (position counts change)
   useEffect(() => {
     const dateParam = globalDate || getTodayDate()
     // TODO: Use active profile ticker instead of hardcoded MES
@@ -57,7 +62,7 @@ export function Header() {
         setIbkrPoints(null)
         setUnlinkedFillCount(0)
       })
-  }, [globalDate])
+  }, [globalDate, closedCount, openCount])
 
   const pnlLabel = isHistorical && globalDate
     ? `IBKR FIFO P&L for ${formatDate(globalDate)}`

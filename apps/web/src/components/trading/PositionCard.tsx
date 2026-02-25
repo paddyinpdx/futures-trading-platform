@@ -578,6 +578,9 @@ export function PositionCard({
         onClose={() => setShowLogs(false)}
         tradeId={position.id}
         ticker={position.ticker}
+        direction={direction}
+        quantity={position.initial_quantity ?? position.quantity}
+        entryPrice={position.entry_price}
       />
     </Card>
   )

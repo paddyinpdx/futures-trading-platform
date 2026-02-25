@@ -18,15 +18,15 @@ export function useWebSocket() {
       console.error('Failed to enable audio:', error)
     })
 
-    // Fetch current SPX gap on startup
-    api.getCurrentGap('SPX')
-      .then((gap) => {
-        if (gap) {
-          useSystemStore.getState().setGaps([gap])
+    // Fetch all active (unfilled) gaps on startup
+    api.getActiveGaps()
+      .then((gaps) => {
+        if (gaps.length > 0) {
+          useSystemStore.getState().setGaps(gaps)
         }
       })
       .catch((error) => {
-        console.error('Failed to fetch current gap:', error)
+        console.error('Failed to fetch active gaps:', error)
       })
 
     // Load config first, then start scheduler
@@ -219,15 +219,17 @@ export function useWebSocket() {
       },
 
       GapDetectedEvent: (data) => {
-        if (data.ticker === 'SPX') {
-          useSystemStore.getState().setGaps([{
-            ticker: data.ticker,
-            distance: data.gap_size,
-            direction: data.gap_type === 'gap_up' ? 'up' as const : 'down' as const,
-            fill_price: data.previous_close,
-            created_at: data.timestamp,
-          }])
+        const newGap = {
+          ticker: data.ticker,
+          distance: data.gap_size,
+          direction: data.gap_type === 'gap_up' ? 'up' as const : 'down' as const,
+          fill_price: data.previous_close,
+          created_at: data.timestamp,
         }
+        const store = useSystemStore.getState()
+        // Replace existing gap for same ticker, keep others
+        const existing = store.gaps.filter(g => g.ticker !== data.ticker)
+        store.setGaps([...existing, newGap])
       },
 
       // Error Events
