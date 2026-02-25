@@ -546,6 +546,11 @@ class TradeAlertDisqualifiedSubscriber:
                     },
                 )
 
+            # Skip TTS for alerts disqualified because the type is disabled —
+            # the user doesn't want to hear about these at all
+            if event.disqualification_reason.startswith("alert_type_disabled"):
+                return
+
             msg = format_qualification_result_for_tts(
                 source=event.source,
                 direction=event.direction,
