@@ -71,7 +71,12 @@ function getLogStyle(message: string): string {
   ) return 'text-green-400'
 
   // Fills — actual IBKR executions (merged from fills tab)
-  if (message.startsWith('FILL:')) return 'text-teal-400'
+  if (
+    message.startsWith('FILL:') || message.startsWith('SCALE-OUT FILL:')
+    || message.startsWith('EXIT FILL:')
+  ) {
+    return 'text-teal-400'
+  }
 
   // Outcome — trade opened
   if (message.startsWith('OPENED:')) return 'text-blue-400'
@@ -109,7 +114,8 @@ function getLogPriority(message: string): number {
   // Lifecycle — trade created
   if (message.startsWith('OPENED:')) return 5
 
-  // Exit decisions
+  // Exit decisions — user-initiated manual close is the cause, before broker plumbing
+  if (message.startsWith('CLOSED: manual')) return 9
   if (message.startsWith('EXIT TRIGGERED:')) return 10
   if (message.startsWith('CIRCUIT BREAKER:')) return 11
   if (message.startsWith('PENDING EXPIRED:') || message.startsWith('PENDING INVALIDATED:')) {
@@ -125,6 +131,8 @@ function getLogPriority(message: string): number {
 
   // Fills
   if (message.startsWith('FILL:')) return 30
+  if (message.startsWith('SCALE-OUT FILL:')) return 30
+  if (message.startsWith('EXIT FILL:')) return 30
   if (message.startsWith('BROKER FILL:')) return 31
 
   // Manual edits
@@ -148,10 +156,12 @@ function isPlumbingLine(message: string): boolean {
   return message.startsWith('BROKER ')
 }
 
-function formatFillMessage(ex: IBKRExecution): string {
-  const side = ex.side === 'BUY' ? 'BOT' : 'SLD'
+function formatFillMessage(ex: IBKRExecution, label: string = 'FILL'): string {
+  const side = ex.side === 'BOT' || ex.side === 'BUY' ? 'BOT' : 'SLD'
   const commission = ex.commission != null ? `, commission: $${ex.commission.toFixed(2)}` : ''
-  return `FILL: ${side} ${ex.quantity} @ $${formatPrice(ex.price)} (${ex.exchange}${commission})`
+  return `${label}: ${side} ${ex.quantity} @ $${
+    formatPrice(ex.price)
+  } (${ex.exchange}${commission})`
 }
 
 export function TradeLogsDialog({
@@ -252,20 +262,44 @@ export function TradeLogsDialog({
       })
     }
 
+    // Classify fills: entry vs scale-out vs final exit
+    const isEntrySide = (side: string) => {
+      const isBuy = side === 'BOT' || side === 'BUY'
+      return direction === 'long' || direction === 'bullish' ? isBuy : !isBuy
+    }
+    const exitFills = executions.filter(ex => !isEntrySide(ex.side))
+    const lastExitFillId = exitFills.length > 0 ? exitFills[exitFills.length - 1].id : null
+
     for (const ex of executions) {
+      let label: string
+      if (isEntrySide(ex.side)) {
+        label = 'FILL'
+      } else if (ex.id === lastExitFillId) {
+        label = 'EXIT FILL'
+      } else {
+        label = 'SCALE-OUT FILL'
+      }
       entries.push({
         id: ex.id,
         timestamp: ex.executed_at,
-        message: formatFillMessage(ex),
+        message: formatFillMessage(ex, label),
         type: 'fill',
       })
     }
 
-    // Sort by timestamp, then causal priority for same-second entries
+    // Group into 5-second buckets, then sort by causal priority within each bucket.
+    // This handles clock drift between IBKR (broker timestamps) and the API server
+    // (trade log timestamps) which are typically 1-2 seconds apart for the same event.
+    const BUCKET_MS = 5000
     entries.sort((a, b) => {
-      const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-      if (timeDiff !== 0) return timeDiff
-      return getLogPriority(a.message) - getLogPriority(b.message)
+      const aTime = new Date(a.timestamp).getTime()
+      const bTime = new Date(b.timestamp).getTime()
+      const aBucket = Math.floor(aTime / BUCKET_MS)
+      const bBucket = Math.floor(bTime / BUCKET_MS)
+      if (aBucket !== bBucket) return aBucket - bBucket
+      const priorityDiff = getLogPriority(a.message) - getLogPriority(b.message)
+      if (priorityDiff !== 0) return priorityDiff
+      return aTime - bTime
     })
 
     return entries
