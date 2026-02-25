@@ -1,7 +1,6 @@
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
 import { EquityCurveChart } from '@/components/trading/EquityCurveChart'
-import { IBKRExecutionsDialog } from '@/components/trading/IBKRExecutionsDialog'
 import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
 import { PositionCard } from '@/components/trading/PositionCard'
 import { StatsGrid } from '@/components/trading/StatsGrid'
@@ -53,16 +52,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
   const [excludeBacktest, setExcludeBacktest] = useState(true)
-  const [showIBKRExecutions, setShowIBKRExecutions] = useState(false)
-
   // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(false)
-
-  // IBKR broker P&L (only in non-backtest mode)
-  const [ibkrPnl, setIbkrPnl] = useState<number | null>(null)
-  const [ibkrPoints, setIbkrPoints] = useState<number | null>(null)
-  const [unlinkedFillCount, setUnlinkedFillCount] = useState(0)
 
   // Historical positions (for the positions grid when viewing past dates)
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
@@ -103,10 +95,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       if (excludeBacktest) {
         // Live-Only mode: bypass Effective State, fetch directly from API
         const dateParam = isToday ? undefined : globalDate
-        const [positionData, statsData, brokerPnl] = await Promise.all([
+        const [positionData, statsData] = await Promise.all([
           api.getClosedPositions(dateParam, true),
           api.getTradeStats(dateParam, true),
-          api.getBrokerDailyPnl(globalDate, 'MES'),
         ])
         if (abortController.signal.aborted) return
         setHistoricalPositions(positionData.trades)
@@ -114,9 +105,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
         backtestRunIdRef.current = statsData.backtest_run_id ?? null
-        setIbkrPnl(brokerPnl.net_pnl)
-        setIbkrPoints(brokerPnl.points)
-        setUnlinkedFillCount(brokerPnl.unlinked_fill_count)
       } else if (isToday) {
         // For today: fetch positions from store + stats from API
         fetchAll()
@@ -126,9 +114,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         backtestRunIdRef.current = statsData.backtest_run_id ?? null
         setHistoricalPositions([])
         setHistoricalOpenPositions([])
-        setIbkrPnl(null)
-        setIbkrPoints(null)
-        setUnlinkedFillCount(0)
       } else {
         // For historical: fetch both positions and stats from API
         const [positionData, statsData] = await Promise.all([
@@ -143,9 +128,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
         backtestRunIdRef.current = statsData.backtest_run_id ?? null
-        setIbkrPnl(null)
-        setIbkrPoints(null)
-        setUnlinkedFillCount(0)
       }
     } catch (error) {
       if (abortController.signal.aborted) return
@@ -236,69 +218,57 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   return (
     <div className='space-y-6'>
-      {/* Data source selector + IBKR Fills button */}
-      <div className='flex items-center gap-3'>
-        {btRunId && (
-          <div className='flex items-center gap-4'>
-            <label className='flex items-center gap-1.5 cursor-pointer'>
-              <input
-                type='radio'
-                name='data-source'
-                checked={excludeBacktest}
-                onChange={() => setExcludeBacktest(true)}
-                className='accent-emerald-500'
-              />
-              <span
-                className={`text-sm ${
-                  excludeBacktest ? 'text-foreground font-medium' : 'text-muted-foreground'
-                }`}
-              >
-                IBKR
-              </span>
-            </label>
-            <label className='flex items-center gap-1.5 cursor-pointer'>
-              <input
-                type='radio'
-                name='data-source'
-                checked={!excludeBacktest}
-                onChange={() => setExcludeBacktest(false)}
-                className='accent-purple-500'
-              />
-              <span
-                className={`text-sm ${
-                  !excludeBacktest ? 'text-foreground font-medium' : 'text-muted-foreground'
-                }`}
-              >
-                Backtest
-              </span>
-              <span
-                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
-                  excludeBacktest
-                    ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
-                    : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
-                }`}
-                onClick={(e) => {
-                  e.preventDefault()
-                  navigator.clipboard.writeText(btRunId)
-                }}
-                title={`Click to copy: ${btRunId}`}
-              >
-                {btRunId.substring(0, 8)}
-              </span>
-            </label>
-          </div>
-        )}
-        <Button
-          variant='outline'
-          size='sm'
-          onClick={() => setShowIBKRExecutions(true)}
-          disabled={!excludeBacktest}
-          title={!excludeBacktest ? 'IBKR fills not available for backtest trades' : undefined}
-          className={btRunId ? 'ml-auto' : 'ml-auto'}
-        >
-          IBKR Fills
-        </Button>
-      </div>
+      {/* Data source selector */}
+      {btRunId && (
+        <div className='flex items-center gap-5 pl-4'>
+          <label className='flex items-center gap-2 cursor-pointer'>
+            <input
+              type='radio'
+              name='data-source'
+              checked={excludeBacktest}
+              onChange={() => setExcludeBacktest(true)}
+              className='accent-emerald-500'
+            />
+            <span
+              className={`text-base ${
+                excludeBacktest ? 'text-foreground font-semibold' : 'text-muted-foreground'
+              }`}
+            >
+              Actual
+            </span>
+          </label>
+          <label className='flex items-center gap-2 cursor-pointer'>
+            <input
+              type='radio'
+              name='data-source'
+              checked={!excludeBacktest}
+              onChange={() => setExcludeBacktest(false)}
+              className='accent-purple-500'
+            />
+            <span
+              className={`text-base ${
+                !excludeBacktest ? 'text-foreground font-semibold' : 'text-muted-foreground'
+              }`}
+            >
+              Backtest
+            </span>
+            <span
+              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                excludeBacktest
+                  ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
+                  : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
+              }`}
+              onClick={(e) => {
+                e.preventDefault()
+                navigator.clipboard.writeText(btRunId)
+              }}
+              title={`Click to copy: ${btRunId}`}
+            >
+              {btRunId.substring(0, 8)}
+            </span>
+          </label>
+        </div>
+      )}
 
       {/* Stats Row */}
       <StatsGrid
@@ -314,9 +284,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         maxDrawdownPoints={stats?.max_drawdown_points}
         openCount={stats?.open_count ?? 0}
         carriedOverCount={stats?.carried_over_count ?? 0}
-        ibkrPnl={ibkrPnl}
-        ibkrPoints={ibkrPoints}
-        unlinkedFillCount={unlinkedFillCount}
       />
 
       {/* Trade Alert Types + Exit Breakdown */}
@@ -464,13 +431,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         variant='destructive'
         onConfirm={handleCloseAll}
         loading={closingAll}
-      />
-
-      <IBKRExecutionsDialog
-        isOpen={showIBKRExecutions}
-        onClose={() => setShowIBKRExecutions(false)}
-        date={globalDate}
-        ticker='MES'
       />
     </div>
   )
