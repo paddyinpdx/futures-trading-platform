@@ -1,4 +1,3 @@
-import { useSettingsStore } from '@/stores/useSettingsStore'
 import { configService, log } from './config'
 
 /** Trade lifecycle messages that should always play, even during quiet periods. */
@@ -7,45 +6,6 @@ function isTradeLifecycleMessage(alertText: string): boolean {
   return text.includes('opened') || text.includes('closed') || text.includes('pending')
     || text.includes('scaled') || text.includes('triggered') || text.includes('trade alert')
     || text.includes('profile changed')
-}
-
-function shouldPlayAlert(alertText: string): boolean {
-  const settings = useSettingsStore.getState().alertSettings
-  const text = alertText.toLowerCase()
-
-  // Trade lifecycle (opened, closed, pending, scaled, triggered, profile changes)
-  if (
-    text.includes('opened') || text.includes('closed') || text.includes('pending')
-    || text.includes('scaled') || text.includes('triggered') || text.includes('profile changed')
-  ) {
-    return settings.trade_notifications
-  }
-
-  // Qualification results ("trade alert blocked/qualified")
-  if (text.includes('trade alert')) {
-    return settings.trade_notifications
-  }
-
-  // Trade alerts by source (from format_trade_alert_for_tts)
-  if (text.includes('manual reversal')) return settings.rev
-  if (text.includes('reversal')) return settings.rev
-  if (text.includes('moving average cross')) return settings.mac
-  if (text.includes('opening range breakout')) return settings.orb
-  if (text.includes('fvg reversal')) return settings.fvgrev
-  if (text.includes('fvg momentum')) return settings.fvgmo
-  if (text.includes('scalp')) return settings.hls
-
-  // Level alerts (context alerts from TradingView)
-  if (text.includes('poc')) return settings.poc
-  if (text.includes('vah') || text.includes('val')) return settings.vah_val
-  if (text.includes('settlement') || text.includes('sett')) return settings.settlement
-  if (text.includes('rth')) return settings.rth_levels
-  if (text.match(/\b(sma|ema|moving average)\b/) || text.match(/\b\d+\s*ma\b/)) {
-    return settings.ma_levels
-  }
-
-  // Default: play if no specific match
-  return true
 }
 
 export class AudioService {
@@ -106,12 +66,6 @@ export class AudioService {
         log(`🔇 Suppressed (quiet period): ${alertText}`)
         return
       }
-    }
-
-    // Check alert settings filter
-    if (alertText && !shouldPlayAlert(alertText)) {
-      log(`🔇 Suppressed (settings filter): ${alertText}`)
-      return
     }
 
     if (!this.enabled || !this.context) {

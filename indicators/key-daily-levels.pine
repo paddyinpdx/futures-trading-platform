@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
 
-import paddyinpdx/PBUtilsLib/29 as utils
+import paddyinpdx/PBUtilsLib/30 as utils
 import paddyinpdx/PBLevelAlertsLib/5 as LA
 
 // Version tracking
@@ -773,12 +773,6 @@ if show_table and barstate.islast
         create_threshhold_table_cell(t_rth, 2, 7, "H", close, not na(rth.high_curr) ? rth.high_curr : na)
         create_threshhold_table_cell(t_rth, 2, 8, "HB", close, not na(rth.hb_curr) ? rth.hb_curr : na, _neutral_threshold_percentage = 0.2)
         create_threshhold_table_cell(t_rth, 2, 9, "L", close, not na(rth.low_curr) ? rth.low_curr : na)
-
-// ALERTS
-var map<string, int>map_alert_tracker = map.new<string, int>()
-CLEAR_MAP_EVERY_N_MIN = 15
-if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
-    map.clear(map_alert_tracker)
 
 // ============================================================================
 // DATA ALERTS (silent, webhook only)

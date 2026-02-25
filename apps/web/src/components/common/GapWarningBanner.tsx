@@ -17,12 +17,9 @@ export function GapWarningBanner() {
     return gapDateET === todayET
   }
 
-  // Show gaps from today during market hours (any ticker)
-  // Priority: SPX > SPY > others
+  // Show MES gap from today during market hours
   const todayGaps = gaps.filter(gap => isGapFromToday(gap.created_at))
-  const activeGap = todayGaps.find(gap => gap.ticker === 'SPX')
-    || todayGaps.find(gap => gap.ticker === 'SPY')
-    || todayGaps[0]
+  const activeGap = todayGaps.find(gap => gap.ticker === 'MES') || null
 
   if (!activeGap || !marketOpen) return null
 

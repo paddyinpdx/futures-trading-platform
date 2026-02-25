@@ -588,9 +588,11 @@ class TradeAlertTTSSubscriber:
                                 settings.qualification.alert_types, alert_type_key, None
                             )
                             if config and not config.enabled:
+                                log_debug(f"Skipping TTS for disabled alert type: {event.source}")
                                 return
-                    except Exception:  # noqa: BLE001 - graceful fallback
-                        pass
+                    except Exception as e:  # noqa: BLE001 - fail closed: skip TTS if check fails
+                        log_error(f"Error checking alert type enabled status, skipping TTS: {e}")
+                        return
 
             msg = format_trade_alert_for_tts(
                 source=event.source,

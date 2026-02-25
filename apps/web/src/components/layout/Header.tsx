@@ -2,14 +2,13 @@ import { api } from '@/api/client'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
-import { SettingsModal } from '@/components/common/SettingsModal'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { IBKRExecutionsDialog } from '@/components/trading/IBKRExecutionsDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { AlertTriangle, Settings } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 // Format YYYY-MM-DD to readable date
@@ -29,7 +28,6 @@ const getTodayDate = (): string => {
 }
 
 export function Header() {
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const [showFills, setShowFills] = useState(false)
   const {
     tickerPrices,
@@ -159,16 +157,8 @@ export function Header() {
           </div>
           <ConnectionStatus />
           <AudioPlayer />
-          <button
-            onClick={() => setSettingsOpen(true)}
-            className='text-muted-foreground hover:text-foreground transition-colors'
-            aria-label='Settings'
-          >
-            <Settings size={18} />
-          </button>
         </div>
       </div>
-      <SettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <IBKRExecutionsDialog
         isOpen={showFills}
         onClose={() => setShowFills(false)}

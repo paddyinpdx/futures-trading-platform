@@ -1,7 +1,7 @@
 //@version=6
 indicator("PB 2-Day VWAP", overlay=true, max_bars_back=0)
 import liquid-trader/UtilityLibrary/5 as util
-import paddyinpdx/PBUtilsLib/28 as pb_utils
+import paddyinpdx/PBUtilsLib/30 as pb_utils
 
 // ---------------------------------------------------- SETTINGS ---------------------------------------------------- {
 
@@ -108,18 +108,6 @@ if not na(vwapLabel) and not na(vwap2d)
     vwapLabel.set_text_formatting(text.format_bold)
     pb_utils.emphasize_label(vwapLabel, vwapClr, color.white)
 // }
-
-// ALERTS
-[_hour_tz, _minute_tz] = pb_utils.current_hour_and_minute()
-
-var map<string, int>map_alert_tracker = map.new<string, int>()
-CLEAR_MAP_EVERY_N_MIN = 15
-if _minute_tz % CLEAR_MAP_EVERY_N_MIN == 0
-    map.clear(map_alert_tracker)
-
-if barstate.isconfirmed and not na(vwap2d)
-    pb_utils.maybe_trigger_level_alert("2DVW", low, vwap2d, "2d VWAP", map_alert_tracker, 1.5, 10)
-    pb_utils.maybe_trigger_level_alert("2DVW", high, vwap2d, "2d VWAP", map_alert_tracker, 1.5, 10)
 
 // ============================================================================
 // KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)
