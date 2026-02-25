@@ -579,7 +579,7 @@ class TestCheckLiveOrders:
 
     @pytest.mark.asyncio
     async def test_corrects_fill_price_in_db(self, service, mock_repos, mock_ibkr):
-        """Fill price differs from entry → updates DB entry_price."""
+        """Fill price differs from entry → updates DB but does NOT return trade as closed."""
         trade = make_trade(entry_order_id="500", entry_price=6050.0)
         updated_trade = make_trade(entry_order_id="500", entry_price=6050.25)
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
@@ -592,7 +592,9 @@ class TestCheckLiveOrders:
 
         mock_ibkr.get_order_status.assert_called_once_with(500)
         mock_repos.trades.update_entry_price.assert_called_once_with(trade["id"], 6050.25)
-        assert len(result) == 1
+        # Entry price correction should NOT appear in return list — trade is still open.
+        # Callers treat returned trades as closed (TTS announcement, WebSocket).
+        assert result == []
 
     @pytest.mark.asyncio
     async def test_fill_correction_modifies_stop(self, service, mock_repos, mock_ibkr):

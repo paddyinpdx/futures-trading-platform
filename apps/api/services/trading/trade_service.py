@@ -1595,10 +1595,10 @@ class TradeService:
                                     trade["id"], int(stop_oid), new_stop
                                 )
 
-                    if updated_trade:
-                        updated.append(updated_trade)
-                    else:
-                        updated.append(trade)
+                    # NOTE: Do NOT append to `updated` here. This trade is still open —
+                    # only its entry price was corrected. Callers treat `updated` as
+                    # closed trades (TTS, WebSocket), so adding open trades here
+                    # produces a bogus "trade closed, $0 profit" announcement.
 
             # Check if IBKR stop order was triggered/filled directly
             stop_oid = trade.get("stop_order_id")

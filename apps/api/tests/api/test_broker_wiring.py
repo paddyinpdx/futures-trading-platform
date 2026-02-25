@@ -187,7 +187,9 @@ class TestCheckLiveOrdersDB:
 
         result = await svc.check_live_orders("MES")
 
-        assert len(result) == 1
+        # Entry price correction should NOT appear in return list — trade is still open.
+        # Callers treat returned trades as closed (TTS, WebSocket).
+        assert result == []
 
         # Verify DB was updated to fill price
         row = await db_pool.fetchrow("SELECT entry_price FROM trades WHERE id = $1", trade_uuid)
