@@ -63,8 +63,8 @@ export function Header() {
   }, [globalDate, closedCount, openCount])
 
   const pnlLabel = isHistorical && globalDate
-    ? `IBKR FIFO P&L for ${formatDate(globalDate)}`
-    : 'IBKR FIFO P&L'
+    ? `REALIZED P&L for ${formatDate(globalDate)}`
+    : 'REALIZED P&L'
 
   const dateParam = globalDate || getTodayDate()
 

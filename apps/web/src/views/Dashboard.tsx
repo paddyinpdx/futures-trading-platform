@@ -379,17 +379,16 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
               <h2 className='text-2xl font-bold'>Open Positions</h2>
               <div className='flex items-center gap-4'>
                 {isToday && (
-                  <span className='text-base text-muted-foreground'>
+                  <span className='text-[0.9rem] text-muted-foreground'>
                     <img src='/ibkr-logo.png' alt='IBKR' className='inline h-5 w-5 mr-1 -mt-0.5' />
-                    <span className='text-xs text-white font-bold'>IBKR POSITIONS</span>:{' '}
-                    {!ibkrConnected
+                    <span className='text-white font-bold'>IBKR POSITIONS</span>: {!ibkrConnected
                       ? <span className='text-destructive'>Disconnected</span>
                       : ibkrPositions.length === 0
                       ? (
                         <>
                           <span>FLAT</span>
                           {ibkrAgo && (
-                            <span className='inline-block w-16 text-center text-[0.5em]'>
+                            <span className='inline-block w-16 text-center text-[1em]'>
                               {ibkrAgo}
                             </span>
                           )}
@@ -421,7 +420,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                             })}
                           </span>
                           {i === ibkrPositions.length - 1 && ibkrAgo && (
-                            <span className='inline-block w-16 text-center text-[0.5em]'>
+                            <span className='inline-block w-16 text-center text-[1em]'>
                               {ibkrAgo}
                             </span>
                           )}
