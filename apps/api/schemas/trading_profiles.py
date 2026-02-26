@@ -603,6 +603,11 @@ class ProfileSettings(BaseModel):
 
     Note: "Entry" settings are split between qualification and management.restrictions
     in the data model, but presented together in the UI.
+
+    IMPORTANT: When renaming or restructuring fields in this model (or any nested model
+    it references), also update the `path` props on `<Label>` components in
+    apps/web/src/views/TradingProfiles.tsx — these display the JSON property path
+    as tooltips on the Profiles page.
     """
 
     model_config = ConfigDict(extra="forbid")

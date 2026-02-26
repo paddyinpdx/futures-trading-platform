@@ -432,7 +432,7 @@ export function TradingProfiles() {
               <Section title='Position'>
                 <div className='flex items-end gap-3'>
                   <div className='flex flex-col'>
-                    <Label>Ticker</Label>
+                    <Label path='position.ticker'>Ticker</Label>
                     <select
                       value={currentTicker}
                       onChange={(e) => {
@@ -451,7 +451,7 @@ export function TradingProfiles() {
                   </div>
                   <span className='text-2xl text-muted-foreground self-center mt-5'>×</span>
                   <div className='flex flex-col'>
-                    <Label>Qty</Label>
+                    <Label path='position.quantity'>Qty</Label>
                     <input
                       type='number'
                       value={editedSettings.position?.quantity || 1}
@@ -468,7 +468,7 @@ export function TradingProfiles() {
                     />
                   </div>
                   <div className='flex items-center gap-2'>
-                    <Label>Max Open Positions:</Label>
+                    <Label path='management.max_open_trades'>Max Open Positions:</Label>
                     <input
                       type='number'
                       value={editedSettings.management.max_open_trades || 3}
@@ -480,7 +480,7 @@ export function TradingProfiles() {
                     />
                   </div>
                   <div className='flex items-center gap-2'>
-                    <Label>Daily Loss Limit ($):</Label>
+                    <Label path='management.daily_loss_limit'>Daily Loss Limit ($):</Label>
                     <input
                       type='number'
                       value={editedSettings.management.daily_loss_limit ?? ''}
@@ -500,7 +500,7 @@ export function TradingProfiles() {
                     className='flex items-center gap-2'
                     title='Block new auto-trades after this time during RTH (PT). Does not apply during extended hours. Leave empty to disable.'
                   >
-                    <Label>Last Entry (RTH):</Label>
+                    <Label path='management.last_entry_time_during_rth'>Last Entry (RTH):</Label>
                     <input
                       type='time'
                       value={editedSettings.management.last_entry_time_during_rth ?? ''}
@@ -530,7 +530,10 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <Label htmlFor='allow_opening_trades_during_extended_hours'>
+                    <Label
+                      htmlFor='allow_opening_trades_during_extended_hours'
+                      path='management.allow_opening_trades_during_extended_hours'
+                    >
                       Allow opening trades during extended hours
                     </Label>
                   </div>
@@ -546,7 +549,12 @@ export function TradingProfiles() {
                         updateManagement({ close_trades_at_end_of_rth: e.target.checked })}
                       className='h-4 w-4'
                     />
-                    <Label htmlFor='close_trades_at_end_of_rth'>Close trades at end of RTH</Label>
+                    <Label
+                      htmlFor='close_trades_at_end_of_rth'
+                      path='management.close_trades_at_end_of_rth'
+                    >
+                      Close trades at end of RTH
+                    </Label>
                   </div>
                 </div>
               </Section>
@@ -611,9 +619,12 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-white w-40'>
+                    <Label
+                      path='qualification.gates.opposing_zone_wall'
+                      className='text-sm font-medium text-white w-40'
+                    >
                       Opposing Zone Wall
-                    </span>
+                    </Label>
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -638,7 +649,9 @@ export function TradingProfiles() {
 
                     {editedSettings.qualification?.gates?.opposing_zone_wall?.enabled && (
                       <>
-                        <span className='text-sm text-muted-foreground'>Min health</span>
+                        <Label path='qualification.gates.opposing_zone_wall.min_health'>
+                          Min health
+                        </Label>
                         <input
                           type='number'
                           value={editedSettings.qualification?.gates?.opposing_zone_wall?.min_health
@@ -659,7 +672,9 @@ export function TradingProfiles() {
                           min='0'
                           max='1'
                         />
-                        <span className='text-sm text-muted-foreground'>Max distance</span>
+                        <Label path='qualification.gates.opposing_zone_wall.max_distance'>
+                          Max distance
+                        </Label>
                         <input
                           type='number'
                           value={editedSettings.qualification?.gates?.opposing_zone_wall
@@ -703,9 +718,12 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-white w-40'>
+                    <Label
+                      path='qualification.gates.level_congestion'
+                      className='text-sm font-medium text-white w-40'
+                    >
                       Level Congestion
-                    </span>
+                    </Label>
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -744,9 +762,12 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-white w-40'>
+                    <Label
+                      path='qualification.gates.conviction_fading'
+                      className='text-sm font-medium text-white w-40'
+                    >
                       Conviction Fading
-                    </span>
+                    </Label>
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -787,9 +808,12 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-white w-40'>
+                    <Label
+                      path='qualification.gates.duplicate_rev_direction'
+                      className='text-sm font-medium text-white w-40'
+                    >
                       REV: One Per Direction
-                    </span>
+                    </Label>
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -827,9 +851,12 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-white w-40'>
+                    <Label
+                      path='qualification.gates.rev_counter_fvgrev'
+                      className='text-sm font-medium text-white w-40'
+                    >
                       REV Counter-FVGREV
-                    </span>
+                    </Label>
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -853,7 +880,9 @@ export function TradingProfiles() {
 
                     {editedSettings.qualification?.gates?.rev_counter_fvgrev?.enabled && (
                       <>
-                        <span className='text-sm text-muted-foreground'>Max distance</span>
+                        <Label path='qualification.gates.rev_counter_fvgrev.max_distance'>
+                          Max distance
+                        </Label>
                         <input
                           type='number'
                           value={editedSettings.qualification?.gates?.rev_counter_fvgrev
@@ -913,7 +942,9 @@ export function TradingProfiles() {
                               onChange={(e) => updateAlertType(key, e.target.checked)}
                               className='h-4 w-4'
                             />
-                            <span>{label}</span>
+                            <Label path={`qualification.alert_types.${key}`} className='text-sm'>
+                              {label}
+                            </Label>
                             {windows.length < 6 && (
                               <button
                                 type='button'
@@ -989,7 +1020,10 @@ export function TradingProfiles() {
                         updateManagement({ only_close_rev_on_dir_change: e.target.checked })}
                       className='h-4 w-4'
                     />
-                    <Label htmlFor='only_close_rev_on_dir_change'>
+                    <Label
+                      htmlFor='only_close_rev_on_dir_change'
+                      path='management.only_close_rev_on_dir_change'
+                    >
                       Only close same-source trades on direction changes
                     </Label>
                   </div>
@@ -1008,7 +1042,12 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-red-600 w-24'>Stop Loss</span>
+                    <Label
+                      path='management.exit_settings.stop_loss_points'
+                      className='text-sm font-medium text-red-600 w-24'
+                    >
+                      Stop Loss
+                    </Label>
 
                     {editedSettings.management.exit_settings?.stop_loss_points != null && (
                       <>
@@ -1057,7 +1096,12 @@ export function TradingProfiles() {
                         })}
                       className='h-4 w-4'
                     />
-                    <span className='text-sm font-medium text-cyan-600 w-24'>Loss of EMA</span>
+                    <Label
+                      path='management.exit_settings.ema_exit'
+                      className='text-sm font-medium text-cyan-600 w-24'
+                    >
+                      Loss of EMA
+                    </Label>
 
                     {editedSettings.management.exit_settings?.ema_exit?.enabled && (
                       <div className='flex items-center gap-3 text-sm'>
@@ -1136,16 +1180,21 @@ export function TradingProfiles() {
                           })}
                         className='h-4 w-4'
                       />
-                      <span className='text-sm font-medium text-green-600 w-24'>Take Profit</span>
+                      <Label
+                        path='management.exit_settings.take_profit'
+                        className='text-sm font-medium text-green-600 w-24'
+                      >
+                        Take Profit
+                      </Label>
                     </div>
 
                     {editedSettings.management.exit_settings?.take_profit != null && (
                       <div className='ml-7 space-y-2'>
                         {/* Min level distance */}
                         <div className='flex items-center gap-2'>
-                          <span className='text-sm text-muted-foreground'>
+                          <Label path='management.exit_settings.take_profit.min_level_distance_points'>
                             Consider levels at least
-                          </span>
+                          </Label>
                           <input
                             type='number'
                             min='1'
@@ -1196,7 +1245,9 @@ export function TradingProfiles() {
                           {editedSettings.management.exit_settings.take_profit.key_level?.enabled
                             ? (
                               <>
-                                <span className='text-sm text-muted-foreground'>Sell</span>
+                                <Label path='management.exit_settings.take_profit.key_level'>
+                                  Sell
+                                </Label>
                                 <input
                                   type='number'
                                   min='1'
@@ -1226,9 +1277,12 @@ export function TradingProfiles() {
                               </>
                             )
                             : (
-                              <span className='text-sm text-muted-foreground/50'>
+                              <Label
+                                path='management.exit_settings.take_profit.key_level'
+                                className='text-sm text-muted-foreground/50'
+                              >
                                 Sell partial at nearest structural level
-                              </span>
+                              </Label>
                             )}
                         </div>
 
@@ -1258,9 +1312,9 @@ export function TradingProfiles() {
                           {editedSettings.management.exit_settings.take_profit.remainder?.enabled
                             ? (
                               <>
-                                <span className='text-sm text-muted-foreground'>
+                                <Label path='management.exit_settings.take_profit.remainder'>
                                   Sell remainder at
-                                </span>
+                                </Label>
                                 <input
                                   type='number'
                                   min='1'
@@ -1289,9 +1343,12 @@ export function TradingProfiles() {
                               </>
                             )
                             : (
-                              <span className='text-sm text-muted-foreground/50'>
+                              <Label
+                                path='management.exit_settings.take_profit.remainder'
+                                className='text-sm text-muted-foreground/50'
+                              >
                                 Close remaining position at fixed profit target
-                              </span>
+                              </Label>
                             )}
                         </div>
 
@@ -1322,7 +1379,9 @@ export function TradingProfiles() {
                           {editedSettings.management.exit_settings.take_profit.tighter_stop?.enabled
                             ? (
                               <>
-                                <span className='text-sm text-muted-foreground'>Move stop to</span>
+                                <Label path='management.exit_settings.take_profit.tighter_stop'>
+                                  Move stop to
+                                </Label>
                                 <input
                                   type='number'
                                   min='0'
@@ -1376,9 +1435,12 @@ export function TradingProfiles() {
                               </>
                             )
                             : (
-                              <span className='text-sm text-muted-foreground/50'>
+                              <Label
+                                path='management.exit_settings.take_profit.tighter_stop'
+                                className='text-sm text-muted-foreground/50'
+                              >
                                 Tighten stop loss after reaching profit threshold
-                              </span>
+                              </Label>
                             )}
                         </div>
 
@@ -1486,16 +1548,41 @@ function Section(
 }
 
 function Label(
-  { children, className = '', htmlFor }: {
+  { children, className, htmlFor, path }: {
     children: React.ReactNode
     className?: string
     htmlFor?: string
+    path?: string
   },
 ) {
-  return (
-    <label htmlFor={htmlFor} className={`text-sm text-muted-foreground ${className}`}>
+  const label = (
+    <label htmlFor={htmlFor} className={className ?? 'text-sm text-muted-foreground'}>
       {children}
     </label>
+  )
+  if (!path) return label
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>{label}</TooltipTrigger>
+        <TooltipContent
+          side='top'
+          className='bg-blue-600 text-white border-blue-600 font-mono text-xs'
+        >
+          <span className='inline-flex items-center gap-1.5'>
+            {path}
+            <Copy
+              size={11}
+              className='cursor-pointer opacity-70 hover:opacity-100 shrink-0'
+              onClick={(e) => {
+                e.stopPropagation()
+                navigator.clipboard.writeText(path)
+              }}
+            />
+          </span>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 
