@@ -118,7 +118,8 @@ export function Header() {
                 </button>
                 <div className='flex flex-col items-center'>
                   <div className='flex items-center gap-1.5'>
-                    <span className='text-xs text-muted-foreground'>{pnlLabel}</span>
+                    <img src='/ibkr-logo.png' alt='IBKR' className='inline h-4 w-4 -mt-0.5' />
+                    <span className='text-xs text-white font-bold'>{pnlLabel}</span>
                     {unlinkedFillCount > 0 && (
                       <TooltipProvider>
                         <Tooltip>

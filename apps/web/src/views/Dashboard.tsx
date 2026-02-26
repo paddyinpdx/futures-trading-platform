@@ -380,36 +380,51 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
               <div className='flex items-center gap-4'>
                 {isToday && (
                   <span className='text-base text-muted-foreground'>
-                    IBKR Positions: {!ibkrConnected
-                      ? <span className='text-yellow-500'>Disconnected</span>
+                    <img src='/ibkr-logo.png' alt='IBKR' className='inline h-5 w-5 mr-1 -mt-0.5' />
+                    <span className='text-xs text-white font-bold'>IBKR POSITIONS</span>:{' '}
+                    {!ibkrConnected
+                      ? <span className='text-destructive'>Disconnected</span>
                       : ibkrPositions.length === 0
                       ? (
                         <>
                           <span>FLAT</span>
-                          {ibkrAgo && <span>· {ibkrAgo}</span>}
+                          {ibkrAgo && (
+                            <span className='inline-block w-16 text-center text-[0.5em]'>
+                              {ibkrAgo}
+                            </span>
+                          )}
                         </>
                       )
                       : ibkrPositions.map((p, i) => (
                         <span key={p.ticker}>
                           {i > 0 && ' | '}
-                          {p.ticker} {p.quantity > 0 ? 'LONG' : 'SHORT'} {Math.abs(p.quantity)}
+                          {p.ticker}{' '}
+                          <span className={p.quantity > 0 ? 'text-green-500' : 'text-destructive'}>
+                            {p.quantity > 0 ? 'LONG' : 'SHORT'}
+                          </span>{' '}
+                          {Math.abs(p.quantity)}
                           {' · '}
                           Avg ${p.avg_cost.toLocaleString(undefined, {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,
                           })}
                           {' · '}
-                          Unrl{' '}
                           <span
-                            className={p.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}
+                            className={p.unrealized_pnl >= 0
+                              ? 'text-green-500'
+                              : 'text-destructive'}
                           >
-                            {p.unrealized_pnl >= 0 ? '+' : ''}
-                            {p.unrealized_pnl.toLocaleString(undefined, {
+                            {p.unrealized_pnl >= 0 ? '+$' : '-$'}
+                            {Math.abs(p.unrealized_pnl).toLocaleString(undefined, {
                               minimumFractionDigits: 2,
                               maximumFractionDigits: 2,
                             })}
                           </span>
-                          {i === ibkrPositions.length - 1 && ibkrAgo && <span>· {ibkrAgo}</span>}
+                          {i === ibkrPositions.length - 1 && ibkrAgo && (
+                            <span className='inline-block w-16 text-center text-[0.5em]'>
+                              {ibkrAgo}
+                            </span>
+                          )}
                         </span>
                       ))}
                   </span>
