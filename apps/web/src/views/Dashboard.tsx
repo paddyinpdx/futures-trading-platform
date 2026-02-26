@@ -52,6 +52,14 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
   const [excludeBacktest, setExcludeBacktest] = useState(true)
+
+  // IBKR Positions state
+  const [ibkrPositions, setIbkrPositions] = useState<
+    Array<{ ticker: string; quantity: number; avg_cost: number; unrealized_pnl: number }>
+  >([])
+  const [ibkrConnected, setIbkrConnected] = useState(false)
+  const [ibkrLastUpdated, setIbkrLastUpdated] = useState<Date | null>(null)
+  const [ibkrAgo, setIbkrAgo] = useState('')
   // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(false)
@@ -177,6 +185,49 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     refetchStats()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
   }, [isToday, excludeBacktest, openCount, closedCount])
+
+  // IBKR Positions polling — every 5s when viewing today
+  useEffect(() => {
+    if (!isToday) {
+      setIbkrPositions([])
+      setIbkrConnected(false)
+      setIbkrLastUpdated(null)
+      setIbkrAgo('')
+      return
+    }
+
+    let cancelled = false
+    const fetchPositions = async () => {
+      try {
+        const data = await api.getBrokerPositions()
+        if (cancelled) return
+        setIbkrPositions(data.positions)
+        setIbkrConnected(data.connected)
+        setIbkrLastUpdated(new Date())
+      } catch {
+        // Silent — don't disrupt dashboard for IBKR polling failures
+      }
+    }
+
+    fetchPositions()
+    const interval = setInterval(fetchPositions, 5000)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [isToday])
+
+  // IBKR "ago" timer — updates relative time every second
+  useEffect(() => {
+    if (!ibkrLastUpdated) return
+    const update = () => {
+      const secs = Math.floor((Date.now() - ibkrLastUpdated.getTime()) / 1000)
+      setIbkrAgo(secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ago`)
+    }
+    update()
+    const interval = setInterval(update, 1000)
+    return () => clearInterval(interval)
+  }, [ibkrLastUpdated])
 
   const handleCloseAll = async () => {
     setClosingAll(true)
@@ -334,14 +385,52 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           <div>
             <div className='flex items-center justify-between mb-4'>
               <h2 className='text-2xl font-bold'>Open Positions</h2>
-              {isToday && openPositions.length > 0 && (
-                <Button
-                  variant='destructive'
-                  onClick={() => setShowCloseAllConfirm(true)}
-                >
-                  Close All
-                </Button>
-              )}
+              <div className='flex items-center gap-4'>
+                {isToday && (
+                  <span className='text-base text-muted-foreground'>
+                    IBKR Positions: {!ibkrConnected
+                      ? <span className='text-yellow-500'>Disconnected</span>
+                      : ibkrPositions.length === 0
+                      ? (
+                        <>
+                          <span>FLAT</span>
+                          {ibkrAgo && <span>· {ibkrAgo}</span>}
+                        </>
+                      )
+                      : ibkrPositions.map((p, i) => (
+                        <span key={p.ticker}>
+                          {i > 0 && ' | '}
+                          {p.ticker} {p.quantity > 0 ? 'LONG' : 'SHORT'} {Math.abs(p.quantity)}
+                          {' · '}
+                          Avg ${p.avg_cost.toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                          {' · '}
+                          Unrl{' '}
+                          <span
+                            className={p.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}
+                          >
+                            {p.unrealized_pnl >= 0 ? '+' : ''}
+                            {p.unrealized_pnl.toLocaleString(undefined, {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                          </span>
+                          {i === ibkrPositions.length - 1 && ibkrAgo && <span>· {ibkrAgo}</span>}
+                        </span>
+                      ))}
+                  </span>
+                )}
+                {isToday && openPositions.length > 0 && (
+                  <Button
+                    variant='destructive'
+                    onClick={() => setShowCloseAllConfirm(true)}
+                  >
+                    Close All
+                  </Button>
+                )}
+              </div>
             </div>
 
             {displayedOpenPositions.length === 0

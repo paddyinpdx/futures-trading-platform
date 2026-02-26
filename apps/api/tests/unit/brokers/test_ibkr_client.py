@@ -943,16 +943,17 @@ class TestIBKRClientCancelAllOpenOrders:
 
 
 class TestIBKRClientGetPositions:
-    """Tests for IBKRClient.get_positions()."""
+    """Tests for IBKRClient.get_positions() using IB.portfolio()."""
 
     @pytest.mark.asyncio
     async def test_returns_mapped_positions(self, connected_client, mock_ib):
-        """Positions with known tickers → mapped to Keryx tickers."""
-        pos = MagicMock()
-        pos.contract.symbol = "MES"
-        pos.position = 2
-        pos.avgCost = 6050.0
-        mock_ib.positions.return_value = [pos]
+        """Portfolio items with known tickers → mapped to Keryx tickers with unrealized P&L."""
+        item = MagicMock()
+        item.contract.symbol = "MES"
+        item.position = 2
+        item.averageCost = 6050.0
+        item.unrealizedPNL = 192.50
+        mock_ib.portfolio.return_value = [item]
 
         result = await connected_client.get_positions()
 
@@ -960,15 +961,17 @@ class TestIBKRClientGetPositions:
         assert result[0]["ticker"] == "MES"
         assert result[0]["quantity"] == 2
         assert result[0]["avg_cost"] == 6050.0
+        assert result[0]["unrealized_pnl"] == 192.50
 
     @pytest.mark.asyncio
     async def test_ignores_unknown_symbols(self, connected_client, mock_ib):
-        """Positions for unknown symbols → filtered out."""
-        pos = MagicMock()
-        pos.contract.symbol = "AAPL"
-        pos.position = 100
-        pos.avgCost = 150.0
-        mock_ib.positions.return_value = [pos]
+        """Portfolio items for unknown symbols → filtered out."""
+        item = MagicMock()
+        item.contract.symbol = "AAPL"
+        item.position = 100
+        item.averageCost = 150.0
+        item.unrealizedPNL = 50.0
+        mock_ib.portfolio.return_value = [item]
 
         result = await connected_client.get_positions()
 
@@ -976,12 +979,13 @@ class TestIBKRClientGetPositions:
 
     @pytest.mark.asyncio
     async def test_ignores_zero_positions(self, connected_client, mock_ib):
-        """Zero-quantity positions → filtered out."""
-        pos = MagicMock()
-        pos.contract.symbol = "MES"
-        pos.position = 0
-        pos.avgCost = 6050.0
-        mock_ib.positions.return_value = [pos]
+        """Zero-quantity portfolio items → filtered out."""
+        item = MagicMock()
+        item.contract.symbol = "MES"
+        item.position = 0
+        item.averageCost = 6050.0
+        item.unrealizedPNL = 0.0
+        mock_ib.portfolio.return_value = [item]
 
         result = await connected_client.get_positions()
 
@@ -995,3 +999,118 @@ class TestIBKRClientGetPositions:
         result = await client.get_positions()
 
         assert result == []
+
+    @pytest.mark.asyncio
+    async def test_negative_position_short(self, connected_client, mock_ib):
+        """Negative position (short) → quantity is negative."""
+        item = MagicMock()
+        item.contract.symbol = "MES"
+        item.position = -1
+        item.averageCost = 6100.0
+        item.unrealizedPNL = -75.0
+        mock_ib.portfolio.return_value = [item]
+
+        result = await connected_client.get_positions()
+
+        assert len(result) == 1
+        assert result[0]["quantity"] == -1
+        assert result[0]["unrealized_pnl"] == -75.0
+
+
+# =============================================================================
+# GET /broker/positions Endpoint Tests
+# =============================================================================
+
+
+class TestBrokerPositionsEndpoint:
+    """Tests for GET /broker/positions endpoint (routers/broker.py)."""
+
+    @pytest.mark.asyncio
+    async def test_returns_positions_when_connected(self):
+        """Connected IBKR with positions → returns positions list + connected=True."""
+        from routers.broker import get_broker_positions
+
+        mock_client = AsyncMock()
+        mock_client.is_connected.return_value = True
+        mock_client.get_positions.return_value = [
+            {
+                "ticker": "MES",
+                "quantity": 2,
+                "avg_cost": 6050.0,
+                "unrealized_pnl": 192.50,
+            }
+        ]
+
+        # The endpoint does `from main import _get_ibkr_client` inside the function body,
+        # so we patch it on `main`.
+        with patch("main._get_ibkr_client", return_value=mock_client):
+            result = await get_broker_positions()
+
+        assert result.connected is True
+        assert len(result.positions) == 1
+        assert result.positions[0].ticker == "MES"
+        assert result.positions[0].quantity == 2
+        assert result.positions[0].avg_cost == 6050.0
+        assert result.positions[0].unrealized_pnl == 192.50
+
+    @pytest.mark.asyncio
+    async def test_returns_disconnected_when_client_none(self):
+        """No IBKR client → connected=False, empty positions."""
+        from routers.broker import get_broker_positions
+
+        with patch("main._get_ibkr_client", return_value=None):
+            result = await get_broker_positions()
+
+        assert result.connected is False
+        assert result.positions == []
+
+    @pytest.mark.asyncio
+    async def test_returns_disconnected_when_not_connected(self):
+        """IBKR client exists but not connected → connected=False, empty positions."""
+        from routers.broker import get_broker_positions
+
+        mock_client = MagicMock()
+        mock_client.is_connected.return_value = False
+
+        with patch("main._get_ibkr_client", return_value=mock_client):
+            result = await get_broker_positions()
+
+        assert result.connected is False
+        assert result.positions == []
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_when_flat(self):
+        """Connected but no positions (flat) → connected=True, empty list."""
+        from routers.broker import get_broker_positions
+
+        mock_client = AsyncMock()
+        mock_client.is_connected.return_value = True
+        mock_client.get_positions.return_value = []
+
+        with patch("main._get_ibkr_client", return_value=mock_client):
+            result = await get_broker_positions()
+
+        assert result.connected is True
+        assert result.positions == []
+
+    @pytest.mark.asyncio
+    async def test_multiple_positions(self):
+        """Multiple portfolio items → all returned."""
+        from routers.broker import get_broker_positions
+
+        mock_client = AsyncMock()
+        mock_client.is_connected.return_value = True
+        mock_client.get_positions.return_value = [
+            {"ticker": "MES", "quantity": 2, "avg_cost": 6050.0, "unrealized_pnl": 100.0},
+            {"ticker": "MNQ", "quantity": -1, "avg_cost": 21000.0, "unrealized_pnl": -50.0},
+        ]
+
+        with patch("main._get_ibkr_client", return_value=mock_client):
+            result = await get_broker_positions()
+
+        assert result.connected is True
+        assert len(result.positions) == 2
+        assert result.positions[0].ticker == "MES"
+        assert result.positions[1].ticker == "MNQ"
+        assert result.positions[1].quantity == -1
+        assert result.positions[1].unrealized_pnl == -50.0

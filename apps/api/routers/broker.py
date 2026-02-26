@@ -9,11 +9,44 @@ from datetime import date
 from fastapi import APIRouter, Depends, Query
 
 from repositories import Repositories
-from schemas.responses import BrokerDailyPnlResponse, BrokerExecutionsResponse, BrokerSyncResponse
+from schemas.responses import (
+    BrokerDailyPnlResponse,
+    BrokerExecutionsResponse,
+    BrokerPositionsResponse,
+    BrokerSyncResponse,
+)
 from utils.dependencies import get_repositories
 from utils.instruments import get_contract_multiplier
 
 router = APIRouter(prefix="/broker", tags=["Broker"])
+
+
+@router.get(
+    "/positions",
+    summary="IBKR Portfolio Positions",
+    response_model=BrokerPositionsResponse,
+)
+async def get_broker_positions() -> BrokerPositionsResponse:
+    """Get current IBKR portfolio positions with unrealized P&L."""
+    from main import _get_ibkr_client
+
+    ibkr_client = _get_ibkr_client()
+    if ibkr_client is None or not ibkr_client.is_connected():
+        return BrokerPositionsResponse(positions=[], connected=False)
+
+    positions = await ibkr_client.get_positions()
+    return BrokerPositionsResponse(
+        positions=[
+            {
+                "ticker": p["ticker"],
+                "quantity": p["quantity"],
+                "avg_cost": p["avg_cost"],
+                "unrealized_pnl": p["unrealized_pnl"],
+            }
+            for p in positions
+        ],
+        connected=True,
+    )
 
 
 @router.get(

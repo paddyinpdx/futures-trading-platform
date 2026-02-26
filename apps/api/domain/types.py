@@ -105,6 +105,7 @@ class BrokerPositionDict(TypedDict):
     ticker: str  # Keryx ticker (e.g., "MES")
     quantity: int  # Net position (positive=long, negative=short)
     avg_cost: float  # Average cost per contract
+    unrealized_pnl: float  # Unrealized P&L from IBKR portfolio
 
 
 class TradeRow(TypedDict, total=False):

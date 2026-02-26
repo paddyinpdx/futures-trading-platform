@@ -500,13 +500,16 @@ class IBKRClient:
 
     async def get_positions(self) -> list[BrokerPositionDict]:
         """
-        Get current positions from IBKR.
+        Get current positions from IBKR portfolio.
+
+        Uses IB.portfolio() instead of IB.positions() to get unrealized P&L
+        and market price in addition to quantity and average cost.
 
         Returns positions as Keryx-ticker-mapped dicts. Only returns positions
         for tickers in _CONTRACT_MAP (MES, MNQ).
 
         Returns:
-            List of BrokerPositionDict with ticker, quantity, avg_cost
+            List of BrokerPositionDict with ticker, quantity, avg_cost, unrealized_pnl
         """
         if not self.is_connected():
             return []
@@ -516,17 +519,18 @@ class IBKRClient:
         ib_to_keryx: dict[str, str] = {k: k for k in _CONTRACT_MAP}
 
         try:
-            positions = self._ib.positions()
+            portfolio_items = self._ib.portfolio()
             result: list[BrokerPositionDict] = []
-            for pos in positions:
-                ib_symbol = pos.contract.symbol
+            for item in portfolio_items:
+                ib_symbol = item.contract.symbol
                 keryx_ticker = ib_to_keryx.get(ib_symbol)
-                if keryx_ticker and pos.position != 0:
+                if keryx_ticker and item.position != 0:
                     result.append(
                         BrokerPositionDict(
                             ticker=keryx_ticker,
-                            quantity=int(pos.position),
-                            avg_cost=float(pos.avgCost),
+                            quantity=int(item.position),
+                            avg_cost=float(item.averageCost),
+                            unrealized_pnl=float(item.unrealizedPNL),
                         )
                     )
             return result

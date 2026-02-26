@@ -735,6 +735,18 @@ class KeryxAPI {
     return this.request(`/broker/executions/sync${params}`, { method: 'POST' })
   }
 
+  async getBrokerPositions(): Promise<{
+    positions: Array<{
+      ticker: string
+      quantity: number
+      avg_cost: number
+      unrealized_pnl: number
+    }>
+    connected: boolean
+  }> {
+    return this.request('/broker/positions', undefined, false, true)
+  }
+
   async getBrokerDailyPnl(date: string, ticker: string): Promise<{
     date: string
     ticker: string

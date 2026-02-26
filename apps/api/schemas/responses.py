@@ -688,6 +688,22 @@ class BrokerDailyPnlResponse(BaseModel):
     )
 
 
+class BrokerPositionItem(BaseModel):
+    """Single IBKR portfolio position."""
+
+    ticker: str = Field(description="Keryx ticker (e.g., MES)")
+    quantity: int = Field(description="Net position (positive=long, negative=short)")
+    avg_cost: float = Field(description="Average cost per contract")
+    unrealized_pnl: float = Field(description="Unrealized P&L from IBKR")
+
+
+class BrokerPositionsResponse(BaseModel):
+    """Current IBKR portfolio positions."""
+
+    positions: list[BrokerPositionItem] = Field(description="List of portfolio positions")
+    connected: bool = Field(description="Whether IBKR Gateway is connected")
+
+
 # --- Position Responses ---
 
 
