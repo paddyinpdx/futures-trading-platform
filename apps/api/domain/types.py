@@ -1109,7 +1109,6 @@ class BacktestParamsDict(TypedDict, total=False):
     # Optional - added conditionally
     backtest_run_id: str
     skip_qualification: bool
-    hls_config: dict[str, object]  # HLS detection config for backtest (levels, travel, threshold)
 
 
 # =============================================================================
