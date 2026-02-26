@@ -57,15 +57,15 @@ class TestFormatTradeAlertForTts:
 
     def test_hls_bullish(self):
         msg = format_trade_alert_for_tts(
-            "HLS", "MES", "bullish", 6950.25, "HLS|MES|bullish|PrevHigh|6950.25"
+            "HLS", "MES", "bullish", 6950.25, "HLS|MES|bullish|Prior RTH High touch at 6950.25"
         )
-        assert msg == "MES bullish previous RTH High scalp at 6950"
+        assert msg == "MES bullish prior rth high scalp at 6950"
 
     def test_hls_bearish(self):
         msg = format_trade_alert_for_tts(
-            "HLS", "MES", "bearish", 6040.0, "HLS|MES|bearish|PrevLow|6040"
+            "HLS", "MES", "bearish", 6040.0, "HLS|MES|bearish|Prior RTH Low touch at 6040.00"
         )
-        assert msg == "MES bearish previous RTH Low scalp at 6040"
+        assert msg == "MES bearish prior rth low scalp at 6040"
 
     def test_no_direction(self):
         msg = format_trade_alert_for_tts("REV", "MES", None, 6935.0, "REV|MES||Pin Bar|78|6935")

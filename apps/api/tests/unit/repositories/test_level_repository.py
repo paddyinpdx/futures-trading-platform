@@ -20,11 +20,11 @@ class TestGetCurrentLevels:
 
         levels = await repo.get_current_levels("SPX")
 
-        # Should have 3 unique levels for SPX: PrevHigh, PrevLow, 5m8EMA
+        # Should have 3 unique levels for SPX: prior_rth_high, prior_rth_low, 5m8EMA
         assert len(levels) == 3
 
-        # Find PrevHigh - should be the newer one (6055.00, not 6050.25)
-        prev_high = next(l for l in levels if l["name"] == "PrevHigh")
+        # Find prior_rth_high - should be the newer one (6055.00, not 6050.25)
+        prev_high = next(l for l in levels if l["name"] == "prior_rth_high")
         assert float(prev_high["price"]) == 6055.00
 
     @pytest.mark.asyncio
@@ -35,7 +35,7 @@ class TestGetCurrentLevels:
         spy_levels = await repo.get_current_levels("SPY")
 
         assert len(spy_levels) == 1
-        assert spy_levels[0]["name"] == "PrevHigh"
+        assert spy_levels[0]["name"] == "prior_rth_high"
         assert float(spy_levels[0]["price"]) == 605.00
 
     @pytest.mark.asyncio
@@ -73,10 +73,10 @@ class TestGetLevelByName:
         """Should return the level when it exists."""
         repo = LevelRepository(db_with_sample_data)
 
-        level = await repo.get_level_by_name("SPX", "PrevLow")
+        level = await repo.get_level_by_name("SPX", "prior_rth_low")
 
         assert level is not None
-        assert level["name"] == "PrevLow"
+        assert level["name"] == "prior_rth_low"
         assert float(level["price"]) == 5980.50
 
     @pytest.mark.asyncio
@@ -110,12 +110,12 @@ class TestGetLevelsNearPrice:
         """Should not return levels outside the threshold."""
         repo = LevelRepository(db_with_sample_data)
 
-        # Price 6000, threshold 5 should not find PrevHigh (6055) or PrevLow (5980.50)
+        # Price 6000, threshold 5 should not find prior_rth_high (6055) or prior_rth_low (5980.50)
         levels = await repo.get_levels_near_price("SPX", 6000.00, threshold=5.0)
 
         level_names = [l["name"] for l in levels]
-        assert "PrevHigh" not in level_names
-        assert "PrevLow" not in level_names
+        assert "prior_rth_high" not in level_names
+        assert "prior_rth_low" not in level_names
 
     @pytest.mark.asyncio
     async def test_orders_by_distance(self, db_with_sample_data):

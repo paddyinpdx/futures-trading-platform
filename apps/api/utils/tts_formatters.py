@@ -62,11 +62,14 @@ def format_trade_alert_for_tts(
     """
     # Build source name
     if source == "HLS":
-        # Extract level from message: "HLS|MES|bullish|PrevHigh|6950.25"
+        # Extract level from message: "HLS|MES|bearish|Prior RTH High touch at 6050.25"
         parts = message.split("|")
-        level = parts[3] if len(parts) > 3 else "level"
-        level_spoken = level.replace("Prev", "previous RTH ")
-        name = f"{level_spoken} scalp"
+        touch_text = parts[3] if len(parts) > 3 else "level"
+        # Strip " touch at PRICE" suffix to get the display name
+        level_spoken = (
+            touch_text.split(" touch at")[0].strip() if " touch at" in touch_text else touch_text
+        )
+        name = f"{level_spoken.lower()} scalp"
     else:
         # HLS handled above; remaining sources always have str values in _SOURCE_NAMES
         name = _SOURCE_NAMES.get(source) or source

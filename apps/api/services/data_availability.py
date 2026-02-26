@@ -1347,13 +1347,20 @@ def _build_usable_alert_pairs(
     """
     usable_pairs: set[tuple[str, str]] = set()
 
+    # HLS is always-on: detection runs regardless of profile toggle,
+    # gating happens downstream in AlertQualifierSubscriber
+    ALWAYS_ON_TYPES = {"hls"}
+
     alert_types = profile_settings.qualification.alert_types
     for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
-        config = getattr(alert_types, alert_type_name, None)
-        if config is None:
-            enabled = alert_type_name != "orb"
+        if alert_type_name in ALWAYS_ON_TYPES:
+            enabled = True
         else:
-            enabled = config.enabled
+            config = getattr(alert_types, alert_type_name, None)
+            if config is None:
+                enabled = alert_type_name != "orb"
+            else:
+                enabled = config.enabled
         if enabled:
             for source_code in source_codes:
                 usable_pairs.add((source_code, position_ticker))

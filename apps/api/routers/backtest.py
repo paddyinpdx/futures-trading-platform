@@ -538,7 +538,7 @@ async def backfill_hls_alerts(
 
     config = LevelTouchConfig(
         enabled=True,
-        levels=["PrevHigh", "PrevLow", "PriorRTHHigh", "PriorRTHLow"],
+        levels=["prior_rth_high", "prior_rth_low", "on_high", "on_low", "settlement"],
         min_travel_points=20.0,
         touch_threshold_points=0.5,
     )

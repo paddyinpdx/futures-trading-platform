@@ -199,11 +199,11 @@ async def db_with_sample_data(db):
     await db.execute("""
         INSERT INTO levels (ticker, name, display_name, price, source, created_at)
         VALUES
-            ('SPX', 'PrevHigh', 'Previous Day High', 6050.25, 'KDL', NOW() - INTERVAL '1 hour'),
-            ('SPX', 'PrevHigh', 'Previous Day High', 6055.00, 'KDL', NOW()),
-            ('SPX', 'PrevLow', 'Previous Day Low', 5980.50, 'KDL', NOW()),
+            ('SPX', 'prior_rth_high', 'Prior RTH High', 6050.25, 'KDL', NOW() - INTERVAL '1 hour'),
+            ('SPX', 'prior_rth_high', 'Prior RTH High', 6055.00, 'KDL', NOW()),
+            ('SPX', 'prior_rth_low', 'Prior RTH Low', 5980.50, 'KDL', NOW()),
             ('SPX', '5m8EMA', '5min 8 EMA', 6010.00, 'MA', NOW()),
-            ('SPY', 'PrevHigh', 'Previous Day High', 605.00, 'KDL', NOW())
+            ('SPY', 'prior_rth_high', 'Prior RTH High', 605.00, 'KDL', NOW())
     """)
 
     # Insert sample zones (both current and historical for test dates)

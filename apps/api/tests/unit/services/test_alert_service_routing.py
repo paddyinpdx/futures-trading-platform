@@ -109,7 +109,7 @@ class TestTradeAlertRouting:
         HLS (Prior RTH High/Low Scalp) alert should be stored in trade_alerts table.
 
         HLS is an internally-generated alert from LevelTouchDetector.
-        Uses the format: HLS|{ticker}|{direction}|{score}|{level_name} touch at {price}
+        Uses the format: HLS|{ticker}|{direction}|{display_name} touch at {price}
         """
         ticker = "SPX"
         source = "HLS"
@@ -120,7 +120,7 @@ class TestTradeAlertRouting:
             "source": source,
             "direction": "bearish",
             "price": 6075.25,
-            "message": "HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25",
+            "message": "HLS|SPX|bearish|Prior RTH High touch at 6075.25",
             "icons": "HLS",
         }
 
@@ -492,7 +492,7 @@ class TestIsContextAlertRouting:
         """HLS alerts must route as trade alerts, not context."""
         from services.alerts._parser import is_context_alert
 
-        assert is_context_alert("HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25") is False
+        assert is_context_alert("HLS|SPX|bearish|Prior RTH High touch at 6075.25") is False
 
     def test_all_trade_sources_are_not_context(self):
         """All trade alert sources must return False from is_context_alert."""
@@ -504,7 +504,7 @@ class TestIsContextAlertRouting:
             "MAC|MES|bullish|Golden Cross|6048.75",
             "ORB|SPX|bullish|6060.00",
             "FVGREV|SPX|bearish|6030.00|Supply Zone|6025|6010|6030|2026-02-07T08:24:00",
-            "HLS|SPX|bearish|75|PriorRTHHigh touch at 6075.25",
+            "HLS|SPX|bearish|Prior RTH High touch at 6075.25",
         ]
         for msg in trade_messages:
             source = msg.split("|")[0]

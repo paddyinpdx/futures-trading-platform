@@ -145,6 +145,10 @@ async def _async_worker(run_config_json: str) -> str:
                 snapshot = run_record["config_snapshot"]
                 if isinstance(snapshot, str):
                     snapshot = json.loads(snapshot)
+                assert isinstance(snapshot, dict)
+                # Strip metadata keys (e.g. _settings_override) added by the router
+                # for UI re-display — not part of ProfileSettings schema
+                snapshot = {k: v for k, v in snapshot.items() if not k.startswith("_")}
                 run_config.config_settings = ProfileSettings.model_validate(snapshot)
 
         # 9. Run the backtest (identical to in-process execution)

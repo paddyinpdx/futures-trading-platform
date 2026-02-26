@@ -72,6 +72,21 @@ class AlertTypeConfig(BaseModel):
     )
 
 
+class HLSAlertTypeConfig(AlertTypeConfig):
+    """HLS alert type config — extends base with level selection."""
+
+    levels: list[str] = Field(
+        default_factory=lambda: [
+            "prior_rth_high",
+            "prior_rth_low",
+            "on_high",
+            "on_low",
+            "settlement",
+        ],
+        description="Individual level names to watch for touches",
+    )
+
+
 class AlertTypesSettings(BaseModel):
     """Which alert types are enabled for trading and their watch tickers.
 
@@ -91,8 +106,8 @@ class AlertTypesSettings(BaseModel):
     rev: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=True))
     mac: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
     orb: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=False))
-    hls: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False),
+    hls: HLSAlertTypeConfig = Field(
+        default_factory=lambda: HLSAlertTypeConfig(enabled=False),
         description="Prior RTH High/Low Scalp (HLS). Uses strategy-specific exit settings.",
     )
     fvgrev: AlertTypeConfig = Field(
@@ -108,7 +123,6 @@ class AlertTypesSettings(BaseModel):
         "rev",
         "mac",
         "orb",
-        "hls",
         "fvgrev",
         "fvgmo",
         mode="before",
@@ -120,6 +134,16 @@ class AlertTypesSettings(BaseModel):
         """Backward compatibility: convert bool to AlertTypeConfig."""
         if isinstance(v, bool):
             return AlertTypeConfig(enabled=v)
+        return v
+
+    @field_validator("hls", mode="before")
+    @classmethod
+    def convert_bool_to_hls_config(
+        cls, v: bool | HLSAlertTypeConfig | dict[str, object]
+    ) -> HLSAlertTypeConfig | dict[str, object]:
+        """Backward compatibility: convert bool to HLSAlertTypeConfig."""
+        if isinstance(v, bool):
+            return HLSAlertTypeConfig(enabled=v)
         return v
 
     @model_validator(mode="after")
@@ -328,19 +352,12 @@ class HLSExitStrategy(BaseModel):
 
 class HLSStrategySettings(BaseModel):
     """
-    Full HLS (Prior RTH High/Low Scalp) strategy configuration.
+    HLS exit and tuning configuration.
 
-    This is stored separately from the alert_types checkbox because it contains
-    strategy-specific settings (which levels to watch, exit strategy).
-
-    The checkbox in alert_types.hls controls whether the strategy is active.
-    These settings control HOW it operates.
+    Level selection is in alert_types.hls.levels.
+    This contains detection tuning params and exit strategy only.
     """
 
-    levels: list[str] = Field(
-        default_factory=lambda: ["PrevHigh", "PrevLow", "PriorRTHHigh", "PriorRTHLow"],
-        description="Levels to watch for touches",
-    )
     min_travel_points: float = Field(
         default=20.0,
         ge=1,

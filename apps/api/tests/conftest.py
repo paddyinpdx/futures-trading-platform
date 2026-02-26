@@ -116,8 +116,8 @@ def sample_alert():
 def sample_level():
     """Sample level record for testing."""
     return {
-        "name": "PrevHigh",
-        "display_name": "Previous Day High",
+        "name": "prior_rth_high",
+        "display_name": "Prior RTH High",
         "price": Decimal("6050.25"),
         "source": "KDL",
         "created_at": datetime.now(),

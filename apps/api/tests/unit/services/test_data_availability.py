@@ -472,14 +472,15 @@ class TestBuildUsableAlertPairs:
     """Tests for _build_usable_alert_pairs helper function."""
 
     def test_default_config_returns_all_enabled_types(self, base_profile_settings):
-        """Default config should enable only reversals (REV + REVM) for position ticker."""
+        """Default config should enable reversals (REV + REVM) and always-on HLS."""
         from services.data_availability import _build_usable_alert_pairs
 
         pairs = _build_usable_alert_pairs(base_profile_settings, "MES")
 
-        # Default: only reversals (REV + REVM) enabled; others disabled by default
+        # Default: reversals (REV + REVM) enabled; HLS always-on
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs  # REVM is also enabled when reversals enabled
+        assert ("HLS", "MES") in pairs  # HLS is always-on
         # mac, orb, etc. are disabled by default
         assert ("MAC", "MES") not in pairs
         assert ("ORB", "MES") not in pairs
@@ -504,6 +505,7 @@ class TestBuildUsableAlertPairs:
 
         assert ("REV", "SPX") in pairs
         assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
+        assert ("HLS", "SPX") in pairs  # HLS is always-on
         assert ("MAC", "SPX") not in pairs  # mac disabled
         assert ("ORB", "SPX") not in pairs
 
@@ -523,10 +525,11 @@ class TestBuildUsableAlertPairs:
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
-        # Both types use position ticker MES
+        # Both types use position ticker MES; HLS always-on
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
         assert ("MAC", "MES") in pairs
+        assert ("HLS", "MES") in pairs  # HLS is always-on
         # No SPX pairs since position ticker is MES
         assert ("REV", "SPX") not in pairs
         assert ("MAC", "SPX") not in pairs
@@ -549,6 +552,7 @@ class TestBuildUsableAlertPairs:
         # Should use position ticker MES, NOT the stale trade_alert_ticker
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
+        assert ("HLS", "MES") in pairs  # HLS is always-on
         assert ("REV", "SPX") not in pairs
 
     def test_disabled_alert_type_not_in_pairs(self):
@@ -573,6 +577,8 @@ class TestBuildUsableAlertPairs:
         assert ("REVM", "MES") not in pairs
         # mac should be in pairs with position ticker
         assert ("MAC", "MES") in pairs
+        # HLS is always-on regardless of config
+        assert ("HLS", "MES") in pairs
 
     def test_all_enabled_types_use_same_ticker(self):
         """All enabled types use the position ticker — no per-type ticker config."""
@@ -597,8 +603,9 @@ class TestBuildUsableAlertPairs:
         assert ("MAC", "MES") in pairs
         assert ("ORB", "MES") in pairs
         assert ("FVGREV", "MES") in pairs
-        # REV, REVM, MAC, ORB, FVGREV — all MES
-        assert len(pairs) == 5
+        assert ("HLS", "MES") in pairs  # HLS is always-on
+        # REV, REVM, MAC, ORB, FVGREV, HLS — all MES
+        assert len(pairs) == 6
 
 
 class TestGetEnabledSourceTickerPairs:
@@ -627,6 +634,7 @@ class TestGetEnabledSourceTickerPairs:
         # position.ticker is MES (from _make_base_profile_dict)
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
+        assert ("HLS", "MES") in pairs  # HLS is always-on
 
     def test_all_enabled_types_use_position_ticker(self):
         """All enabled alert types should use the position ticker."""
@@ -647,9 +655,10 @@ class TestGetEnabledSourceTickerPairs:
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
         assert ("MAC", "MES") in pairs
+        assert ("HLS", "MES") in pairs  # HLS is always-on
 
     def test_disabled_types_excluded(self):
-        """Disabled alert types should not appear in pairs."""
+        """Disabled alert types should not appear in pairs (except always-on types)."""
         from services.data_availability import get_enabled_source_ticker_pairs
 
         profile = _make_profile(
@@ -666,6 +675,7 @@ class TestGetEnabledSourceTickerPairs:
 
         assert ("REV", "MES") in pairs
         assert ("MAC", "MES") not in pairs
+        assert ("HLS", "MES") in pairs  # HLS is always-on even when others disabled
 
 
 # =============================================================================

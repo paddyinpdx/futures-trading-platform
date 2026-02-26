@@ -732,7 +732,7 @@ class LevelTouchSubscriber:
 
     async def handle(self, event: PriceUpdatedEvent) -> None:
         """Handle price update by checking for level touches."""
-        # Skip during backtesting (backtester has its own level touch handling)
+        # Skip during backtesting (HLS detection is integrated into the backtest event loop in backtest_service.py)
         if event.time_context is not None:
             return
 
@@ -801,11 +801,12 @@ class LevelTouchSubscriber:
         # Trade gating happens downstream: AlertQualifierSubscriber checks hls.enabled
         # and disqualifies alerts with "alert_type_disabled: HLS" if disabled in profile.
 
-        # Build config from profile's hls_strategy
+        # Build config from profile's alert_types.hls (levels) + hls_strategy (tuning)
+        hls_config = settings.qualification.alert_types.hls
         strategy = settings.hls_strategy
         config = LevelTouchConfig(
             enabled=True,
-            levels=strategy.levels,
+            levels=hls_config.levels,
             min_travel_points=strategy.min_travel_points,
             touch_threshold_points=strategy.touch_threshold_points,
         )

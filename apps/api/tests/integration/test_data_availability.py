@@ -274,4 +274,4 @@ class TestExtractRequirementsIntegration:
         # Should have level names
         level_names = {r.name for r in requirements if r.name}
         assert "5m21EMA" in level_names
-        assert "PrevHigh" in level_names
+        assert "prior_rth_high" in level_names

@@ -21,9 +21,11 @@ Usage:
 
     detector = LevelTouchDetector(
         db_pool=db_pool,
-        ticker="SPX",
-        levels_to_watch=["PrevHigh", "PrevLow"],
-        min_travel_points=20.0,
+        ticker="MES",
+        config=LevelTouchConfig(
+            enabled=True,
+            levels=["prior_rth_high", "prior_rth_low", "settlement"],
+        ),
     )
 
     # Called on each price update
@@ -54,7 +56,13 @@ class LevelTouchConfig:
 
     enabled: bool = False
     levels: list[str] = field(
-        default_factory=lambda: ["PrevHigh", "PrevLow", "PriorRTHHigh", "PriorRTHLow"]
+        default_factory=lambda: [
+            "prior_rth_high",
+            "prior_rth_low",
+            "on_high",
+            "on_low",
+            "settlement",
+        ]
     )
     min_travel_points: float = 20.0  # Price must travel this far toward level from open
     touch_threshold_points: float = 0.5  # Within this many points counts as "touch"
@@ -68,6 +76,7 @@ class SessionState:
     session_open_price: Optional[float] = None
     touched_levels: Set[str] = field(default_factory=set)  # Levels already touched today
     level_prices: dict[str, float] = field(default_factory=dict)  # Cached level prices
+    level_display_names: dict[str, str] = field(default_factory=dict)  # name → display name
 
 
 class LevelTouchDetector:
@@ -209,16 +218,18 @@ class LevelTouchDetector:
             return None
 
         # Determine level type (resistance or support)
-        is_high_level = "High" in level_name
-        is_low_level = "Low" in level_name
+        name_lower = level_name.lower()
+        is_high_level = "high" in name_lower
+        is_low_level = "low" in name_lower
 
         if is_high_level:
             # For resistance levels (highs): need to have traveled UP from open
             travel = level_price - session_open
             if travel < self.config.min_travel_points:
                 log_debug(
-                    f"Insufficient travel to {level_name}: {travel:.1f} pts "
-                    f"(need {self.config.min_travel_points})"
+                    f"Insufficient travel to {level_name} @ {level_price:.2f}: "
+                    f"{travel:.1f} pts (need {self.config.min_travel_points}), "
+                    f"session_open={session_open:.2f}, price={current_price:.2f}"
                 )
                 return None
             # Touch of resistance = bearish reversal
@@ -229,14 +240,40 @@ class LevelTouchDetector:
             travel = session_open - level_price
             if travel < self.config.min_travel_points:
                 log_debug(
-                    f"Insufficient travel to {level_name}: {travel:.1f} pts "
-                    f"(need {self.config.min_travel_points})"
+                    f"Insufficient travel to {level_name} @ {level_price:.2f}: "
+                    f"{travel:.1f} pts (need {self.config.min_travel_points}), "
+                    f"session_open={session_open:.2f}, price={current_price:.2f}"
                 )
                 return None
             # Touch of support = bullish reversal
             return "bullish"
 
-        return None
+        else:
+            # Neutral level (e.g., settlement): determine direction by approach side
+            # If price traveled UP to reach the level → resistance → bearish
+            # If price traveled DOWN to reach the level → support → bullish
+            if current_price >= session_open:
+                # Approached from below (traveled up)
+                travel = level_price - session_open
+                if travel < self.config.min_travel_points:
+                    log_debug(
+                        f"Insufficient travel to {level_name} @ {level_price:.2f}: "
+                        f"{travel:.1f} pts (need {self.config.min_travel_points}), "
+                        f"session_open={session_open:.2f}, price={current_price:.2f}"
+                    )
+                    return None
+                return "bearish"
+            else:
+                # Approached from above (traveled down)
+                travel = session_open - level_price
+                if travel < self.config.min_travel_points:
+                    log_debug(
+                        f"Insufficient travel to {level_name} @ {level_price:.2f}: "
+                        f"{travel:.1f} pts (need {self.config.min_travel_points}), "
+                        f"session_open={session_open:.2f}, price={current_price:.2f}"
+                    )
+                    return None
+                return "bullish"
 
     async def _generate_alert(
         self,
@@ -259,7 +296,10 @@ class LevelTouchDetector:
             time_context: Optional TimeContext for backtesting
         """
         # Create alert message in same format as TradingView alerts
-        message = f"HLS|{self.ticker}|{direction}|{level_name} touch at {touch_price:.2f}"
+        # Use display name for human-readable messages (parser extracts via regex)
+        assert self._session is not None
+        display_name = self._session.level_display_names.get(level_name, level_name)
+        message = f"HLS|{self.ticker}|{direction}|{display_name} touch at {touch_price:.2f}"
 
         alert_input = TradeAlertRequest(
             ticker=self.ticker,
@@ -299,6 +339,7 @@ class LevelTouchDetector:
             session_open_price=None,  # Will be set on first price update
             touched_levels=set(),
             level_prices={},
+            level_display_names={},
         )
 
         # Load level prices for today
@@ -308,11 +349,14 @@ class LevelTouchDetector:
             level_price = level.get("price")
             if level_name in self.config.levels and level_price is not None:
                 self._session.level_prices[level_name] = float(level_price)
-                log_debug(f"Loaded level {level_name}: {level_price:.2f}")
+                display_name = level.get("display_name") or level_name
+                self._session.level_display_names[level_name] = display_name
+                log_debug(f"Loaded level {level_name} ({display_name}): {level_price:.2f}")
 
         log_info(
             f"Initialized session for {current_date}: "
-            f"watching {len(self._session.level_prices)} levels"
+            f"watching {len(self._session.level_prices)} levels: "
+            f"{self._session.level_prices}"
         )
 
     def reset(self) -> None:

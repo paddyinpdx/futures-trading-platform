@@ -83,6 +83,11 @@ export interface AlertTypeConfig {
   allowed_windows?: TimeWindow[]
 }
 
+// HLS has additional levels field
+export interface HLSAlertTypeConfig extends AlertTypeConfig {
+  levels?: string[]
+}
+
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
@@ -90,7 +95,7 @@ export interface TradingProfileSettings {
       rev?: AlertTypeConfig | boolean // REV + REVM reversal alerts
       mac?: AlertTypeConfig | boolean
       orb?: AlertTypeConfig | boolean
-      hls?: AlertTypeConfig | boolean // Prior RTH High/Low Scalp
+      hls?: HLSAlertTypeConfig | boolean // Prior RTH High/Low Scalp
       fvgrev?: AlertTypeConfig | boolean // FVG zone reversal alerts
       fvgmo?: AlertTypeConfig | boolean // FVG momentum alerts (15m continuation)
     }

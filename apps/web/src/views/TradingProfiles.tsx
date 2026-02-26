@@ -998,6 +998,56 @@ export function TradingProfiles() {
                               </button>
                             </div>
                           ))}
+                          {/* HLS level group checkboxes */}
+                          {key === 'hls' && getAlertTypeEnabled('hls') && (() => {
+                            const allLevels = [
+                              'prior_rth_high',
+                              'prior_rth_low',
+                              'on_high',
+                              'on_low',
+                              'settlement',
+                            ]
+                            const hlsConfig = editedSettings.qualification.alert_types?.hls
+                            const currentLevels =
+                              (typeof hlsConfig === 'object' && hlsConfig?.levels) || allLevels
+                            const groups: [string, string[]][] = [
+                              ['Prior RTH High/Low', ['prior_rth_high', 'prior_rth_low']],
+                              ['Settlement', ['settlement']],
+                              ['ON High/Low', ['on_high', 'on_low']],
+                            ]
+                            const toggleGroup = (groupLevels: string[], checked: boolean) => {
+                              const updated = checked
+                                ? [...new Set([...currentLevels, ...groupLevels])]
+                                : currentLevels.filter((l) => !groupLevels.includes(l))
+                              const existing = editedSettings.qualification.alert_types?.hls
+                              const base = typeof existing === 'object' && existing !== null
+                                ? existing
+                                : { enabled: false }
+                              updateQualification({
+                                alert_types: {
+                                  ...editedSettings.qualification.alert_types,
+                                  hls: { ...base, levels: updated },
+                                },
+                              })
+                            }
+                            return (
+                              <div className='ml-8 flex items-center gap-4'>
+                                {groups.map(([label, groupLevels]) => (
+                                  <label key={label} className='flex items-center gap-1.5 text-sm'>
+                                    <input
+                                      type='checkbox'
+                                      checked={groupLevels.every((l) =>
+                                        currentLevels.includes(l)
+                                      )}
+                                      onChange={(e) => toggleGroup(groupLevels, e.target.checked)}
+                                      className='h-3.5 w-3.5'
+                                    />
+                                    <span className='text-muted-foreground'>{label}</span>
+                                  </label>
+                                ))}
+                              </div>
+                            )
+                          })()}
                         </div>
                       )
                     })}

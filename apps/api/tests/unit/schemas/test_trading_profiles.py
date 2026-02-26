@@ -567,7 +567,7 @@ class TestHLSStrategySettings:
 
         settings = HLSStrategySettings()
 
-        assert settings.levels == ["PrevHigh", "PrevLow", "PriorRTHHigh", "PriorRTHLow"]
+        # levels moved to alert_types.hls.levels — only tuning params here
         assert settings.min_travel_points == 20.0
         assert settings.touch_threshold_points == 0.5
 
@@ -585,7 +585,6 @@ class TestHLSStrategySettings:
         from schemas.trading_profiles import HLSStrategySettings
 
         data = {
-            "levels": ["PrevHigh", "PrevLow"],
             "min_travel_points": 25,
             "exit_strategy": {
                 "targets": [
@@ -597,7 +596,6 @@ class TestHLSStrategySettings:
 
         settings = HLSStrategySettings(**data)
 
-        assert settings.levels == ["PrevHigh", "PrevLow"]
         assert settings.min_travel_points == 25.0
         assert len(settings.exit_strategy.targets) == 1
         assert (
@@ -644,12 +642,37 @@ class TestProfileSettingsWithHLS:
             },
         )
 
-        # HLS enabled in alert_types
+        # HLS enabled in alert_types with default levels
         assert settings.qualification.alert_types.hls.enabled is True
+        assert "prior_rth_high" in settings.qualification.alert_types.hls.levels
 
-        # Strategy settings with defaults
+        # Strategy settings with defaults (tuning params only, no levels)
         assert settings.hls_strategy.min_travel_points == 20.0
         assert settings.hls_strategy.exit_strategy.stop_loss_points == 10.0
+
+    def test_hls_with_custom_levels(self):
+        """HLS alert type config can specify custom level selection."""
+        settings = ProfileSettings(
+            position={"ticker": "MES", "quantity": 1},
+            qualification={
+                "alert_types": {
+                    "rev": {"enabled": True},
+                    "hls": {
+                        "enabled": True,
+                        "levels": ["prior_rth_high", "prior_rth_low"],
+                    },
+                },
+            },
+            management={
+                "max_open_trades": 3,
+                "exit_settings": {"stop_loss_points": 10.0},
+            },
+        )
+
+        assert settings.qualification.alert_types.hls.levels == [
+            "prior_rth_high",
+            "prior_rth_low",
+        ]
 
     def test_serialization_roundtrip(self):
         """Profile with HLS should serialize and deserialize correctly."""
@@ -660,7 +683,15 @@ class TestProfileSettingsWithHLS:
 
         original = ProfileSettings(
             position={"ticker": "MES", "quantity": 1},
-            qualification={},
+            qualification={
+                "alert_types": {
+                    "rev": {"enabled": True},
+                    "hls": {
+                        "enabled": True,
+                        "levels": ["prior_rth_high", "prior_rth_low"],
+                    },
+                },
+            },
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
@@ -668,7 +699,6 @@ class TestProfileSettingsWithHLS:
                 },
             },
             hls_strategy=HLSStrategySettings(
-                levels=["PrevHigh", "PrevLow"],
                 exit_strategy=HLSExitStrategy(
                     stop_loss_points=8.0,
                 ),
@@ -681,7 +711,7 @@ class TestProfileSettingsWithHLS:
         # Deserialize
         restored = ProfileSettings(**data)
 
-        assert restored.hls_strategy.levels == original.hls_strategy.levels
+        assert restored.qualification.alert_types.hls.levels == ["prior_rth_high", "prior_rth_low"]
         assert (
             restored.hls_strategy.exit_strategy.stop_loss_points
             == original.hls_strategy.exit_strategy.stop_loss_points
