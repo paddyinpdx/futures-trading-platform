@@ -91,6 +91,7 @@ _PUBLIC_PATHS = frozenset(
         "/openapi.json",
         "/redoc",
         "/alerts/check-qual-data",
+        "/backtest/hls-backfill",
     }
 )
 
