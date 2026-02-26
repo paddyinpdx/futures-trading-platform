@@ -22,6 +22,11 @@ export interface IBKRHealth {
   tickers: Record<string, number | null>
 }
 
+export interface WebhookHealth {
+  reachable: boolean
+  redis_connected: boolean
+}
+
 export interface SystemStatus {
   status: string
   tts_available: boolean
@@ -30,6 +35,7 @@ export interface SystemStatus {
   connected_clients: number
   ibkr_connected?: boolean | null
   ibkr?: IBKRHealth | null
+  webhook?: WebhookHealth | null
   is_market_open: boolean
   is_trading_day: boolean
   is_fomc_day: boolean

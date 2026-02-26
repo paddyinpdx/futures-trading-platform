@@ -23,6 +23,15 @@ class IBKRHealth(BaseModel):
     )
 
 
+class WebhookHealth(BaseModel):
+    """Webhook service health details (checked via external public URL)."""
+
+    reachable: bool = Field(description="Whether the webhook service responded to health check")
+    redis_connected: bool = Field(
+        default=False, description="Whether the webhook's Redis connection is active"
+    )
+
+
 class HealthResponse(BaseModel):
     """System health and status information."""
 
@@ -35,6 +44,9 @@ class HealthResponse(BaseModel):
         default=None, description="IBKR Gateway connection status"
     )
     ibkr: Optional[IBKRHealth] = Field(default=None, description="IBKR Gateway health details")
+    webhook: Optional[WebhookHealth] = Field(
+        default=None, description="Webhook service health (checked via external URL)"
+    )
     is_market_open: bool = Field(default=False, description="Whether the market is open right now")
     is_trading_day: bool = Field(
         default=False, description="Whether today is a trading day (not weekend/holiday)"

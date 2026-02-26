@@ -2,7 +2,7 @@ import { api } from '@/api/client'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import type { AlertsHealth, IBKRHealth } from '@/types/system'
+import type { AlertsHealth, IBKRHealth, WebhookHealth } from '@/types/system'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -244,11 +244,63 @@ function ApiHealthTooltip(
   )
 }
 
+function WebhookHealthTooltip({ health }: { health: WebhookHealth | null }) {
+  if (!health) {
+    return <p className='text-xs text-blue-200'>Loading...</p>
+  }
+
+  return (
+    <div className='space-y-2.5'>
+      {/* Webhook Service */}
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          Webhook Service
+        </div>
+        <div className='flex items-center justify-between gap-3 text-xs'>
+          <div className='flex items-center gap-1.5'>
+            <StatusDot status={health.reachable ? 'ok' : 'error'} />
+            <span className='text-blue-200'>Status</span>
+          </div>
+          <span className={health.reachable ? 'text-white' : 'text-destructive'}>
+            {health.reachable ? 'Reachable' : 'Unreachable'}
+          </span>
+        </div>
+      </div>
+
+      {/* Redis */}
+      <div className='space-y-1'>
+        <div className='text-[10px] font-medium uppercase tracking-wider text-blue-300'>
+          Redis
+        </div>
+        <div className='flex items-center justify-between gap-3 text-xs'>
+          <div className='flex items-center gap-1.5'>
+            <StatusDot status={health.redis_connected ? 'ok' : 'error'} />
+            <span className='text-blue-200'>Status</span>
+          </div>
+          <span className={health.redis_connected ? 'text-white' : 'text-destructive'}>
+            {health.redis_connected ? 'Connected' : 'Disconnected'}
+          </span>
+        </div>
+      </div>
+
+      {/* Hint when webhook is up but Redis is down */}
+      {health.reachable && !health.redis_connected && (
+        <div className='border-t border-blue-500 pt-2'>
+          <div className='text-[10px] text-warning'>
+            Webhook is reachable but cannot publish alerts (Redis down)
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ConnectionStatus() {
   const { connected } = useSystemStore()
   const [apiHealthy, setApiHealthy] = useState(true)
   const [ibkrConnected, setIbkrConnected] = useState(false)
   const [ibkrHealth, setIbkrHealth] = useState<IBKRHealth | null>(null)
+  const [webhookHealth, setWebhookHealth] = useState<WebhookHealth | null>(null)
   const [dataStatus, setDataStatus] = useState<DataStatus>('unknown')
   const [dataHealth, setDataHealth] = useState<AlertsHealth | null>(null)
   const [isMarketOpen, setIsMarketOpen] = useState<boolean | null>(null)
@@ -271,12 +323,14 @@ export function ConnectionStatus() {
         setApiHealthy(true)
         setIbkrConnected(status.ibkr_connected === true)
         setIbkrHealth(status.ibkr ?? null)
+        setWebhookHealth(status.webhook ?? null)
         marketOpen = status.is_market_open === true
         setIsMarketOpen(marketOpen)
       } catch {
         setApiHealthy(false)
         setIbkrConnected(false)
         setIbkrHealth(null)
+        setWebhookHealth(null)
         setIsMarketOpen(null)
       }
 
@@ -360,6 +414,35 @@ export function ConnectionStatus() {
             className='w-64 p-3 bg-blue-600 text-white border-blue-700'
           >
             <ApiHealthTooltip apiHealthy={apiHealthy} wsConnected={connected} />
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+
+      {/* Webhook */}
+      <TooltipProvider delayDuration={200}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className='flex items-center gap-2 cursor-default'>
+              <div
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  (() => {
+                    if (!webhookHealth) return 'bg-muted'
+                    if (!webhookHealth.reachable) return 'bg-destructive'
+                    if (!webhookHealth.redis_connected) return 'bg-warning'
+                    return 'bg-success animate-pulse'
+                  })(),
+                )}
+              />
+              <span className='text-xs text-muted-foreground'>Webhook</span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent
+            side='bottom'
+            align='end'
+            className='w-64 p-3 bg-blue-600 text-white border-blue-700'
+          >
+            <WebhookHealthTooltip health={webhookHealth} />
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
