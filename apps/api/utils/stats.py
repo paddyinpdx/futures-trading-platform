@@ -42,7 +42,8 @@ def compute_equity_snapshot(
     unrealized = 0.0
     for trade in open_trades:
         entry = float(trade["entry_price"])
-        remaining = trade.get("remaining_quantity") or trade.get("initial_quantity") or 1
+        rem = trade.get("remaining_quantity")
+        remaining = rem if rem is not None else (trade.get("initial_quantity") or 1)
         if trade["direction"] == "long":
             unrealized += (current_price - entry) * remaining * multiplier
         else:

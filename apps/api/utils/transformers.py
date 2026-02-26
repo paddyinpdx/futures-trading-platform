@@ -186,7 +186,8 @@ def transform_scale_out_fields(
     from utils.instruments import get_contract_multiplier
 
     initial_qty = trade.get("initial_quantity") or trade.get("quantity", 1)
-    remaining_qty = trade.get("remaining_quantity") or initial_qty
+    rem = trade.get("remaining_quantity")
+    remaining_qty = rem if rem is not None else initial_qty
 
     result: ScaleOutFieldsDict = {
         "initial_quantity": initial_qty,

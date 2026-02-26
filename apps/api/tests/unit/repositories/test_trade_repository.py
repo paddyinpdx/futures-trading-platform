@@ -2043,6 +2043,32 @@ class TestCloseTrade:
         assert float(trade["exit_price"]) == 6025.00
         # exit_reason is no longer written to trades table; it lives in trade_exits
         assert float(trade["pnl_points"]) == 35.0
+        assert trade["remaining_quantity"] == 0
+
+    @pytest.mark.asyncio
+    async def test_close_trade_sets_remaining_quantity_zero(self, db):
+        """close_trade must set remaining_quantity=0 regardless of initial value."""
+        repo = TradeRepository(db)
+
+        row = await db.fetchrow("""
+            INSERT INTO trades (
+                ticker, trading_account, direction,
+                entry_price, status, opened_at,
+                initial_quantity, remaining_quantity
+            )
+            VALUES ('MES', 'Test', 'short',
+                    6050.00, 'open', NOW(), 3, 3)
+            RETURNING id
+        """)
+        trade_id = row["id"]
+
+        trade = await repo.close_trade(
+            trade_id,
+            {"exit_price": Decimal("6070.00"), "pnl_points": Decimal("-20.0")},
+        )
+
+        assert trade is not None
+        assert trade["remaining_quantity"] == 0
 
     @pytest.mark.asyncio
     async def test_close_trade_with_stop_loss(self, db):

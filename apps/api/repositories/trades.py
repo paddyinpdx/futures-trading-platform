@@ -436,9 +436,10 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(
             """
             SELECT * FROM trades
-            WHERE entry_order_id = $1
+            WHERE (entry_order_id = $1
                OR stop_order_id = $1
-               OR $1 = ANY(exit_order_ids)
+               OR $1 = ANY(exit_order_ids))
+              AND status IN ('open', 'pending')
             LIMIT 1
             """,
             order_id,
@@ -1523,6 +1524,7 @@ class TradeRepository(BaseRepository):
                 return None
 
             cached["status"] = "closed"
+            cached["remaining_quantity"] = 0
             cached["closed_at"] = exit_data.get("closed_at") or datetime.now(timezone.utc)
             cached["exit_price"] = exit_data.get("exit_price")
             cached["pnl_points"] = exit_data.get("pnl_points")
@@ -1547,7 +1549,8 @@ class TradeRepository(BaseRepository):
                 pnl_points = $2,
                 max_drawdown_pts = $3,
                 peak_pnl_pts = COALESCE($4, peak_pnl_pts),
-                status = 'closed'
+                status = 'closed',
+                remaining_quantity = 0
             WHERE id = $6
             RETURNING *
         """,

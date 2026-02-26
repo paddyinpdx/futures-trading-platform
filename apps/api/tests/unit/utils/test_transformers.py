@@ -735,6 +735,14 @@ class TestTransformScaleOutFields:
         assert result["initial_quantity"] == 10
         assert result["remaining_quantity"] == 10
 
+    def test_remaining_quantity_zero_not_treated_as_falsy(self):
+        """remaining_quantity=0 (fully closed) must not fall back to initial_quantity."""
+        trade = {"quantity": 5, "initial_quantity": 5, "remaining_quantity": 0}
+
+        result = transform_scale_out_fields(trade)
+
+        assert result["remaining_quantity"] == 0
+
 
 class TestTransformPendingTradeScaleOut:
     """Tests for initial_quantity in transform_pending_trade."""

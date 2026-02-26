@@ -154,6 +154,7 @@ class TestCacheReadWriteRoundTrip:
         closed = await repo.get_trade_by_id(trade["id"])
         assert closed is not None
         assert closed["status"] == "closed"
+        assert closed["remaining_quantity"] == 0
 
 
 class TestTighterStopCacheMutation:

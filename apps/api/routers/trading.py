@@ -515,10 +515,16 @@ async def get_closed_trades(
         )
         carried_over_raw = await repos.trades.get_carried_over_trades(date_start, date_end)
 
-    # Batch fetch exits for all trades (closed + carried-over)
+    # Get open trades that carried in from prior days (fetched early for batch exit query)
+    carried_in_from_prior = await repos.trades.get_open_trades_carried_in(
+        date_start, backtest_run_id=backtest_run_id
+    )
+
+    # Batch fetch exits for all trades (closed + carried-over + carried-in)
     trade_ids = [trade["id"] for trade in closed_trades]
     carried_ids = [t["id"] for t in carried_over_raw]
-    all_ids = trade_ids + carried_ids
+    carried_in_ids = [t["id"] for t in carried_in_from_prior]
+    all_ids = trade_ids + carried_ids + carried_in_ids
     exits_by_trade = await repos.trades.get_exits_for_trades(all_ids)
 
     trades = []
@@ -553,30 +559,39 @@ async def get_closed_trades(
             result["exits"] = [transform_partial_exit(e, mult) for e in exits]
         carried_over.append(result)
 
-    # Get open trades that carried in from prior days
-    carried_in_from_prior = await repos.trades.get_open_trades_carried_in(
-        date_start, backtest_run_id=backtest_run_id
-    )
+    # Split carried-in trades: closed ones go to carried_over, still-open go to open_positions
+    still_open_from_prior = []
+    for trade in carried_in_from_prior:
+        if trade.get("status") != "closed":
+            still_open_from_prior.append(trade)
+            continue
+        exits = exits_by_trade.get(trade["id"], [])
+        result = transform_closed_position(trade, exits)
+        if exits:
+            result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
+            ticker = trade.get("ticker", "")
+            mult = get_contract_multiplier(ticker) if ticker else 1
+            result["exits"] = [transform_partial_exit(e, mult) for e in exits]
+        carried_over.append(result)
 
     # Combine: trades opened today that are still open + trades carried in from prior days
-    all_open = still_open_from_today + carried_in_from_prior
+    all_open = still_open_from_today + still_open_from_prior
 
-    # Batch fetch exits for open positions
-    open_ids = [t["id"] for t in all_open]
-    open_exits_by_trade = await repos.trades.get_exits_for_trades(open_ids)
+    # Batch fetch exits for open positions (already fetched above, reuse exits_by_trade)
 
     # Transform open positions (historical — no live price, use DB-stored P&L tracking)
     open_positions = []
     for trade in all_open:
         position = transform_base_trade_fields(trade)
         position.update(transform_target_fields(trade))
-        partial_exits = open_exits_by_trade.get(trade["id"], [])
+        partial_exits = exits_by_trade.get(trade["id"], [])
         position.update(transform_scale_out_fields(trade, partial_exits))
 
         # P&L tracking from DB (already stored in points)
         ticker = trade.get("ticker", "")
         multiplier = get_contract_multiplier(ticker) if ticker else 1
-        remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
+        rem = trade.get("remaining_quantity")
+        remaining_qty = rem if rem is not None else trade.get("quantity", 1)
 
         # peak/drawdown already stored in points
         peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)

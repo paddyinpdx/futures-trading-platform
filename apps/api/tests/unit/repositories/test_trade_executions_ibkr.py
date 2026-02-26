@@ -743,6 +743,26 @@ class TestFindByOrderId:
         assert trade2 is not None
         assert str(trade2["id"]) == trade_id_str
 
+    @pytest.mark.asyncio
+    async def test_does_not_match_closed_trade(self, db):
+        """find_by_order_id skips closed trades to prevent stale order ID matches."""
+        await insert_test_trade(db, entry_order_id="55555", status="closed")
+        repo = TradeRepository(db)
+
+        trade = await repo.find_by_order_id("55555")
+        assert trade is None
+
+    @pytest.mark.asyncio
+    async def test_matches_open_trade_over_closed(self, db):
+        """When both open and closed trades share an order ID, only the open one matches."""
+        await insert_test_trade(db, entry_order_id="66666", status="closed")
+        open_id = await insert_test_trade(db, entry_order_id="66666", status="open")
+        repo = TradeRepository(db)
+
+        trade = await repo.find_by_order_id("66666")
+        assert trade is not None
+        assert str(trade["id"]) == open_id
+
 
 class TestAppendExitOrderId:
     """Tests for TradeRepository.append_exit_order_id()."""
