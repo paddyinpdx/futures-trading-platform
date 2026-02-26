@@ -1048,7 +1048,7 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = False,
+        close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
     ) -> TradeMonitoringResult:
@@ -1082,7 +1082,7 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = False,
+        close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
     ) -> list[TradeRow]:
@@ -1290,7 +1290,7 @@ class TradeService:
         ticker: str,
         current_price: float,
         time_context: Optional[TimeContext] = None,
-        close_trades_at_end_of_rth: bool = False,
+        close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
     ) -> list[TradeRow]:
@@ -1634,71 +1634,6 @@ class TradeService:
                                 f"Failed to close trade {trade['id']} after IBKR stop fill: {e}"
                             )
         return updated
-
-    async def close_all_eod(
-        self, current_price: float, simulation_timestamp: Optional[datetime] = None
-    ) -> list[TradeRow]:
-        """
-        Close all open trades and cancel all pending orders at end of day.
-
-        Called 1 minute before market close. Handles:
-        - Open trades: closed with exit_reason='eod_close' (in trade_exits)
-        - Pending orders: cancelled with status='expired'
-
-        Args:
-            current_price: Current price for exit
-            simulation_timestamp: Timestamp for historical simulation
-
-        Returns:
-            List of closed trades (not including cancelled pending orders)
-        """
-        closed_trades = []
-
-        # 1. Close all open trades
-        open_trades = await self.trade_repo.get_all_open_trades()
-
-        for trade in open_trades:
-            # Get ticker-specific price if available
-            ticker = trade.get("ticker")
-            if not ticker:
-                log_error(f"Trade {trade['id']} missing ticker field - skipping EOD close")
-                continue
-            ticker_price = (
-                await self.price_provider.get_price(ticker) if self.price_provider else None
-            )
-            if ticker_price:
-                exit_price = ticker_price
-            else:
-                exit_price = current_price  # Fallback to provided price
-
-            # Create historical context if simulation_timestamp provided
-            time_context = None
-            if simulation_timestamp:
-                time_context = TimeContext(ticker=ticker, current_time=simulation_timestamp)
-
-            result = await self.close_trade(
-                trade["id"], exit_price, "eod_close", time_context=time_context
-            )
-            if result is not None:
-                closed_trades.append(result)
-
-        if closed_trades:
-            log_info(f"EOD close: Closed {len(closed_trades)} positions", "🕐")
-
-        # 2. Cancel all pending orders
-        pending_orders = await self.trade_repo.get_pending_trades()
-        cancelled_count = 0
-        for pending in pending_orders:
-            # Skip already-cancelled orders
-            if pending.get("status") != "pending":
-                continue
-            await self.trade_repo.cancel_trade(pending["id"], status="expired")
-            cancelled_count += 1
-
-        if cancelled_count > 0:
-            log_info(f"EOD close: Cancelled {cancelled_count} pending orders", "🕐")
-
-        return closed_trades
 
     # =========================================================================
     # PUBLIC API - Trade Queries

@@ -142,8 +142,8 @@ class TestTradeMonitoringSubscriberFailure:
         assert call_kwargs.kwargs.get("close_trades_at_end_of_rth") is False
 
     @pytest.mark.asyncio
-    async def test_no_profile_config_service_uses_safe_defaults(self):
-        """When no ProfileConfigService is available, uses safe defaults."""
+    async def test_no_profile_config_service_uses_business_defaults(self):
+        """When no ProfileConfigService is available, uses business defaults (True)."""
         from subscribers.price_subscriber import TradeMonitoringSubscriber
 
         mock_engine = MagicMock()
@@ -161,10 +161,10 @@ class TestTradeMonitoringSubscriberFailure:
         event = _make_price_event(time_context=tc)
         await subscriber.handle(event)
 
-        # Should proceed with safe defaults (close_at_eod=False)
+        # Should proceed with business default (close_at_eod=True)
         mock_engine.check_open_trades.assert_called_once()
         call_kwargs = mock_engine.check_open_trades.call_args
-        assert call_kwargs.kwargs.get("close_trades_at_end_of_rth") is False
+        assert call_kwargs.kwargs.get("close_trades_at_end_of_rth") is True
 
 
 # =============================================================================

@@ -158,7 +158,7 @@ class TradeMonitoringSubscriber:
         # Resolve management flags — ProfileConfigService handles both
         # live (DB lookup) and backtest (override set by backtest_service).
         allow_opening_ext = False
-        close_at_eod = False  # Safe default: don't force-close trades
+        close_at_eod = True  # Business default: close trades at EOD
         daily_loss_limit: float | None = None
         if self.get_profile_config_service:
             pcs = self.get_profile_config_service()

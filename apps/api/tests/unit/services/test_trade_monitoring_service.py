@@ -759,18 +759,17 @@ class TestEodCloseExtendedHours:
         assert result.exits[0].reason == "stop_loss"
 
 
-class TestEodCloseDefaultSafe:
+class TestEodCloseDefaultTrue:
     """
-    Verify close_trades_at_end_of_rth defaults to False (safe).
+    Verify close_trades_at_end_of_rth defaults to True (business default).
 
-    The default must be False (don't close) rather than True (force-close),
-    so that any caller that forgets to pass the parameter doesn't accidentally
-    close trades the user intended to keep open.
+    The default matches the Pydantic model default — most users want EOD close.
+    Callers that want to keep trades open must explicitly pass False.
     """
 
     @pytest.mark.asyncio
-    async def test_default_does_not_eod_close(self, db):
-        """Without explicit close_trades_at_end_of_rth, trades stay open at EOD."""
+    async def test_default_closes_at_eod(self, db):
+        """Without explicit close_trades_at_end_of_rth, trades close at EOD."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
 
@@ -785,19 +784,19 @@ class TestEodCloseDefaultSafe:
         # 12:59 PT = EOD close time
         tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 12, 59, 0)))
 
-        # Call without close_trades_at_end_of_rth — should default to False
+        # Call without close_trades_at_end_of_rth — should default to True
         result = await service.check_exits(
             ticker="MES",
             current_price=6960.0,
             time_context=tc,
         )
 
-        # No EOD close — default is safe (False)
-        assert len(result.exits) == 0
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "eod_close"
 
     @pytest.mark.asyncio
-    async def test_explicit_true_still_closes(self, db):
-        """Explicit close_trades_at_end_of_rth=True still closes at EOD."""
+    async def test_explicit_false_keeps_open(self, db):
+        """Explicit close_trades_at_end_of_rth=False keeps trades open at EOD."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
 
@@ -815,8 +814,7 @@ class TestEodCloseDefaultSafe:
             ticker="MES",
             current_price=6960.0,
             time_context=tc,
-            close_trades_at_end_of_rth=True,
+            close_trades_at_end_of_rth=False,
         )
 
-        assert len(result.exits) == 1
-        assert result.exits[0].reason == "eod_close"
+        assert len(result.exits) == 0
