@@ -376,7 +376,7 @@ export function PositionCard({
             </div>
           )}
 
-          <div className='grid grid-cols-2 gap-2 pb-[10px] text-sm'>
+          <div className='grid grid-cols-2 gap-2 pb-[5px] text-sm'>
             {!isClosed && position.scale_out_targets && position.scale_out_targets.length > 0
               ? (
                 // Scale-out: tiered targets in col 1, stop in col 2

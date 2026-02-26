@@ -112,7 +112,7 @@ export function Header() {
               <div className='flex items-center gap-3'>
                 <button
                   onClick={() => setShowFills(true)}
-                  className='text-xs px-2.5 py-1 rounded border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 transition-colors font-medium mt-[7px]'
+                  className='text-xs px-2.5 py-1 rounded border border-blue-500/30 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 transition-colors font-medium mt-[12px]'
                 >
                   Fills
                 </button>

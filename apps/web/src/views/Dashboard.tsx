@@ -208,12 +208,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const displayedClosedPositions = useStorePositions ? closedPositions : historicalPositions
   const displayedCarriedOver = useStorePositions ? storeCarriedOver : carriedOverPositions
 
-  // Resolve points/P&L: use real-time WebSocket summary for today (any mode), stats for historical
-  // WebSocket summary from get_positions_pnl_update() already shows non-backtest data
-  const resolvedPoints = isToday && summary?.total_points !== undefined
+  // Resolve points/P&L: use real-time WebSocket summary for today in Actual mode only.
+  // WebSocket summary only tracks live/non-backtest data, so backtest mode must use stats.
+  const useRealtimeSummary = isToday && excludeBacktest
+  const resolvedPoints = useRealtimeSummary && summary?.total_points !== undefined
     ? summary.total_points
     : (stats?.total_points ?? 0)
-  const resolvedPnl = isToday && summary
+  const resolvedPnl = useRealtimeSummary && summary
     ? summary.total_pnl_dollars
     : (stats?.total_pnl_dollars ?? 0)
 
