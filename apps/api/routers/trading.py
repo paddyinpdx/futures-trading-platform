@@ -4,7 +4,8 @@ Trading Router
 Handles trade CRUD operations, pending orders, and trade parameter updates.
 """
 
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
@@ -13,7 +14,7 @@ import pytz
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from domain.types import ScaleOutTargetDict, TradeRow
+from domain.types import BacktestRunRow, ScaleOutTargetDict, TradeRow, TradeRowWithContext
 from repositories import Repositories
 from schemas.responses import (
     CancelTradeResponse,
@@ -134,6 +135,101 @@ async def get_trade_or_error(
     return trade
 
 
+# --- Trade categorization helpers (shared by /stats and /closed) ---
+
+
+@dataclass
+class CategorizedTrades:
+    backtest_run_id: UUID | None
+    latest_run: BacktestRunRow | None
+    closed_trades: list[TradeRowWithContext]
+    carried_over_raw: list[TradeRowWithContext]
+    carried_in_from_prior: list[TradeRowWithContext]
+    open_trades: list[TradeRowWithContext]
+    is_today: bool
+    day_start: datetime
+    day_end: datetime
+
+
+async def _fetch_categorized_trades(
+    repos: Repositories,
+    target_date: date,
+    tz: tzinfo,
+    exclude_backtest: bool,
+) -> CategorizedTrades:
+    """Fetch and categorize trades for a date with backtest toggle logic.
+
+    Shared by /trades/stats and /trades/closed to ensure consistent behavior.
+    """
+    latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+    backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
+
+    is_today = target_date == datetime.now(tz).date()
+    day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=tz)
+    day_end = day_start + timedelta(days=1)
+
+    if backtest_run_id is not None:
+        closed_trades = await repos.trades.get_trades_by_run(
+            ["closed"], backtest_run_id, day_start, day_end, date_field="closed_at"
+        )
+        carried_over_raw = await repos.trades.get_carried_over_trades(
+            day_start, day_end, backtest_run_id=backtest_run_id
+        )
+        if is_today:
+            open_trades = await repos.trades.get_trades_by_run(["open"], backtest_run_id)
+        else:
+            open_trades = []
+    else:
+        closed_trades = await repos.trades.get_non_backtest_trades(
+            ["closed"], day_start, day_end, date_field="closed_at"
+        )
+        carried_over_raw = await repos.trades.get_carried_over_trades(day_start, day_end)
+        if is_today:
+            open_trades = await repos.trades.get_non_backtest_trades(["open"])
+        else:
+            open_trades = []
+
+    carried_in_from_prior = await repos.trades.get_open_trades_carried_in(
+        day_start, backtest_run_id=backtest_run_id
+    )
+
+    return CategorizedTrades(
+        backtest_run_id=backtest_run_id,
+        latest_run=latest_run,
+        closed_trades=closed_trades,
+        carried_over_raw=carried_over_raw,
+        carried_in_from_prior=carried_in_from_prior,
+        open_trades=open_trades,
+        is_today=is_today,
+        day_start=day_start,
+        day_end=day_end,
+    )
+
+
+def _split_carried_trades(
+    carried_over_raw: list[TradeRowWithContext],
+    carried_in_from_prior: list[TradeRowWithContext],
+) -> tuple[list[TradeRowWithContext], list[TradeRowWithContext], list[TradeRowWithContext]]:
+    """Split carried trades into closed vs still-open.
+
+    Returns (closed_carried_over, still_open_from_today, still_open_from_prior).
+
+    Closed carried-in trades are dropped — they already appear in closed_trades
+    (matched by closed_at within the date range).
+    """
+    closed_carried_over = []
+    still_open_from_today = []
+    for trade in carried_over_raw:
+        if trade.get("status") != "closed":
+            still_open_from_today.append(trade)
+        else:
+            closed_carried_over.append(trade)
+
+    still_open_from_prior = [t for t in carried_in_from_prior if t.get("status") != "closed"]
+
+    return closed_carried_over, still_open_from_today, still_open_from_prior
+
+
 # --- Endpoints ---
 
 
@@ -187,37 +283,13 @@ async def get_trade_stats(
     else:
         target_date = datetime.now(engine.tz).date()
 
-    is_today = target_date == datetime.now(engine.tz).date()
-    day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=engine.tz)
-    day_end = day_start + timedelta(days=1)
+    ctx = await _fetch_categorized_trades(repos, target_date, engine.tz, exclude_backtest)
+    closed_carried_over, _, _ = _split_carried_trades(
+        ctx.carried_over_raw, ctx.carried_in_from_prior
+    )
 
-    # Always check for a backtest run (so frontend can show toggle),
-    # but only use its trades when exclude_backtest is false
-    latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
-    backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
-
-    if backtest_run_id is not None:
-        # Show backtest trades only
-        closed_trades = await repos.trades.get_trades_by_run(
-            ["closed"], backtest_run_id, day_start, day_end, date_field="closed_at"
-        )
-        carried_over = await repos.trades.get_carried_over_trades(
-            day_start, day_end, backtest_run_id=backtest_run_id
-        )
-        if is_today:
-            open_trades = await repos.trades.get_trades_by_run(["open"], backtest_run_id)
-        else:
-            open_trades = []
-    else:
-        # Show non-backtest trades only
-        closed_trades = await repos.trades.get_non_backtest_trades(
-            ["closed"], day_start, day_end, date_field="closed_at"
-        )
-        carried_over = await repos.trades.get_carried_over_trades(day_start, day_end)
-        if is_today:
-            open_trades = await repos.trades.get_non_backtest_trades(["open"])
-        else:
-            open_trades = []
+    closed_trades = ctx.closed_trades
+    latest_run = ctx.latest_run
 
     # Fetch exits for accurate exit breakdown (counts every individual exit)
     trade_ids = [t["id"] for t in closed_trades]
@@ -226,16 +298,16 @@ async def get_trade_stats(
     # Compute full stats using shared function
     stats = compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=engine.tz)
 
-    open_count = len(open_trades)
+    open_count = len(ctx.open_trades)
 
     # Get alert stats: match the backtest context
-    if backtest_run_id is not None:
+    if ctx.backtest_run_id is not None:
         alert_stats = await repos.alerts.get_qualification_stats_for_run(
-            backtest_run_id, day_start=day_start, day_end=day_end
+            ctx.backtest_run_id, day_start=ctx.day_start, day_end=ctx.day_end
         )
     else:
         alert_stats = await repos.alerts.get_qualification_stats_for_day(
-            day_start=day_start, day_end=day_end
+            day_start=ctx.day_start, day_end=ctx.day_end
         )
 
     # Equity curve: prefer backtest tick-by-tick, fall back to trade-level steps
@@ -285,11 +357,13 @@ async def get_trade_stats(
     return TradeStatsResponse(
         date=target_date.isoformat(),
         backtest_run_id=str(latest_run["id"]) if latest_run else None,
-        total_trades=stats["total_trades"] + open_count + (0 if is_today else len(carried_over)),
+        total_trades=stats["total_trades"]
+        + open_count
+        + (0 if ctx.is_today else len(closed_carried_over)),
         wins=stats["wins"],
         losses=stats["losses"],
         open_count=open_count,
-        carried_over_count=len(carried_over),
+        carried_over_count=len(closed_carried_over),
         alerts_total=alert_stats["alerts_total"],
         alerts_traded=alert_stats["alerts_traded"],
         alerts_skipped=alert_stats["alerts_skipped"],
@@ -480,7 +554,7 @@ async def get_closed_trades(
 
     if date:
         try:
-            target_date = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=engine.tz)
+            target_date = datetime.strptime(date, "%Y-%m-%d").date()
         except ValueError:
             from utils.exceptions import ValidationError
 
@@ -490,40 +564,19 @@ async def get_closed_trades(
                 details={"field": "date", "value": date},
             )
     else:
-        target_date = datetime.now(engine.tz)
+        target_date = datetime.now(engine.tz).date()
 
-    date_start = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
-    date_end = date_start + timedelta(days=1)
-
-    # Determine backtest context: either/or (never mixed)
-    backtest_run_id = None
-    if not exclude_backtest:
-        latest_run = await repos.backtest_runs.get_latest_for_date(target_date.date())
-        if latest_run:
-            backtest_run_id = latest_run["id"]
-
-    if backtest_run_id is not None:
-        closed_trades = await repos.trades.get_trades_by_run(
-            ["closed"], backtest_run_id, date_start, date_end, date_field="closed_at"
-        )
-        carried_over_raw = await repos.trades.get_carried_over_trades(
-            date_start, date_end, backtest_run_id=backtest_run_id
-        )
-    else:
-        closed_trades = await repos.trades.get_non_backtest_trades(
-            ["closed"], date_start, date_end, date_field="closed_at"
-        )
-        carried_over_raw = await repos.trades.get_carried_over_trades(date_start, date_end)
-
-    # Get open trades that carried in from prior days (fetched early for batch exit query)
-    carried_in_from_prior = await repos.trades.get_open_trades_carried_in(
-        date_start, backtest_run_id=backtest_run_id
+    ctx = await _fetch_categorized_trades(repos, target_date, engine.tz, exclude_backtest)
+    closed_carried_over, still_open_from_today, still_open_from_prior = _split_carried_trades(
+        ctx.carried_over_raw, ctx.carried_in_from_prior
     )
+
+    closed_trades = ctx.closed_trades
 
     # Batch fetch exits for all trades (closed + carried-over + carried-in)
     trade_ids = [trade["id"] for trade in closed_trades]
-    carried_ids = [t["id"] for t in carried_over_raw]
-    carried_in_ids = [t["id"] for t in carried_in_from_prior]
+    carried_ids = [t["id"] for t in ctx.carried_over_raw]
+    carried_in_ids = [t["id"] for t in ctx.carried_in_from_prior]
     all_ids = trade_ids + carried_ids + carried_in_ids
     exits_by_trade = await repos.trades.get_exits_for_trades(all_ids)
 
@@ -543,28 +596,8 @@ async def get_closed_trades(
         trades.append(result)
 
     # Transform carried-over trades (opened this date, closed on a later date)
-    # Still-open trades go to open_positions instead
     carried_over = []
-    still_open_from_today = []
-    for trade in carried_over_raw:
-        if trade.get("status") != "closed":
-            still_open_from_today.append(trade)
-            continue
-        exits = exits_by_trade.get(trade["id"], [])
-        result = transform_closed_position(trade, exits)
-        if exits:
-            result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
-            ticker = trade.get("ticker", "")
-            mult = get_contract_multiplier(ticker) if ticker else 1
-            result["exits"] = [transform_partial_exit(e, mult) for e in exits]
-        carried_over.append(result)
-
-    # Split carried-in trades: closed ones go to carried_over, still-open go to open_positions
-    still_open_from_prior = []
-    for trade in carried_in_from_prior:
-        if trade.get("status") != "closed":
-            still_open_from_prior.append(trade)
-            continue
+    for trade in closed_carried_over:
         exits = exits_by_trade.get(trade["id"], [])
         result = transform_closed_position(trade, exits)
         if exits:
