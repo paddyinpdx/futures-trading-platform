@@ -100,6 +100,9 @@ if TYPE_CHECKING:
     from schemas.system_config import AccountConfig
 
 
+# Module-level set to prevent repeated alerts for trades stuck in closing state
+_closing_alerted: set[UUID] = set()
+
 # =============================================================================
 # Result Types
 # =============================================================================
@@ -681,7 +684,9 @@ class TradeService:
         """
         Close an existing trade.
 
-        Calculates P&L based on direction and contract multiplier.
+        For IBKR PAPER/LIVE trades with broker-placed entry: enters 'closing' state
+        and waits for fill confirmation (finalize_close). For SIM/backtest: closes
+        immediately via _execute_close.
 
         Args:
             trade_id: ID of trade to close
@@ -691,16 +696,12 @@ class TradeService:
             time_context: For backtesting/simulation
 
         Returns:
-            Updated trade dict
+            Updated trade dict (status='closed' for immediate, 'closing' for deferred)
         """
-        # Extract timestamp from historical context if provided
-        simulation_timestamp = time_context.current_time if time_context else closed_at
-
         # Debug: Log what timestamp we're using
         log_debug(
             f"close_trade: time_context={time_context is not None}, "
-            f"current_time={time_context.current_time if time_context else None}, "
-            f"simulation_timestamp={simulation_timestamp}"
+            f"current_time={time_context.current_time if time_context else None}"
         )
 
         trade = await self.trade_repo.get_trade_by_id(trade_id)
@@ -708,9 +709,8 @@ class TradeService:
             log_error(f"Cannot close trade: trade {trade_id} not found")
             raise ValueError(f"Trade {trade_id} not found")
 
-        # Cancel broker stop order and place exit order FIRST (if IBKR connected).
-        # If exit order fails, keep trade open so next tick retries.
-        if self._ibkr and not trade.get("backtest_run_id"):
+        # IBKR broker path: PAPER/LIVE with broker-placed entry
+        if self._ibkr and not trade.get("backtest_run_id") and trade.get("entry_order_id"):
             exit_success = await self._cancel_broker_orders_for_trade(trade)
             if not exit_success:
                 log_warning(
@@ -718,6 +718,75 @@ class TradeService:
                     f"keeping trade open for retry on next tick"
                 )
                 return None
+
+            # Enter closing state — finalize_close will complete after fill confirmation
+            await self.trade_repo.set_closing(trade_id, datetime.now(pytz.UTC), reason)
+            trade_closing = await self.trade_repo.get_trade_by_id(trade_id)
+            log_info(
+                f"Trade {str(trade_id)[:8]} entering closing state — "
+                f"awaiting IBKR fill confirmation (reason={reason})"
+            )
+            return trade_closing
+
+        # SIM / backtest / no IBKR entry: close immediately
+        return await self._execute_close(trade, exit_price, reason, time_context, closed_at)
+
+    async def finalize_close(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
+        """
+        Complete a trade close after IBKR fill confirmation.
+
+        Called by IBKRExecutionService when the exit order is fully filled.
+        Reads the stashed closing_exit_reason and delegates to _execute_close.
+
+        Args:
+            trade_id: ID of the closing trade
+            fill_price: IBKR volume-weighted average fill price
+
+        Returns:
+            Closed trade dict, or None if trade not in closing state
+        """
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if not trade or trade.get("status") != "closing":
+            log_warning(
+                f"finalize_close: trade {trade_id} not in closing state "
+                f"(status={trade.get('status') if trade else 'not found'})"
+            )
+            return None
+
+        reason = str(trade.get("closing_exit_reason") or "unknown")
+        result = await self._execute_close(trade, fill_price, reason)
+
+        if result:
+            # Publish TradeClosedEvent (deferred from close_trade)
+            event = TradeClosedEvent(
+                trade=result,
+                exit_reason=reason,
+                timestamp=datetime.now(pytz.UTC),
+            )
+            await get_event_bus().publish("TradeClosedEvent", event)
+            log_info(
+                f"Trade {str(trade_id)[:8]} finalized via IBKR fill @ {fill_price:.2f} "
+                f"(reason={reason})"
+            )
+
+        return result
+
+    async def _execute_close(
+        self,
+        trade: TradeRow,
+        exit_price: float,
+        reason: str,
+        time_context: Optional[TimeContext] = None,
+        closed_at: Optional[datetime] = None,
+    ) -> Optional[TradeRow]:
+        """
+        Finalize a trade close: calculate P&L, create exit record, update DB, log.
+
+        Pure close logic used by both immediate close (SIM/backtest) and
+        deferred close (IBKR fill confirmation via finalize_close).
+        """
+        trade_id = trade["id"]
+        simulation_timestamp = time_context.current_time if time_context else closed_at
 
         # Derive contract multiplier from ticker
         ticker = trade.get("ticker")
@@ -839,6 +908,29 @@ class TradeService:
         result_dict["pnl_dollars"] = pnl_dollars
         result_dict["pnl_pct"] = Decimal(str(round(pnl_pct, 2)))
         return updated
+
+    async def check_closing_timeouts(self, ticker: str) -> None:
+        """Alert on trades stuck in closing state. Called from price subscriber."""
+        closing = await self.trade_repo.get_closing_trades(ticker)
+        for trade in closing:
+            initiated = trade.get("closing_initiated_at")
+            if not isinstance(initiated, datetime):
+                continue
+            elapsed = (datetime.now(pytz.UTC) - initiated).total_seconds()
+            trade_id = trade["id"]
+            if elapsed > 30 and trade_id not in _closing_alerted:
+                _closing_alerted.add(trade_id)
+                log_error(
+                    f"Trade {trade_id} stuck in closing for {elapsed:.0f}s — "
+                    f"manual intervention needed"
+                )
+                notify(
+                    f"CRITICAL: Trade {str(trade_id)[:8]} exit fill not received "
+                    f"after {elapsed:.0f}s"
+                )
+                from services.tts_service import announce
+
+                announce(f"Warning: trade exit fill not received after {int(elapsed)} seconds")
 
     async def partial_close_trade(
         self,
@@ -1262,6 +1354,11 @@ class TradeService:
             )
             if closed_trade is None:
                 continue  # Broker exit failed — trade kept open for retry
+
+            # Skip event publish for closing trades — finalize_close handles it
+            # after IBKR fill confirmation
+            if closed_trade.get("status") == "closing":
+                continue
 
             closed.append(closed_trade)
 

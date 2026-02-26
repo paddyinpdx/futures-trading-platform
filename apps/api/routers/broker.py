@@ -14,6 +14,7 @@ from schemas.responses import (
     BrokerExecutionsResponse,
     BrokerPositionsResponse,
     BrokerSyncResponse,
+    PositionReconciliationResponse,
 )
 from utils.dependencies import get_repositories
 from utils.instruments import get_contract_multiplier
@@ -44,6 +45,39 @@ async def get_broker_positions() -> BrokerPositionsResponse:
                 "unrealized_pnl": p["unrealized_pnl"],
             }
             for p in positions
+        ],
+        connected=True,
+    )
+
+
+@router.get(
+    "/reconciliation",
+    summary="Position Reconciliation",
+    response_model=PositionReconciliationResponse,
+)
+async def get_position_reconciliation(
+    repos: Repositories = Depends(get_repositories),
+) -> PositionReconciliationResponse:
+    """Compare IBKR positions vs Keryx open+closing trades."""
+    from main import _get_ibkr_client, db_pool
+
+    ibkr_client = _get_ibkr_client()
+    if ibkr_client is None or not ibkr_client.is_connected() or db_pool is None:
+        return PositionReconciliationResponse(mismatches=[], connected=False)
+
+    from services.position_reconciliation_service import PositionReconciliationService
+
+    service = PositionReconciliationService(db_pool, ibkr_client)
+    mismatches = await service.check()
+    return PositionReconciliationResponse(
+        mismatches=[
+            {
+                "ticker": m["ticker"],
+                "ibkr_quantity": m["ibkr_quantity"],
+                "keryx_quantity": m["keryx_quantity"],
+                "difference": m["difference"],
+            }
+            for m in mismatches
         ],
         connected=True,
     )

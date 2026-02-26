@@ -213,6 +213,9 @@ class TradeMonitoringSubscriber:
                 live_closed = await trading_engine.check_live_trades(event.ticker)
                 closed_trades.extend(live_closed)
 
+                # Check for trades stuck in closing state (awaiting IBKR fill)
+                await trading_engine.check_closing_timeouts(event.ticker)
+
             # Announce closed trades via TTS (skip during backtest)
             # Log is handled by trade_service.py close_trade (canonical log point)
             if closed_trades and not is_backtest:
@@ -256,6 +259,53 @@ class PositionsSnapshotSubscriber:
             await broadcast_positions_pnl_update(self.get_trading_engine, ticker=event.ticker)
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"[POSITIONS_SNAPSHOT] EXCEPTION for {event.ticker}: {type(e).__name__}: {e}")
+
+
+class PositionReconciliationSubscriber:
+    """Periodically compares IBKR positions vs Keryx trades (every 5 minutes)."""
+
+    def __init__(
+        self,
+        get_db_pool: Callable[[], asyncpg.Pool | None],
+    ):
+        self.get_db_pool = get_db_pool
+        self._last_check: float = 0.0
+        self._interval: float = 300.0  # 5 minutes
+
+    async def handle(self, event: PriceUpdatedEvent) -> None:
+        """Check position reconciliation periodically (skip during backtest)."""
+        if event.time_context is not None:
+            return
+
+        now = time.monotonic()
+        if now - self._last_check < self._interval:
+            return
+        self._last_check = now
+
+        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
+        if not db_pool:
+            return
+
+        try:
+            from main import _get_ibkr_client
+            from services.position_reconciliation_service import PositionReconciliationService
+            from services.notification_service import notify
+
+            ibkr_client = _get_ibkr_client()
+            if not ibkr_client or not ibkr_client.is_connected():
+                return
+
+            service = PositionReconciliationService(db_pool, ibkr_client)
+            mismatches = await service.check()
+            if mismatches:
+                for m in mismatches:
+                    log_warning(
+                        f"POSITION MISMATCH: {m['ticker']} "
+                        f"IBKR={m['ibkr_quantity']} Keryx={m['keryx_quantity']}"
+                    )
+                notify(f"Position mismatch: {len(mismatches)} ticker(s) diverge")
+        except Exception as e:  # noqa: BLE001 - event handler boundary
+            log_error(f"Position reconciliation check failed: {e}")
 
 
 # =============================================================================
@@ -868,6 +918,11 @@ def register_subscribers(
         )
         event_bus.subscribe("PriceUpdatedEvent", level_touch.handle, skip_during_backtest=True)
 
+    # Position reconciliation (IBKR vs Keryx) — every 5 minutes, live only
+    if get_db_pool:
+        recon = PositionReconciliationSubscriber(get_db_pool=get_db_pool)
+        event_bus.subscribe("PriceUpdatedEvent", recon.handle, skip_during_backtest=True)
+
     # Trade lifecycle event subscribers (all skip_during_backtest — WebSocket + TTS)
     trade_pending = TradePendingSubscriber(
         get_db_pool=get_db_pool,
@@ -941,7 +996,7 @@ def register_subscribers(
         "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeScaleOutEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
         "ProfileConfigChangedEvent, MarketConditionsChangedEvent, GapDetectedEvent, "
-        "LevelTouchSubscriber"
+        "LevelTouchSubscriber, PositionReconciliationSubscriber"
     )
 
 

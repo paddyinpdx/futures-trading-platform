@@ -61,6 +61,10 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [ibkrConnected, setIbkrConnected] = useState(false)
   const [ibkrLastUpdated, setIbkrLastUpdated] = useState<Date | null>(null)
   const [ibkrAgo, setIbkrAgo] = useState('')
+  // Position reconciliation state
+  const [positionMismatches, setPositionMismatches] = useState<
+    Array<{ ticker: string; ibkr_quantity: number; keryx_quantity: number; difference: number }>
+  >([])
   // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(false)
@@ -178,24 +182,29 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
   }, [isToday, excludeBacktest, openCount, closedCount])
 
-  // IBKR Positions polling — every 5s when viewing today
+  // IBKR Positions + Reconciliation polling — every 5s when viewing today
   useEffect(() => {
     if (!isToday) {
       setIbkrPositions([])
       setIbkrConnected(false)
       setIbkrLastUpdated(null)
       setIbkrAgo('')
+      setPositionMismatches([])
       return
     }
 
     let cancelled = false
     const fetchPositions = async () => {
       try {
-        const data = await api.getBrokerPositions()
+        const [posData, reconData] = await Promise.all([
+          api.getBrokerPositions(),
+          api.getPositionReconciliation(),
+        ])
         if (cancelled) return
-        setIbkrPositions(data.positions)
-        setIbkrConnected(data.connected)
+        setIbkrPositions(posData.positions)
+        setIbkrConnected(posData.connected)
         setIbkrLastUpdated(new Date())
+        setPositionMismatches(reconData.mismatches)
       } catch {
         // Silent — don't disrupt dashboard for IBKR polling failures
       }
@@ -426,6 +435,34 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                           )}
                         </span>
                       ))}
+                  </span>
+                )}
+                {isToday && positionMismatches.length > 0 && (
+                  <span className='text-[0.85rem] text-amber-400 font-semibold'>
+                    MISMATCH: {positionMismatches.map((m, i) => {
+                      const ibkrDir = m.ibkr_quantity > 0
+                        ? 'LONG'
+                        : m.ibkr_quantity < 0
+                        ? 'SHORT'
+                        : 'FLAT'
+                      const keryxDir = m.keryx_quantity > 0
+                        ? 'LONG'
+                        : m.keryx_quantity < 0
+                        ? 'SHORT'
+                        : 'FLAT'
+                      return (
+                        <span key={m.ticker}>
+                          {i > 0 && ' | '}
+                          IBKR {m.ticker} {ibkrDir} {Math.abs(m.ibkr_quantity)}
+                          {' vs '}
+                          Keryx {keryxDir} {Math.abs(m.keryx_quantity)}
+                          {' (diff: '}
+                          {m.difference > 0 ? '+' : ''}
+                          {m.difference}
+                          {')'}
+                        </span>
+                      )
+                    })}
                   </span>
                 )}
                 {isToday && openPositions.length > 0 && (

@@ -8,7 +8,7 @@ Registers as fill/commission callback on IBKRClient.
 import asyncio
 import math
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 from uuid import UUID
 
 from ib_async import CommissionReport, Fill
@@ -22,6 +22,8 @@ from repositories import Repositories
 from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info
 
+# Callback type for finalize_close(trade_id, fill_price) -> Optional[TradeRow]
+FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
@@ -34,6 +36,11 @@ class IBKRExecutionService:
         self._db = db
         self._exec_repo = TradeExecutionIBKRRepository(db)
         self._trade_repo = TradeRepository(db)
+        self._finalize_callback: Optional[FinalizeCallback] = None
+
+    def set_finalize_callback(self, callback: FinalizeCallback) -> None:
+        """Set callback for finalizing trades after IBKR fill confirmation."""
+        self._finalize_callback = callback
 
     def on_fill(self, fill: Fill, *, from_sync: bool = False) -> None:
         """
@@ -109,7 +116,13 @@ class IBKRExecutionService:
                 )
                 # Reconcile exit price if this fill is for an exit order
                 if trade_id:
-                    await self._reconcile_exit_fill(trade_id, execution.orderId, execution.price)
+                    await self._reconcile_exit_fill(
+                        trade_id,
+                        execution.orderId,
+                        execution.price,
+                        cum_qty=execution.cumQty,
+                        avg_price=execution.avgPrice,
+                    )
         except Exception as e:  # noqa: BLE001 - must not crash event loop
             log_error(f"Failed to store IBKR fill {execution.execId}: {e}")
 
@@ -153,12 +166,22 @@ class IBKRExecutionService:
             log_debug(f"Could not resolve trade_id for orderId={order_id}: {e}")
         return None
 
-    async def _reconcile_exit_fill(self, trade_id: UUID, order_id: int, fill_price: float) -> None:
+    async def _reconcile_exit_fill(
+        self,
+        trade_id: UUID,
+        order_id: int,
+        fill_price: float,
+        cum_qty: float = 0,
+        avg_price: float = 0,
+    ) -> None:
         """
-        Update trade exit_price and pnl_points if this fill is from an exit or stop order.
+        Handle exit fill for a trade: finalize closing trades or reconcile slippage.
+
+        For trades in 'closing' state: checks if order is fully filled using
+        IBKR cumQty, then calls finalize_close with the VWAP exit price.
+        For already-closed trades: reconciles slippage as before.
 
         Entry price reconciliation is handled by check_live_orders().
-        Stop and exit order fills are reconciled here to capture slippage.
         """
         try:
             trade = await self._trade_repo.get_trade_by_id(trade_id)
@@ -175,7 +198,30 @@ class IBKRExecutionService:
             is_stop = order_id_str == trade.get("stop_order_id")
             is_exit = order_id_str in (trade.get("exit_order_ids") or [])
 
-            if is_stop or is_exit:
+            if not (is_stop or is_exit):
+                return
+
+            status = trade.get("status")
+
+            if status == "closing":
+                # Trade awaiting fill confirmation — check if fully filled
+                remaining = trade.get("remaining_quantity") or trade.get("quantity", 1)
+                if cum_qty >= remaining and self._finalize_callback:
+                    # Fully filled — finalize with IBKR's volume-weighted avg price
+                    finalize_price = avg_price if avg_price > 0 else fill_price
+                    log_info(
+                        f"Exit fill complete for closing trade {trade_id}: "
+                        f"cumQty={cum_qty}/{remaining}, avgPrice={finalize_price:.2f}"
+                    )
+                    await self._finalize_callback(trade_id, finalize_price)
+                else:
+                    log_info(
+                        f"Partial exit fill for closing trade {trade_id}: "
+                        f"cumQty={cum_qty}/{remaining} (orderId={order_id})"
+                    )
+
+            elif status == "closed":
+                # Already closed — existing slippage reconciliation behavior
                 updated = await self._trade_repo.reconcile_exit_price(trade_id, fill_price)
                 if updated:
                     old_price = trade.get("exit_price")
@@ -198,6 +244,7 @@ class IBKRExecutionService:
                             f"({slippage:+.2f} pts slippage), "
                             f"P&L corrected {old_pnl} → {new_pnl} pts",
                         )
+
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")
 

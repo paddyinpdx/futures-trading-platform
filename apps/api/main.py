@@ -208,6 +208,8 @@ async def get_db_pool():
                     ibkr_execution_service = _IBKRExecutionService(db_pool)
                     ibkr_client.set_fill_callback(ibkr_execution_service.on_fill)
                     ibkr_client.set_commission_callback(ibkr_execution_service.on_commission)
+                    # Wire finalize callback: fill confirmation → trade close
+                    ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
                     log_info("IBKR execution service initialized")
                 except Exception as e:  # noqa: BLE001 - IBKR is optional
                     log_warning(f"IBKRClient not available: {e}")
@@ -438,6 +440,28 @@ async def startup_event():
     if ibkr_client is not None:
         try:
             await ibkr_client.connect()
+
+            # Startup position reconciliation check
+            if db_pool and ibkr_client.is_connected():
+                try:
+                    from services.position_reconciliation_service import (
+                        PositionReconciliationService,
+                    )
+
+                    recon = PositionReconciliationService(db_pool, ibkr_client)
+                    mismatches = await recon.check()
+                    if mismatches:
+                        for m in mismatches:
+                            log_warning(
+                                f"POSITION MISMATCH: {m['ticker']} "
+                                f"IBKR={m['ibkr_quantity']} Keryx={m['keryx_quantity']}"
+                            )
+                        notify(f"POSITION MISMATCH at startup: {len(mismatches)} ticker(s) diverge")
+                    else:
+                        log_info("Position reconciliation OK — IBKR and Keryx positions match")
+                except Exception as e:  # noqa: BLE001 - reconciliation is advisory
+                    log_warning(f"Startup reconciliation failed: {e}")
+
         except Exception as e:  # noqa: BLE001 - IBKR connection failure at startup
             log_warning(f"IBKR Gateway not available at startup: {e}")
             log_info("Price polling will retry IBKR connection automatically")

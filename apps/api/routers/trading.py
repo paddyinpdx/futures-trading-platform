@@ -13,6 +13,7 @@ from uuid import UUID
 import pytz
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 
 from domain.types import BacktestRunRow, ScaleOutTargetDict, TradeRow, TradeRowWithContext
 from repositories import Repositories
@@ -1114,7 +1115,13 @@ async def close_trade_manually(
 ):
     """Manually close an open trade."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
+    trade = await get_trade_or_error(repos, trade_uuid)
+
+    if trade["status"] not in ("open", "closing"):
+        raise InvalidTradeOperationError(
+            message=f"Trade is {trade['status']}, expected open or closing",
+            operation="close",
+        )
 
     # Get current ticker price
     ticker = trade.get("ticker")
@@ -1127,6 +1134,17 @@ async def close_trade_manually(
 
     # TradeClosedEvent is published internally by trade_service.close_trade()
     closed = await engine.close_trade(trade_uuid, current_price, "manual")
+
+    if closed and closed.get("status") == "closing":
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "closing",
+                "trade_id": trade_id,
+                "exit_reason": "manual",
+                "message": "Close initiated, awaiting IBKR fill confirmation",
+            },
+        )
 
     return {
         "status": "closed",
@@ -1164,14 +1182,25 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
         # TradeClosedEvent is published internally by trade_service.close_trade()
         closed = await engine.close_trade(trade["id"], current_price, "manual")
 
-        closed_trades.append(
-            {
-                "trade_id": str(trade["id"]),
-                "exit_reason": "manual",
-                "pnl_pct": float(closed["pnl_pct"]),
-                "pnl_dollars": float(closed["pnl_dollars"]),
-            }
-        )
+        if closed and closed.get("status") == "closing":
+            # IBKR trade entering closing state — will finalize on fill
+            closed_trades.append(
+                {
+                    "trade_id": str(trade["id"]),
+                    "exit_reason": "manual",
+                    "pnl_pct": 0,
+                    "pnl_dollars": 0,
+                }
+            )
+        elif closed:
+            closed_trades.append(
+                {
+                    "trade_id": str(trade["id"]),
+                    "exit_reason": "manual",
+                    "pnl_pct": float(closed["pnl_pct"]),
+                    "pnl_dollars": float(closed["pnl_dollars"]),
+                }
+            )
 
     total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
 

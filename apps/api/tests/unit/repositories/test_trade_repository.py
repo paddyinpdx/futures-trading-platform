@@ -7,7 +7,7 @@ with each test isolated via transaction rollback.
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytz
@@ -18,6 +18,7 @@ from repositories.trades import (
     PENDING_STATUSES,
     TradeRepository,
 )
+from tests.unit.conftest import insert_backtest_run, insert_test_trade
 
 
 @pytest.fixture
@@ -2110,3 +2111,280 @@ class TestCloseTrade:
         trade = await repo.close_trade(uuid4(), exit_data)
 
         assert trade is None
+
+
+# =============================================================================
+# Closing state — set_closing, get_closing_trades
+# =============================================================================
+
+
+class TestSetClosing:
+    """Tests for set_closing() — transition trade to 'closing' state."""
+
+    @pytest.mark.asyncio
+    async def test_sets_closing_state(self, db):
+        """set_closing updates status, closing_initiated_at, closing_exit_reason."""
+        repo = TradeRepository(db)
+        trade_id_str = await insert_test_trade(db, status="open", entry_order_id="500")
+        trade_id = UUID(trade_id_str)
+
+        now = datetime.now(pytz.UTC)
+        await repo.set_closing(trade_id, now, "take_profit")
+
+        row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        assert row["status"] == "closing"
+        assert row["closing_exit_reason"] == "take_profit"
+        assert row["closing_initiated_at"] is not None
+        # Closing should NOT touch exit_price or closed_at
+        assert row["exit_price"] is None
+        assert row["closed_at"] is None
+
+    @pytest.mark.asyncio
+    async def test_preserves_other_fields(self, db):
+        """set_closing only modifies closing-related fields."""
+        repo = TradeRepository(db)
+        trade_id_str = await insert_test_trade(
+            db, status="open", entry_price=6050.0, direction="short"
+        )
+        trade_id = UUID(trade_id_str)
+
+        now = datetime.now(pytz.UTC)
+        await repo.set_closing(trade_id, now, "stop_loss")
+
+        row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        assert float(row["entry_price"]) == 6050.0
+        assert row["direction"] == "short"
+        assert row["remaining_quantity"] == 1  # unchanged
+
+
+class TestGetClosingTrades:
+    """Tests for get_closing_trades() — find trades awaiting IBKR fill."""
+
+    @pytest.mark.asyncio
+    async def test_returns_closing_trades_for_ticker(self, db):
+        """Returns trades in 'closing' state matching the given ticker."""
+        repo = TradeRepository(db)
+
+        # Create two trades, set one to closing
+        trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
+        trade_id = UUID(trade_id_str)
+        now = datetime.now(pytz.UTC)
+        await repo.set_closing(trade_id, now, "take_profit")
+
+        # Another open trade — should NOT appear
+        await insert_test_trade(db, status="open", ticker="MES")
+
+        result = await repo.get_closing_trades("MES")
+        assert len(result) == 1
+        assert result[0]["id"] == trade_id
+        assert result[0]["status"] == "closing"
+
+    @pytest.mark.asyncio
+    async def test_filters_by_ticker(self, db):
+        """Only returns closing trades for the requested ticker."""
+        repo = TradeRepository(db)
+
+        trade_id_str = await insert_test_trade(db, status="open", ticker="MES")
+        await repo.set_closing(UUID(trade_id_str), datetime.now(pytz.UTC), "stop_loss")
+
+        # Closing trade for different ticker
+        other_id_str = await insert_test_trade(db, status="open", ticker="MNQ")
+        await repo.set_closing(UUID(other_id_str), datetime.now(pytz.UTC), "stop_loss")
+
+        result = await repo.get_closing_trades("MES")
+        assert len(result) == 1
+        assert result[0]["ticker"] == "MES"
+
+    @pytest.mark.asyncio
+    async def test_excludes_backtest_trades(self, db):
+        """Backtest trades in closing state should not be returned."""
+        repo = TradeRepository(db)
+
+        run_id = await insert_backtest_run(db)
+        trade_id_str = await insert_test_trade(
+            db, status="open", ticker="MES", backtest_run_id=UUID(run_id)
+        )
+        await repo.set_closing(UUID(trade_id_str), datetime.now(pytz.UTC), "stop_loss")
+
+        result = await repo.get_closing_trades("MES")
+        assert len(result) == 0
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_when_none_closing(self, db):
+        """Returns empty list when no trades are in closing state."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(db, status="open", ticker="MES")
+
+        result = await repo.get_closing_trades("MES")
+        assert result == []
+
+
+# =============================================================================
+# find_by_order_id — includes closing status
+# =============================================================================
+
+
+class TestFindByOrderIdClosing:
+    """Tests for find_by_order_id() with 'closing' status inclusion."""
+
+    @pytest.mark.asyncio
+    async def test_finds_closing_trade_by_entry_order_id(self, db):
+        """Trade in closing state should be found by entry_order_id."""
+        repo = TradeRepository(db)
+
+        trade_id_str = await insert_test_trade(
+            db, status="open", entry_order_id="500", stop_order_id="501"
+        )
+        trade_id = UUID(trade_id_str)
+        await repo.set_closing(trade_id, datetime.now(pytz.UTC), "take_profit")
+
+        found = await repo.find_by_order_id("500")
+        assert found is not None
+        assert found["id"] == trade_id
+        assert found["status"] == "closing"
+
+    @pytest.mark.asyncio
+    async def test_finds_closing_trade_by_stop_order_id(self, db):
+        """Trade in closing state should be found by stop_order_id."""
+        repo = TradeRepository(db)
+
+        trade_id_str = await insert_test_trade(
+            db, status="open", entry_order_id="500", stop_order_id="501"
+        )
+        trade_id = UUID(trade_id_str)
+        await repo.set_closing(trade_id, datetime.now(pytz.UTC), "stop_loss")
+
+        found = await repo.find_by_order_id("501")
+        assert found is not None
+        assert found["id"] == trade_id
+
+    @pytest.mark.asyncio
+    async def test_does_not_find_closed_trade(self, db):
+        """Closed trades should NOT be found by find_by_order_id."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(
+            db,
+            status="closed",
+            entry_order_id="500",
+            stop_order_id="501",
+            closed_at=datetime.now(pytz.UTC),
+            pnl_points=-15.0,
+        )
+
+        found = await repo.find_by_order_id("500")
+        assert found is None
+
+
+# =============================================================================
+# get_aggregate_position_by_ticker — position reconciliation
+# =============================================================================
+
+
+class TestGetAggregatePositionByTicker:
+    """Tests for get_aggregate_position_by_ticker() — signed net positions."""
+
+    @pytest.mark.asyncio
+    async def test_single_long_trade(self, db):
+        """Single open long trade → positive quantity."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(db, status="open", ticker="MES", direction="long", quantity=2)
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {"MES": 2}
+
+    @pytest.mark.asyncio
+    async def test_single_short_trade(self, db):
+        """Single open short trade → negative quantity."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(db, status="open", ticker="MES", direction="short", quantity=3)
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {"MES": -3}
+
+    @pytest.mark.asyncio
+    async def test_mixed_directions_same_ticker(self, db):
+        """Long + short trades on same ticker → net position."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(db, status="open", ticker="MES", direction="long", quantity=5)
+        await insert_test_trade(db, status="open", ticker="MES", direction="short", quantity=2)
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {"MES": 3}  # 5 - 2 = 3
+
+    @pytest.mark.asyncio
+    async def test_includes_closing_trades(self, db):
+        """Closing trades count toward aggregate position."""
+        repo = TradeRepository(db)
+
+        # One open, one closing
+        await insert_test_trade(db, status="open", ticker="MES", direction="long", quantity=2)
+        closing_id_str = await insert_test_trade(
+            db, status="open", ticker="MES", direction="long", quantity=1
+        )
+        await repo.set_closing(UUID(closing_id_str), datetime.now(pytz.UTC), "take_profit")
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {"MES": 3}  # 2 open + 1 closing
+
+    @pytest.mark.asyncio
+    async def test_excludes_closed_trades(self, db):
+        """Closed trades should NOT appear in aggregate."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(db, status="open", ticker="MES", direction="long", quantity=2)
+        await insert_test_trade(
+            db,
+            status="closed",
+            ticker="MES",
+            direction="long",
+            quantity=3,
+            remaining_quantity=0,
+            closed_at=datetime.now(pytz.UTC),
+            pnl_points=10.0,
+        )
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {"MES": 2}  # Only open trade
+
+    @pytest.mark.asyncio
+    async def test_excludes_backtest_trades(self, db):
+        """Backtest trades should NOT appear in aggregate."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(db, status="open", ticker="MES", direction="long", quantity=2)
+        run_id = await insert_backtest_run(db)
+        await insert_test_trade(
+            db,
+            status="open",
+            ticker="MES",
+            direction="long",
+            quantity=5,
+            backtest_run_id=UUID(run_id),
+        )
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {"MES": 2}  # Only non-backtest trade
+
+    @pytest.mark.asyncio
+    async def test_multiple_tickers(self, db):
+        """Returns separate entries per ticker."""
+        repo = TradeRepository(db)
+
+        await insert_test_trade(db, status="open", ticker="MES", direction="long", quantity=2)
+        await insert_test_trade(db, status="open", ticker="MNQ", direction="short", quantity=1)
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {"MES": 2, "MNQ": -1}
+
+    @pytest.mark.asyncio
+    async def test_returns_empty_when_no_positions(self, db):
+        """Returns empty dict when no open/closing trades exist."""
+        repo = TradeRepository(db)
+
+        result = await repo.get_aggregate_position_by_ticker()
+        assert result == {}

@@ -915,6 +915,15 @@ class TradeExecutionIBKRRow(TypedDict, total=False):
     created_at: Optional[datetime]
 
 
+class PositionMismatchDict(TypedDict):
+    """A mismatch between IBKR and Keryx position for a ticker."""
+
+    ticker: str
+    ibkr_quantity: int  # signed net position from IBKR
+    keryx_quantity: int  # signed aggregate from Keryx
+    difference: int  # ibkr - keryx
+
+
 class TradeExecutionIBKRInput(TypedDict, total=False):
     """Input data for upserting an IBKR execution record.
 

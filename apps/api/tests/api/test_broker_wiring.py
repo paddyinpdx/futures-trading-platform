@@ -6,10 +6,12 @@ at the boundary. Verifies that broker operations flow through to correct
 DB state changes.
 """
 
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID
 
 import pytest
+import pytz
 
 from schemas.system_config import AccountConfig, SystemConfig
 from services.trading.trade_service import TradeService
@@ -46,7 +48,7 @@ class TestCloseTradeDBState:
 
     @pytest.mark.asyncio
     async def test_close_trade_creates_exit_record(self, db_pool, test_data):
-        """close_trade() writes trade_exits row with correct P&L in real DB."""
+        """close_trade() enters closing state, finalize_close() writes exit record."""
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
@@ -61,11 +63,26 @@ class TestCloseTradeDBState:
         ibkr = _mock_ibkr()
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
+        # Phase 1: close_trade enters closing state (deferred close for IBKR)
         result = await svc.close_trade(trade_uuid, 6060.0, "take_profit")
 
         assert result is not None
+        assert result["status"] == "closing"
 
-        # Verify trade is closed in DB
+        # Verify trade is in closing state in DB
+        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        assert row["status"] == "closing"
+        assert row["closing_exit_reason"] == "take_profit"
+        assert row["closing_initiated_at"] is not None
+
+        # Verify broker: stop cancelled + exit order placed
+        ibkr.cancel_order.assert_called_once_with(101)
+        ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
+
+        # Phase 2: finalize_close completes the trade (simulates IBKR fill confirmation)
+        closed = await svc.finalize_close(trade_uuid, 6060.0)
+        assert closed is not None
+
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         assert float(row["exit_price"]) == 6060.0
@@ -82,13 +99,9 @@ class TestCloseTradeDBState:
         assert float(exit_row["pnl_points"]) == 10.0
         assert exit_row["quantity"] == 1
 
-        # Verify broker: stop cancelled + exit order placed
-        ibkr.cancel_order.assert_called_once_with(101)
-        ibkr.place_market_order.assert_called_once_with("MES", "SELL", 1)
-
     @pytest.mark.asyncio
     async def test_close_short_trade_pnl(self, db_pool, test_data):
-        """Short trade P&L: entry 6050 exit 6040 = +10 points."""
+        """Short trade: close_trade → closing, finalize_close → closed with P&L."""
         trade_id = await test_data.create_trade(direction="short", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
@@ -103,8 +116,13 @@ class TestCloseTradeDBState:
         svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
 
         result = await svc.close_trade(trade_uuid, 6040.0, "stop_loss")
-
         assert result is not None
+        assert result["status"] == "closing"
+
+        # Finalize with fill confirmation
+        closed = await svc.finalize_close(trade_uuid, 6040.0)
+        assert closed is not None
+
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         # Short: (6050 - 6040) = 10 pts
@@ -225,8 +243,12 @@ class TestCheckLiveOrdersDB:
         ibkr.modify_stop_order.assert_called_once_with(501, 6035.50)
 
     @pytest.mark.asyncio
-    async def test_stop_filled_closes_trade_in_db(self, db_pool, test_data):
-        """IBKR stop order filled → trade closed in DB with correct exit price."""
+    async def test_stop_filled_puts_trade_in_closing(self, db_pool, test_data):
+        """IBKR stop order filled → trade enters closing state.
+
+        In production, finalize_close is called by the IBKR fill callback.
+        check_live_orders is the safety net that detects fills polled from IBKR.
+        """
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
@@ -252,9 +274,19 @@ class TestCheckLiveOrdersDB:
 
         result = await svc.check_live_orders("MES")
 
+        # check_live_orders returns the closing trade
         assert len(result) == 1
+        assert result[0]["status"] == "closing"
 
-        # Verify trade is closed in DB
+        # Trade enters closing state in DB
+        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        assert row["status"] == "closing"
+        assert row["closing_exit_reason"] == "stop_loss"
+
+        # Simulate IBKR fill callback → finalize_close
+        closed = await svc.finalize_close(trade_uuid, 6035.0)
+        assert closed is not None
+
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
         assert float(row["exit_price"]) == 6035.0
@@ -268,3 +300,250 @@ class TestCheckLiveOrdersDB:
         assert exit_row is not None
         assert exit_row["exit_reason"] == "stop_loss"
         assert float(exit_row["exit_price"]) == 6035.0
+
+
+# =============================================================================
+# SIM close — immediate close without IBKR (regression test)
+# =============================================================================
+
+
+class TestSimCloseStillImmediate:
+    """Verify SIM/backtest trades without entry_order_id close immediately."""
+
+    @pytest.mark.asyncio
+    async def test_sim_trade_closes_immediately(self, db_pool, test_data):
+        """Trade without entry_order_id → immediate close (no closing state)."""
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        # No entry_order_id set → SIM path
+        svc = TradeService(db_pool, _broker_config())
+
+        result = await svc.close_trade(trade_uuid, 6060.0, "take_profit")
+
+        assert result is not None
+        assert result["status"] == "closed"
+        assert float(result["exit_price"]) == 6060.0
+        assert float(result["pnl_points"]) == 10.0
+
+        # Verify DB — should be closed, not closing
+        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        assert row["status"] == "closed"
+        assert row["closing_initiated_at"] is None
+        assert row["closing_exit_reason"] is None
+
+        # Verify trade_exits record was created
+        exit_row = await db_pool.fetchrow(
+            "SELECT * FROM trade_exits WHERE trade_id = $1", trade_uuid
+        )
+        assert exit_row is not None
+        assert exit_row["exit_reason"] == "take_profit"
+
+    @pytest.mark.asyncio
+    async def test_ibkr_trade_without_entry_order_id_closes_immediately(self, db_pool, test_data):
+        """IBKR connected but trade has no entry_order_id → immediate close."""
+        trade_id = await test_data.create_trade(direction="short", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        ibkr = _mock_ibkr()
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
+
+        # No entry_order_id set — shouldn't enter IBKR closing path
+        result = await svc.close_trade(trade_uuid, 6040.0, "stop_loss")
+
+        assert result is not None
+        assert result["status"] == "closed"
+        # Short: (6050 - 6040) = 10 pts
+        assert float(result["pnl_points"]) == 10.0
+
+        # Broker should NOT have been called
+        ibkr.cancel_order.assert_not_called()
+        ibkr.place_market_order.assert_not_called()
+
+
+# =============================================================================
+# finalize_close() — edge cases
+# =============================================================================
+
+
+class TestFinalizeCloseEdgeCases:
+    """Edge cases for finalize_close()."""
+
+    @pytest.mark.asyncio
+    async def test_finalize_close_on_open_trade_returns_none(self, db_pool, test_data):
+        """finalize_close on an open trade → returns None (wrong status)."""
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        svc = TradeService(db_pool, _broker_config())
+
+        result = await svc.finalize_close(trade_uuid, 6060.0)
+
+        assert result is None
+
+        # Trade should still be open
+        row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", trade_uuid)
+        assert row["status"] == "open"
+
+    @pytest.mark.asyncio
+    async def test_finalize_close_on_closed_trade_returns_none(self, db_pool, test_data):
+        """finalize_close on already-closed trade → returns None."""
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        # Close the trade first (SIM path)
+        svc = TradeService(db_pool, _broker_config())
+        await svc.close_trade(trade_uuid, 6060.0, "take_profit")
+
+        # Try to finalize again
+        result = await svc.finalize_close(trade_uuid, 6065.0)
+
+        assert result is None
+
+        # Original close values should be preserved
+        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        assert row["status"] == "closed"
+        assert float(row["exit_price"]) == 6060.0  # original, not 6065
+
+    @pytest.mark.asyncio
+    async def test_finalize_close_nonexistent_trade_returns_none(self, db_pool):
+        """finalize_close with nonexistent trade_id → returns None."""
+        from uuid import uuid4
+
+        svc = TradeService(db_pool, _broker_config())
+
+        result = await svc.finalize_close(uuid4(), 6060.0)
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_finalize_close_uses_fill_price_not_original(self, db_pool, test_data):
+        """finalize_close uses IBKR fill price, not the exit_price from close_trade call."""
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        await db_pool.execute(
+            "UPDATE trades SET entry_order_id = $1, stop_order_id = $2 WHERE id = $3",
+            "100",
+            "101",
+            trade_uuid,
+        )
+
+        ibkr = _mock_ibkr()
+        svc = TradeService(db_pool, _broker_config(), ibkr_client=ibkr, ibkr_mode="live")
+
+        # close_trade was called with exit_price=6060, but IBKR fills at 6058.50
+        await svc.close_trade(trade_uuid, 6060.0, "take_profit")
+
+        # Finalize with actual IBKR fill price (different from original)
+        closed = await svc.finalize_close(trade_uuid, 6058.50)
+        assert closed is not None
+
+        row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
+        assert float(row["exit_price"]) == 6058.50  # IBKR fill price, not 6060
+        # Long: (6058.5 - 6050) = 8.5 pts
+        assert float(row["pnl_points"]) == 8.5
+
+
+# =============================================================================
+# check_closing_timeouts() — timeout watchdog
+# =============================================================================
+
+
+class TestCheckClosingTimeouts:
+    """Tests for check_closing_timeouts() — alerting on stuck trades."""
+
+    @pytest.mark.asyncio
+    @patch("services.tts_service.announce")
+    @patch("services.trading.trade_service.notify")
+    async def test_alerts_after_30_seconds(self, mock_notify, mock_announce, db_pool, test_data):
+        """Trade in closing state >30s → alert fires."""
+        import services.trading.trade_service as ts_module
+
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        # Manually set to closing state with old timestamp (>30s ago)
+        old_time = datetime.now(pytz.UTC) - timedelta(seconds=60)
+        await db_pool.execute(
+            """UPDATE trades
+               SET status = 'closing',
+                   closing_initiated_at = $1,
+                   closing_exit_reason = 'take_profit'
+               WHERE id = $2""",
+            old_time,
+            trade_uuid,
+        )
+
+        # Clear module-level alert set so this trade hasn't been alerted yet
+        ts_module._closing_alerted.discard(trade_uuid)
+
+        svc = TradeService(db_pool, _broker_config())
+        await svc.check_closing_timeouts("MES")
+
+        mock_notify.assert_called_once()
+        assert str(trade_uuid)[:8] in mock_notify.call_args[0][0]
+
+        # Cleanup module state
+        ts_module._closing_alerted.discard(trade_uuid)
+
+    @pytest.mark.asyncio
+    @patch("services.tts_service.announce")
+    @patch("services.trading.trade_service.notify")
+    async def test_no_alert_before_30_seconds(self, mock_notify, mock_announce, db_pool, test_data):
+        """Trade in closing state <30s → no alert."""
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        # Set closing state with recent timestamp (<30s)
+        recent_time = datetime.now(pytz.UTC) - timedelta(seconds=5)
+        await db_pool.execute(
+            """UPDATE trades
+               SET status = 'closing',
+                   closing_initiated_at = $1,
+                   closing_exit_reason = 'stop_loss'
+               WHERE id = $2""",
+            recent_time,
+            trade_uuid,
+        )
+
+        svc = TradeService(db_pool, _broker_config())
+        await svc.check_closing_timeouts("MES")
+
+        mock_notify.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("services.tts_service.announce")
+    @patch("services.trading.trade_service.notify")
+    async def test_no_duplicate_alerts(self, mock_notify, mock_announce, db_pool, test_data):
+        """Same trade → alert fires only once."""
+        import services.trading.trade_service as ts_module
+
+        trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
+        trade_uuid = UUID(trade_id)
+
+        old_time = datetime.now(pytz.UTC) - timedelta(seconds=60)
+        await db_pool.execute(
+            """UPDATE trades
+               SET status = 'closing',
+                   closing_initiated_at = $1,
+                   closing_exit_reason = 'take_profit'
+               WHERE id = $2""",
+            old_time,
+            trade_uuid,
+        )
+
+        ts_module._closing_alerted.discard(trade_uuid)
+
+        svc = TradeService(db_pool, _broker_config())
+
+        # First call → alert
+        await svc.check_closing_timeouts("MES")
+        assert mock_notify.call_count == 1
+
+        # Second call → no duplicate alert
+        await svc.check_closing_timeouts("MES")
+        assert mock_notify.call_count == 1  # still 1
+
+        # Cleanup
+        ts_module._closing_alerted.discard(trade_uuid)

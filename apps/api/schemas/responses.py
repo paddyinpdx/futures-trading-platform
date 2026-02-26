@@ -704,6 +704,24 @@ class BrokerPositionsResponse(BaseModel):
     connected: bool = Field(description="Whether IBKR Gateway is connected")
 
 
+class PositionMismatchItem(BaseModel):
+    """A mismatch between IBKR and Keryx position for a ticker."""
+
+    ticker: str = Field(description="Ticker symbol")
+    ibkr_quantity: int = Field(description="Net position at IBKR (signed)")
+    keryx_quantity: int = Field(description="Net position in Keryx (signed)")
+    difference: int = Field(description="IBKR minus Keryx")
+
+
+class PositionReconciliationResponse(BaseModel):
+    """Position reconciliation result comparing IBKR vs Keryx."""
+
+    mismatches: list[PositionMismatchItem] = Field(
+        description="Tickers where IBKR and Keryx positions disagree"
+    )
+    connected: bool = Field(description="Whether IBKR Gateway is connected")
+
+
 # --- Position Responses ---
 
 

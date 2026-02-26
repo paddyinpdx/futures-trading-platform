@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict JycMUWj63b10jmqTGbrZg9PbVxbdc65hvhbUP6pgpaeRmChjgWwV3Gg73IFPtUQ
+\restrict ERfNTtCbmH3Rrm5Gd9YSaEm4nikZ7fiS3a1wx7r54V73PJT35DNzmuACXNLXFCI
 
--- Dumped from database version 16.11
--- Dumped by pg_dump version 16.11
+-- Dumped from database version 16.12
+-- Dumped by pg_dump version 16.12
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -656,9 +656,11 @@ CREATE TABLE public.trades (
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
     stop_order_id text,
     exit_order_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    closing_initiated_at timestamp with time zone,
+    closing_exit_reason text,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
-    CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY[('open'::character varying)::text, ('closed'::character varying)::text, ('pending'::character varying)::text, ('cancelled'::character varying)::text, ('expired'::character varying)::text, ('invalidated'::character varying)::text])))
+    CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY['open'::text, 'closing'::text, 'closed'::text, 'pending'::text, 'cancelled'::text, 'expired'::text, 'invalidated'::text])))
 );
 
 
@@ -1577,5 +1579,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict JycMUWj63b10jmqTGbrZg9PbVxbdc65hvhbUP6pgpaeRmChjgWwV3Gg73IFPtUQ
+\unrestrict ERfNTtCbmH3Rrm5Gd9YSaEm4nikZ7fiS3a1wx7r54V73PJT35DNzmuACXNLXFCI
 

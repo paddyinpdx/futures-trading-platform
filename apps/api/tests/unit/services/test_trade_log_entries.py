@@ -332,6 +332,7 @@ class TestExitReconciliationLogs:
 
         trade = {
             "id": trade_id,
+            "status": "closed",
             "entry_order_id": "100",
             "stop_order_id": "101",
             "exit_order_ids": [],
@@ -378,6 +379,7 @@ class TestExitReconciliationLogs:
         trade_id = uuid4()
         trade = {
             "id": trade_id,
+            "status": "closed",
             "entry_order_id": "100",
             "stop_order_id": "101",
             "exit_order_ids": ["200"],
@@ -417,6 +419,7 @@ class TestExitReconciliationLogs:
         fill_price = 6050.00
         trade = {
             "id": trade_id,
+            "status": "closed",
             "entry_order_id": "100",
             "stop_order_id": "101",
             "exit_order_ids": [],
@@ -449,6 +452,7 @@ class TestExitReconciliationLogs:
         trade_id = uuid4()
         trade = {
             "id": trade_id,
+            "status": "closed",
             "entry_order_id": "100",
             "stop_order_id": "101",
             "exit_order_ids": [],

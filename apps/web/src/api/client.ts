@@ -747,6 +747,18 @@ class KeryxAPI {
     return this.request('/broker/positions', undefined, false, true)
   }
 
+  async getPositionReconciliation(): Promise<{
+    mismatches: Array<{
+      ticker: string
+      ibkr_quantity: number
+      keryx_quantity: number
+      difference: number
+    }>
+    connected: boolean
+  }> {
+    return this.request('/broker/reconciliation', undefined, false, true)
+  }
+
   async getBrokerDailyPnl(date: string, ticker: string): Promise<{
     date: string
     ticker: string

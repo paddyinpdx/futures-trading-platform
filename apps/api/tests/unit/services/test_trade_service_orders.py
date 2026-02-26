@@ -414,42 +414,32 @@ class TestCloseTradeExitFailure:
 
     @pytest.mark.asyncio
     async def test_close_trade_proceeds_when_exit_succeeds(self, service, mock_repos, mock_ibkr):
-        """Broker exit succeeds → close_trade closes DB trade with correct P&L."""
+        """Broker exit succeeds → close_trade enters closing state (defers to fill confirmation)."""
         trade = make_trade(
             direction="long",
             entry_order_id="100",
             stop_order_id="101",
             entry_price=6050.0,
         )
-        closed_trade = {**trade, "status": "closed"}
+        closing_trade = {**trade, "status": "closing"}
         mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
-        mock_repos.trades.close_trade = AsyncMock(return_value=closed_trade)
-        mock_repos.trades.get_partial_exits_pnl = AsyncMock(return_value=0.0)
-        mock_repos.trades.get_next_exit_sequence = AsyncMock(return_value=1)
-        mock_repos.trades.create_partial_exit = AsyncMock()
+        mock_repos.trades.set_closing = AsyncMock()
+        # After set_closing, get_trade_by_id returns closing state
+        mock_repos.trades.get_trade_by_id = AsyncMock(side_effect=[trade, closing_trade])
 
         result = await service.close_trade(trade["id"], 6060.0, "take_profit")
 
         assert result is not None
+        assert result["status"] == "closing"
 
-        # Verify repo received correct P&L values
-        # Long: 6060 - 6050 = 10 pts, MES multiplier=5, qty=1 → $50
-        mock_repos.trades.close_trade.assert_called_once()
-        close_args = mock_repos.trades.close_trade.call_args[0]
-        assert close_args[0] == trade["id"]
-        close_data = close_args[1]
-        assert float(close_data["exit_price"]) == 6060.0
-        assert float(close_data["pnl_points"]) == 10.0
-        assert float(close_data["peak_pnl_pts"]) == 10.0
-        assert float(close_data["max_drawdown_pts"]) == 0.0
+        # Verify set_closing was called (NOT close_trade — that's deferred to finalize_close)
+        mock_repos.trades.set_closing.assert_called_once()
+        call_args = mock_repos.trades.set_closing.call_args[0]
+        assert call_args[0] == trade["id"]  # trade_id
+        assert call_args[2] == "take_profit"  # exit reason
 
-        # Verify final exit record was created
-        mock_repos.trades.create_partial_exit.assert_called_once()
-        exit_input = mock_repos.trades.create_partial_exit.call_args[0][0]
-        assert exit_input.quantity == 1
-        assert exit_input.exit_price == 6060.0
-        assert exit_input.exit_reason == "take_profit"
-        assert exit_input.pnl_points == 10.0
+        # close_trade should NOT have been called (deferred to fill confirmation)
+        mock_repos.trades.close_trade.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_close_trade_skips_broker_in_paper_mode(
@@ -649,17 +639,13 @@ class TestCheckLiveOrders:
         mock_ibkr.get_order_status.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_stop_filled_closes_trade(self, service, mock_repos, mock_ibkr):
-        """IBKR stop order filled → close_trade executes and closes DB trade."""
+    async def test_stop_filled_enters_closing_state(self, service, mock_repos, mock_ibkr):
+        """IBKR stop order filled → close_trade enters closing state (defers to fill confirmation)."""
         trade = make_trade(entry_order_id="500", stop_order_id="501", entry_price=6050.0)
-        closed_trade = {**trade, "status": "closed"}
+        closing_trade = {**trade, "status": "closing"}
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
-        # Mock repos needed by close_trade (let it run for real — no self-mock)
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
-        mock_repos.trades.close_trade = AsyncMock(return_value=closed_trade)
-        mock_repos.trades.get_partial_exits_pnl = AsyncMock(return_value=0.0)
-        mock_repos.trades.get_next_exit_sequence = AsyncMock(return_value=1)
-        mock_repos.trades.create_partial_exit = AsyncMock()
+        mock_repos.trades.get_trade_by_id = AsyncMock(side_effect=[trade, closing_trade])
+        mock_repos.trades.set_closing = AsyncMock()
 
         # Entry order is Filled (no price difference), stop is also Filled
         def status_side_effect(order_id):
@@ -673,11 +659,16 @@ class TestCheckLiveOrders:
 
         result = await service.check_live_orders("MES")
 
-        # close_trade ran for real — verify repo received correct exit price
-        mock_repos.trades.close_trade.assert_called_once()
-        repo_call_args = mock_repos.trades.close_trade.call_args[0]
-        assert repo_call_args[0] == trade["id"]  # trade_id
-        assert float(repo_call_args[1]["exit_price"]) == 6040.0  # stop fill price
+        # close_trade enters closing state — set_closing called with stop_loss reason
+        mock_repos.trades.set_closing.assert_called_once()
+        call_args = mock_repos.trades.set_closing.call_args[0]
+        assert call_args[0] == trade["id"]
+        assert call_args[2] == "stop_loss"
+
+        # close_trade should NOT have been called directly (deferred to fill confirmation)
+        mock_repos.trades.close_trade.assert_not_called()
+
+        # check_live_orders returns closing trades
         assert len(result) == 1
 
     @pytest.mark.asyncio

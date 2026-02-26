@@ -158,7 +158,7 @@ export interface TradeEventData {
   ticker: string
   direction: 'long' | 'short'
   entry_price: number
-  status: 'pending' | 'open' | 'closed'
+  status: 'pending' | 'open' | 'closing' | 'closed'
   [key: string]: unknown
 }
 

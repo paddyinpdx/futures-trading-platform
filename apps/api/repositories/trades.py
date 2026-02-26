@@ -439,7 +439,7 @@ class TradeRepository(BaseRepository):
             WHERE (entry_order_id = $1
                OR stop_order_id = $1
                OR $1 = ANY(exit_order_ids))
-              AND status IN ('open', 'pending')
+              AND status IN ('open', 'closing', 'pending')
             LIMIT 1
             """,
             order_id,
@@ -457,6 +457,56 @@ class TradeRepository(BaseRepository):
             trade_id,
             order_id,
         )
+
+    async def set_closing(self, trade_id: UUID, initiated_at: datetime, exit_reason: str) -> None:
+        """Transition a trade to 'closing' state (awaiting IBKR fill confirmation)."""
+        await self.execute(
+            """
+            UPDATE trades
+            SET status = 'closing',
+                closing_initiated_at = $2,
+                closing_exit_reason = $3
+            WHERE id = $1
+            """,
+            trade_id,
+            initiated_at,
+            exit_reason,
+        )
+
+    async def get_closing_trades(self, ticker: str) -> List[TradeRow]:
+        """Get trades in 'closing' state for a given ticker (non-backtest only)."""
+        rows = await self.fetch(
+            """
+            SELECT * FROM trades
+            WHERE status = 'closing'
+              AND ticker = $1
+              AND backtest_run_id IS NULL
+            ORDER BY closing_initiated_at ASC
+            """,
+            ticker,
+        )
+        return [cast(TradeRow, dict(r)) for r in rows]
+
+    async def get_aggregate_position_by_ticker(self) -> Dict[str, int]:
+        """Sum remaining_quantity by ticker for open+closing non-backtest trades (signed by direction)."""
+        rows = await self.fetch(
+            """
+            SELECT ticker, direction, SUM(remaining_quantity)::int AS total_qty
+            FROM trades
+            WHERE status IN ('open', 'closing')
+              AND backtest_run_id IS NULL
+            GROUP BY ticker, direction
+            """,
+        )
+        result: Dict[str, int] = {}
+        for row in rows:
+            ticker = row["ticker"]
+            qty = row["total_qty"] or 0
+            # Sign: long is positive, short is negative
+            if row["direction"] in ("bearish", "short"):
+                qty = -qty
+            result[ticker] = result.get(ticker, 0) + qty
+        return result
 
     async def get_pending_trades(
         self, today_start: Optional[datetime] = None

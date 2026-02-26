@@ -7,7 +7,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { cn, formatPrice } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
-import { FileText } from 'lucide-react'
+import { AlertTriangle, FileText } from 'lucide-react'
 import { useState } from 'react'
 import { PnLDisplay } from './PnLDisplay'
 import { PriceTargetEditor } from './PriceTargetEditor'
@@ -114,8 +114,11 @@ export function PositionCard({
     }
   }
 
+  const isClosing = position.status === 'closing'
+  const borderColor = isClosing ? '#f59e0b' : direction === 'long' ? '#22c55e' : '#ef4444'
+
   return (
-    <Card style={{ border: `2px solid ${direction === 'long' ? '#22c55e' : '#ef4444'}` }}>
+    <Card style={{ border: `2px solid ${borderColor}` }}>
       <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
         <div className='flex flex-col gap-1'>
           <CardTitle className='text-sm font-medium flex items-center gap-2'>
@@ -175,6 +178,15 @@ export function PositionCard({
             </span>
           )}
           <div className='flex items-center gap-2'>
+            {isClosing && (
+              <span
+                className='text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold flex items-center gap-1'
+                title='Awaiting fill confirmation from IBKR'
+              >
+                <AlertTriangle className='h-3 w-3' />
+                CLOSING
+              </span>
+            )}
             {(() => {
               const mode = position.trade_mode
               if (mode === 'live') {
