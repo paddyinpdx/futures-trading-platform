@@ -47,11 +47,12 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     summary,
     loading,
     fetchAll,
+    excludeBacktest,
+    setExcludeBacktest,
   } = usePositionsStore()
   const { globalDate, isGlobalDateToday } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
-  const [excludeBacktest, setExcludeBacktest] = useState(true)
 
   // IBKR Positions state
   const [ibkrPositions, setIbkrPositions] = useState<
@@ -85,7 +86,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   useEffect(() => {
     setExcludeBacktest(true)
     backtestRunIdRef.current = null
-  }, [globalDate])
+  }, [globalDate, setExcludeBacktest])
 
   // Fetch stats and positions for any date (unified approach)
   const fetchData = useCallback(async () => {
@@ -100,33 +101,25 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
     setStatsLoading(true)
     try {
-      if (excludeBacktest) {
-        // Live-Only mode: bypass Effective State, fetch directly from API
-        const dateParam = isToday ? undefined : globalDate
-        const [positionData, statsData] = await Promise.all([
-          api.getClosedPositions(dateParam, true),
-          api.getTradeStats(dateParam, true),
-        ])
-        if (abortController.signal.aborted) return
-        setHistoricalPositions(positionData.trades)
-        setCarriedOverPositions(positionData.carried_over)
-        setHistoricalOpenPositions(positionData.open_positions)
-        setStats(statsData)
-        backtestRunIdRef.current = statsData.backtest_run_id ?? null
-      } else if (isToday) {
-        // For today: fetch positions from store + stats from API
+      if (isToday) {
+        // Today (both Actual and Backtest): store owns positions via fetchAll(),
+        // which reads excludeBacktest from the store and passes it to API calls.
+        // We also fetch stats separately for the local stats state.
         fetchAll()
-        const statsData = await api.getTradeStats()
+        const excludeParam = excludeBacktest || undefined
+        const statsData = await api.getTradeStats(undefined, excludeParam)
         if (abortController.signal.aborted) return
         setStats(statsData)
         backtestRunIdRef.current = statsData.backtest_run_id ?? null
         setHistoricalPositions([])
+        setCarriedOverPositions([])
         setHistoricalOpenPositions([])
       } else {
-        // For historical: fetch both positions and stats from API
+        // Historical: fetch positions and stats directly from API
+        const excludeParam = excludeBacktest || undefined
         const [positionData, statsData] = await Promise.all([
-          api.getClosedPositions(globalDate),
-          api.getTradeStats(globalDate),
+          api.getClosedPositions(globalDate, excludeParam),
+          api.getTradeStats(globalDate, excludeParam),
         ])
 
         if (abortController.signal.aborted) return
@@ -174,9 +167,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     // Re-fetch stats when position counts change
     const refetchStats = async () => {
       try {
-        const statsData = excludeBacktest
-          ? await api.getTradeStats(undefined, true)
-          : await api.getTradeStats()
+        const excludeParam = excludeBacktest || undefined
+        const statsData = await api.getTradeStats(undefined, excludeParam)
         setStats(statsData)
       } catch (error) {
         console.error('Failed to refresh stats:', error)
@@ -242,7 +234,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   }
 
   // Loading state
-  const isLoading = (isToday && !excludeBacktest)
+  const isLoading = isToday
     ? (loading && openPositions.length === 0 && closedPositions.length === 0) || statsLoading
     : statsLoading
 
@@ -254,8 +246,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     )
   }
 
-  // Positions to display — excludeBacktest always uses API-fetched positions
-  const useStorePositions = isToday && !excludeBacktest
+  // Positions to display — today always uses store (WebSocket-updated), historical uses local state
+  const useStorePositions = isToday
   const displayedClosedPositions = useStorePositions ? closedPositions : historicalPositions
   const displayedCarriedOver = useStorePositions ? storeCarriedOver : carriedOverPositions
 

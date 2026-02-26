@@ -40,6 +40,7 @@ interface PositionsStore {
   summary: PositionsPnL | null
   loading: boolean
   error: string | null
+  excludeBacktest: boolean
 
   fetchOpenPositions: () => Promise<void>
   fetchClosedPositions: () => Promise<void>
@@ -52,9 +53,10 @@ interface PositionsStore {
   setCarriedOverPositions: (positions: Position[]) => void
   setPendingOrders: (orders: PendingOrder[]) => void
   setSummary: (summary: PositionsPnL) => void
+  setExcludeBacktest: (value: boolean) => void
 }
 
-export const usePositionsStore = create<PositionsStore>((set) => ({
+export const usePositionsStore = create<PositionsStore>((set, get) => ({
   openPositions: [],
   closedPositions: [],
   carriedOverPositions: [],
@@ -62,6 +64,7 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   summary: null,
   loading: false,
   error: null,
+  excludeBacktest: true,
 
   fetchOpenPositions: async () => {
     set({ loading: true, error: null })
@@ -89,7 +92,11 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   fetchClosedPositions: async () => {
     try {
-      const { trades, carried_over } = await api.getClosedPositions()
+      const { excludeBacktest } = get()
+      const { trades, carried_over } = await api.getClosedPositions(
+        undefined,
+        excludeBacktest || undefined,
+      )
       set({ closedPositions: trades, carriedOverPositions: carried_over })
     } catch (error) {
       set({ error: (error as Error).message })
@@ -107,7 +114,8 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   fetchSummary: async () => {
     try {
-      const stats = await api.getTradeStats()
+      const { excludeBacktest } = get()
+      const stats = await api.getTradeStats(undefined, excludeBacktest || undefined)
       set({
         summary: {
           open_count: stats.open_count,
@@ -125,12 +133,14 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
   fetchAll: async () => {
     set({ loading: true, error: null })
     try {
+      const { excludeBacktest } = get()
+      const excludeParam = excludeBacktest || undefined
       const [openPositionsData, closedPositionsData, pendingOrdersData, statsData] = await Promise
         .all([
           api.getOpenPositions(),
-          api.getClosedPositions(),
+          api.getClosedPositions(undefined, excludeParam),
           api.getPendingOrders(),
-          api.getTradeStats(),
+          api.getTradeStats(undefined, excludeParam),
         ])
       set({
         openPositions: openPositionsData.positions,
@@ -188,5 +198,9 @@ export const usePositionsStore = create<PositionsStore>((set) => ({
 
   setSummary: (summary) => {
     set({ summary })
+  },
+
+  setExcludeBacktest: (value) => {
+    set({ excludeBacktest: value })
   },
 }))
