@@ -272,7 +272,7 @@ if new_rth
     todayGapDirection := "none"
     todayGapFillPrice := na
 
-    if not na((rth[1]).high_final) and not na((rth[1]).low_final)
+    if not na(rth[1]) and not na((rth[1]).high_final) and not na((rth[1]).low_final)
         if open > (rth[1]).high_final
             // Gap up: today opened above previous RTH high
             todayGapDirection := "up"
