@@ -344,7 +344,7 @@ export function TradingProfiles() {
             key={profile.name}
             className={`p-3 cursor-pointer transition-colors ${
               selectedProfile?.name === profile.name
-                ? 'border-blue-500 border-2 bg-blue-500/10'
+                ? '!border-blue-400 border-2 bg-blue-500/20 shadow-[0_0_8px_rgba(59,130,246,0.3)]'
                 : profile.is_active
                 ? 'border-green-500/50'
                 : 'hover:bg-muted/50'
@@ -353,7 +353,13 @@ export function TradingProfiles() {
           >
             <div className='flex items-center justify-between'>
               <div className='flex items-center gap-2'>
-                <span className='font-medium'>{profile.name}</span>
+                <span
+                  className={`font-medium ${
+                    profile.name.toUpperCase() !== 'DEFAULT' ? 'text-yellow-400' : ''
+                  }`}
+                >
+                  {profile.name}
+                </span>
                 {profile.is_active && <Badge className='bg-green-600 text-xs'>Active</Badge>}
                 {profile.is_system && <Badge variant='secondary' className='text-xs'>System</Badge>}
               </div>
@@ -413,7 +419,13 @@ export function TradingProfiles() {
               {/* Header */}
               <div className='flex items-center justify-between sticky top-0 bg-background pb-4 border-b'>
                 <div>
-                  <h2 className='text-2xl font-bold'>{selectedProfile.name}</h2>
+                  <h2
+                    className={`text-2xl font-bold ${
+                      selectedProfile.name.toUpperCase() !== 'DEFAULT' ? 'text-yellow-400' : ''
+                    }`}
+                  >
+                    {selectedProfile.name}
+                  </h2>
                   {selectedProfile.description && (
                     <p className='text-sm text-muted-foreground'>{selectedProfile.description}</p>
                   )}

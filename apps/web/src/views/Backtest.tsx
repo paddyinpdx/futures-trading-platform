@@ -935,7 +935,7 @@ export function Backtest() {
                   value={selectedProfile}
                   onChange={(e) => store.setSelectedProfile(e.target.value)}
                   disabled={loading || isRehydrating}
-                  className="h-9 py-1 text-sm w-auto min-w-[140px]"
+                  className={`h-9 py-1 text-sm w-auto min-w-[140px] ${selectedProfile?.toUpperCase() === 'DEFAULT' ? 'text-red-500' : 'text-white'}`}
                 >
                   {profiles.length === 0 && (
                     <option value="">No profiles</option>
@@ -1103,7 +1103,7 @@ export function Backtest() {
                 value={selectedProfile}
                 onChange={(e) => store.setSelectedProfile(e.target.value)}
                 disabled={loading || isRehydrating}
-                className="h-7 py-0.5 text-xs w-auto min-w-[160px]"
+                className={`h-7 py-0.5 text-xs w-auto min-w-[160px] ${selectedProfile?.toUpperCase() === 'DEFAULT' ? 'text-red-500' : 'text-white'}`}
               >
                 {profiles.map((profile) => (
                   <option key={profile.name} value={profile.name}>
