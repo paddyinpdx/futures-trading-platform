@@ -693,7 +693,9 @@ class BrokerPositionItem(BaseModel):
 
     ticker: str = Field(description="Keryx ticker (e.g., MES)")
     quantity: int = Field(description="Net position (positive=long, negative=short)")
-    avg_cost: float = Field(description="Average cost per contract")
+    avg_cost: float = Field(
+        description="Average entry price (IBKR averageCost / contract multiplier)"
+    )
     unrealized_pnl: float = Field(description="Unrealized P&L from IBKR")
 
 

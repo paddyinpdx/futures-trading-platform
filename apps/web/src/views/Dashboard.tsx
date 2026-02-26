@@ -412,7 +412,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                           </span>{' '}
                           {Math.abs(p.quantity)}
                           {' · '}
-                          Avg ${p.avg_cost.toLocaleString(undefined, {
+                          Avg {p.avg_cost.toLocaleString(undefined, {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,
                           })}

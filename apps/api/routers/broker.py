@@ -41,7 +41,7 @@ async def get_broker_positions() -> BrokerPositionsResponse:
             {
                 "ticker": p["ticker"],
                 "quantity": p["quantity"],
-                "avg_cost": p["avg_cost"],
+                "avg_cost": p["avg_cost"] / get_contract_multiplier(p["ticker"]),
                 "unrealized_pnl": p["unrealized_pnl"],
             }
             for p in positions

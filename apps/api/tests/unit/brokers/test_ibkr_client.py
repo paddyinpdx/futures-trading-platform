@@ -1036,7 +1036,7 @@ class TestBrokerPositionsEndpoint:
             {
                 "ticker": "MES",
                 "quantity": 2,
-                "avg_cost": 6050.0,
+                "avg_cost": 30250.0,  # IBKR averageCost is notional: 6050 * $5
                 "unrealized_pnl": 192.50,
             }
         ]
@@ -1050,7 +1050,7 @@ class TestBrokerPositionsEndpoint:
         assert len(result.positions) == 1
         assert result.positions[0].ticker == "MES"
         assert result.positions[0].quantity == 2
-        assert result.positions[0].avg_cost == 6050.0
+        assert result.positions[0].avg_cost == 6050.0  # Divided by multiplier (5)
         assert result.positions[0].unrealized_pnl == 192.50
 
     @pytest.mark.asyncio
@@ -1101,8 +1101,8 @@ class TestBrokerPositionsEndpoint:
         mock_client = AsyncMock()
         mock_client.is_connected.return_value = True
         mock_client.get_positions.return_value = [
-            {"ticker": "MES", "quantity": 2, "avg_cost": 6050.0, "unrealized_pnl": 100.0},
-            {"ticker": "MNQ", "quantity": -1, "avg_cost": 21000.0, "unrealized_pnl": -50.0},
+            {"ticker": "MES", "quantity": 2, "avg_cost": 30250.0, "unrealized_pnl": 100.0},
+            {"ticker": "MNQ", "quantity": -1, "avg_cost": 42000.0, "unrealized_pnl": -50.0},
         ]
 
         with patch("main._get_ibkr_client", return_value=mock_client):
