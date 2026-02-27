@@ -101,13 +101,6 @@ class TestFormatQualificationResultForTts:
         msg = format_qualification_result_for_tts("REV", None, "max_trades", qualified=False)
         assert msg == "REV trade alert ignored. Maximum open trades reached."
 
-    def test_gate_rejection_says_blocked(self):
-        """Gate rejection (opposing_zone_wall) → 'blocked' matches red UI badge."""
-        msg = format_qualification_result_for_tts(
-            "REV", "bullish", "opposing_zone_wall", qualified=False
-        )
-        assert msg == "REV bullish trade alert blocked. Opposing zone wall."
-
     def test_conviction_fading_gate_says_blocked(self):
         """Gate rejection (conviction_fading) → 'blocked'."""
         msg = format_qualification_result_for_tts(

@@ -2,10 +2,10 @@
 Unit tests for TradeAlertQualifier.
 
 Tests the trade alert qualification pipeline that processes all trade alerts
-through toggleable binary gates for opposing zone wall and conviction fading checks.
+through toggleable binary gates for level congestion and conviction fading checks.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pytest
 
@@ -22,7 +22,6 @@ from services.trading._level_tiers import (
 from services.trading._qualification import (
     TradeAlertQualificationResult,
     TradeAlertQualifier,
-    _normalize_zone_direction,
 )
 
 
@@ -174,209 +173,6 @@ class TestQualificationGates:
 
         assert result.action == "trade"
 
-    # --- Opposing Zone Wall Gate ---
-
-    def test_opposing_zone_wall_blocks_healthy_supply_for_bullish(self):
-        """Bullish trade with healthy supply zone above should be blocked."""
-        config = {
-            "gates": {
-                "opposing_zone_wall": {
-                    "enabled": True,
-                    "min_health": 0.5,
-                    "max_distance": 30.0,
-                }
-            }
-        }
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        pt_tz = PT_TZ
-        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        # Supply zone above price (opposing for bullish), within max_distance
-        fvg_zones = [
-            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
-        ]
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            fvg_zones=fvg_zones,
-            alert_time=alert_time,
-        )
-
-        assert result.action == "skip"
-        assert "opposing_zone_wall" in result.skip_reason
-
-    def test_opposing_zone_wall_passes_damaged_zone(self):
-        """Supply zone with health below min_health should not block.
-
-        Zone placed beyond 10 pts congestion threshold (bottom=6015) but within
-        zone wall's max_distance (30 pts).
-        """
-        config = {
-            "gates": {
-                "opposing_zone_wall": {
-                    "enabled": True,
-                    "min_health": 0.8,
-                    "max_distance": 30.0,
-                }
-            }
-        }
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        pt_tz = PT_TZ
-        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        fvg_zones = [
-            {"direction": "supply", "top": 6025.0, "bottom": 6015.0, "created_at": zone_created},
-        ]
-        # Price series with bars inside the zone to cause damage
-        prices = []
-        base_time = pt_tz.localize(datetime(2026, 1, 6, 7, 5, 0))
-        for i in range(120):  # 10 minutes of 5-second bars inside zone
-            ts = base_time + timedelta(seconds=i * 5)
-            prices.append((ts, 6020.0))  # Inside zone
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            fvg_zones=fvg_zones,
-            alert_time=alert_time,
-            price_series=prices,
-        )
-
-        assert result.action == "trade"
-
-    def test_opposing_zone_wall_passes_far_zone(self):
-        """Supply zone beyond max_distance should not block."""
-        config = {
-            "gates": {
-                "opposing_zone_wall": {
-                    "enabled": True,
-                    "min_health": 0.5,
-                    "max_distance": 30.0,
-                }
-            }
-        }
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        pt_tz = PT_TZ
-        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        # Supply zone far above price (bottom at 6050, distance = 50 > max_distance 30)
-        fvg_zones = [
-            {"direction": "supply", "top": 6060.0, "bottom": 6050.0, "created_at": zone_created},
-        ]
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            fvg_zones=fvg_zones,
-            alert_time=alert_time,
-        )
-
-        assert result.action == "trade"
-
-    def test_opposing_zone_wall_passes_zone_beyond_stop_loss(self):
-        """Zone within max_distance but beyond stop_loss_points should pass."""
-        config = {
-            "gates": {
-                "opposing_zone_wall": {
-                    "enabled": True,
-                    "min_health": 0.5,
-                    "max_distance": 30.0,
-                    "stop_loss_points": 8.0,
-                }
-            }
-        }
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        pt_tz = PT_TZ
-        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        # Supply zone 10 pts away — within max_distance (30) but beyond stop_loss (8)
-        fvg_zones = [
-            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
-        ]
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            fvg_zones=fvg_zones,
-            alert_time=alert_time,
-        )
-
-        assert result.action == "trade"
-
-    def test_opposing_zone_wall_blocks_zone_within_stop_loss(self):
-        """Zone within stop_loss_points should still block."""
-        config = {
-            "gates": {
-                "opposing_zone_wall": {
-                    "enabled": True,
-                    "min_health": 0.5,
-                    "max_distance": 30.0,
-                    "stop_loss_points": 20.0,
-                }
-            }
-        }
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        pt_tz = PT_TZ
-        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        # Supply zone 10 pts away — within stop_loss (20)
-        fvg_zones = [
-            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
-        ]
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            fvg_zones=fvg_zones,
-            alert_time=alert_time,
-        )
-
-        assert result.action == "skip"
-        assert "opposing_zone_wall" in result.skip_reason
-
-    def test_opposing_zone_wall_no_stop_loss_uses_max_distance(self):
-        """Without stop_loss_points, falls back to max_distance."""
-        config = {
-            "gates": {
-                "opposing_zone_wall": {
-                    "enabled": True,
-                    "min_health": 0.5,
-                    "max_distance": 30.0,
-                }
-            }
-        }
-        qualifier = self._make_qualifier(config)
-        alert = {"direction": "bullish"}
-        pt_tz = PT_TZ
-        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        # Supply zone 25 pts away — within max_distance (30), no stop_loss to cap
-        fvg_zones = [
-            {"direction": "supply", "top": 6035.0, "bottom": 6025.0, "created_at": zone_created},
-        ]
-
-        result = qualifier.process(
-            alert,
-            {},
-            6000.0,
-            fvg_zones=fvg_zones,
-            alert_time=alert_time,
-        )
-
-        assert result.action == "skip"
-        assert "opposing_zone_wall" in result.skip_reason
-
 
 class TestBasicQualification:
     """Basic process() tests without gates."""
@@ -488,27 +284,6 @@ class TestFindNearestLevel:
 # ======================================================================
 # Zone Health Tests
 # ======================================================================
-
-
-class TestNormalizeZoneDirection:
-    """Tests for _normalize_zone_direction."""
-
-    def test_demand_stays_demand(self):
-        assert _normalize_zone_direction("demand") == "demand"
-
-    def test_supply_stays_supply(self):
-        assert _normalize_zone_direction("supply") == "supply"
-
-    def test_bullish_becomes_demand(self):
-        assert _normalize_zone_direction("bullish") == "demand"
-
-    def test_bearish_becomes_supply(self):
-        assert _normalize_zone_direction("bearish") == "supply"
-
-    def test_case_insensitive(self):
-        assert _normalize_zone_direction("Demand") == "demand"
-        assert _normalize_zone_direction("SUPPLY") == "supply"
-        assert _normalize_zone_direction("Bullish") == "demand"
 
 
 class TestResampleTo5mCloses:

@@ -1128,15 +1128,6 @@ class BacktestParamsDict(TypedDict, total=False):
 # but the structure itself documents what fields are expected.
 
 
-class OpposingZoneWallGateConfigDict(TypedDict, total=False):
-    """Opposing zone wall gate configuration."""
-
-    enabled: bool  # Default: False
-    min_health: float  # Default: 0.7 - minimum zone health (0-1) to block
-    max_distance: float  # Default: 30.0 - max distance in points to consider
-    stop_loss_points: float  # Injected at runtime from exit settings (caps effective distance)
-
-
 class LevelCongestionGateConfigDict(TypedDict, total=False):
     """Level congestion gate configuration (tier-aware)."""
 
@@ -1159,7 +1150,6 @@ class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
-    opposing_zone_wall: OpposingZoneWallGateConfigDict
     level_congestion: LevelCongestionGateConfigDict
     conviction_fading: ConvictionFadingGateConfigDict
     rev_counter_fvgrev: RevCounterFvgrevGateConfigDict

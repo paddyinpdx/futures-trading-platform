@@ -135,11 +135,6 @@ class AlertQualifierSubscriber:
             settings.qualification.model_dump(exclude={"alert_types"}),
         )
 
-        # Inject stop_loss_points into OZW gate config so it can cap effective distance
-        ozw_cfg = qualifier_config.get("gates", {}).get("opposing_zone_wall")
-        if ozw_cfg and settings.management.exit_settings.stop_loss_points is not None:
-            ozw_cfg["stop_loss_points"] = settings.management.exit_settings.stop_loss_points
-
         return TradeAlertQualifier(qualifier_config, tz)
 
     async def handle(self, event: TradeAlertStoredEvent) -> QualificationHandlerResultDict:
@@ -571,7 +566,6 @@ class AlertQualifierSubscriber:
                 market_conditions=market_conditions,
                 level_ticker=context_ticker,
                 gating_context=gating_context,
-                price_series=price_series,
                 alert_time=alert_time_val,
             )
 

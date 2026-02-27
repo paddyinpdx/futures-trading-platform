@@ -23,7 +23,6 @@ _SOURCE_NAMES: dict[str, str | None] = {
 _SKIP_REASON_SPEECH: dict[str, str] = {
     "outside_allowed_window": "outside its allowed trading window",
     "max_trades": "maximum open trades reached",
-    "opposing_zone_wall": "opposing zone wall",
     "level_congestion": "level congestion ahead",
     "conviction_fading": "conviction not fading",
     "alert_type_disabled": "alert type disabled",
@@ -35,7 +34,6 @@ _SKIP_REASON_SPEECH: dict[str, str] = {
 # Matches frontend logic: qualificationDetails.action === 'skip' → Blocked, else → Ignored.
 _GATE_REASONS: frozenset[str] = frozenset(
     {
-        "opposing_zone_wall",
         "level_congestion",
         "conviction_fading",
     }

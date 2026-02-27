@@ -101,7 +101,6 @@ export interface TradingProfileSettings {
     }
     gates?: {
       ranging_market?: { enabled: boolean; mode?: 'block_all' | 'block_opposing_momentum_only' }
-      opposing_zone_wall?: { enabled: boolean; min_health?: number; max_distance?: number }
       freight_train?: { enabled: boolean }
       choppiness?: { enabled: boolean; max_choppiness?: number }
       adx_exhaustion?: { enabled: boolean }

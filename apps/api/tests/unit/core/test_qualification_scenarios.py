@@ -5,7 +5,7 @@ These tests verify the trade alert qualification mechanism produces
 sensible results in various market scenarios.
 
 The qualification system evaluates trade alerts through toggleable gates:
-1. Opposing Zone Wall: Blocks trades into healthy opposing FVG zones
+1. Level Congestion: Blocks trades with clustered structural levels ahead
 2. Conviction Fading: Blocks REV/REVM trades when opposing conviction is not fading
 
 All gates disabled by default. Missing data = gate passes (permissive).
@@ -41,10 +41,10 @@ def _qualify(
     levels: dict[str, Any] | None = None,
     market_conditions: dict[str, Any] | None = None,
     fvg_zones: list[Any] | None = None,
-    price_series: list[Any] | None = None,
+    alert_source: str = "",
 ) -> TradeAlertQualificationResult:
     """Run qualification with sensible defaults."""
-    alert: dict[str, Any] = {"direction": direction, "price": price}
+    alert: dict[str, Any] = {"direction": direction, "price": price, "source": alert_source}
     return qualifier.process(
         cast(ParsedTradeAlertDict, alert),
         levels or {},
@@ -54,7 +54,6 @@ def _qualify(
         if market_conditions
         else None,
         alert_time=ALERT_TIME,
-        price_series=price_series,
     )
 
 
@@ -325,7 +324,6 @@ class TestMultipleGatesScenarios:
         """All gates enabled but all conditions are favorable."""
         q = _make_qualifier(
             {
-                "opposing_zone_wall": {"enabled": True, "min_health": 0.5, "max_distance": 30.0},
                 "conviction_fading": {"enabled": True},
             }
         )
@@ -340,7 +338,7 @@ class TestMultipleGatesScenarios:
         """Successful qualification includes a trace."""
         q = _make_qualifier(
             {
-                "opposing_zone_wall": {"enabled": True, "min_health": 0.5, "max_distance": 30.0},
+                "conviction_fading": {"enabled": True},
             }
         )
         result = _qualify(
@@ -354,18 +352,18 @@ class TestMultipleGatesScenarios:
         """Blocked qualification includes a trace."""
         q = _make_qualifier(
             {
-                "opposing_zone_wall": {"enabled": True, "min_health": 0.5, "max_distance": 30.0},
+                "conviction_fading": {"enabled": True},
             }
         )
-        pt_tz = PT
-        zone_created = pt_tz.localize(datetime(2026, 1, 6, 7, 0))
-        fvg_zones = [
-            {"direction": "supply", "top": 6020.0, "bottom": 6010.0, "created_at": zone_created},
-        ]
+        # Conviction fading gate blocks REV when opposing conviction is NOT fading
         result = _qualify(
             q,
             direction="bullish",
-            fvg_zones=fvg_zones,
+            alert_source="REV",
+            market_conditions={
+                "ticker": "MES",
+                "bear_conviction_fading": False,
+            },
         )
         assert result.action == "skip"
         assert result.qualification_trace is not None

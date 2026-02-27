@@ -164,16 +164,6 @@ class AlertTypesSettings(BaseModel):
         return self
 
 
-class OpposingZoneWallGateSettings(BaseModel):
-    """Opposing zone wall gate - blocks trades near healthy opposing FVG zones."""
-
-    enabled: bool = Field(False, description="Enable opposing zone wall gate")
-    min_health: float = Field(0.7, ge=0.0, le=1.0, description="Minimum zone health (0-1) to block")
-    max_distance: float = Field(
-        30.0, ge=1.0, description="Max distance in points to consider opposing zones"
-    )
-
-
 class LevelCongestionGateSettings(BaseModel):
     """Level congestion gate - blocks trades with clustered structural levels ahead."""
 
@@ -196,11 +186,6 @@ class TradeGatesSettings(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    opposing_zone_wall: OpposingZoneWallGateSettings = Field(
-        default_factory=lambda: OpposingZoneWallGateSettings(
-            enabled=False, min_health=0.7, max_distance=30.0
-        )
-    )
     level_congestion: LevelCongestionGateSettings = Field(
         default_factory=lambda: LevelCongestionGateSettings(enabled=False)
     )

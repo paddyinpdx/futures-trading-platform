@@ -103,7 +103,6 @@ def main() -> None:
     )
     for reason in [
         "ranging_market",
-        "opposing_zone_wall",
         "freight_train",
         "outside_allowed_window:09:15",
     ]:

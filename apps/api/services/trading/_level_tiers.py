@@ -14,8 +14,7 @@ Clustering: if 2+ Tier 3/4 levels are within CLUSTER_DISTANCE pts of each
 other, the cluster is promoted to Tier 2.
 
 Zone Health: FVG zones degrade as price bars penetrate them. Health is used
-by the Opposing Zone Wall gate and by the KL TP resolver (to adjust targets
-deeper through damaged zones).
+by the KL TP resolver (to adjust targets deeper through damaged zones).
 """
 
 from collections.abc import Mapping, Sequence

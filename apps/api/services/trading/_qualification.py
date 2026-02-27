@@ -19,7 +19,6 @@ from domain.types import (
     LevelsDict,
     MarketConditionsDict,
     NearestLevelDict,
-    OpposingZoneWallGateConfigDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
     QualificationTraceDict,
@@ -27,27 +26,13 @@ from domain.types import (
 )
 from utils.trace_builder import QualificationTrace
 
-from ._level_tiers import (
-    calculate_zone_health,
-    check_congestion,
-    resample_to_5m_closes,
-)
+from ._level_tiers import check_congestion
 
 
 def _format_time_pt(dt: datetime) -> str:
     """Format datetime as 'HH:MM PT' for display."""
     pt_time = dt.astimezone(PT_TZ)
     return pt_time.strftime("%H:%M PT")
-
-
-def _normalize_zone_direction(direction: str) -> str:
-    """Normalize zone direction to canonical 'demand' or 'supply'."""
-    d = direction.lower()
-    if d in ("demand", "bullish"):
-        return "demand"
-    if d in ("supply", "bearish"):
-        return "supply"
-    return d
 
 
 @dataclass
@@ -134,7 +119,6 @@ class TradeAlertQualifier:
         get_price_func: Optional[Callable[[str], Optional[float]]] = None,
         alert_time: Optional[datetime] = None,
         gating_context: Optional[TradeGatingContext] = None,
-        price_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the qualification pipeline.
@@ -150,7 +134,6 @@ class TradeAlertQualifier:
             get_price_func: Function to get current price for a ticker
             alert_time: Alert timestamp
             gating_context: Context for operational gates
-            price_series: Historical price series for zone health
 
         Returns:
             TradeAlertQualificationResult with action and metadata
@@ -190,7 +173,6 @@ class TradeAlertQualifier:
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
             alert_source=alert_source,
-            price_series=price_series,
             alert_time=alert_time,
         )
         if gate_result is not None:
@@ -278,7 +260,6 @@ class TradeAlertQualifier:
         nearest_support: Optional[NearestLevelDict],
         nearest_resistance: Optional[NearestLevelDict],
         alert_source: str,
-        price_series: Optional[list[tuple[datetime, float]]],
         alert_time: Optional[datetime],
     ) -> Optional[TradeAlertQualificationResult]:
         """
@@ -306,23 +287,6 @@ class TradeAlertQualifier:
             else level_ticker or "Unknown"
         )
         conditions_reported_at = market_conditions.get("created_at") if market_conditions else None
-
-        # --- Opposing Zone Wall ---
-        zone_wall_cfg = gates_config.get("opposing_zone_wall") or {}
-        if zone_wall_cfg.get("enabled", False):
-            zone_result = self._check_opposing_zone_wall(
-                direction=direction,
-                level_price=level_price,
-                fvg_zones=fvg_zones,
-                zone_wall_cfg=zone_wall_cfg,
-                level_ticker=level_ticker,
-                trace=trace,
-                price_series=price_series,
-                alert_time=alert_time,
-            )
-            if zone_result is not None:
-                tags.append(f"gate:opposing_zone_wall:blocked:{zone_result}")
-                return _make_blocked(f"opposing_zone_wall:{zone_result}")
 
         # --- Level Congestion (tier-aware) ---
         congestion_cfg = gates_config.get("level_congestion") or {}
@@ -416,128 +380,6 @@ class TradeAlertQualifier:
                 )
 
         # All qualification gates passed
-        return None
-
-    def _check_opposing_zone_wall(
-        self,
-        direction: str,
-        level_price: float,
-        fvg_zones: Optional[list[FVGZoneDict]],
-        zone_wall_cfg: OpposingZoneWallGateConfigDict,
-        level_ticker: Optional[str],
-        trace: QualificationTrace,
-        price_series: Optional[list[tuple[datetime, float]]],
-        alert_time: Optional[datetime],
-    ) -> Optional[str]:
-        """
-        Check if a healthy opposing FVG zone is blocking the trade.
-
-        Returns:
-            Blocking reason string if blocked, None if pass.
-        """
-        if not fvg_zones:
-            trace.add_step(
-                "Opposing Zone Wall Gate",
-                "Pass (no active zones)",
-                against=f"{level_ticker or 'Unknown'}:zones",
-            )
-            return None
-
-        min_health = float(zone_wall_cfg.get("min_health", 0.7))
-        max_distance = float(zone_wall_cfg.get("max_distance", 30.0))
-
-        # Cap effective distance at stop_loss_points — zones beyond the stop are unreachable
-        stop_loss_points = zone_wall_cfg.get("stop_loss_points")
-        if stop_loss_points is not None:
-            effective_max_distance = min(max_distance, float(stop_loss_points))
-        else:
-            effective_max_distance = max_distance
-
-        # Resample price series for zone health calculation
-        bar_closes: list[tuple[datetime, float]] = []
-        if price_series and alert_time:
-            bar_closes = resample_to_5m_closes(price_series, alert_time)
-
-        zone_ticker = level_ticker or "Unknown"
-
-        for zone in fvg_zones:
-            if zone.get("filled"):
-                continue
-
-            raw_dir = zone.get("direction", zone.get("name", ""))
-            zone_dir = _normalize_zone_direction(raw_dir)
-            zone_top = float(zone.get("top", zone.get("top_price", 0)))
-            zone_bottom = float(zone.get("bottom", zone.get("bottom_price", 0)))
-            zone_depth = zone_top - zone_bottom
-            if zone_depth <= 0:
-                continue
-
-            # Only check opposing zones
-            # bullish trade → supply zones are opposing
-            # bearish trade → demand zones are opposing
-            is_opposing = (direction == "bullish" and zone_dir == "supply") or (
-                direction == "bearish" and zone_dir == "demand"
-            )
-            if not is_opposing:
-                continue
-
-            # Calculate distance from price to zone
-            if zone_dir == "supply":
-                distance = zone_bottom - level_price  # Supply above price
-            else:
-                distance = level_price - zone_top  # Demand below price
-
-            # Skip zones beyond effective max distance or on wrong side
-            if distance < 0 or distance > effective_max_distance:
-                continue
-
-            # Calculate zone health
-            zone_created = zone.get("created_at")
-            if zone_created and bar_closes:
-                health, damage_bars = calculate_zone_health(
-                    zone_top, zone_bottom, zone_created, bar_closes
-                )
-            else:
-                health = 1.0
-
-            if health >= min_health:
-                dist_note = (
-                    f", max_dist capped {max_distance:.0f}→{effective_max_distance:.0f} by stop_loss"
-                    if effective_max_distance < max_distance
-                    else ""
-                )
-                reason = (
-                    f"{zone_dir}_zone_at_{zone_bottom:.1f}-{zone_top:.1f}"
-                    f"_health={health:.0%}_dist={distance:.1f}"
-                )
-                trace.add_blocker(
-                    "Opposing Zone Wall Gate",
-                    f"Healthy {zone_dir} zone ({health:.0%} HP, {distance:.1f} pts away{dist_note})",
-                    against=f"{zone_ticker}:{zone_dir}_zone",
-                    reported_at=zone_created,
-                )
-                return reason
-            else:
-                trace.add_step(
-                    "Opposing Zone Wall Gate",
-                    f"Damaged {zone_dir} zone ({health:.0%} HP < {min_health:.0%} min)",
-                    against=f"{zone_ticker}:{zone_dir}_zone",
-                    reported_at=zone_created,
-                )
-
-        # No blocking zone found
-        if not any(not z.get("filled") for z in fvg_zones):
-            trace.add_step(
-                "Opposing Zone Wall Gate",
-                "Pass (all zones filled)",
-                against=f"{zone_ticker}:zones",
-            )
-        else:
-            trace.add_step(
-                "Opposing Zone Wall Gate",
-                "Pass (no blocking opposing zones)",
-                against=f"{zone_ticker}:zones",
-            )
         return None
 
     def _find_nearest_level(
