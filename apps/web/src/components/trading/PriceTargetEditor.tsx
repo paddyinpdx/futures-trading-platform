@@ -66,6 +66,7 @@ export function PriceTargetEditor({
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [livePrice, setLivePrice] = useState<number>(currentPrice)
+  const [openPrice, setOpenPrice] = useState<number>(currentPrice)
   const [emaEnabled, setEmaEnabled] = useState(emaExitEnabled)
   const [togglingEma, setTogglingEma] = useState(false)
   const levelsScrollRef = useRef<HTMLDivElement>(null)
@@ -77,9 +78,10 @@ export function PriceTargetEditor({
     setLevelsCanScroll(el.scrollHeight - el.scrollTop - el.clientHeight > 8)
   }, [])
 
-  // Load levels and zones
+  // Load levels and zones — snapshot price at open time so levels don't shift
   useEffect(() => {
     if (isOpen) {
+      setOpenPrice(currentPrice)
       setMode(initialMode)
       loadData()
       setSelectedValue(null)
@@ -142,19 +144,19 @@ export function PriceTargetEditor({
   }
 
   // Filter levels and zones based on mode and direction
-  // Use currentPrice (stable at dialog open) for filtering so levels don't shift as price ticks
+  // Use openPrice (snapshotted at dialog open) for filtering so levels don't shift as price ticks
   const getRelevantLevels = () => {
     if (mode === 'target') {
       return levels.filter(l => {
-        const distance = Math.abs(l.price - currentPrice)
-        if (distance > 50) return false
-        return direction === 'long' ? l.price > currentPrice : l.price < currentPrice
+        const distance = Math.abs(l.price - openPrice)
+        if (distance > 75) return false
+        return direction === 'long' ? l.price > openPrice : l.price < openPrice
       }).sort((a, b) => b.price - a.price)
     } else {
       return levels.filter(l => {
-        const distance = Math.abs(l.price - currentPrice)
-        if (distance > 50) return false
-        return direction === 'long' ? l.price < currentPrice : l.price > currentPrice
+        const distance = Math.abs(l.price - openPrice)
+        if (distance > 75) return false
+        return direction === 'long' ? l.price < openPrice : l.price > openPrice
       }).sort((a, b) => direction === 'long' ? a.price - b.price : b.price - a.price)
     }
   }
@@ -163,12 +165,12 @@ export function PriceTargetEditor({
     if (mode === 'target') {
       return zones.filter(z => {
         const relevantPrice = direction === 'long' ? z.bottom : z.top
-        const distance = Math.abs(relevantPrice - currentPrice)
-        if (distance > 50) return false
+        const distance = Math.abs(relevantPrice - openPrice)
+        if (distance > 75) return false
         if (direction === 'long') {
-          return z.direction === 'supply' && z.bottom > currentPrice
+          return z.direction === 'supply' && z.bottom > openPrice
         } else {
-          return z.direction === 'demand' && z.top < currentPrice
+          return z.direction === 'demand' && z.top < openPrice
         }
       }).sort((a, b) => {
         const aPrice = direction === 'long' ? a.bottom : a.top
@@ -178,12 +180,12 @@ export function PriceTargetEditor({
     } else {
       return zones.filter(z => {
         const relevantPrice = direction === 'long' ? z.top : z.bottom
-        const distance = Math.abs(relevantPrice - currentPrice)
-        if (distance > 50) return false
+        const distance = Math.abs(relevantPrice - openPrice)
+        if (distance > 75) return false
         if (direction === 'long') {
-          return z.direction === 'demand' && z.top < currentPrice
+          return z.direction === 'demand' && z.top < openPrice
         } else {
-          return z.direction === 'supply' && z.bottom > currentPrice
+          return z.direction === 'supply' && z.bottom > openPrice
         }
       }).sort((a, b) => direction === 'long' ? a.top - b.top : b.bottom - a.bottom)
     }
