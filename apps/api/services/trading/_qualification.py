@@ -94,7 +94,6 @@ class TradeGatingContext:
     current_market_price: Optional[float]  # Fresh price for MAC check
     opposing_trade_count: int = 0  # Open trades in opposite direction to alert
     has_same_direction_rev_trade: bool = False  # Open REV/REVM trade in same direction
-    has_nearby_opposing_fvgrev_trade: bool = False  # Open FVGREV trade opposing this REV, nearby
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
     allowed_windows: list[tuple[int, int]] = field(
         default_factory=list
@@ -709,19 +708,6 @@ class TradeAlertQualifier:
             trace.add_step("REV One Per Direction", "Pass")
         else:
             trace.add_step("REV One Per Direction", "N/A")
-
-        # === Stage 10c: REV counter-FVGREV ===
-        if source in ("REV", "REVM") and ctx.has_nearby_opposing_fvgrev_trade:
-            reason = f"rev_counter_fvgrev:{direction}"
-            trace.add_blocker(
-                "REV Counter-FVGREV",
-                f"{direction.title()} REV near opposing open FVGREV trade",
-            )
-            return _make_result("skip", reason, "disqualified")
-        if source in ("REV", "REVM"):
-            trace.add_step("REV Counter-FVGREV", "Pass")
-        else:
-            trace.add_step("REV Counter-FVGREV", "N/A")
 
         # === Stage 11: MAC price movement ===
         if source == "MAC" and ctx.current_market_price is not None:

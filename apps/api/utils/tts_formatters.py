@@ -24,7 +24,6 @@ _SKIP_REASON_SPEECH: dict[str, str] = {
     "outside_allowed_window": "outside its allowed trading window",
     "max_trades": "maximum open trades reached",
     "duplicate_rev_direction": "duplicate reversal in same direction",
-    "rev_counter_fvgrev": "countered by opposing FVG reversal",
     "opposing_zone_wall": "opposing zone wall",
     "level_congestion": "level congestion ahead",
     "conviction_fading": "conviction not fading",

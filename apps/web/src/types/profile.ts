@@ -107,7 +107,6 @@ export interface TradingProfileSettings {
       adx_exhaustion?: { enabled: boolean }
       conviction_fading?: { enabled: boolean }
       duplicate_rev_direction?: { enabled: boolean }
-      rev_counter_fvgrev?: { enabled: boolean; max_distance?: number }
       level_congestion?: { enabled: boolean }
     }
   }
