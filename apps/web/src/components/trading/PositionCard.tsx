@@ -414,7 +414,9 @@ export function PositionCard({
                           <span className='font-medium'>
                             ${target.price.toFixed(2)}
                           </span>
-                          <span className='text-muted-foreground'>({target.points} pts)</span>
+                          <span className='text-muted-foreground'>
+                            ({target.points.toFixed(2)} pts)
+                          </span>
                         </div>
                       ))}
                     </div>

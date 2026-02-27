@@ -231,6 +231,55 @@ def _split_carried_trades(
     return closed_carried_over, still_open_from_today, still_open_from_prior
 
 
+async def _compute_unrealized_pnl(
+    repos: Repositories,
+    open_trades: list[TradeRowWithContext],
+    target_date: date,
+) -> tuple[dict[str, float], float, float]:
+    """Compute unrealized P&L for open trades using last price of the trading day.
+
+    Shared by /trades/stats (totals) and /trades/closed (per-trade enrichment).
+
+    Returns (last_prices_by_ticker, total_unrealized_points, total_unrealized_dollars).
+    """
+    last_prices: dict[str, float] = {}
+    if not open_trades:
+        return last_prices, 0.0, 0.0
+
+    tickers = {t.get("ticker", "") for t in open_trades if t.get("ticker")}
+    for ticker in tickers:
+        price = await repos.prices.get_last_price_for_date(ticker, target_date)
+        if price is not None:
+            last_prices[ticker] = price
+
+    total_pts = 0.0
+    total_dollars = 0.0
+
+    for trade in open_trades:
+        ticker = trade.get("ticker", "")
+        closing_price = last_prices.get(ticker)
+        if closing_price is None:
+            continue
+
+        entry_price = float(trade.get("entry_price", 0))
+        if not entry_price:
+            continue
+
+        direction = trade.get("direction", "")
+        remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
+        multiplier = get_contract_multiplier(ticker) if ticker else 1
+
+        if direction == "long":
+            pts = closing_price - entry_price
+        else:
+            pts = entry_price - closing_price
+
+        total_pts += pts
+        total_dollars += pts * multiplier * remaining_qty
+
+    return last_prices, total_pts, total_dollars
+
+
 # --- Endpoints ---
 
 
@@ -285,7 +334,7 @@ async def get_trade_stats(
         target_date = datetime.now(engine.tz).date()
 
     ctx = await _fetch_categorized_trades(repos, target_date, engine.tz, exclude_backtest)
-    closed_carried_over, _, _ = _split_carried_trades(
+    closed_carried_over, still_open_from_today, still_open_from_prior = _split_carried_trades(
         ctx.carried_over_raw, ctx.carried_in_from_prior
     )
 
@@ -300,6 +349,12 @@ async def get_trade_stats(
     stats = compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=engine.tz)
 
     open_count = len(ctx.open_trades)
+
+    # Add unrealized P&L from carried-over open trades (historical dates only)
+    all_open = still_open_from_today + still_open_from_prior
+    _, unrealized_pts, unrealized_dollars = await _compute_unrealized_pnl(
+        repos, all_open, target_date
+    )
 
     # Get alert stats: match the backtest context
     if ctx.backtest_run_id is not None:
@@ -369,8 +424,8 @@ async def get_trade_stats(
         alerts_traded=alert_stats["alerts_traded"],
         alerts_skipped=alert_stats["alerts_skipped"],
         win_rate=stats["win_rate"],
-        total_pnl_dollars=stats["total_pnl_dollars"],
-        total_points=stats["total_points"],
+        total_pnl_dollars=stats["total_pnl_dollars"] + unrealized_dollars,
+        total_points=stats["total_points"] + unrealized_pts,
         avg_win_dollars=stats["avg_win_dollars"],
         avg_loss_dollars=stats["avg_loss_dollars"],
         profit_factor=stats["profit_factor"],
@@ -611,9 +666,16 @@ async def get_closed_trades(
     # Combine: trades opened today that are still open + trades carried in from prior days
     all_open = still_open_from_today + still_open_from_prior
 
-    # Batch fetch exits for open positions (already fetched above, reuse exits_by_trade)
+    # Fetch last price of the day for each ticker (for unrealized P&L on historical open trades)
+    last_prices: dict[str, float] = {}
+    if all_open:
+        open_tickers = {trade.get("ticker", "") for trade in all_open if trade.get("ticker")}
+        for t in open_tickers:
+            last_price = await repos.prices.get_last_price_for_date(t, target_date)
+            if last_price is not None:
+                last_prices[t] = last_price
 
-    # Transform open positions (historical — no live price, use DB-stored P&L tracking)
+    # Transform open positions (historical — use last price of day for unrealized P&L)
     open_positions = []
     for trade in all_open:
         position = transform_base_trade_fields(trade)
@@ -621,19 +683,32 @@ async def get_closed_trades(
         partial_exits = exits_by_trade.get(trade["id"], [])
         position.update(transform_scale_out_fields(trade, partial_exits))
 
-        # P&L tracking from DB (already stored in points)
         ticker = trade.get("ticker", "")
         multiplier = get_contract_multiplier(ticker) if ticker else 1
         rem = trade.get("remaining_quantity")
         remaining_qty = rem if rem is not None else trade.get("quantity", 1)
+        entry_price = float(trade.get("entry_price", 0))
+        direction = trade.get("direction", "")
+
+        # Compute unrealized P&L from last price of the day
+        closing_price = last_prices.get(ticker)
+        if closing_price is not None and entry_price:
+            if direction == "long":
+                pts = closing_price - entry_price
+            else:
+                pts = entry_price - closing_price
+            position["points"] = round(pts, 2)
+            position["pnl_dollars"] = round(pts * multiplier * remaining_qty, 2)
+            position["pnl_pct"] = None
+            position["current_price"] = closing_price
+        else:
+            position["points"] = None
+            position["pnl_pct"] = None
+            position["pnl_dollars"] = None
 
         # peak/drawdown already stored in points
         peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)
         dd_pts = float(trade.get("max_drawdown_pts", 0) or 0)
-
-        position["points"] = None  # No current price for historical
-        position["pnl_pct"] = None
-        position["pnl_dollars"] = None
         position["peak_pnl_pts"] = round(peak_pts, 2)
         position["peak_pnl_dollars"] = round(peak_pts * multiplier * remaining_qty, 2)
         position["max_drawdown_pts"] = round(dd_pts, 2)

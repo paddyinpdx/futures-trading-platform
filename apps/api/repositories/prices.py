@@ -240,6 +240,30 @@ class PriceRepository(BaseRepository):
             for row in rows
         ]
 
+    async def get_last_price_for_date(
+        self, ticker: str, target_date: date, timezone: str = TIMEZONE_PT
+    ) -> Optional[float]:
+        """Get the last recorded price for a ticker on a specific date."""
+        ticker = self.normalize_ticker(ticker)
+        tz = pytz.timezone(timezone)
+        day_start, day_end = date_to_utc_range(target_date, tz)
+        row = await self.fetchrow(
+            """
+            SELECT price FROM prices
+            WHERE ticker = $1
+              AND created_at >= $2 AND created_at < $3
+              AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            ticker,
+            day_start,
+            day_end,
+        )
+        if row:
+            return float(row["price"])
+        return None
+
     async def insert_bulk_prices(
         self,
         ticker: str,
