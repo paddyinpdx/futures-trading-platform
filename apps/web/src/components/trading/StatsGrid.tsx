@@ -125,7 +125,7 @@ export function StatsGrid({
       {maxProfit != null && maxProfit > 0 && (
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Peak Daily P&L</CardTitle>
+            <CardTitle className='text-sm font-medium'>Best Intraday P&L</CardTitle>
           </CardHeader>
           <CardContent>
             <div className='flex items-baseline gap-2 text-green-500'>
@@ -145,7 +145,7 @@ export function StatsGrid({
       {maxDrawdown != null && maxDrawdown < 0 && (
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Max Daily Drawdown</CardTitle>
+            <CardTitle className='text-sm font-medium'>Worst Intraday P&L</CardTitle>
           </CardHeader>
           <CardContent>
             <div className='flex items-baseline gap-2 text-red-500'>

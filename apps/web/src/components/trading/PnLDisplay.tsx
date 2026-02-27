@@ -14,8 +14,8 @@ export function PnLDisplay({ value, type, className }: PnLDisplayProps) {
   return (
     <span
       className={cn(
-        'font-semibold',
-        isPositive ? 'text-success' : 'text-destructive',
+        'font-bold',
+        isPositive ? 'text-green-500' : 'text-red-500',
         className,
       )}
     >

@@ -115,7 +115,7 @@ from domain.types import (
 
 import time
 
-from context import invalidate_cache_for_date, load_time_context
+from context import load_time_context
 from events import PriceUpdatedEvent, get_event_bus
 from services.alerts import TradeAlertService
 from services.data_availability import check_day_from_pool, get_backtest_trade_alerts
@@ -673,7 +673,7 @@ async def _run_backtest_impl(
             cb_suffix = f" | CB: {cb_count}" if cb_count else ""
             log_info(
                 f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {profile} | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Peak Daily P&L: ${max_profit} | Max Daily DD: ${max_dd} "
+                f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Best Intraday P&L: ${max_profit} | Worst Intraday P&L: ${max_dd}"
                 f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
             )
             if run_config.config_settings:
@@ -720,6 +720,9 @@ async def _run_backtest_impl(
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
         event_bus.set_backtest_mode(False)
+        from context.time import _clear_warmup_cache
+
+        _clear_warmup_cache()
         pcs = get_profile_config_service()
         if pcs:
             pcs.clear_backtest_override()
@@ -849,7 +852,6 @@ async def _run_single_day_impl(
     # The DA checker handles backfilling from Databento if data is missing.
     # =======================================================================
     timer.start("load_time_context")
-    invalidate_cache_for_date(trade_ticker, backtest_date)
     time_context = await load_time_context(
         db_pool,
         backtest_date,
