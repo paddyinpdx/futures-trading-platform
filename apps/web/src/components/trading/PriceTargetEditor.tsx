@@ -142,55 +142,48 @@ export function PriceTargetEditor({
   }
 
   // Filter levels and zones based on mode and direction
+  // Use currentPrice (stable at dialog open) for filtering so levels don't shift as price ticks
   const getRelevantLevels = () => {
     if (mode === 'target') {
-      // For targets: longs want prices above, shorts want prices below
-      // Filter out unrealistic targets (>50 pts away)
-      // Sort from most extreme to least extreme
       return levels.filter(l => {
-        const distance = Math.abs(l.price - livePrice)
+        const distance = Math.abs(l.price - currentPrice)
         if (distance > 50) return false
-        return direction === 'long' ? l.price > livePrice : l.price < livePrice
-      }).sort((a, b) => direction === 'long' ? b.price - a.price : a.price - b.price)
+        return direction === 'long' ? l.price > currentPrice : l.price < currentPrice
+      }).sort((a, b) => b.price - a.price)
     } else {
-      // For stops: longs want prices below, shorts want prices above
-      // Filter out unrealistic stops (>50 pts away)
-      // Sort from most extreme to least extreme
       return levels.filter(l => {
-        const distance = Math.abs(l.price - livePrice)
+        const distance = Math.abs(l.price - currentPrice)
         if (distance > 50) return false
-        return direction === 'long' ? l.price < livePrice : l.price > livePrice
+        return direction === 'long' ? l.price < currentPrice : l.price > currentPrice
       }).sort((a, b) => direction === 'long' ? a.price - b.price : b.price - a.price)
     }
   }
 
   const getRelevantZones = () => {
     if (mode === 'target') {
-      // For targets: longs want supply zones above, shorts want demand zones below
-      // Filter out unrealistic targets (>50 pts away)
-      // Sort from most extreme to least extreme
       return zones.filter(z => {
         const relevantPrice = direction === 'long' ? z.bottom : z.top
-        const distance = Math.abs(relevantPrice - livePrice)
+        const distance = Math.abs(relevantPrice - currentPrice)
         if (distance > 50) return false
         if (direction === 'long') {
-          return z.direction === 'supply' && z.bottom > livePrice
+          return z.direction === 'supply' && z.bottom > currentPrice
         } else {
-          return z.direction === 'demand' && z.top < livePrice
+          return z.direction === 'demand' && z.top < currentPrice
         }
-      }).sort((a, b) => direction === 'long' ? b.bottom - a.bottom : a.top - b.top)
+      }).sort((a, b) => {
+        const aPrice = direction === 'long' ? a.bottom : a.top
+        const bPrice = direction === 'long' ? b.bottom : b.top
+        return bPrice - aPrice
+      })
     } else {
-      // For stops: longs want demand zones below, shorts want supply zones above
-      // Filter out unrealistic stops (>50 pts away)
-      // Sort from most extreme to least extreme
       return zones.filter(z => {
         const relevantPrice = direction === 'long' ? z.top : z.bottom
-        const distance = Math.abs(relevantPrice - livePrice)
+        const distance = Math.abs(relevantPrice - currentPrice)
         if (distance > 50) return false
         if (direction === 'long') {
-          return z.direction === 'demand' && z.top < livePrice
+          return z.direction === 'demand' && z.top < currentPrice
         } else {
-          return z.direction === 'supply' && z.bottom > livePrice
+          return z.direction === 'supply' && z.bottom > currentPrice
         }
       }).sort((a, b) => direction === 'long' ? a.top - b.top : b.bottom - a.bottom)
     }
