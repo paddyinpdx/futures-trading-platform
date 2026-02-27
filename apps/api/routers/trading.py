@@ -807,15 +807,18 @@ async def update_trade_price_profit_target(
     # Build scale_out targets
     targets: list[ScaleOutTargetDict]
     if body.scale_out_targets is not None:
-        # Use provided tiered targets directly
-        targets = [{"points": t.points, "quantity": t.quantity} for t in body.scale_out_targets]
+        # Use provided tiered targets directly (manual edit)
+        targets = [
+            {"points": t.points, "quantity": t.quantity, "manual": True}
+            for t in body.scale_out_targets
+        ]
         new_value = body.scale_out_targets[0].points if body.scale_out_targets else 0
         new_value_display = f"{len(body.scale_out_targets)} tiered targets"
     else:
-        # Convert single price target to scale_out format
+        # Convert single price target to scale_out format (manual edit)
         target_price = float(body.price_profit_target)  # type: ignore[arg-type]
         points = target_price - entry_price if is_long else entry_price - target_price
-        targets = [{"points": round(points, 2), "quantity": remaining_qty}]
+        targets = [{"points": round(points, 2), "quantity": remaining_qty, "manual": True}]
         new_value = target_price
         new_value_display = str(target_price)
 

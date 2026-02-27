@@ -1231,10 +1231,11 @@ class EMAExitSettingsDict(TypedDict, total=False):
 
 
 class ScaleOutTargetDict(TypedDict):
-    """Single exit target in a scale-out sequence (HLS strategy)."""
+    """Single exit target in a scale-out sequence (HLS strategy or manual edit)."""
 
     points: float  # Target in points from entry
     quantity: int  # Contracts to close at this target
+    manual: NotRequired[bool]  # True when target was manually set via PriceTargetEditor
 
 
 class ScaleOutSettingsDict(TypedDict, total=False):

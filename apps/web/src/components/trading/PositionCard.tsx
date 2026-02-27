@@ -409,14 +409,27 @@ export function PositionCard({
                     </div>
                     <div className='space-y-0.5 ml-2'>
                       {position.scale_out_targets.map((target: ScaleOutTarget, idx: number) => (
-                        <div key={idx} className='flex items-center gap-2 text-xs'>
-                          <span className='text-muted-foreground w-6'>{target.quantity}×</span>
-                          <span className='font-medium'>
-                            ${target.price.toFixed(2)}
-                          </span>
-                          <span className='text-muted-foreground'>
-                            ({target.points.toFixed(2)} pts)
-                          </span>
+                        <div key={idx}>
+                          <div className='flex items-center gap-2 text-xs'>
+                            <span className='text-muted-foreground w-6'>{target.quantity}×</span>
+                            <span className='font-medium'>
+                              ${target.price.toFixed(2)}
+                            </span>
+                            <span className='text-muted-foreground'>
+                              ({target.points.toFixed(2)} pts)
+                            </span>
+                          </div>
+                          <div className='text-xs ml-8'>
+                            {target.level_name
+                              ? (
+                                <span className='text-green-600'>
+                                  {formatExitReason(`key_level_tp:${target.level_name}`)}
+                                </span>
+                              )
+                              : target.manual
+                              ? <span className='text-muted-foreground'>Manual</span>
+                              : <span className='text-muted-foreground'>Profile</span>}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -482,6 +495,21 @@ export function PositionCard({
                         </button>
                       )}
                     </div>
+                    {!isClosed && position.scale_out_targets?.[0] && (
+                      <div className='text-sm'>
+                        {position.scale_out_targets[0].level_name
+                          ? (
+                            <span className='text-green-600'>
+                              {formatExitReason(
+                                `key_level_tp:${position.scale_out_targets[0].level_name}`,
+                              )}
+                            </span>
+                          )
+                          : position.scale_out_targets[0].manual
+                          ? <span className='text-muted-foreground'>Manual</span>
+                          : <span className='text-muted-foreground'>Profile</span>}
+                      </div>
+                    )}
                   </div>
                   <div className='text-right'>
                     <div className='text-muted-foreground'>Stop</div>

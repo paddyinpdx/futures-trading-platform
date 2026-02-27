@@ -349,12 +349,13 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                                 "points": kl_points,
                                 "quantity": kl_qty,
                                 "price": round(kl_price, 2),
+                                "level_name": kl.get("level_name"),
                             }
                         ]
                         if price_profit_target is None:
                             price_profit_target = round(kl_price, 2)
 
-            # Extract profit targets from scale_out.targets (HLS)
+            # Extract profit targets from scale_out.targets (HLS or manual edit)
             scale_out = exit_settings.get("scale_out")
             if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
                 targets = scale_out.get("targets", [])
@@ -367,16 +368,17 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                             qty = int(qty_raw) if isinstance(qty_raw, (int, float)) else 0
                             if qty > 0 and points and entry_price:
                                 price = entry_price + points if is_long else entry_price - points
-                                scale_out_targets.append(
-                                    {
-                                        "points": points,
-                                        "quantity": qty,
-                                        "price": round(price, 2),
-                                    }
-                                )
+                                t: dict[str, Any] = {
+                                    "points": points,
+                                    "quantity": qty,
+                                    "price": round(price, 2),
+                                }
+                                if target.get("manual"):
+                                    t["manual"] = True
+                                scale_out_targets.append(t)
 
                     if scale_out_targets:
-                        price_profit_target = scale_out_targets[0]["price"]
+                        price_profit_target = safe_float(scale_out_targets[0]["price"])
 
     return {
         "profit_target": None,  # Legacy field removed

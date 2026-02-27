@@ -14,6 +14,8 @@ export interface ScaleOutTarget {
   points: number
   quantity: number
   price: number // Computed absolute price for display
+  level_name?: string // Key level name (e.g., "prev_day_high")
+  manual?: boolean // True when target was manually set via PriceTargetEditor
 }
 
 export interface Position {

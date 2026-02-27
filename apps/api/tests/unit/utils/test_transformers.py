@@ -412,7 +412,9 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        assert result["scale_out_targets"] == [{"points": 18.75, "quantity": 2, "price": 6018.75}]
+        assert result["scale_out_targets"] == [
+            {"points": 18.75, "quantity": 2, "price": 6018.75, "level_name": "prev_rth_high"}
+        ]
         assert result["price_profit_target"] == 6018.75
 
     def test_extracts_from_key_level_tp_short(self):
@@ -435,7 +437,9 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        assert result["scale_out_targets"] == [{"points": 19.50, "quantity": 1, "price": 6030.50}]
+        assert result["scale_out_targets"] == [
+            {"points": 19.50, "quantity": 1, "price": 6030.50, "level_name": "settlement"}
+        ]
         assert result["price_profit_target"] == 6030.50
 
     def test_key_level_tp_config_only_ignored(self):
@@ -478,7 +482,9 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        assert result["scale_out_targets"] == [{"points": 15.0, "quantity": 2, "price": 6015.00}]
+        assert result["scale_out_targets"] == [
+            {"points": 15.0, "quantity": 2, "price": 6015.00, "level_name": "fvg_zone_upper"}
+        ]
         assert result["price_profit_target"] == 6015.00
 
     def test_remainder_wins_profit_target_over_key_level_tp(self):
@@ -505,7 +511,9 @@ class TestTransformTargetFields:
         # remainder sets price_profit_target (6000 + 30 = 6030)
         assert result["price_profit_target"] == 6030.0
         # KL TP still populates scale_out_targets
-        assert result["scale_out_targets"] == [{"points": 18.75, "quantity": 2, "price": 6018.75}]
+        assert result["scale_out_targets"] == [
+            {"points": 18.75, "quantity": 2, "price": 6018.75, "level_name": "prev_rth_high"}
+        ]
 
     def test_scale_out_overrides_remainder_profit_target(self):
         """When both remainder and scale_out exist, scale_out wins for price_profit_target."""
