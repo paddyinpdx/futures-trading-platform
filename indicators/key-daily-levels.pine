@@ -2,7 +2,6 @@
 indicator("PB Key Daily Levels", overlay=true, max_boxes_count=500, max_labels_count=500)
 
 import paddyinpdx/PBUtilsLib/30 as utils
-import paddyinpdx/PBLevelAlertsLib/5 as LA
 
 // Version tracking
 indicator_version = input.string("v1.3", "Indicator Version",
@@ -36,40 +35,6 @@ grp_gaps = "Gap Tracking"
 var input_show_gap_box = input.bool(true, "Show Gap Fill Boxes", group=grp_gaps)
 var input_historical_gap_days = input.int(20, "Max Unfilled Gaps to Track", minval=1, maxval=50, group=grp_gaps)
 
-grp_alerts = "Level Alerts"
-input_alerts_enabled = input.bool(true, "Enable Level Alerts", group=grp_alerts)
-input_threshold = input.float(2.5, "Proximity Threshold", group=grp_alerts)
-input_break_points = input.float(5.0, "Break Confirmation Points", group=grp_alerts)
-input_reclaim_bars = input.int(30, "Reclaim Window (bars)", group=grp_alerts)
-input_cooldown_bars = input.int(5, "Alert Cooldown (bars)", group=grp_alerts)
-input_alert_debug = input.bool(false, "Debug Level Alerts", group=grp_alerts)
-
-// State variables - simple types that persist correctly
-var string settlement_state = "away"
-var string settlement_side = na
-var int settlement_crossBar = 0
-var int settlement_lastAlertBar = 0
-
-var string priorHigh_state = "away"
-var string priorHigh_side = na
-var int priorHigh_crossBar = 0
-var int priorHigh_lastAlertBar = 0
-
-var string priorLow_state = "away"
-var string priorLow_side = na
-var int priorLow_crossBar = 0
-var int priorLow_lastAlertBar = 0
-
-var string priorHB_state = "away"
-var string priorHB_side = na
-var int priorHB_crossBar = 0
-var int priorHB_lastAlertBar = 0
-
-var string devHB_state = "away"
-var string devHB_side = na
-var int devHB_crossBar = 0
-var int devHB_lastAlertBar = 0
-
 var bool rthLevelsSent = false
 var bool onLevelsSent = false
 
@@ -99,9 +64,6 @@ if barstate.isfirst
     settings_str := settings_str + ",show_pivots=" + str.tostring(input_show_pivots)
     settings_str := settings_str + ",show_fibs=" + str.tostring(input_show_fibs)
     settings_str := settings_str + ",rth_highs_lows_count=" + str.tostring(input_rth_high_lows_to_show)
-    settings_str := settings_str + ",alerts_enabled=" + str.tostring(input_alerts_enabled)
-    settings_str := settings_str + ",alert_threshold=" + str.tostring(input_threshold, "#.#")
-    settings_str := settings_str + ",break_points=" + str.tostring(input_break_points, "#.#")
     utils.log_settings(indicator_version, settings_str)
 
 is_initial_balance_period() => not na(time_close(timeframe.period, "0630-0730", time_zone))
@@ -234,32 +196,6 @@ if new_rth
     rth.low_curr := low
     rth.hb_curr := calculate_halfback(high, low)
     // Note: can't initialize rth.close here b/c it will record the close of the previous bar, which is from the ON session.
-
-    // Reset all level states
-    settlement_state := "away"
-    settlement_side := string(na)
-    settlement_crossBar := 0
-    settlement_lastAlertBar := 0
-
-    priorHigh_state := "away"
-    priorHigh_side := string(na)
-    priorHigh_crossBar := 0
-    priorHigh_lastAlertBar := 0
-
-    priorLow_state := "away"
-    priorLow_side := string(na)
-    priorLow_crossBar := 0
-    priorLow_lastAlertBar := 0
-
-    priorHB_state := "away"
-    priorHB_side := string(na)
-    priorHB_crossBar := 0
-    priorHB_lastAlertBar := 0
-
-    devHB_state := "away"
-    devHB_side := string(na)
-    devHB_crossBar := 0
-    devHB_lastAlertBar := 0
 
     if input_show_background
         rth.high_low_box := create_session_box(bar_index, high, bar_index, low, na, session_color)
@@ -439,56 +375,6 @@ if is_rth and (timeframe.isseconds or timeframe.isminutes)
             gap_lbl = array.get(gapLabels, i)
             if not na(gap_lbl) and not array.get(gapFilled, i)
                 label.set_x(gap_lbl, bar_index + 25)
-
-    // === LEVEL ALERTS - Realtime only ===
-    if barstate.isrealtime and input_alerts_enabled
-
-        // Settlement
-        [settState, settSide, settCrossBar, settLastBar, settAlertType, settAlertDir, settAlertDist] = LA.processLevel("Settlement", (rth[1]).settlement, close, settlement_state, settlement_side, settlement_crossBar, settlement_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
-        settlement_state := settState
-        settlement_side := settSide
-        settlement_crossBar := settCrossBar
-        settlement_lastAlertBar := settLastBar
-        if not na(settAlertType)
-            alert(LA.formatMessage(syminfo.ticker, "Settlement", settAlertType, settAlertDir, settAlertDist), alert.freq_once_per_bar)
-
-        // Prior RTH High
-        [phState, phSide, phCrossBar, phLastBar, phAlertType, phAlertDir, phAlertDist] = LA.processLevel("Prior RTH High", (rth[1]).high_final, close, priorHigh_state, priorHigh_side, priorHigh_crossBar, priorHigh_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
-        priorHigh_state := phState
-        priorHigh_side := phSide
-        priorHigh_crossBar := phCrossBar
-        priorHigh_lastAlertBar := phLastBar
-        if not na(phAlertType)
-            alert(LA.formatMessage(syminfo.ticker, "Prior RTH High", phAlertType, phAlertDir, phAlertDist), alert.freq_once_per_bar)
-
-        // Prior RTH Low
-        [plState, plSide, plCrossBar, plLastBar, plAlertType, plAlertDir, plAlertDist] = LA.processLevel("Prior RTH Low", (rth[1]).low_final, close, priorLow_state, priorLow_side, priorLow_crossBar, priorLow_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
-        priorLow_state := plState
-        priorLow_side := plSide
-        priorLow_crossBar := plCrossBar
-        priorLow_lastAlertBar := plLastBar
-        if not na(plAlertType)
-            alert(LA.formatMessage(syminfo.ticker, "Prior RTH Low", plAlertType, plAlertDir, plAlertDist), alert.freq_once_per_bar)
-
-        // Prior Halfback
-        [phbState, phbSide, phbCrossBar, phbLastBar, phbAlertType, phbAlertDir, phbAlertDist] = LA.processLevel("Prior Halfback", (rth[1]).hb_final, close, priorHB_state, priorHB_side, priorHB_crossBar, priorHB_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
-        priorHB_state := phbState
-        priorHB_side := phbSide
-        priorHB_crossBar := phbCrossBar
-        priorHB_lastAlertBar := phbLastBar
-        if not na(phbAlertType)
-            alert(LA.formatMessage(syminfo.ticker, "Prior Halfback", phbAlertType, phbAlertDir, phbAlertDist), alert.freq_once_per_bar)
-
-        // Developing Halfback - only after 7:30 AM PST
-        isAfter730 = (_hour_tz == 7 and _minute_tz >= 30) or _hour_tz >= 8
-        if isAfter730
-            [dhbState, dhbSide, dhbCrossBar, dhbLastBar, dhbAlertType, dhbAlertDir, dhbAlertDist] = LA.processLevel("Developing Halfback", rth.hb_curr, close, devHB_state, devHB_side, devHB_crossBar, devHB_lastAlertBar, input_threshold, input_break_points, input_reclaim_bars, input_cooldown_bars, input_alert_debug)
-            devHB_state := dhbState
-            devHB_side := dhbSide
-            devHB_crossBar := dhbCrossBar
-            devHB_lastAlertBar := dhbLastBar
-            if not na(dhbAlertType)
-                alert(LA.formatMessage(syminfo.ticker, "Developing Halfback", dhbAlertType, dhbAlertDir, dhbAlertDist), alert.freq_once_per_bar)
 
 if is_initial_balance_period and (timeframe.isseconds or timeframe.isminutes)
     ib.high_curr := math.max(high, nz(ib.high_curr, high))
@@ -823,10 +709,3 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
 
     alert(onMsg, alert.freq_once_per_bar)
 
-// Debug: verify state persistence
-if input_alert_debug
-    log.info("[KDL] Settlement: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", settlement_state, settlement_side, settlement_lastAlertBar, bar_index)
-    log.info("[KDL] Prior High: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", priorHigh_state, priorHigh_side, priorHigh_lastAlertBar, bar_index)
-    log.info("[KDL] Prior Low: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", priorLow_state, priorLow_side, priorLow_lastAlertBar, bar_index)
-    log.info("[KDL] Prior HB: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", priorHB_state, priorHB_side, priorHB_lastAlertBar, bar_index)
-    log.info("[KDL] Dev HB: state={0}, side={1}, lastAlertBar={2}, bar_index={3}", devHB_state, devHB_side, devHB_lastAlertBar, bar_index)
