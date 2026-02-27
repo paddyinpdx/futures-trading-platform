@@ -10,7 +10,7 @@ Graceful no-op if not configured.
 
 import httpx
 
-from utils.logger import log_error, log_info, log_warning
+from utils.logger import log_debug, log_error, log_info, log_warning
 
 PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json"
 
@@ -53,7 +53,7 @@ async def send_push(title: str, message: str) -> None:
                 },
             )
             if resp.status_code == 200:
-                log_info(f"Push sent: {title}")
+                log_debug(f"Push sent: {title}")
             else:
                 log_error(f"Pushover API error: HTTP {resp.status_code} - {resp.text}")
     except Exception as e:  # noqa: BLE001 - never block trade processing

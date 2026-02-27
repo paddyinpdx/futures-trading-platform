@@ -289,7 +289,6 @@ class PositionReconciliationSubscriber:
         try:
             from main import _get_ibkr_client
             from services.position_reconciliation_service import PositionReconciliationService
-            from services.notification_service import notify
 
             ibkr_client = _get_ibkr_client()
             if not ibkr_client or not ibkr_client.is_connected():
@@ -303,7 +302,9 @@ class PositionReconciliationSubscriber:
                         f"POSITION MISMATCH: {m['ticker']} "
                         f"IBKR={m['ibkr_quantity']} Keryx={m['keryx_quantity']}"
                     )
-                notify(f"Position mismatch: {len(mismatches)} ticker(s) diverge")
+                log_info(
+                    f"Position mismatch: {len(mismatches)} ticker(s) diverge (UI warning only)"
+                )
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Position reconciliation check failed: {e}")
 
@@ -658,8 +659,7 @@ class TradeAlertTTSSubscriber:
                 price=event.price,
                 message=event.message,
             )
-            log_info(f"Alert received: {msg}")
-            announce(msg, icons=event.icons)
+            log_debug(f"Alert received: {msg}")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeAlertTTSSubscriber: {e}")

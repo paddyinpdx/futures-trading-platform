@@ -36,7 +36,7 @@ from domain.types import JsonValue, TradeAlertWithQualification
 from events import TradeAlertStoredEvent, get_event_bus
 from repositories import Repositories
 from schemas.alerts import TradeAlertRequest
-from utils.logger import log_debug, log_info
+from utils.logger import log_debug
 
 
 @dataclass
@@ -143,7 +143,7 @@ class TradeAlertService:
                 metadata=cast(TradeAlertMetadataDict, alert.metadata) if alert.metadata else None,
             )
             await get_event_bus().publish("TradeAlertStoredEvent", event)
-            log_info(f"Published TradeAlertStoredEvent for alert {alert_id}")
+            log_debug(f"Published TradeAlertStoredEvent for alert {alert_id}")
 
         return alert_id, True
 

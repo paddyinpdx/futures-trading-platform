@@ -456,7 +456,9 @@ async def startup_event():
                                 f"POSITION MISMATCH: {m['ticker']} "
                                 f"IBKR={m['ibkr_quantity']} Keryx={m['keryx_quantity']}"
                             )
-                        notify(f"POSITION MISMATCH at startup: {len(mismatches)} ticker(s) diverge")
+                        log_warning(
+                            f"POSITION MISMATCH at startup: {len(mismatches)} ticker(s) diverge"
+                        )
                     else:
                         log_info("Position reconciliation OK — IBKR and Keryx positions match")
                 except Exception as e:  # noqa: BLE001 - reconciliation is advisory
