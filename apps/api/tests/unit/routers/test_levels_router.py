@@ -141,35 +141,35 @@ class TestAddIcons:
 
     def test_ma_source_gets_chart_icon(self):
         level = {"name": "5m8EMA", "source": "MA"}
-        result = _add_icons(level)  # type: ignore[arg-type]
+        result = _add_icons(level)
         assert result["icons"] == "📈"
 
     def test_rvw_source_gets_wave_icon(self):
         level = {"name": "rvw_d", "source": "RVW"}
-        result = _add_icons(level)  # type: ignore[arg-type]
+        result = _add_icons(level)
         assert result["icons"] == "〰️"
 
     def test_2dvw_source_gets_wave_icon(self):
         level = {"name": "2dvw", "source": "2DVW"}
-        result = _add_icons(level)  # type: ignore[arg-type]
+        result = _add_icons(level)
         assert result["icons"] == "〰️"
 
     def test_vwap_in_name_gets_wave_icon(self):
         level = {"name": "some_vwap_level", "source": "OTHER"}
-        result = _add_icons(level)  # type: ignore[arg-type]
+        result = _add_icons(level)
         assert result["icons"] == "〰️"
 
     def test_kdl_source_gets_ruler_icon(self):
         level = {"name": "prior_rth_high", "source": "KDL"}
-        result = _add_icons(level)  # type: ignore[arg-type]
+        result = _add_icons(level)
         assert result["icons"] == "📏"
 
     def test_poc_source_gets_ruler_icon(self):
         level = {"name": "poc", "source": "POC"}
-        result = _add_icons(level)  # type: ignore[arg-type]
+        result = _add_icons(level)
         assert result["icons"] == "📏"
 
     def test_unknown_source_gets_default_icon(self):
         level = {"name": "mystery", "source": "UNKNOWN"}
-        result = _add_icons(level)  # type: ignore[arg-type]
+        result = _add_icons(level)
         assert result["icons"] == "📊"
