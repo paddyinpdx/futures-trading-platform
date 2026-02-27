@@ -33,7 +33,7 @@ from domain.types import (
 from repositories import Repositories
 from schemas.alerts import TradeAlertRequest
 from services.alerts import TradeAlertService
-from services.alerts._parser import MA_DISPLAY_NAMES, parse_trade_alert
+from services.alerts._parser import KDL_DISPLAY_NAMES, MA_DISPLAY_NAMES, parse_trade_alert
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
 from utils.ticker import normalize_ticker
@@ -319,12 +319,13 @@ def parse_row_by_type(
                 price = _clean_price(level_parts[3])
             except InvalidOperation as e:
                 raise ValueError(f"Invalid price: {e}")
-            # Display name from 5th field, or look up from MA_DISPLAY_NAMES
-            display_name = (
-                level_parts[4]
-                if len(level_parts) >= 5
-                else MA_DISPLAY_NAMES.get(level_name, level_name)
-            )
+            # Use canonical display names to match live webhook parser
+            if source == "KDL" and level_name in KDL_DISPLAY_NAMES:
+                display_name = KDL_DISPLAY_NAMES[level_name]
+            elif len(level_parts) >= 5:
+                display_name = level_parts[4]
+            else:
+                display_name = MA_DISPLAY_NAMES.get(level_name, level_name)
         else:
             # Legacy comma-separated format: source,ticker,level_name,price,display_name
             if len(parts) < 5:
