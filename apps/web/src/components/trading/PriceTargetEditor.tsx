@@ -3,8 +3,32 @@ import type { Level } from '@/api/types'
 import type { Zone } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Check } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { AlertTriangle, Check, Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+/** RTH session levels are stored day N but relevant for day N+1 */
+const RTH_SESSION_LEVELS = new Set([
+  'prior_rth_high',
+  'prior_rth_low',
+  'settlement',
+  'prior_halfback',
+])
+
+function isLevelStale(level: { name: string; timestamp: string }): boolean {
+  const levelDate = new Date(level.timestamp)
+  const today = new Date()
+  // Zero out time for date-only comparison
+  const levelDay = new Date(levelDate.getFullYear(), levelDate.getMonth(), levelDate.getDate())
+  const todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  const diffDays = Math.round((todayDay.getTime() - levelDay.getTime()) / 86_400_000)
+
+  if (RTH_SESSION_LEVELS.has(level.name)) {
+    // RTH session levels: allow today or up to 3 days ago (covers weekends)
+    return diffDays > 3
+  }
+  // All other levels must be from today
+  return diffDays > 0
+}
 
 interface PriceTargetEditorProps {
   isOpen: boolean
@@ -44,6 +68,14 @@ export function PriceTargetEditor({
   const [livePrice, setLivePrice] = useState<number>(currentPrice)
   const [emaEnabled, setEmaEnabled] = useState(emaExitEnabled)
   const [togglingEma, setTogglingEma] = useState(false)
+  const levelsScrollRef = useRef<HTMLDivElement>(null)
+  const [levelsCanScroll, setLevelsCanScroll] = useState(false)
+
+  const checkLevelsScroll = useCallback(() => {
+    const el = levelsScrollRef.current
+    if (!el) return
+    setLevelsCanScroll(el.scrollHeight - el.scrollTop - el.clientHeight > 8)
+  }, [])
 
   // Load levels and zones
   useEffect(() => {
@@ -55,6 +87,10 @@ export function PriceTargetEditor({
       setEmaEnabled(emaExitEnabled)
     }
   }, [isOpen, initialMode, emaExitEnabled]) // eslint-disable-line react-hooks/exhaustive-deps -- loadData is stable (no reactive deps)
+
+  useEffect(() => {
+    checkLevelsScroll()
+  }, [levels, checkLevelsScroll])
 
   // Reload data when mode changes
   useEffect(() => {
@@ -262,50 +298,80 @@ export function PriceTargetEditor({
         </DialogHeader>
 
         <div className='flex-1 overflow-y-auto space-y-4'>
+          {loading && (
+            <div className='flex justify-center py-8'>
+              <Loader2 className='h-6 w-6 animate-spin text-muted-foreground' />
+            </div>
+          )}
+
           {/* Levels Section */}
           {relevantLevels.length > 0 && (
             <div>
               <h3 className='text-sm font-semibold mb-3'>Levels ({relevantLevels.length})</h3>
-              <div className='space-y-2 max-h-[360px] overflow-y-auto'>
-                {relevantLevels.slice(0, 6).map((level) => {
-                  const isSelected = selectedValue === level.price
-                  const distance = level.price - livePrice
-                  return (
-                    <button
-                      key={`${level.name}:${level.price}`}
-                      onClick={() => {
-                        const validationError = validatePrice(level.price)
-                        if (validationError) {
-                          alert(validationError)
-                          return
-                        }
-                        setSelectedValue(level.price)
-                      }}
-                      className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
-                        isSelected
-                          ? 'border-primary bg-primary/5'
-                          : 'border-border hover:bg-muted/50'
-                      }`}
-                    >
-                      <div className='flex items-center gap-3'>
-                        {isSelected && <Check size={18} className='text-primary' />}
-                        <div className='text-left'>
-                          <div className='font-medium'>{level.display_name || level.name}</div>
-                          <div className='text-xs text-muted-foreground'>{level.source}</div>
+              <div className='relative'>
+                <div
+                  ref={levelsScrollRef}
+                  onScroll={checkLevelsScroll}
+                  className='space-y-2 max-h-[470px] overflow-y-auto'
+                >
+                  {relevantLevels.map((level) => {
+                    const isSelected = selectedValue === level.price
+                    const distance = level.price - livePrice
+                    const stale = level.timestamp ? isLevelStale(level) : false
+                    return (
+                      <button
+                        key={`${level.name}:${level.price}`}
+                        onClick={() => {
+                          const validationError = validatePrice(level.price)
+                          if (validationError) {
+                            alert(validationError)
+                            return
+                          }
+                          setSelectedValue(level.price)
+                        }}
+                        className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
+                          isSelected
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border hover:bg-muted/50'
+                        }`}
+                      >
+                        <div className='flex items-center gap-3'>
+                          {isSelected && <Check size={18} className='text-primary' />}
+                          <div className='text-left'>
+                            <div className='font-medium'>{level.display_name || level.name}</div>
+                            <div
+                              className={`text-xs flex items-center gap-1 ${
+                                stale ? 'text-yellow-500' : 'text-muted-foreground'
+                              }`}
+                            >
+                              {stale && <AlertTriangle size={12} />}
+                              {level.timestamp
+                                ? new Date(level.timestamp).toLocaleDateString('en-US', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })
+                                : level.source}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      <div className='text-right'>
-                        <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
-                        <div
-                          className={`text-xs ${distance > 0 ? 'text-green-600' : 'text-red-600'}`}
-                        >
-                          {distance > 0 ? '+' : ''}
-                          {distance.toFixed(1)} pts
+                        <div className='text-right'>
+                          <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
+                          <div
+                            className={`text-xs ${
+                              distance > 0 ? 'text-green-600' : 'text-red-600'
+                            }`}
+                          >
+                            {distance > 0 ? '+' : ''}
+                            {distance.toFixed(1)} pts
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  )
-                })}
+                      </button>
+                    )
+                  })}
+                </div>
+                {levelsCanScroll && (
+                  <div className='absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-card to-transparent pointer-events-none' />
+                )}
               </div>
             </div>
           )}
@@ -314,8 +380,8 @@ export function PriceTargetEditor({
           {relevantZones.length > 0 && (
             <div>
               <h3 className='text-sm font-semibold mb-3'>Zones ({relevantZones.length})</h3>
-              <div className='space-y-2 max-h-[360px] overflow-y-auto'>
-                {relevantZones.slice(0, 6).map((zone) => {
+              <div className='space-y-2'>
+                {relevantZones.map((zone) => {
                   const relevantPrice = mode === 'target'
                     ? (direction === 'long' ? zone.bottom : zone.top)
                     : (direction === 'long' ? zone.top : zone.bottom)
@@ -344,6 +410,14 @@ export function PriceTargetEditor({
                           <div className='font-medium capitalize'>{zone.direction} Zone</div>
                           <div className='text-xs text-muted-foreground'>
                             ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
+                            {zone.timestamp && (
+                              <>
+                                &middot; {new Date(zone.timestamp).toLocaleDateString('en-US', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -385,11 +459,12 @@ export function PriceTargetEditor({
                 Use
               </Button>
             </div>
-            {selectedValue !== null && customPrice && parseFloat(customPrice) === selectedValue && (
-              <div className='mt-2 text-sm text-green-600 flex items-center gap-1'>
-                <Check size={16} /> Selected: ${selectedValue.toFixed(2)}
-              </div>
-            )}
+            {selectedValue !== null && customPrice && parseFloat(customPrice) === selectedValue
+              && (
+                <div className='mt-2 text-sm text-green-600 flex items-center gap-1'>
+                  <Check size={16} /> Selected: ${selectedValue.toFixed(2)}
+                </div>
+              )}
           </div>
 
           {/* EMA Exit Condition (stop mode only) */}
@@ -420,12 +495,6 @@ export function PriceTargetEditor({
                   </div>
                 </div>
               </label>
-            </div>
-          )}
-
-          {loading && (
-            <div className='text-center text-muted-foreground py-8'>
-              Loading levels and zones...
             </div>
           )}
 
