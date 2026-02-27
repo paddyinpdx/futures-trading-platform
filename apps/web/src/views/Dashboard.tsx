@@ -59,8 +59,9 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     Array<{ ticker: string; quantity: number; avg_cost: number; unrealized_pnl: number }>
   >([])
   const [ibkrConnected, setIbkrConnected] = useState(false)
-  const [ibkrLastUpdated, setIbkrLastUpdated] = useState<Date | null>(null)
+  const [ibkrPnlChangedAt, setIbkrPnlChangedAt] = useState<Date | null>(null)
   const [ibkrAgo, setIbkrAgo] = useState('')
+  const ibkrPrevPnlRef = useRef<string | null>(null)
   // Position reconciliation state
   const [positionMismatches, setPositionMismatches] = useState<
     Array<{ ticker: string; ibkr_quantity: number; keryx_quantity: number; difference: number }>
@@ -182,14 +183,15 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
   }, [isToday, excludeBacktest, openCount, closedCount])
 
-  // IBKR Positions + Reconciliation polling — every 5s when viewing today
+  // IBKR Positions + Reconciliation polling — every 15s when viewing today
   useEffect(() => {
     if (!isToday) {
       setIbkrPositions([])
       setIbkrConnected(false)
-      setIbkrLastUpdated(null)
+      setIbkrPnlChangedAt(null)
       setIbkrAgo('')
       setPositionMismatches([])
+      ibkrPrevPnlRef.current = null
       return
     }
 
@@ -203,7 +205,14 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         if (cancelled) return
         setIbkrPositions(posData.positions)
         setIbkrConnected(posData.connected)
-        setIbkrLastUpdated(new Date())
+
+        // Track when P&L actually changed (not just when we polled)
+        const pnlKey = posData.positions.map(p => `${p.ticker}:${p.unrealized_pnl}`).join('|')
+        if (pnlKey !== ibkrPrevPnlRef.current) {
+          ibkrPrevPnlRef.current = pnlKey
+          setIbkrPnlChangedAt(new Date())
+        }
+
         setPositionMismatches(reconData.mismatches)
       } catch {
         // Silent — don't disrupt dashboard for IBKR polling failures
@@ -211,24 +220,24 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
 
     fetchPositions()
-    const interval = setInterval(fetchPositions, 5000)
+    const interval = setInterval(fetchPositions, 15000)
     return () => {
       cancelled = true
       clearInterval(interval)
     }
   }, [isToday])
 
-  // IBKR "ago" timer — updates relative time every second
+  // IBKR "ago" timer — shows time since P&L last changed
   useEffect(() => {
-    if (!ibkrLastUpdated) return
+    if (!ibkrPnlChangedAt) return
     const update = () => {
-      const secs = Math.floor((Date.now() - ibkrLastUpdated.getTime()) / 1000)
+      const secs = Math.floor((Date.now() - ibkrPnlChangedAt.getTime()) / 1000)
       setIbkrAgo(secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ago`)
     }
     update()
     const interval = setInterval(update, 1000)
     return () => clearInterval(interval)
-  }, [ibkrLastUpdated])
+  }, [ibkrPnlChangedAt])
 
   const handleCloseAll = async () => {
     setClosingAll(true)
@@ -410,17 +419,19 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                           <span className={p.quantity > 0 ? 'text-green-500' : 'text-destructive'}>
                             {p.quantity > 0 ? 'LONG' : 'SHORT'}
                           </span>{' '}
-                          {Math.abs(p.quantity)}
+                          <span className='font-bold'>{Math.abs(p.quantity)}</span>
                           {' · '}
-                          Avg {p.avg_cost.toLocaleString(undefined, {
+                          Avg ${p.avg_cost.toLocaleString(undefined, {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,
                           })}
                           {' · '}
                           <span
-                            className={p.unrealized_pnl >= 0
-                              ? 'text-green-500'
-                              : 'text-destructive'}
+                            className={`font-bold ${
+                              p.unrealized_pnl >= 0
+                                ? 'text-green-500'
+                                : 'text-destructive'
+                            }`}
                           >
                             {p.unrealized_pnl >= 0 ? '+$' : '-$'}
                             {Math.abs(p.unrealized_pnl).toLocaleString(undefined, {
