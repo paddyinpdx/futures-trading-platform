@@ -11,6 +11,7 @@ import json
 import os
 import re
 import struct
+import time
 import traceback
 from typing import Optional
 
@@ -406,7 +407,9 @@ async def process_and_broadcast_alert(
         return
 
     # Create header and final payload
-    text_header = json.dumps({"text": alert_text, "format": "WAV", "voice": voice}).encode("utf-8")
+    text_header = json.dumps(
+        {"text": alert_text, "format": "WAV", "voice": voice, "ts": int(time.time() * 1000)}
+    ).encode("utf-8")
     header_payload = struct.pack(">I", len(text_header)) + text_header
     final_payload_to_send = header_payload + audio_bytes
 

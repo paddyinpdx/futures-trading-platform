@@ -68,7 +68,7 @@ export function useWebSocket() {
 
       onAudio: async (message) => {
         log(`--- Alert Received: ${message.text} ---`)
-        await audioService.play(message.audio, message.text)
+        await audioService.play(message.audio, message.text, message.sentAt)
       },
 
       // Price Events

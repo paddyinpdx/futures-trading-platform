@@ -314,11 +314,13 @@ export interface TradeErrorEventData {
 
 export interface AudioMessageHeader {
   text: string
+  ts?: number
 }
 
 export interface AudioMessage {
   text: string
   audio: ArrayBuffer
+  sentAt?: number
 }
 
 // =============================================================================

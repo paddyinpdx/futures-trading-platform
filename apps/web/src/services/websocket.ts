@@ -114,6 +114,7 @@ export class WebSocketService {
       this.handlers.onAudio?.({
         text: header.text || 'Audio received',
         audio: audioBytes,
+        sentAt: header.ts,
       })
     } catch (error) {
       console.error('[WS] Failed to parse audio message:', error)

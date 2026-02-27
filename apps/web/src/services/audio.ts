@@ -8,6 +8,9 @@ function isTradeLifecycleMessage(alertText: string): boolean {
     || text.includes('profile changed')
 }
 
+/** Max age (ms) for a TTS message before it's considered stale and dropped. */
+const MAX_AUDIO_AGE_MS = 30_000
+
 export class AudioService {
   private context: AudioContext | null = null
   private queue: AudioBuffer[] = []
@@ -41,7 +44,13 @@ export class AudioService {
     log('Audio disabled')
   }
 
-  async play(audioBytes: ArrayBuffer, alertText?: string) {
+  async play(audioBytes: ArrayBuffer, alertText?: string, sentAt?: number) {
+    // Drop stale messages (e.g., buffered by OS while laptop was asleep)
+    if (sentAt && (Date.now() - sentAt) > MAX_AUDIO_AGE_MS) {
+      log(`🔇 Dropped stale TTS (${Math.round((Date.now() - sentAt) / 1000)}s old): ${alertText}`)
+      return
+    }
+
     // Deduplicate: check if same alert was played recently
     if (alertText) {
       const now = Date.now()
