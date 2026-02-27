@@ -143,52 +143,21 @@ export function PriceTargetEditor({
     }
   }
 
-  // Filter levels and zones based on mode and direction
+  // Show all nearby levels within range — validatePrice() guards against invalid selections
   // Use openPrice (snapshotted at dialog open) for filtering so levels don't shift as price ticks
   const getRelevantLevels = () => {
-    if (mode === 'target') {
-      return levels.filter(l => {
-        const distance = Math.abs(l.price - openPrice)
-        if (distance > 75) return false
-        return direction === 'long' ? l.price > openPrice : l.price < openPrice
-      }).sort((a, b) => b.price - a.price)
-    } else {
-      return levels.filter(l => {
-        const distance = Math.abs(l.price - openPrice)
-        if (distance > 75) return false
-        return direction === 'long' ? l.price < openPrice : l.price > openPrice
-      }).sort((a, b) => direction === 'long' ? a.price - b.price : b.price - a.price)
-    }
+    return levels.filter(l => {
+      const distance = Math.abs(l.price - openPrice)
+      return distance <= 75
+    }).sort((a, b) => b.price - a.price)
   }
 
   const getRelevantZones = () => {
-    if (mode === 'target') {
-      return zones.filter(z => {
-        const relevantPrice = direction === 'long' ? z.bottom : z.top
-        const distance = Math.abs(relevantPrice - openPrice)
-        if (distance > 75) return false
-        if (direction === 'long') {
-          return z.direction === 'supply' && z.bottom > openPrice
-        } else {
-          return z.direction === 'demand' && z.top < openPrice
-        }
-      }).sort((a, b) => {
-        const aPrice = direction === 'long' ? a.bottom : a.top
-        const bPrice = direction === 'long' ? b.bottom : b.top
-        return bPrice - aPrice
-      })
-    } else {
-      return zones.filter(z => {
-        const relevantPrice = direction === 'long' ? z.top : z.bottom
-        const distance = Math.abs(relevantPrice - openPrice)
-        if (distance > 75) return false
-        if (direction === 'long') {
-          return z.direction === 'demand' && z.top < openPrice
-        } else {
-          return z.direction === 'supply' && z.bottom > openPrice
-        }
-      }).sort((a, b) => direction === 'long' ? a.top - b.top : b.bottom - a.bottom)
-    }
+    return zones.filter(z => {
+      const midpoint = (z.top + z.bottom) / 2
+      const distance = Math.abs(midpoint - openPrice)
+      return distance <= 75
+    }).sort((a, b) => b.top - a.top)
   }
 
   const relevantLevels = getRelevantLevels()
@@ -377,9 +346,11 @@ export function PriceTargetEditor({
               <h3 className='text-sm font-semibold mb-3'>Zones ({relevantZones.length})</h3>
               <div className='space-y-2'>
                 {relevantZones.map((zone) => {
-                  const relevantPrice = mode === 'target'
-                    ? (direction === 'long' ? zone.bottom : zone.top)
-                    : (direction === 'long' ? zone.top : zone.bottom)
+                  // Use the zone edge nearest to current price
+                  const relevantPrice =
+                    Math.abs(zone.top - openPrice) < Math.abs(zone.bottom - openPrice)
+                      ? zone.top
+                      : zone.bottom
                   const isSelected = selectedValue === relevantPrice
                   const distance = relevantPrice - livePrice
                   return (
