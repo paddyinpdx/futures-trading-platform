@@ -106,7 +106,6 @@ export interface TradingProfileSettings {
       choppiness?: { enabled: boolean; max_choppiness?: number }
       adx_exhaustion?: { enabled: boolean }
       conviction_fading?: { enabled: boolean }
-      duplicate_rev_direction?: { enabled: boolean }
       level_congestion?: { enabled: boolean }
     }
   }

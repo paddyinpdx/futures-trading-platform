@@ -93,7 +93,6 @@ class TradeGatingContext:
     system_timezone: str  # For market hours check
     current_market_price: Optional[float]  # Fresh price for MAC check
     opposing_trade_count: int = 0  # Open trades in opposite direction to alert
-    has_same_direction_rev_trade: bool = False  # Open REV/REVM trade in same direction
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
     allowed_windows: list[tuple[int, int]] = field(
         default_factory=list
@@ -695,19 +694,6 @@ class TradeAlertQualifier:
             f"Pass ({same_direction_count}/{ctx.max_open_trades} same-direction"
             f", {ctx.opposing_trade_count} opposing)",
         )
-
-        # === Stage 10b: REV one-per-direction ===
-        if source in ("REV", "REVM") and ctx.has_same_direction_rev_trade:
-            reason = f"duplicate_rev_direction:{direction}"
-            trace.add_blocker(
-                "REV One Per Direction",
-                f"Already have a {direction} REV trade open",
-            )
-            return _make_result("skip", reason, "disqualified")
-        if source in ("REV", "REVM"):
-            trace.add_step("REV One Per Direction", "Pass")
-        else:
-            trace.add_step("REV One Per Direction", "N/A")
 
         # === Stage 11: MAC price movement ===
         if source == "MAC" and ctx.current_market_price is not None:

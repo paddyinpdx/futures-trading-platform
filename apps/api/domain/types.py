@@ -1149,12 +1149,6 @@ class ConvictionFadingGateConfigDict(TypedDict, total=False):
     enabled: bool  # Default: False
 
 
-class DuplicateRevDirectionGateConfigDict(TypedDict, total=False):
-    """Duplicate REV direction gate configuration."""
-
-    enabled: bool  # Default: False
-
-
 class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
     """REV counter-FVGREV gate configuration."""
 
@@ -1168,7 +1162,6 @@ class TradeGatesConfigDict(TypedDict, total=False):
     opposing_zone_wall: OpposingZoneWallGateConfigDict
     level_congestion: LevelCongestionGateConfigDict
     conviction_fading: ConvictionFadingGateConfigDict
-    duplicate_rev_direction: DuplicateRevDirectionGateConfigDict
     rev_counter_fvgrev: RevCounterFvgrevGateConfigDict
 
 

@@ -186,12 +186,6 @@ class ConvictionFadingGateSettings(BaseModel):
     enabled: bool = Field(False, description="Enable conviction fading gate")
 
 
-class DuplicateRevDirectionGateSettings(BaseModel):
-    """Blocks REV/REVM alerts when there's already an open REV trade in the same direction."""
-
-    enabled: bool = Field(False, description="Enable REV one-per-direction gate")
-
-
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default.
 
@@ -212,9 +206,6 @@ class TradeGatesSettings(BaseModel):
     )
     conviction_fading: ConvictionFadingGateSettings = Field(
         default_factory=lambda: ConvictionFadingGateSettings(enabled=False)
-    )
-    duplicate_rev_direction: DuplicateRevDirectionGateSettings = Field(
-        default_factory=lambda: DuplicateRevDirectionGateSettings(enabled=False)
     )
 
 

@@ -799,51 +799,6 @@ export function TradingProfiles() {
                       </Tooltip>
                     </TooltipProvider>
                   </div>
-
-                  <p className='text-[11px] text-muted-foreground/70 font-semibold uppercase tracking-widest mt-3'>
-                    Trade Stacking
-                  </p>
-                  {/* REV One Per Direction */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.duplicate_rev_direction?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            duplicate_rev_direction: {
-                              enabled: e.target.checked,
-                            },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <Label
-                      path='qualification.gates.duplicate_rev_direction'
-                      className='text-sm font-medium text-white w-40'
-                    >
-                      REV: One Per Direction
-                    </Label>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>REV One Per Direction Gate</p>
-                          <p>
-                            Blocks REV/REVM trade alerts when there is already an open trade from a
-                            REV/REVM alert in the same direction. Prevents stacking multiple REV
-                            trades from consecutive candles.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
                 </div>
               </Section>
 

@@ -23,7 +23,6 @@ _SOURCE_NAMES: dict[str, str | None] = {
 _SKIP_REASON_SPEECH: dict[str, str] = {
     "outside_allowed_window": "outside its allowed trading window",
     "max_trades": "maximum open trades reached",
-    "duplicate_rev_direction": "duplicate reversal in same direction",
     "opposing_zone_wall": "opposing zone wall",
     "level_congestion": "level congestion ahead",
     "conviction_fading": "conviction not fading",
