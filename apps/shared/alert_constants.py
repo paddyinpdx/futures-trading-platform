@@ -23,6 +23,8 @@ CONTEXT_ALERT_SOURCES = {
     "FVGFILL",  # FVG fill notification
     "SUP",  # S/R consolidation zone (support - breakout up)
     "RES",  # S/R consolidation zone (resistance - breakout down)
+    "SUPFILL",  # S/R zone filled (support invalidated)
+    "RESFILL",  # S/R zone filled (resistance invalidated)
     "MA",  # Moving Averages
     "RVW",  # Rolling VWAP
     "2DVW",  # 2-Day VWAP

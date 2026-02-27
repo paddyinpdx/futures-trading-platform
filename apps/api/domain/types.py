@@ -485,18 +485,18 @@ class ParsedZoneNewAlertDict(TypedDict):
 
 class ParsedZoneFillAlertDict(TypedDict):
     """
-    Output of _parse_fvg_fill_alert() for FVGFILL alerts.
+    Output of _parse_fvg_fill_alert() and _parse_sr_zone_fill_alert().
 
-    Notification that an FVG zone was filled/mitigated. type is always "zone_fill".
+    Notification that a zone was filled/invalidated. type is always "zone_fill".
     """
 
     type: str  # "zone_fill"
     ticker: str
-    zone_type: str  # "demand" or "supply"
-    direction: str  # "bull" or "bear"
+    zone_type: str  # "demand", "supply", "support", or "resistance"
+    direction: str  # "demand", "supply", "support", or "resistance"
     top_price: float
     bottom_price: float
-    source: str  # "FVGFILL"
+    source: str  # "FVGFILL", "SUPFILL", or "RESFILL"
 
 
 class ParsedSingleLevelAlertDict(TypedDict):

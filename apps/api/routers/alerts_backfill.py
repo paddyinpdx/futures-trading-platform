@@ -70,6 +70,8 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "FVGFILL": "zones",
     "SUP": "zones",
     "RES": "zones",
+    "SUPFILL": "zones",
+    "RESFILL": "zones",
     # Conditions
     "COND": "conditions",
     # Level alerts (proximity alerts)
@@ -427,8 +429,30 @@ def parse_row_by_type(
                     tv_alert_message=tv_alert_message,
                 )
 
+            # SUPFILL/RESFILL: S/R zone invalidation
+            # Format: SUPFILL|ticker|top|bottom or RESFILL|ticker|top|bottom
+            if source in ("SUPFILL", "RESFILL"):
+                if len(zone_parts) < 4:
+                    raise ValueError(f"{source} needs 4 fields: {tv_alert_message}")
+                ticker = normalize_ticker(zone_parts[1])
+                zone_name = "support" if source == "SUPFILL" else "resistance"
+                try:
+                    top_price = _clean_price(zone_parts[2])
+                    bottom_price = _clean_price(zone_parts[3])
+                except InvalidOperation as e:
+                    raise ValueError(f"Invalid price: {e}")
+                return BackfillZoneRow(
+                    created_at=timestamp,
+                    ticker=ticker,
+                    name=zone_name,
+                    top_price=top_price,
+                    bottom_price=bottom_price,
+                    source=source,
+                    tv_alert_message=tv_alert_message,
+                )
+
             # Skip non-zone sources (e.g., FVGREV trade alerts mixed in zone CSV)
-            if source not in ("FVGNEW", "FVGFILL", "SUP", "RES"):
+            if source not in ("FVGNEW", "FVGFILL", "SUP", "RES", "SUPFILL", "RESFILL"):
                 return None
 
             # Other zone formats: source|ticker|zone_name|top_price|bottom_price
@@ -772,7 +796,7 @@ async def insert_rows_by_type(
 
     elif row_type == "zones":
         for zone_row in cast(list[BackfillZoneRow], rows):
-            if zone_row["source"] == "FVGFILL":
+            if zone_row["source"] in ("FVGFILL", "SUPFILL", "RESFILL"):
                 # FVGFILL invalidates a zone rather than inserting one
                 await repos.zones.invalidate_zone_by_details(
                     zone_row["ticker"],

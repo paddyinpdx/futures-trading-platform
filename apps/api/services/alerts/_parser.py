@@ -7,7 +7,7 @@ Parses incoming TradingView webhook alerts:
 
 Alert Categories:
 - TRADE: REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS (actionable, may trigger trades)
-- CONTEXT: KDL, POC, MA, RVW, DVW, COND, PRICE, SUP, RES (market data)
+- CONTEXT: KDL, POC, MA, RVW, DVW, COND, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
@@ -222,6 +222,11 @@ def parse_context_alert(
         zone_type = "support" if alert_type == "SUP" else "resistance"
         result = _parse_sr_zone_alert(ticker, parts[2:], message, zone_type, alert_type)
 
+    # S/R zone invalidation (SUPFILL = support filled, RESFILL = resistance filled)
+    elif alert_type in ("SUPFILL", "RESFILL"):
+        zone_type = "support" if alert_type == "SUPFILL" else "resistance"
+        result = _parse_sr_zone_fill_alert(ticker, parts[2:], message, zone_type, alert_type)
+
     # Moving Averages (single level format)
     elif alert_type == "MA":
         result = _parse_ma_alert(ticker, parts[2:], message)
@@ -411,6 +416,37 @@ def _parse_sr_zone_alert(
             type="zone_new",
             ticker=ticker,
             zone_type=zone_type,
+            top_price=top_price,
+            bottom_price=bottom_price,
+            source=source,
+        )
+    except (ValueError, IndexError) as e:
+        log_warning(f"Skipping invalid {source} alert values: {e}. Message: {message}")
+        return None
+
+
+def _parse_sr_zone_fill_alert(
+    ticker: str, parts: list[str], message: str, zone_type: str, source: str
+) -> Optional[ParsedZoneFillAlertDict]:
+    """
+    Parse SUPFILL/RESFILL (S/R zone invalidated).
+
+    Format: SUPFILL|MES1!|6914.00|6889.00
+            RESFILL|MES1!|6924.50|6887.25
+    """
+    if len(parts) < 2:
+        log_warning(f"Skipping invalid {source} alert: missing parts. Message: {message}")
+        return None
+
+    try:
+        top_price = float(parts[0])
+        bottom_price = float(parts[1])
+
+        return ParsedZoneFillAlertDict(
+            type="zone_fill",
+            ticker=ticker,
+            zone_type=zone_type,
+            direction=zone_type,
             top_price=top_price,
             bottom_price=bottom_price,
             source=source,
