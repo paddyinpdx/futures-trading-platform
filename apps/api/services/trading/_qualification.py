@@ -26,7 +26,7 @@ from domain.types import (
 )
 from utils.trace_builder import QualificationTrace
 
-from ._level_tiers import check_congestion
+from ._level_tiers import check_congestion, resample_to_5m_closes
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -119,6 +119,7 @@ class TradeAlertQualifier:
         get_price_func: Optional[Callable[[str], Optional[float]]] = None,
         alert_time: Optional[datetime] = None,
         gating_context: Optional[TradeGatingContext] = None,
+        price_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the qualification pipeline.
@@ -174,6 +175,7 @@ class TradeAlertQualifier:
             nearest_resistance=nearest_resistance,
             alert_source=alert_source,
             alert_time=alert_time,
+            price_series=price_series,
         )
         if gate_result is not None:
             return gate_result
@@ -261,6 +263,7 @@ class TradeAlertQualifier:
         nearest_resistance: Optional[NearestLevelDict],
         alert_source: str,
         alert_time: Optional[datetime],
+        price_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> Optional[TradeAlertQualificationResult]:
         """
         Apply qualification gates (toggleable binary checks).
@@ -292,12 +295,21 @@ class TradeAlertQualifier:
         congestion_cfg = gates_config.get("level_congestion") or {}
         if congestion_cfg.get("enabled", False):
             congestion_date = alert_time.date() if alert_time else datetime.now(self.tz).date()
+
+            # Prepare absorption data: resample tick prices to 5m bar closes
+            absorption_crosses = congestion_cfg.get("absorption_crosses", 3)
+            bar_closes: list[tuple[datetime, float]] | None = None
+            if absorption_crosses > 0 and price_series and alert_time:
+                bar_closes = resample_to_5m_closes(price_series, up_to=alert_time)
+
             congestion_reason = check_congestion(
                 levels=levels,
                 direction=direction,
                 reference_price=level_price,
                 current_date=congestion_date,
                 ticker=level_ticker or "MES",
+                bar_closes=bar_closes,
+                absorption_crosses=absorption_crosses,
             )
             if congestion_reason:
                 tags.append("gate:level_congestion:blocked")

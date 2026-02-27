@@ -19,6 +19,7 @@ from services.trading._level_tiers import (
     get_tier,
     inject_fvg_boundaries,
     is_eligible_level,
+    is_level_absorbed,
     is_level_fresh_for_date,
     promote_clusters,
 )
@@ -2433,3 +2434,309 @@ class TestKLTPWithDayShiftedLevels:
         )
         assert result is not None
         assert result["level_name"] == "prior_rth_high"
+
+
+# =============================================================================
+# Level Absorption Tests — seeded with 2026-02-27 MES real data
+#
+# On 2026-02-27, prior_rth_low at 6870.75 blocked REV alerts 10 ($6864.75)
+# and 11 ($6877.50) via level congestion. But price had been oscillating around
+# 6870.75 all day — the level was absorbed and shouldn't have blocked.
+# =============================================================================
+
+# 5-min bar closes from 2026-02-27 06:30 AM - 12:30 PM PT (MES prod data).
+# Timestamps in UTC (PT + 8h during PST).
+_FEB27_BAR_CLOSES: list[tuple[datetime, float]] = [
+    (datetime(2026, 2, 27, 14, 30, tzinfo=timezone.utc), 6863.25),
+    (datetime(2026, 2, 27, 14, 35, tzinfo=timezone.utc), 6865.50),
+    (datetime(2026, 2, 27, 14, 40, tzinfo=timezone.utc), 6851.00),
+    (datetime(2026, 2, 27, 14, 45, tzinfo=timezone.utc), 6860.50),
+    (datetime(2026, 2, 27, 14, 50, tzinfo=timezone.utc), 6855.75),
+    (datetime(2026, 2, 27, 14, 55, tzinfo=timezone.utc), 6854.00),
+    (datetime(2026, 2, 27, 15, 0, tzinfo=timezone.utc), 6864.25),
+    (datetime(2026, 2, 27, 15, 5, tzinfo=timezone.utc), 6872.00),  # cross 1: below→above
+    (datetime(2026, 2, 27, 15, 10, tzinfo=timezone.utc), 6870.75),  # exactly on level, skip
+    (datetime(2026, 2, 27, 15, 15, tzinfo=timezone.utc), 6866.25),  # cross 2: above→below
+    (datetime(2026, 2, 27, 15, 20, tzinfo=timezone.utc), 6872.50),  # cross 3: below→above
+    (datetime(2026, 2, 27, 15, 25, tzinfo=timezone.utc), 6870.50),  # cross 4: above→below
+    (datetime(2026, 2, 27, 15, 30, tzinfo=timezone.utc), 6870.50),
+    (datetime(2026, 2, 27, 15, 35, tzinfo=timezone.utc), 6876.00),  # cross 5: below→above
+    (datetime(2026, 2, 27, 15, 40, tzinfo=timezone.utc), 6882.00),
+    (datetime(2026, 2, 27, 15, 45, tzinfo=timezone.utc), 6876.00),
+    (datetime(2026, 2, 27, 15, 50, tzinfo=timezone.utc), 6870.50),  # cross 6: above→below
+    (datetime(2026, 2, 27, 15, 55, tzinfo=timezone.utc), 6877.50),  # cross 7: below→above
+    (datetime(2026, 2, 27, 16, 0, tzinfo=timezone.utc), 6882.00),
+    (datetime(2026, 2, 27, 16, 5, tzinfo=timezone.utc), 6873.00),
+    (datetime(2026, 2, 27, 16, 10, tzinfo=timezone.utc), 6880.75),
+    (datetime(2026, 2, 27, 16, 15, tzinfo=timezone.utc), 6881.75),
+    (datetime(2026, 2, 27, 16, 20, tzinfo=timezone.utc), 6883.50),
+    (datetime(2026, 2, 27, 16, 25, tzinfo=timezone.utc), 6878.75),
+    (datetime(2026, 2, 27, 16, 30, tzinfo=timezone.utc), 6887.25),
+    (datetime(2026, 2, 27, 16, 35, tzinfo=timezone.utc), 6880.00),
+    (datetime(2026, 2, 27, 16, 40, tzinfo=timezone.utc), 6872.00),
+    (datetime(2026, 2, 27, 16, 45, tzinfo=timezone.utc), 6871.50),
+    (datetime(2026, 2, 27, 16, 50, tzinfo=timezone.utc), 6881.00),
+    (datetime(2026, 2, 27, 16, 55, tzinfo=timezone.utc), 6873.75),
+    (datetime(2026, 2, 27, 17, 0, tzinfo=timezone.utc), 6881.25),
+    (datetime(2026, 2, 27, 17, 5, tzinfo=timezone.utc), 6886.50),
+    (datetime(2026, 2, 27, 17, 10, tzinfo=timezone.utc), 6873.75),
+    (datetime(2026, 2, 27, 17, 15, tzinfo=timezone.utc), 6867.50),  # cross 8: above→below
+    (datetime(2026, 2, 27, 17, 20, tzinfo=timezone.utc), 6865.75),
+    (datetime(2026, 2, 27, 17, 25, tzinfo=timezone.utc), 6866.75),
+    (datetime(2026, 2, 27, 17, 30, tzinfo=timezone.utc), 6874.00),  # cross 9: below→above
+    (datetime(2026, 2, 27, 17, 35, tzinfo=timezone.utc), 6868.00),  # cross 10: above→below
+    # Alert 10 fired near here at $6864.75
+    (datetime(2026, 2, 27, 17, 40, tzinfo=timezone.utc), 6864.75),
+]
+
+_FEB27_PRIOR_RTH_LOW = 6870.75
+_FEB27_DATE = date(2026, 2, 27)
+
+
+class TestLevelAbsorption:
+    """Tests for is_level_absorbed() and absorption in check_congestion()."""
+
+    def test_prior_rth_low_absorbed_feb27(self):
+        """Real data: prior_rth_low at 6870.75 crossed 10 times by alert time."""
+        assert is_level_absorbed(_FEB27_PRIOR_RTH_LOW, _FEB27_BAR_CLOSES, min_crosses=3)
+
+    def test_prior_rth_low_absorbed_at_threshold_10(self):
+        """With threshold 10, the level is still absorbed (exactly 10 crosses)."""
+        assert is_level_absorbed(_FEB27_PRIOR_RTH_LOW, _FEB27_BAR_CLOSES, min_crosses=10)
+
+    def test_prior_rth_low_not_absorbed_at_threshold_11(self):
+        """With threshold 11, the level is NOT absorbed (only 10 crosses)."""
+        assert not is_level_absorbed(_FEB27_PRIOR_RTH_LOW, _FEB27_BAR_CLOSES, min_crosses=11)
+
+    def test_not_absorbed_early_session(self):
+        """Only first 7 bars (before first crossing): level not absorbed."""
+        early_bars = _FEB27_BAR_CLOSES[:7]  # All below 6870.75
+        assert not is_level_absorbed(_FEB27_PRIOR_RTH_LOW, early_bars, min_crosses=1)
+
+    def test_absorbed_after_first_few_crosses(self):
+        """First 11 bars include 3 crossings → absorbed at threshold 3."""
+        bars_through_cross_3 = _FEB27_BAR_CLOSES[:11]  # Through cross 3 at 15:20
+        assert is_level_absorbed(_FEB27_PRIOR_RTH_LOW, bars_through_cross_3, min_crosses=3)
+
+    def test_level_never_crossed(self):
+        """Level far from all price action → not absorbed."""
+        # D200SMA at 6664.12 — way below all prices, never crossed
+        assert not is_level_absorbed(6664.12, _FEB27_BAR_CLOSES, min_crosses=1)
+
+    def test_empty_bars(self):
+        """Empty bar list → not absorbed."""
+        assert not is_level_absorbed(_FEB27_PRIOR_RTH_LOW, [], min_crosses=1)
+
+    def test_single_bar(self):
+        """Single bar → no consecutive pair → not absorbed."""
+        assert not is_level_absorbed(_FEB27_PRIOR_RTH_LOW, [_FEB27_BAR_CLOSES[0]], min_crosses=1)
+
+    def test_exact_on_level_skipped(self):
+        """Bar closing exactly on level should not count as a crossing."""
+        bars = [
+            (datetime(2026, 2, 27, 15, 0, tzinfo=timezone.utc), 6865.00),  # below
+            (datetime(2026, 2, 27, 15, 5, tzinfo=timezone.utc), 6870.75),  # exactly on
+            (datetime(2026, 2, 27, 15, 10, tzinfo=timezone.utc), 6875.00),  # above
+        ]
+        # below → on_level (skip) → above = 1 crossing (below→above)
+        assert is_level_absorbed(6870.75, bars, min_crosses=1)
+        assert not is_level_absorbed(6870.75, bars, min_crosses=2)
+
+    def test_zero_threshold_disables(self):
+        """min_crosses=0 → always False (feature disabled)."""
+        assert not is_level_absorbed(_FEB27_PRIOR_RTH_LOW, _FEB27_BAR_CLOSES, min_crosses=0)
+
+
+class TestCongestionWithAbsorption:
+    """Integration: check_congestion() skips absorbed levels."""
+
+    def _feb27_levels(self) -> dict:
+        """Levels from 2026-02-27 prod (relevant subset)."""
+        rth_dt = datetime(2026, 2, 27, 14, 35, tzinfo=timezone.utc)
+        return {
+            "prior_rth_low": _make_level(6870.75, dt=rth_dt),
+            "prior_rth_high": _make_level(6961.00, dt=rth_dt),
+            "settlement": _make_level(6918.25, dt=rth_dt),
+            "on_low": _make_level(6851.00, dt=rth_dt),
+            "poc": _make_level(6880.50, dt=rth_dt),
+        }
+
+    def test_alert10_blocked_without_absorption(self):
+        """Alert 10 at $6864.75 bullish: prior_rth_low 6.0 pts above → blocked."""
+        reason = check_congestion(
+            levels=self._feb27_levels(),
+            direction="bullish",
+            reference_price=6864.75,
+            current_date=_FEB27_DATE,
+        )
+        assert reason is not None
+        assert "prior_rth_low" in reason
+
+    def test_alert10_passes_with_absorption(self):
+        """Alert 10 at $6864.75 bullish: prior_rth_low absorbed → passes."""
+        reason = check_congestion(
+            levels=self._feb27_levels(),
+            direction="bullish",
+            reference_price=6864.75,
+            current_date=_FEB27_DATE,
+            bar_closes=_FEB27_BAR_CLOSES,
+            absorption_crosses=3,
+        )
+        # prior_rth_low absorbed, poc at 6880.50 is 15.75 pts away (> 10 threshold)
+        assert reason is None
+
+    def test_alert11_blocked_without_absorption(self):
+        """Alert 11 at $6877.50 bullish: poc at 6880.50 is only 3 pts above → blocked."""
+        reason = check_congestion(
+            levels=self._feb27_levels(),
+            direction="bullish",
+            reference_price=6877.50,
+            current_date=_FEB27_DATE,
+        )
+        assert reason is not None
+        assert "poc" in reason
+
+    def test_alert11_poc_also_absorbed(self):
+        """Alert 11: poc at 6880.50 was ALSO oscillated around (12 crosses) → passes."""
+        reason = check_congestion(
+            levels=self._feb27_levels(),
+            direction="bullish",
+            reference_price=6877.50,
+            current_date=_FEB27_DATE,
+            bar_closes=_FEB27_BAR_CLOSES,
+            absorption_crosses=3,
+        )
+        # poc at 6880.50 crossed 12 times in the real data — also absorbed
+        assert reason is None
+
+    def test_untouched_level_still_blocks_with_absorption(self):
+        """settlement at 6918.25 was never crossed → still blocks when nearby."""
+        levels = {
+            "settlement": _make_level(
+                6918.25, dt=datetime(2026, 2, 27, 14, 35, tzinfo=timezone.utc)
+            ),
+        }
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6912.0,
+            current_date=_FEB27_DATE,
+            bar_closes=_FEB27_BAR_CLOSES,
+            absorption_crosses=3,
+        )
+        # settlement never crossed in today's data → not absorbed → blocks
+        assert reason is not None
+        assert "settlement" in reason
+
+    def test_non_absorbed_level_still_blocks(self):
+        """A level with no crossings should still block normally."""
+        levels = {
+            "prior_rth_high": _make_level(6040.0),
+        }
+        bars = [
+            (datetime(2026, 2, 18, 14, 30, tzinfo=timezone.utc), 6030.0),
+            (datetime(2026, 2, 18, 14, 35, tzinfo=timezone.utc), 6032.0),
+            (datetime(2026, 2, 18, 14, 40, tzinfo=timezone.utc), 6035.0),
+        ]
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            bar_closes=bars,
+            absorption_crosses=3,
+        )
+        assert reason is not None
+        assert "prior_rth_high" in reason
+
+    def test_absorption_disabled_when_zero_crosses(self):
+        """absorption_crosses=0 disables absorption, level blocks normally."""
+        reason = check_congestion(
+            levels=self._feb27_levels(),
+            direction="bullish",
+            reference_price=6864.75,
+            current_date=_FEB27_DATE,
+            bar_closes=_FEB27_BAR_CLOSES,
+            absorption_crosses=0,
+        )
+        assert reason is not None
+        assert "prior_rth_low" in reason
+
+    def test_absorption_without_bar_closes(self):
+        """No bar_closes provided → absorption check skipped, level blocks."""
+        reason = check_congestion(
+            levels=self._feb27_levels(),
+            direction="bullish",
+            reference_price=6864.75,
+            current_date=_FEB27_DATE,
+            bar_closes=None,
+            absorption_crosses=3,
+        )
+        assert reason is not None
+        assert "prior_rth_low" in reason
+
+    def test_absorbed_tier3_excluded_from_cluster(self):
+        """Tier 3/4 levels that are absorbed should not form clusters."""
+        # Two Tier 3 levels that would normally cluster (within 5 pts)
+        levels = {
+            "on_high": _make_level(6034.0),
+            "rvw_w": _make_level(6037.0),
+        }
+        # Price oscillates around both levels → both absorbed
+        bars = [
+            (datetime(2026, 2, 18, 14, 30, tzinfo=timezone.utc), 6030.0),
+            (datetime(2026, 2, 18, 14, 35, tzinfo=timezone.utc), 6035.0),  # cross on_high
+            (datetime(2026, 2, 18, 14, 40, tzinfo=timezone.utc), 6032.0),  # cross on_high
+            (datetime(2026, 2, 18, 14, 45, tzinfo=timezone.utc), 6038.0),  # cross both
+            (datetime(2026, 2, 18, 14, 50, tzinfo=timezone.utc), 6033.0),  # cross both
+            (datetime(2026, 2, 18, 14, 55, tzinfo=timezone.utc), 6039.0),  # cross both
+            (datetime(2026, 2, 18, 15, 0, tzinfo=timezone.utc), 6031.0),  # cross both
+        ]
+        # Without absorption → cluster blocks
+        reason_no_abs = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+        )
+        assert reason_no_abs is not None
+        assert "clustered" in reason_no_abs
+
+        # With absorption → absorbed levels removed, no cluster
+        reason_abs = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            bar_closes=bars,
+            absorption_crosses=3,
+        )
+        assert reason_abs is None
+
+    def test_partially_absorbed_cluster_still_blocks(self):
+        """If only one of two clustered Tier 3 levels is absorbed, the other remains."""
+        levels = {
+            "on_high": _make_level(6034.0),  # Will be absorbed
+            "rvw_w": _make_level(6037.0),  # NOT absorbed (price stays below)
+            "on_low": _make_level(6039.0),  # NOT absorbed, forms cluster with rvw_w
+        }
+        # Price oscillates around on_high only, never reaches rvw_w or on_low
+        bars = [
+            (datetime(2026, 2, 18, 14, 30, tzinfo=timezone.utc), 6032.0),
+            (datetime(2026, 2, 18, 14, 35, tzinfo=timezone.utc), 6035.0),
+            (datetime(2026, 2, 18, 14, 40, tzinfo=timezone.utc), 6033.0),
+            (datetime(2026, 2, 18, 14, 45, tzinfo=timezone.utc), 6035.5),
+            (datetime(2026, 2, 18, 14, 50, tzinfo=timezone.utc), 6032.5),
+        ]
+        reason = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            bar_closes=bars,
+            absorption_crosses=3,
+        )
+        # on_high absorbed → removed. rvw_w + on_low still cluster (2 pts apart)
+        assert reason is not None
+        assert "clustered" in reason
+        assert "on_high" not in reason

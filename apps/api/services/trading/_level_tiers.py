@@ -29,6 +29,7 @@ from constants.levels import (
     TIER_4_LEVELS,
 )
 from utils.instruments import get_most_recent_trading_day
+from utils.logger import log_info
 from domain.types import EnrichedLevelDict, LevelValue, LevelsDict, ZoneLikeDict
 
 # FVG zone boundaries injected as synthetic levels use this prefix
@@ -56,6 +57,13 @@ ZONE_HEALTH_DEPTH_BASELINE: float = 5.0
 
 # Bar interval for resampling price series
 ZONE_HEALTH_BAR_INTERVAL_SECONDS: int = 300  # 5-minute bars
+
+# =============================================================================
+# Level Absorption Constants
+# =============================================================================
+
+# Default number of close-based crossings to consider a level absorbed
+DEFAULT_ABSORPTION_CROSSES: int = 3
 
 # =============================================================================
 # Candidate: (name, price, tier, distance_from_reference)
@@ -355,6 +363,46 @@ def promote_clusters(
     return result
 
 
+def is_level_absorbed(
+    level_price: float,
+    bar_closes: list[tuple[datetime, float]],
+    min_crosses: int = DEFAULT_ABSORPTION_CROSSES,
+) -> bool:
+    """Check if a level has been absorbed by repeated price crossings.
+
+    A crossing occurs when consecutive bar closes land on opposite sides
+    of the level. When price oscillates around a level enough times,
+    it loses significance as support/resistance.
+
+    Args:
+        level_price: The price level to check.
+        bar_closes: List of (timestamp, close_price) tuples, sorted by time.
+        min_crosses: Minimum crossings to consider the level absorbed.
+
+    Returns:
+        True if the level has been crossed >= min_crosses times.
+    """
+    if len(bar_closes) < 2 or min_crosses <= 0:
+        return False
+
+    crosses = 0
+    # Track which side of the level the previous close was on
+    # Skip bars that close exactly on the level (ambiguous)
+    prev_above: bool | None = None
+
+    for _, close in bar_closes:
+        if close == level_price:
+            continue
+        currently_above = close > level_price
+        if prev_above is not None and currently_above != prev_above:
+            crosses += 1
+            if crosses >= min_crosses:
+                return True
+        prev_above = currently_above
+
+    return False
+
+
 def check_congestion(
     levels: LevelsDict,
     direction: str,
@@ -362,6 +410,8 @@ def check_congestion(
     current_date: date,
     zones: Sequence[ZoneLikeDict] | None = None,
     ticker: str = "MES",
+    bar_closes: list[tuple[datetime, float]] | None = None,
+    absorption_crosses: int = 0,
 ) -> str | None:
     """Check opposing levels for structural congestion.
 
@@ -371,6 +421,10 @@ def check_congestion(
     - Any Tier 1/2 level is within CONGESTION_DISTANCE opposing
     - 2+ Tier 3/4 levels cluster (within CLUSTER_DISTANCE of each other)
       with cluster center within CONGESTION_DISTANCE opposing
+
+    Level absorption: if bar_closes and absorption_crosses > 0, levels
+    that price has crossed >= absorption_crosses times are skipped
+    (they've been "worked through" and lost significance).
     """
     # Enrich with FVG boundaries
     enriched = inject_fvg_boundaries(dict(levels), zones)
@@ -383,6 +437,21 @@ def check_congestion(
 
     is_long = direction in ("long", "bullish")
     position_word = "above" if is_long else "below"
+
+    # Filter out absorbed levels before both checks
+    if bar_closes and absorption_crosses > 0:
+        filtered: list[Candidate] = []
+        for name, price, tier, distance in candidates:
+            if is_level_absorbed(price, bar_closes, absorption_crosses):
+                log_info(
+                    f"LC gate: {name} at {price} absorbed "
+                    f"(price crossed {absorption_crosses}+ times), skipping"
+                )
+                continue
+            filtered.append((name, price, tier, distance))
+        candidates = filtered
+        if not candidates:
+            return None
 
     # Check 1: Any Tier 1/2 level within CONGESTION_DISTANCE
     for name, _price, tier, distance in candidates:

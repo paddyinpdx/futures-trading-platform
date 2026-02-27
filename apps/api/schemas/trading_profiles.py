@@ -168,6 +168,12 @@ class LevelCongestionGateSettings(BaseModel):
     """Level congestion gate - blocks trades with clustered structural levels ahead."""
 
     enabled: bool = Field(False, description="Enable level congestion gate (tier-aware)")
+    absorption_crosses: int = Field(
+        3,
+        ge=0,
+        description="Number of price crossings to consider a level absorbed (0 = disabled). "
+        "When price oscillates around a level repeatedly, it loses significance.",
+    )
 
 
 class ConvictionFadingGateSettings(BaseModel):

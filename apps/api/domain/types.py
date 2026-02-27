@@ -1132,6 +1132,7 @@ class LevelCongestionGateConfigDict(TypedDict, total=False):
     """Level congestion gate configuration (tier-aware)."""
 
     enabled: bool  # Default: False
+    absorption_crosses: int  # Default: 3 (0 = disabled)
 
 
 class ConvictionFadingGateConfigDict(TypedDict, total=False):

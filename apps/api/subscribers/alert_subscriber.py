@@ -567,6 +567,7 @@ class AlertQualifierSubscriber:
                 level_ticker=context_ticker,
                 gating_context=gating_context,
                 alert_time=alert_time_val,
+                price_series=price_series,
             )
 
             # Store qualification record and capture the ID
