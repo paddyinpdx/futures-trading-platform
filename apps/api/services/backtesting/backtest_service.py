@@ -720,9 +720,9 @@ async def _run_backtest_impl(
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
         event_bus.set_backtest_mode(False)
-        from context.time import _clear_warmup_cache
+        from context.time import clear_warmup_cache
 
-        _clear_warmup_cache()
+        clear_warmup_cache()
         pcs = get_profile_config_service()
         if pcs:
             pcs.clear_backtest_override()

@@ -77,6 +77,8 @@ class PriceService:
         self.latest_prices: dict[str, tuple[float, datetime]] = {}
         # Market data recovery: consecutive null readings per ticker
         self._consecutive_missing: dict[str, int] = {}
+        # Track which dates we've already upserted daily closes for
+        self._daily_close_written: set[tuple[str, date]] = set()
 
     async def start_polling(self) -> None:
         """
@@ -236,6 +238,35 @@ class PriceService:
             log_debug(f"Flushed {inserted}/{len(to_flush)} prices to DB")
         except Exception as e:  # noqa: BLE001 - DB flush failure
             log_error(f"Failed to flush prices to DB: {e}")
+
+        # Upsert daily close after market close (keeps daily_closes table current)
+        await self._maybe_upsert_daily_close(db_pool)
+
+    async def _maybe_upsert_daily_close(
+        self,
+        db_pool: "asyncpg.Pool[asyncpg.Record]",
+    ) -> None:
+        """Upsert today's daily close into daily_closes table after 4 PM ET.
+
+        Called from _flush_prices. Checks each ticker in latest_prices.
+        Only runs once per (ticker, date) to avoid repeated queries.
+        """
+        now_et = datetime.now(pytz.timezone("US/Eastern"))
+        if now_et.hour < 16:
+            return
+
+        today = now_et.date()
+        for ticker, (price, _ts) in self.latest_prices.items():
+            key = (ticker, today)
+            if key in self._daily_close_written:
+                continue
+            try:
+                price_repo = PriceRepository(db_pool)
+                await price_repo.upsert_daily_close(ticker, today, price)
+                self._daily_close_written.add(key)
+                log_debug(f"Upserted daily close for {ticker} on {today}: {price}")
+            except Exception as e:  # noqa: BLE001 - daily close upsert failure
+                log_error(f"Failed to upsert daily close for {ticker}: {e}")
 
     @staticmethod
     def _downsample_prices(

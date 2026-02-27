@@ -503,3 +503,20 @@ class PriceRepository(BaseRepository):
             return True
         except asyncpg.PostgresError:
             return False
+
+    async def upsert_daily_close(self, ticker: str, trading_date: date, close_price: float) -> None:
+        """Upsert a daily close price into the daily_closes table.
+
+        Used by PriceService to keep the table current after market close.
+        """
+        await self.execute(
+            """
+            INSERT INTO daily_closes (ticker, trading_date, close_price)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (ticker, trading_date)
+            DO UPDATE SET close_price = EXCLUDED.close_price
+            """,
+            ticker,
+            trading_date,
+            close_price,
+        )

@@ -30,7 +30,7 @@ from domain.types import (
     TimeContextLevelDict,
     TimeContextZoneDict,
 )
-from constants.market import ET_TZ, TIMEZONE_ET, date_to_utc_range
+from constants.market import date_to_utc_range
 from utils.logger import log_debug
 
 if TYPE_CHECKING:
@@ -44,6 +44,17 @@ if TYPE_CHECKING:
 # they never change. Cache them to avoid repeated DB queries.
 
 _time_context_cache: dict[tuple[str, date], "TimeContext"] = {}
+
+# Sliding-window cache for warmup prices (backtest optimization).
+# Between consecutive backtest days, 44 of 45 days overlap — cache the data
+# and fetch only the 1-day delta. Cleared at end of backtest run.
+# Key: ticker → value: (end_date, prices_list, volumes_list)
+_warmup_cache: dict[str, tuple[date, list[tuple[datetime, float]], list[Optional[int]]]] = {}
+
+
+def clear_warmup_cache() -> None:
+    """Clear the warmup sliding-window cache (called at end of backtest run)."""
+    _warmup_cache.clear()
 
 
 def invalidate_cache_for_date(ticker: str, target_date: date) -> bool:
@@ -1133,6 +1144,8 @@ async def load_time_context(
 
     # Load zones — include zones from prior days that are still active
     # (matches live behavior: all non-invalidated zones are visible)
+    # Use pre-computed UTC range instead of AT TIME ZONE for index usage
+    zones_start, zones_end = date_to_utc_range(backtest_date, tz)
     zones_raw = await db_pool.fetch(
         """
         SELECT
@@ -1143,13 +1156,13 @@ async def load_time_context(
             invalidated_at
         FROM zones
         WHERE ticker = $1
-          AND created_at < ($3::date + interval '1 day') AT TIME ZONE $2
-          AND (invalidated_at IS NULL OR invalidated_at > $3::date AT TIME ZONE $2)
+          AND created_at < $2
+          AND (invalidated_at IS NULL OR invalidated_at > $3)
         ORDER BY created_at
         """,
         ticker,
-        str(tz),
-        backtest_date,
+        zones_end,
+        zones_start,
     )
     zones: list[TimeContextZoneDict] = [
         TimeContextZoneDict(
@@ -1292,6 +1305,10 @@ async def _load_warmup_prices(
     The 45-day window supports the 15m 800 EMA which needs ~35 trading days of data.
     Also loads volume for 2-day VWAP computation.
 
+    Uses a sliding-window cache during backtests: between consecutive days,
+    44 of 45 days overlap. On cache hit, trims the oldest day and fetches
+    only the 1-day delta (~350 rows vs ~548K raw rows).
+
     Args:
         db_pool: asyncpg connection pool
         ticker: Ticker symbol
@@ -1305,7 +1322,60 @@ async def _load_warmup_prices(
     warmup_start = backtest_date - timedelta(days=45)
     warmup_end = backtest_date - timedelta(days=1)
 
-    # Convert date range to UTC timestamps for index usage
+    # Check sliding-window cache for delta fetch optimization
+    cached = _warmup_cache.get(ticker)
+    if cached is not None:
+        cached_end, cached_prices, cached_volumes = cached
+        # Cache hit: cached window ends 1 day before our new window end
+        if cached_end < warmup_end and cached_prices:
+            # Trim prices older than new warmup_start
+            new_start_utc, _ = date_to_utc_range(warmup_start, tz)
+            trim_idx = 0
+            for i, (ts, _) in enumerate(cached_prices):
+                if ts >= new_start_utc:
+                    trim_idx = i
+                    break
+            trimmed_prices = cached_prices[trim_idx:]
+            trimmed_volumes = cached_volumes[trim_idx:]
+
+            # Fetch only the new day(s) — from day after cached_end to warmup_end
+            fetch_start_date = cached_end + timedelta(days=1)
+            delta_start, _ = date_to_utc_range(fetch_start_date, tz)
+            _, delta_end = date_to_utc_range(warmup_end, tz)
+
+            new_rows = await db_pool.fetch(
+                """
+                SELECT price, timestamp, volume FROM (
+                    SELECT price, created_at as timestamp, volume,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY (EXTRACT(EPOCH FROM created_at)::bigint / 300)
+                               ORDER BY created_at DESC
+                           ) as rn
+                    FROM prices
+                    WHERE ticker = $1
+                      AND created_at >= $2 AND created_at < $3
+                      AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
+                ) sub
+                WHERE rn = 1
+                ORDER BY timestamp
+                """,
+                ticker,
+                delta_start,
+                delta_end,
+            )
+            new_prices = [(r["timestamp"], float(r["price"])) for r in new_rows]
+            new_volumes: list[Optional[int]] = [r["volume"] for r in new_rows]
+
+            result_prices = trimmed_prices + new_prices
+            result_volumes = trimmed_volumes + new_volumes
+            _warmup_cache[ticker] = (warmup_end, result_prices, result_volumes)
+            log_debug(
+                f"[WARMUP] Cache hit for {ticker}: trimmed + {len(new_rows)} new rows "
+                f"(delta {fetch_start_date} to {warmup_end})"
+            )
+            return result_prices, result_volumes
+
+    # Full load (first day or cache miss)
     range_start, _ = date_to_utc_range(warmup_start, tz)
     _, range_end = date_to_utc_range(warmup_end, tz)
 
@@ -1332,9 +1402,10 @@ async def _load_warmup_prices(
 
     warmup = [(row["timestamp"], float(row["price"])) for row in rows]
     warmup_volumes: list[Optional[int]] = [row["volume"] for row in rows]
+    _warmup_cache[ticker] = (warmup_end, warmup, warmup_volumes)
     if warmup:
         log_debug(
-            f"[WARMUP] Loaded {len(warmup)} warmup candle closes for {ticker} "
+            f"[WARMUP] Full load {len(warmup)} warmup candle closes for {ticker} "
             f"({warmup_start} to {warmup_end})"
         )
     return warmup, warmup_volumes
@@ -1349,43 +1420,33 @@ async def _load_daily_closes(
     """
     Load daily close prices (~300 calendar days before backtest_date) for daily MA computation.
 
-    Gets the last price per trading day. This is cheap — ~200 rows.
+    Reads from the pre-computed `daily_closes` table (~200 rows via index scan).
+    The table is populated by migration 097 for historical data and kept current
+    by PriceService after market close.
 
     Args:
         db_pool: asyncpg connection pool
         ticker: Ticker symbol
         backtest_date: The backtest date (daily closes loaded up to and including the day before)
-        tz: Timezone
+        tz: Timezone (unused, kept for API compatibility)
 
     Returns:
         List of (date, close_price) tuples sorted chronologically
     """
-    # 300 calendar days covers 200+ trading days (enough for 200-day EMA warmup)
     daily_start = backtest_date - timedelta(days=300)
     daily_end = backtest_date - timedelta(days=1)
 
-    # Use UTC range for WHERE filter (enables index usage on created_at).
-    # GROUP BY and close cutoff still use AT TIME ZONE for correct ET bucketing.
-    range_start, _ = date_to_utc_range(daily_start, ET_TZ)
-    _, range_end = date_to_utc_range(daily_end, ET_TZ)
-
     rows = await db_pool.fetch(
         """
-        SELECT
-            DATE(created_at AT TIME ZONE $4) as trading_date,
-            (ARRAY_AGG(price ORDER BY created_at DESC))[1] as close_price
-        FROM prices
+        SELECT trading_date, close_price
+        FROM daily_closes
         WHERE ticker = $1
-          AND created_at >= $2 AND created_at < $3
-          AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
-          AND (created_at AT TIME ZONE $4)::time <= '16:00:00'
-        GROUP BY DATE(created_at AT TIME ZONE $4)
+          AND trading_date >= $2 AND trading_date <= $3
         ORDER BY trading_date
         """,
         ticker,
-        range_start,
-        range_end,
-        TIMEZONE_ET,
+        daily_start,
+        daily_end,
     )
 
     daily_closes = [(row["trading_date"], float(row["close_price"])) for row in rows]

@@ -7,6 +7,7 @@ historical trading operations.
 
 from context.time import (
     TimeContext,
+    clear_warmup_cache,
     invalidate_cache_for_date,
     invalidate_cache_for_ticker,
     load_time_context,
@@ -14,6 +15,7 @@ from context.time import (
 
 __all__ = [
     "TimeContext",
+    "clear_warmup_cache",
     "invalidate_cache_for_date",
     "invalidate_cache_for_ticker",
     "load_time_context",

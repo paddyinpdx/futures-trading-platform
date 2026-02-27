@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ERfNTtCbmH3Rrm5Gd9YSaEm4nikZ7fiS3a1wx7r54V73PJT35DNzmuACXNLXFCI
+\restrict 66ER4I8HS9bx0p1tnizT3YprY1IBebMW55VWfe4NQSoRF80bKiqhIBYPFhO71MA
 
 -- Dumped from database version 16.12
 -- Dumped by pg_dump version 16.12
@@ -188,6 +188,43 @@ ALTER TABLE public.conditions OWNER TO keryx;
 --
 
 COMMENT ON COLUMN public.conditions.tv_alert_message IS 'Original TradingView alert message for debugging/traceability';
+
+
+--
+-- Name: daily_closes; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.daily_closes (
+    id integer NOT NULL,
+    ticker character varying(20) NOT NULL,
+    trading_date date NOT NULL,
+    close_price numeric(10,2) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE public.daily_closes OWNER TO keryx;
+
+--
+-- Name: daily_closes_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
+--
+
+CREATE SEQUENCE public.daily_closes_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+ALTER SEQUENCE public.daily_closes_id_seq OWNER TO keryx;
+
+--
+-- Name: daily_closes_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: keryx
+--
+
+ALTER SEQUENCE public.daily_closes_id_seq OWNED BY public.daily_closes.id;
 
 
 --
@@ -990,6 +1027,13 @@ ALTER SEQUENCE public.zones_id_seq OWNED BY public.zones.id;
 
 
 --
+-- Name: daily_closes id; Type: DEFAULT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.daily_closes ALTER COLUMN id SET DEFAULT nextval('public.daily_closes_id_seq'::regclass);
+
+
+--
 -- Name: levels id; Type: DEFAULT; Schema: public; Owner: keryx
 --
 
@@ -1024,6 +1068,22 @@ ALTER TABLE ONLY public.backtest_runs
 
 ALTER TABLE ONLY public.conditions
     ADD CONSTRAINT conditions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: daily_closes daily_closes_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.daily_closes
+    ADD CONSTRAINT daily_closes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: daily_closes daily_closes_ticker_trading_date_key; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.daily_closes
+    ADD CONSTRAINT daily_closes_ticker_trading_date_key UNIQUE (ticker, trading_date);
 
 
 --
@@ -1187,6 +1247,13 @@ CREATE INDEX idx_backtest_runs_status ON public.backtest_runs USING btree (statu
 --
 
 CREATE UNIQUE INDEX idx_conditions_backfill_unique ON public.conditions USING btree (ticker, source, created_at);
+
+
+--
+-- Name: idx_daily_closes_ticker_date; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_daily_closes_ticker_date ON public.daily_closes USING btree (ticker, trading_date);
 
 
 --
@@ -1579,5 +1646,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ERfNTtCbmH3Rrm5Gd9YSaEm4nikZ7fiS3a1wx7r54V73PJT35DNzmuACXNLXFCI
+\unrestrict 66ER4I8HS9bx0p1tnizT3YprY1IBebMW55VWfe4NQSoRF80bKiqhIBYPFhO71MA
 
