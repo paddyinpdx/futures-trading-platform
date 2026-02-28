@@ -146,8 +146,6 @@ class CategorizedTrades:
     closed_trades: list[TradeRowWithContext]
     carried_over_raw: list[TradeRowWithContext]
     carried_in_from_prior: list[TradeRowWithContext]
-    open_trades: list[TradeRowWithContext]
-    is_today: bool
     day_start: datetime
     day_end: datetime
 
@@ -161,37 +159,30 @@ async def _fetch_categorized_trades(
     """Fetch and categorize trades for a date with backtest toggle logic.
 
     Shared by /trades/stats and /trades/closed to ensure consistent behavior.
+    Single code path: backtest_run_id is either a UUID or None — both
+    get_trades() and get_carried_over_trades() handle both cases.
     """
     latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
     backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
 
-    is_today = target_date == datetime.now(tz).date()
     day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=tz)
     day_end = day_start + timedelta(days=1)
 
-    if backtest_run_id is not None:
-        closed_trades = await repos.trades.get_trades_by_run(
-            ["closed"], backtest_run_id, day_start, day_end, date_field="closed_at"
-        )
-        carried_over_raw = await repos.trades.get_carried_over_trades(
-            day_start, day_end, backtest_run_id=backtest_run_id
-        )
-        if is_today:
-            open_trades = await repos.trades.get_trades_by_run(["open"], backtest_run_id)
-        else:
-            open_trades = []
-    else:
-        closed_trades = await repos.trades.get_non_backtest_trades(
-            ["closed"], day_start, day_end, date_field="closed_at"
-        )
-        carried_over_raw = await repos.trades.get_carried_over_trades(day_start, day_end)
-        if is_today:
-            open_trades = await repos.trades.get_non_backtest_trades(["open"])
-        else:
-            open_trades = []
-
+    closed_trades = await repos.trades.get_trades(
+        ["closed"],
+        backtest_run_id=backtest_run_id,
+        day_start=day_start,
+        day_end=day_end,
+        date_field="closed_at",
+    )
+    carried_over_raw = await repos.trades.get_carried_over_trades(
+        day_start,
+        day_end,
+        backtest_run_id=backtest_run_id,
+    )
     carried_in_from_prior = await repos.trades.get_open_trades_carried_in(
-        day_start, backtest_run_id=backtest_run_id
+        day_start,
+        backtest_run_id=backtest_run_id,
     )
 
     return CategorizedTrades(
@@ -200,8 +191,6 @@ async def _fetch_categorized_trades(
         closed_trades=closed_trades,
         carried_over_raw=carried_over_raw,
         carried_in_from_prior=carried_in_from_prior,
-        open_trades=open_trades,
-        is_today=is_today,
         day_start=day_start,
         day_end=day_end,
     )
@@ -348,10 +337,11 @@ async def get_trade_stats(
     # Compute full stats using shared function
     stats = compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=engine.tz)
 
-    open_count = len(ctx.open_trades)
-
-    # Add unrealized P&L from carried-over open trades (historical dates only)
+    # Derive open count from carried-over data (single source of truth — no separate query)
     all_open = still_open_from_today + still_open_from_prior
+    open_count = len(all_open)
+
+    # Compute unrealized P&L from still-open trades (separate from realized)
     _, unrealized_pts, unrealized_dollars = await _compute_unrealized_pnl(
         repos, all_open, target_date
     )
@@ -413,9 +403,7 @@ async def get_trade_stats(
     return TradeStatsResponse(
         date=target_date.isoformat(),
         backtest_run_id=str(latest_run["id"]) if latest_run else None,
-        total_trades=stats["total_trades"]
-        + open_count
-        + (0 if ctx.is_today else len(closed_carried_over)),
+        total_trades=stats["total_trades"] + len(closed_carried_over),
         wins=stats["wins"],
         losses=stats["losses"],
         open_count=open_count,
@@ -424,8 +412,10 @@ async def get_trade_stats(
         alerts_traded=alert_stats["alerts_traded"],
         alerts_skipped=alert_stats["alerts_skipped"],
         win_rate=stats["win_rate"],
-        total_pnl_dollars=stats["total_pnl_dollars"] + unrealized_dollars,
-        total_points=stats["total_points"] + unrealized_pts,
+        total_pnl_dollars=stats["total_pnl_dollars"],
+        total_points=stats["total_points"],
+        unrealized_pnl_dollars=unrealized_dollars,
+        unrealized_points=unrealized_pts,
         avg_win_dollars=stats["avg_win_dollars"],
         avg_loss_dollars=stats["avg_loss_dollars"],
         profit_factor=stats["profit_factor"],

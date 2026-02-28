@@ -938,3 +938,184 @@ class TestTradeMode:
             assert trade["trade_mode"] in ["live", "paper", "sim"], (
                 f"Invalid trade_mode: {trade['trade_mode']}"
             )
+
+
+class TestStatsFormulaConsistency:
+    """Tests verifying stats formula fixes for Dashboard/Backtester consistency.
+
+    Core invariant: total_trades in /trades/stats must equal the count of
+    closed trades (never includes open trades). Unrealized P&L must be
+    separate from realized P&L.
+    """
+
+    @pytest.fixture(autouse=True)
+    async def _create_formula_test_data(self, test_data, db_pool):
+        """Create a scenario with backtest trades, open trades, and carried-over trades.
+
+        Scenario: 3 closed BT trades, 1 still-open BT trade (carried over),
+        and 1 non-BT closed trade. This exercises the formula changes.
+        """
+        import pytz
+
+        pt = pytz.timezone("America/Los_Angeles")
+        now = datetime.now(pt)
+        self.today = now.strftime("%Y-%m-%d")
+
+        # Create a backtest run for today
+        self.run_id = await test_data.insert_backtest_run(date_start=self.today)
+        run_uuid = UUID(self.run_id)
+
+        # 3 closed backtest trades
+        for i, (direction, pts, ep, xp) in enumerate(
+            [
+                ("long", 10.0, 6000.0, 6010.0),
+                ("short", 5.0, 6020.0, 6015.0),
+                ("long", -3.0, 6010.0, 6007.0),
+            ]
+        ):
+            await test_data.create_trade(
+                direction=direction,
+                status="closed",
+                entry_price=ep,
+                exit_price=xp,
+                closed_at=now + timedelta(minutes=5 + i * 5),
+                pnl_points=pts,
+                exit_reason="remainder_take_profit" if pts > 0 else "price_stop",
+                peak_pnl_pts=abs(pts) + 2,
+                backtest_run_id=self.run_id,
+                price_source="backtest",
+            )
+
+        # 1 still-open backtest trade (will appear in carried_over_raw as still_open)
+        self.open_bt_trade_id = uuid4()
+        await db_pool.execute(
+            """
+            INSERT INTO trades (
+                id, ticker, trading_account, direction,
+                entry_price, status, opened_at, backtest_run_id,
+                exit_settings, price_source, quantity, initial_quantity, remaining_quantity
+            ) VALUES ($1, 'MES', 'Test', 'long', 6005.00, 'open', $2, $3,
+                      '{"stop_loss_points": 15.0}', 'backtest', 1, 1, 1)
+            """,
+            self.open_bt_trade_id,
+            now + timedelta(minutes=20),
+            run_uuid,
+        )
+
+        # 1 non-backtest closed trade (for exclude_backtest mode)
+        await test_data.create_trade(
+            direction="long",
+            status="closed",
+            entry_price=6050.0,
+            exit_price=6060.0,
+            closed_at=now + timedelta(minutes=25),
+            pnl_points=10.0,
+            exit_reason="remainder_take_profit",
+            peak_pnl_pts=12.0,
+            price_source="test",
+        )
+
+    @pytest.mark.asyncio
+    async def test_total_trades_excludes_open_trades(self, client):
+        """total_trades must NOT include open trades — only closed.
+
+        This was the core discrepancy: Dashboard counted open trades in
+        total_trades while Backtester did not.
+        """
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        # We created 3 closed BT trades + 1 open BT trade.
+        # total_trades should be 3, NOT 4.
+        assert data["total_trades"] == 3, (
+            f"total_trades should count only closed trades (3), got {data['total_trades']}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_open_count_reflects_open_trades(self, client):
+        """open_count should count still-open trades separately."""
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["open_count"] >= 1, (
+            f"open_count should include the still-open BT trade, got {data['open_count']}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_unrealized_pnl_fields_present(self, client):
+        """New unrealized_pnl_dollars and unrealized_points fields must exist."""
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert "unrealized_pnl_dollars" in data, "Missing unrealized_pnl_dollars field"
+        assert "unrealized_points" in data, "Missing unrealized_points field"
+        assert isinstance(data["unrealized_pnl_dollars"], (int, float))
+        assert isinstance(data["unrealized_points"], (int, float))
+
+    @pytest.mark.asyncio
+    async def test_realized_pnl_excludes_unrealized(self, client):
+        """total_pnl_dollars must be realized only — not include unrealized.
+
+        The 3 closed trades have pnl_points: +10, +5, -3 = +12 pts.
+        MES multiplier is $5/pt × 1 contract = $60 total realized.
+        """
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        # Realized P&L from 3 closed trades: (10 + 5 - 3) × $5 = $60
+        assert abs(data["total_pnl_dollars"] - 60.0) < 0.1, (
+            f"total_pnl_dollars should be ~$60 (realized only), got {data['total_pnl_dollars']}"
+        )
+        assert abs(data["total_points"] - 12.0) < 0.1, (
+            f"total_points should be ~12 (realized only), got {data['total_points']}"
+        )
+
+    @pytest.mark.asyncio
+    async def test_stats_and_closed_trade_count_match(self, client):
+        """Core invariant: stats total_trades = number of trades in /trades/closed."""
+        stats_resp = await client.get("trades/stats")
+        closed_resp = await client.get("trades/closed")
+        assert stats_resp.status_code == 200
+        assert closed_resp.status_code == 200
+
+        stats = stats_resp.json()
+        closed = closed_resp.json()
+
+        # total_trades should equal len(trades) + len(carried_over)
+        # (carried_over = trades opened today but closed on a later date)
+        total_in_closed = len(closed["trades"]) + len(closed.get("carried_over", []))
+        assert stats["total_trades"] == total_in_closed, (
+            f"Stats total_trades ({stats['total_trades']}) must match "
+            f"closed endpoint count ({total_in_closed}): "
+            f"{len(closed['trades'])} closed + {len(closed.get('carried_over', []))} carried_over"
+        )
+
+    @pytest.mark.asyncio
+    async def test_wins_plus_losses_equals_total_closed(self, client):
+        """wins + losses should equal total_trades (only closed contribute)."""
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["wins"] + data["losses"] == data["total_trades"], (
+            f"wins ({data['wins']}) + losses ({data['losses']}) "
+            f"should equal total_trades ({data['total_trades']})"
+        )
+
+    @pytest.mark.asyncio
+    async def test_exclude_backtest_uses_same_formula(self, client):
+        """exclude_backtest=true should use same formula (no open in total)."""
+        response = await client.get("trades/stats", params={"exclude_backtest": "true"})
+        assert response.status_code == 200
+        data = response.json()
+
+        # 1 non-BT closed trade
+        assert data["total_trades"] >= 1, (
+            f"Expected at least 1 non-backtest trade, got {data['total_trades']}"
+        )
+        # Same invariant: wins + losses = total
+        assert data["wins"] + data["losses"] == data["total_trades"]

@@ -198,7 +198,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   setGlobalDate: (date) => {
-    set({ globalDate: date })
+    set({ globalDate: date, backtestProfileName: null })
   },
 
   resetGlobalDate: () => {

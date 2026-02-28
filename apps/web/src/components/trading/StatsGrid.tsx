@@ -38,6 +38,7 @@ export function StatsGrid({
   maxProfitPoints,
   maxDrawdown,
   maxDrawdownPoints,
+  openCount,
   circuitBreaker,
   days,
 }: StatsGridProps) {
@@ -74,6 +75,15 @@ export function StatsGrid({
               ? (
                 <>
                   {totalTrades} <span className='text-sm font-normal'>over</span> {days}
+                </>
+              )
+              : openCount != null && openCount > 0
+              ? (
+                <>
+                  {totalTrades}{' '}
+                  <span className='text-sm font-normal text-muted-foreground'>
+                    + {openCount} open
+                  </span>
                 </>
               )
               : totalTrades}

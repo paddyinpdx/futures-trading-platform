@@ -296,22 +296,30 @@ class TradeRepository(BaseRepository):
 
     # --- Parameterized fetch methods (replace combinatorial explosion) ---
 
-    async def get_trades_by_run(
+    # Sentinel to distinguish "backtest_run_id not passed" from "backtest_run_id=None (IS NULL)"
+    _UNSET: object = object()
+
+    async def get_trades(
         self,
         statuses: list[str],
-        run_id: UUID,
+        backtest_run_id: Union[UUID, None, object] = _UNSET,
         day_start: Optional[datetime] = None,
         day_end: Optional[datetime] = None,
         date_field: Literal["opened_at", "closed_at"] = "opened_at",
     ) -> List[TradeRowWithContext]:
-        """Get trades from a specific backtest run, optionally filtered to a day.
+        """Unified trade query with optional backtest and date filtering.
 
         Args:
-            date_field: Column to use for day filtering ("opened_at" or "closed_at").
-                        Use "closed_at" for closed trades so date matches when trade closed.
+            statuses: Filter by trade status (e.g. ["closed"], ["open"]).
+            backtest_run_id: UUID filters to that run, None filters to IS NULL,
+                             _UNSET (default) applies no backtest filter.
+            day_start: Optional start of date window.
+            day_end: Optional end of date window.
+            date_field: Column for date filtering ("opened_at" or "closed_at").
         """
-        if _bt_cache is not None:
-            run_id_str = str(run_id)
+        # --- Backtest cache fast path ---
+        if _bt_cache is not None and isinstance(backtest_run_id, UUID):
+            run_id_str = str(backtest_run_id)
             results = []
             for t in _bt_cache.values():
                 if t.get("status") not in statuses:
@@ -326,31 +334,59 @@ class TradeRepository(BaseRepository):
             results.sort(key=lambda x: x.get("opened_at", datetime.min))
             return results
 
+        # --- Build dynamic SQL ---
+        conditions = ["t.status = ANY($1)"]
+        params: list[object] = [statuses]
+        idx = 2
+
+        if isinstance(backtest_run_id, UUID):
+            conditions.append(f"t.backtest_run_id = ${idx}")
+            params.append(backtest_run_id)
+            idx += 1
+        elif backtest_run_id is None:
+            conditions.append("t.backtest_run_id IS NULL")
+        # else: _UNSET → no backtest filter
+
         date_col = f"t.{date_field}"
         if day_start and day_end:
-            query = f"""
-                {self._TRADE_SELECT}
-                WHERE t.status = ANY($1)
-                AND t.backtest_run_id = $2
-                AND {date_col} >= $3
-                AND {date_col} < $4
-                ORDER BY t.opened_at ASC
-            """
-            return cast(
-                List[TradeRowWithContext],
-                await self.fetch(query, statuses, run_id, day_start, day_end),
-            )
-        else:
-            query = f"""
-                {self._TRADE_SELECT}
-                WHERE t.status = ANY($1)
-                AND t.backtest_run_id = $2
-                ORDER BY t.opened_at ASC
-            """
-            return cast(
-                List[TradeRowWithContext],
-                await self.fetch(query, statuses, run_id),
-            )
+            conditions.append(f"{date_col} >= ${idx}")
+            params.append(day_start)
+            idx += 1
+            conditions.append(f"{date_col} < ${idx}")
+            params.append(day_end)
+            idx += 1
+        elif day_start:
+            conditions.append(f"{date_col} >= ${idx}")
+            params.append(day_start)
+            idx += 1
+
+        where = " AND ".join(conditions)
+        query = f"""
+            {self._TRADE_SELECT}
+            WHERE {where}
+            ORDER BY t.opened_at ASC
+        """
+        return cast(
+            List[TradeRowWithContext],
+            await self.fetch(query, *params),
+        )
+
+    async def get_trades_by_run(
+        self,
+        statuses: list[str],
+        run_id: UUID,
+        day_start: Optional[datetime] = None,
+        day_end: Optional[datetime] = None,
+        date_field: Literal["opened_at", "closed_at"] = "opened_at",
+    ) -> List[TradeRowWithContext]:
+        """Get trades from a specific backtest run. Thin wrapper around get_trades()."""
+        return await self.get_trades(
+            statuses,
+            backtest_run_id=run_id,
+            day_start=day_start,
+            day_end=day_end,
+            date_field=date_field,
+        )
 
     async def get_non_backtest_trades(
         self,
@@ -359,49 +395,14 @@ class TradeRepository(BaseRepository):
         day_end: Optional[datetime] = None,
         date_field: Literal["opened_at", "closed_at"] = "opened_at",
     ) -> List[TradeRowWithContext]:
-        """Get live/sim trades (no backtest_run_id), optionally filtered to a day.
-
-        Args:
-            date_field: Column to use for day filtering ("opened_at" or "closed_at").
-                        Use "closed_at" for closed trades so date matches when trade closed.
-        """
-        date_col = f"t.{date_field}"
-        if day_start and day_end:
-            query = f"""
-                {self._TRADE_SELECT}
-                WHERE t.status = ANY($1)
-                AND t.backtest_run_id IS NULL
-                AND {date_col} >= $2
-                AND {date_col} < $3
-                ORDER BY t.opened_at ASC
-            """
-            return cast(
-                List[TradeRowWithContext],
-                await self.fetch(query, statuses, day_start, day_end),
-            )
-        elif day_start:
-            query = f"""
-                {self._TRADE_SELECT}
-                WHERE t.status = ANY($1)
-                AND t.backtest_run_id IS NULL
-                AND {date_col} >= $2
-                ORDER BY t.opened_at ASC
-            """
-            return cast(
-                List[TradeRowWithContext],
-                await self.fetch(query, statuses, day_start),
-            )
-        else:
-            query = f"""
-                {self._TRADE_SELECT}
-                WHERE t.status = ANY($1)
-                AND t.backtest_run_id IS NULL
-                ORDER BY t.opened_at ASC
-            """
-            return cast(
-                List[TradeRowWithContext],
-                await self.fetch(query, statuses),
-            )
+        """Get live/sim trades (no backtest_run_id). Thin wrapper around get_trades()."""
+        return await self.get_trades(
+            statuses,
+            backtest_run_id=None,
+            day_start=day_start,
+            day_end=day_end,
+            date_field=date_field,
+        )
 
     async def get_trade_by_id(self, trade_id: UUID) -> Optional[TradeRow]:
         """

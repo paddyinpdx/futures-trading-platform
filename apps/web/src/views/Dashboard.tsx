@@ -20,6 +20,8 @@ interface TradeStats {
   win_rate: number
   total_pnl_dollars: number
   total_points: number
+  unrealized_pnl_dollars?: number
+  unrealized_points?: number
   exit_breakdown: Record<string, number>
   source_breakdown: Record<string, number>
   equity_curve: [number, number][]
@@ -87,9 +89,11 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   const isToday = isGlobalDateToday()
 
-  // Reset excludeBacktest and cached backtest run ID when date changes
+  // Reset excludeBacktest and cached backtest run ID when date changes.
+  // If navigated from Backtester (backtestProfileName is set), default to Backtest view.
   useEffect(() => {
-    setExcludeBacktest(true)
+    const fromBacktest = useSystemStore.getState().backtestProfileName !== null
+    setExcludeBacktest(!fromBacktest)
     backtestRunIdRef.current = null
   }, [globalDate, setExcludeBacktest])
 

@@ -964,7 +964,13 @@ class TradeStatsResponse(BaseModel):
     # Performance
     win_rate: float = Field(description="Win rate percentage")
     total_pnl_dollars: float = Field(description="Total realized P&L in dollars")
-    total_points: float = Field(description="Total points gained/lost")
+    total_points: float = Field(description="Total realized points gained/lost")
+    unrealized_pnl_dollars: float = Field(
+        default=0.0, description="Unrealized P&L from still-open trades (using EOD price)"
+    )
+    unrealized_points: float = Field(
+        default=0.0, description="Unrealized points from still-open trades (using EOD price)"
+    )
     avg_win_dollars: float = Field(default=0, description="Average winning trade P&L")
     avg_loss_dollars: float = Field(default=0, description="Average losing trade P&L")
     profit_factor: float = Field(default=0, description="Gross wins / gross losses")

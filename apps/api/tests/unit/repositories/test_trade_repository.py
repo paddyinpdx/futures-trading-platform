@@ -2388,3 +2388,165 @@ class TestGetAggregatePositionByTicker:
 
         result = await repo.get_aggregate_position_by_ticker()
         assert result == {}
+
+
+class TestGetTradesUnified:
+    """Tests for the unified get_trades() method.
+
+    Verifies the three backtest_run_id modes:
+    - UUID → filters to specific run
+    - None → filters to backtest_run_id IS NULL
+    - _UNSET (default) → no backtest filter
+    Also verifies thin wrappers produce identical results.
+    """
+
+    @pytest.fixture(autouse=True)
+    async def _setup(self, db):
+        """Create a mix of backtest and non-backtest trades."""
+        self.repo = TradeRepository(db)
+        self.db = db
+        now = datetime.now(pytz.UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+        self.now = now
+        self.day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        self.day_end = self.day_start + timedelta(days=1)
+
+        # Create a backtest run
+        self.run_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO backtest_runs (id, date_range_start, date_range_end, config_snapshot, status)
+            VALUES ($1, CURRENT_DATE, CURRENT_DATE, '{}', 'completed')
+            """,
+            self.run_id,
+        )
+
+        # 2 backtest trades (closed)
+        self.bt_trade_1 = await insert_test_trade(
+            db,
+            status="closed",
+            backtest_run_id=self.run_id,
+            pnl_points=10.0,
+            closed_at=now + timedelta(minutes=5),
+            opened_at=now,
+        )
+        self.bt_trade_2 = await insert_test_trade(
+            db,
+            status="closed",
+            backtest_run_id=self.run_id,
+            pnl_points=-3.0,
+            closed_at=now + timedelta(minutes=10),
+            opened_at=now + timedelta(minutes=1),
+        )
+
+        # 1 non-backtest trade (closed)
+        self.live_trade = await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=5.0,
+            closed_at=now + timedelta(minutes=15),
+            opened_at=now + timedelta(minutes=2),
+        )
+
+        # 1 non-backtest open trade
+        self.open_trade = await insert_test_trade(
+            db,
+            status="open",
+            opened_at=now + timedelta(minutes=3),
+        )
+
+    @pytest.mark.asyncio
+    async def test_uuid_filters_to_specific_run(self):
+        """backtest_run_id=UUID returns only that run's trades."""
+        trades = await self.repo.get_trades(CLOSED_STATUSES, backtest_run_id=self.run_id)
+        trade_ids = {str(t["id"]) for t in trades}
+        assert self.bt_trade_1 in trade_ids
+        assert self.bt_trade_2 in trade_ids
+        assert self.live_trade not in trade_ids
+
+    @pytest.mark.asyncio
+    async def test_none_filters_to_non_backtest(self):
+        """backtest_run_id=None returns only IS NULL trades."""
+        trades = await self.repo.get_trades(CLOSED_STATUSES, backtest_run_id=None)
+        trade_ids = {str(t["id"]) for t in trades}
+        assert self.live_trade in trade_ids
+        assert self.bt_trade_1 not in trade_ids
+        assert self.bt_trade_2 not in trade_ids
+
+    @pytest.mark.asyncio
+    async def test_unset_returns_all_trades(self):
+        """Default (no backtest_run_id arg) returns both backtest and non-backtest."""
+        trades = await self.repo.get_trades(CLOSED_STATUSES)
+        trade_ids = {str(t["id"]) for t in trades}
+        assert self.bt_trade_1 in trade_ids
+        assert self.bt_trade_2 in trade_ids
+        assert self.live_trade in trade_ids
+
+    @pytest.mark.asyncio
+    async def test_status_filtering(self):
+        """Status filter works correctly with backtest_run_id."""
+        open_trades = await self.repo.get_trades(OPEN_STATUSES, backtest_run_id=None)
+        trade_ids = {str(t["id"]) for t in open_trades}
+        assert self.open_trade in trade_ids
+        assert self.live_trade not in trade_ids  # closed, not open
+
+    @pytest.mark.asyncio
+    async def test_date_range_filtering(self):
+        """day_start + day_end filters by date_field."""
+        trades = await self.repo.get_trades(
+            CLOSED_STATUSES,
+            backtest_run_id=self.run_id,
+            day_start=self.day_start,
+            day_end=self.day_end,
+            date_field="closed_at",
+        )
+        trade_ids = {str(t["id"]) for t in trades}
+        assert self.bt_trade_1 in trade_ids
+        assert self.bt_trade_2 in trade_ids
+
+    @pytest.mark.asyncio
+    async def test_date_range_excludes_out_of_range(self):
+        """Trades outside date range are excluded."""
+        # Use a past date range that contains no trades
+        old_start = self.day_start - timedelta(days=30)
+        old_end = old_start + timedelta(days=1)
+        trades = await self.repo.get_trades(
+            CLOSED_STATUSES,
+            backtest_run_id=self.run_id,
+            day_start=old_start,
+            day_end=old_end,
+            date_field="closed_at",
+        )
+        assert len(trades) == 0
+
+    @pytest.mark.asyncio
+    async def test_wrapper_get_trades_by_run_matches(self):
+        """get_trades_by_run() returns same results as get_trades(backtest_run_id=UUID)."""
+        direct = await self.repo.get_trades(CLOSED_STATUSES, backtest_run_id=self.run_id)
+        wrapper = await self.repo.get_trades_by_run(CLOSED_STATUSES, self.run_id)
+        assert [t["id"] for t in direct] == [t["id"] for t in wrapper]
+
+    @pytest.mark.asyncio
+    async def test_wrapper_get_non_backtest_trades_matches(self):
+        """get_non_backtest_trades() returns same results as get_trades(backtest_run_id=None)."""
+        direct = await self.repo.get_trades(CLOSED_STATUSES, backtest_run_id=None)
+        wrapper = await self.repo.get_non_backtest_trades(CLOSED_STATUSES)
+        assert [t["id"] for t in direct] == [t["id"] for t in wrapper]
+
+    @pytest.mark.asyncio
+    async def test_wrapper_with_date_params_matches(self):
+        """Wrappers with date params produce same results as direct call."""
+        direct = await self.repo.get_trades(
+            CLOSED_STATUSES,
+            backtest_run_id=self.run_id,
+            day_start=self.day_start,
+            day_end=self.day_end,
+            date_field="closed_at",
+        )
+        wrapper = await self.repo.get_trades_by_run(
+            CLOSED_STATUSES,
+            self.run_id,
+            day_start=self.day_start,
+            day_end=self.day_end,
+            date_field="closed_at",
+        )
+        assert [t["id"] for t in direct] == [t["id"] for t in wrapper]
