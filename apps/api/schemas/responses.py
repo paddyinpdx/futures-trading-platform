@@ -407,6 +407,10 @@ class ScaleOutTargetItem(BaseModel):
     points: float = Field(description="Points offset from entry")
     quantity: int = Field(description="Contracts to exit at this target")
     price: float = Field(description="Computed target price")
+    level_name: Optional[str] = Field(
+        default=None, description="Level name for key level TP targets"
+    )
+    manual: Optional[bool] = Field(default=None, description="Whether this target was manually set")
 
     class Config:
         extra = "forbid"
@@ -415,6 +419,7 @@ class ScaleOutTargetItem(BaseModel):
                 "points": 5.0,
                 "quantity": 3,
                 "price": 6055.00,
+                "level_name": "D50EMA",
             }
         }
 
