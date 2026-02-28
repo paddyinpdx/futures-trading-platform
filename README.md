@@ -45,7 +45,7 @@ Keryx runs in two environments with strict separation:
 | Database | `keryx_dev` password, port 5440 | Strong password, port 5432 (localhost only) |
 | Images | Built locally from source | Pulled from GHCR (built by CI) |
 | Secrets | `.envrc` (local file, gitignored) | `/opt/keryx/.env` (on server) |
-| Claude access | Yes (dev containers only) | No access |
+| Claude access | Yes (dev containers only) | Read-only DB via Tailscale |
 | API ports | Exposed to all interfaces | Bound to 127.0.0.1 only |
 
 ### CI/CD Pipeline
@@ -73,6 +73,8 @@ git push main ──▶ GitHub Actions (build.yml) ──▶ Build images ──
 | Secret | Dev (Laptop) | CI (GitHub) | Prod (Linode) |
 |--------|---|---|---|
 | Database password | Hardcoded `keryx_dev` (fine for dev) | - | `/opt/keryx/.env` |
+| DB readonly password | `$CLAUDE_READONLY_SQL_PW` in `.envrc` | - | `/opt/keryx/.env` (`CLAUDE_READONLY_SQL_PW`) |
+| Tailscale IP | `$TAILSCALE_IP` in `.envrc` | - | `/opt/keryx/.env` (`TAILSCALE_IP`) |
 | IB Gateway credentials | `.envrc` | - | `/opt/keryx/.env` |
 | AWS Cognito (auth) | - | - | `/opt/keryx/.env` |
 | AWS credentials (backups) | - | - | `/opt/keryx/.env` |
@@ -129,7 +131,68 @@ Claude Code (the AI assistant) operates under these constraints:
 - **Cannot** SSH to the production server
 - **Cannot** access GitHub Actions secrets
 - **Can** see `.envrc` on the laptop (dev credentials only)
+- **Can** query the production database (read-only via Tailscale, see below)
 - Prod credentials exist only on the Linode server in `/opt/keryx/.env`
+
+### Tailscale VPN (Remote Database Access)
+
+Tailscale provides Claude Code with **read-only** access to the production database without exposing any ports to the public internet or granting filesystem access to the server.
+
+**How it works:**
+- PostgreSQL is bound to the Linode's Tailscale IP on port `5441` (in addition to `127.0.0.1:5432` for internal use)
+- A `keryx_readonly` database user can only run SELECT queries — no INSERT, UPDATE, DELETE, or DROP
+- Tailscale creates a private WireGuard mesh network between your Mac and Linode — no SSH tunnel needed
+
+**Setup — Linode (one-time):**
+
+```bash
+# 1. Install Tailscale
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale login
+# Opens a browser auth URL — sign in with GitHub, note the assigned IP (e.g., 100.x.y.z)
+
+# 2. Create the read-only database user (requires CLAUDE_READONLY_SQL_PW in .env)
+docker exec -i keryx-postgres-1 psql -U keryx -v pw="'$CLAUDE_READONLY_SQL_PW'" < /opt/keryx/scripts/setup_readonly_user.sql
+
+# 3. Expose postgres on the Tailscale interface
+# In docker-compose.prod.yml, add a second port binding to the postgres service:
+#   ports:
+#     - "127.0.0.1:5432:5432"
+#     - "${TAILSCALE_IP:-127.0.0.1}:5441:5432"
+
+# 4. Add to /opt/keryx/.env:
+#   TAILSCALE_IP=100.x.y.z
+#   CLAUDE_READONLY_SQL_PW=<the password you chose>
+
+# 5. Restart postgres
+docker compose -f docker-compose.prod.yml up -d postgres
+```
+
+**Setup — Mac (one-time):**
+
+```bash
+# 1. Install Tailscale
+brew install --cask tailscale
+tailscale login
+# Opens a browser auth URL — sign in with the same GitHub account
+
+# 2. Verify connectivity
+ping 100.x.y.z   # Linode's Tailscale IP
+
+# 3. Test database access
+PGPASSWORD=<the_password> psql -h 100.x.y.z -p 5441 -U keryx_readonly -d keryx -c "SELECT count(*) FROM trades"
+```
+
+**Security layers:**
+
+| Layer | Protection |
+|-------|-----------|
+| `keryx_readonly` PG user | Cannot write, only SELECT |
+| Tailscale mesh | No public port exposure, encrypted WireGuard tunnel |
+| `127.0.0.1` binding on port 5432 | Internal port not exposed to Tailscale |
+| Separate port (5441) | Tailscale-only access is distinct from internal access |
+| Docker hook | Still blocks Claude from running destructive docker commands |
+| SSH MFA | Claude still cannot SSH to the server (no filesystem access) |
 
 ## Day-to-Day Workflow
 
@@ -442,7 +505,7 @@ Authentication is skipped entirely in development (`localhost`). No Cognito env 
 | API | 8000 | 127.0.0.1:8000 | FastAPI (REST + webhooks) |
 | WebSocket | 8001 | 127.0.0.1:8001 | Real-time updates, audio |
 | Webhook | 8002 | 127.0.0.1:8002 | TradingView alert ingestion |
-| PostgreSQL | 5440 | 127.0.0.1:5432 | Database |
+| PostgreSQL | 5440 | 127.0.0.1:5432, Tailscale:5441 (read-only) | Database |
 | Redis | 6379 | 127.0.0.1:6379 | Event bus |
 
 ## Documentation
