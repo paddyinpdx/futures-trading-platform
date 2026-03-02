@@ -203,7 +203,7 @@ class IBKRExecutionService:
 
             status = trade.get("status")
 
-            if status == "closing":
+            if status in ("closing", "open"):
                 # Trade awaiting fill confirmation — check if fully filled
                 remaining = trade.get("remaining_quantity") or trade.get("quantity", 1)
                 if cum_qty >= remaining and self._finalize_callback:
@@ -222,7 +222,8 @@ class IBKRExecutionService:
 
             elif status == "closed":
                 # Already closed — existing slippage reconciliation behavior
-                updated = await self._trade_repo.reconcile_exit_price(trade_id, fill_price)
+                reconcile_price = avg_price if avg_price > 0 else fill_price
+                updated = await self._trade_repo.reconcile_exit_price(trade_id, reconcile_price)
                 if updated:
                     old_price = trade.get("exit_price")
                     old_pnl = trade.get("pnl_points")
@@ -230,16 +231,16 @@ class IBKRExecutionService:
                     fill_type = "stop" if is_stop else "exit"
                     log_info(
                         f"Reconciled {fill_type} for trade {trade_id}: "
-                        f"price {old_price} → {fill_price}, "
+                        f"price {old_price} → {reconcile_price}, "
                         f"pnl_points {old_pnl} → {new_pnl} (orderId={order_id})"
                     )
                     # Log slippage to trade_logs for UI visibility
-                    if old_price is not None and float(old_price) != fill_price:
-                        slippage = fill_price - float(old_price)
+                    if old_price is not None and float(old_price) != reconcile_price:
+                        slippage = reconcile_price - float(old_price)
                         logger = TradeLogger(Repositories(self._db))
                         await logger.log(
                             trade_id,
-                            f"EXIT RECONCILED: {fill_type} fill ${fill_price:.2f} "
+                            f"EXIT RECONCILED: {fill_type} fill ${reconcile_price:.2f} "
                             f"vs expected ${float(old_price):.2f} "
                             f"({slippage:+.2f} pts slippage), "
                             f"P&L corrected {old_pnl} → {new_pnl} pts",

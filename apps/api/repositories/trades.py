@@ -440,7 +440,13 @@ class TradeRepository(BaseRepository):
             WHERE (entry_order_id = $1
                OR stop_order_id = $1
                OR $1 = ANY(exit_order_ids))
-              AND status IN ('open', 'closing', 'pending')
+              AND status IN ('open', 'closing', 'pending', 'closed')
+            ORDER BY CASE status
+                WHEN 'open' THEN 0
+                WHEN 'closing' THEN 1
+                WHEN 'pending' THEN 2
+                WHEN 'closed' THEN 3
+            END
             LIMIT 1
             """,
             order_id,
@@ -472,6 +478,19 @@ class TradeRepository(BaseRepository):
             trade_id,
             initiated_at,
             exit_reason,
+        )
+
+    async def revert_closing(self, trade_id: UUID) -> None:
+        """Revert a trade from 'closing' back to 'open' (exit order failed)."""
+        await self.execute(
+            """
+            UPDATE trades
+            SET status = 'open',
+                closing_initiated_at = NULL,
+                closing_exit_reason = NULL
+            WHERE id = $1 AND status = 'closing'
+            """,
+            trade_id,
         )
 
     async def get_closing_trades(self, ticker: str) -> List[TradeRow]:

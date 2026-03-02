@@ -370,8 +370,8 @@ class TestFinalizeCloseEdgeCases:
     """Edge cases for finalize_close()."""
 
     @pytest.mark.asyncio
-    async def test_finalize_close_on_open_trade_returns_none(self, db_pool, test_data):
-        """finalize_close on an open trade → returns None (wrong status)."""
+    async def test_finalize_close_on_open_trade_succeeds(self, db_pool, test_data):
+        """finalize_close on an open trade → succeeds (race condition: fill before set_closing)."""
         trade_id = await test_data.create_trade(direction="long", entry_price=6050.0)
         trade_uuid = UUID(trade_id)
 
@@ -379,11 +379,11 @@ class TestFinalizeCloseEdgeCases:
 
         result = await svc.finalize_close(trade_uuid, 6060.0)
 
-        assert result is None
+        assert result is not None
 
-        # Trade should still be open
+        # Trade should be closed
         row = await db_pool.fetchrow("SELECT status FROM trades WHERE id = $1", trade_uuid)
-        assert row["status"] == "open"
+        assert row["status"] == "closed"
 
     @pytest.mark.asyncio
     async def test_finalize_close_on_closed_trade_returns_none(self, db_pool, test_data):

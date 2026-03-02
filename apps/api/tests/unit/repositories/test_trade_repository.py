@@ -2260,11 +2260,11 @@ class TestFindByOrderIdClosing:
         assert found["id"] == trade_id
 
     @pytest.mark.asyncio
-    async def test_does_not_find_closed_trade(self, db):
-        """Closed trades should NOT be found by find_by_order_id."""
+    async def test_finds_closed_trade(self, db):
+        """Closed trades should be found (for late fill reconciliation)."""
         repo = TradeRepository(db)
 
-        await insert_test_trade(
+        trade_id_str = await insert_test_trade(
             db,
             status="closed",
             entry_order_id="500",
@@ -2274,7 +2274,8 @@ class TestFindByOrderIdClosing:
         )
 
         found = await repo.find_by_order_id("500")
-        assert found is None
+        assert found is not None
+        assert str(found["id"]) == trade_id_str
 
 
 # =============================================================================

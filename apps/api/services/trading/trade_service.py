@@ -710,17 +710,25 @@ class TradeService:
             raise ValueError(f"Trade {trade_id} not found")
 
         # IBKR broker path: PAPER/LIVE with broker-placed entry
-        if self._ibkr and not trade.get("backtest_run_id") and trade.get("entry_order_id"):
+        if (
+            self._ibkr
+            and self._ibkr.is_connected()
+            and not trade.get("backtest_run_id")
+            and trade.get("entry_order_id")
+        ):
+            # Enter closing state BEFORE placing exit order to avoid race condition
+            # where fill arrives before status is set to 'closing'
+            await self.trade_repo.set_closing(trade_id, datetime.now(pytz.UTC), reason)
+
             exit_success = await self._cancel_broker_orders_for_trade(trade)
             if not exit_success:
+                await self.trade_repo.revert_closing(trade_id)
                 log_warning(
                     f"Broker exit failed for trade {trade_id} — "
-                    f"keeping trade open for retry on next tick"
+                    f"reverted to open for retry on next tick"
                 )
                 return None
 
-            # Enter closing state — finalize_close will complete after fill confirmation
-            await self.trade_repo.set_closing(trade_id, datetime.now(pytz.UTC), reason)
             trade_closing = await self.trade_repo.get_trade_by_id(trade_id)
             log_info(
                 f"Trade {str(trade_id)[:8]} entering closing state — "
@@ -746,9 +754,9 @@ class TradeService:
             Closed trade dict, or None if trade not in closing state
         """
         trade = await self.trade_repo.get_trade_by_id(trade_id)
-        if not trade or trade.get("status") != "closing":
+        if not trade or trade.get("status") not in ("closing", "open"):
             log_warning(
-                f"finalize_close: trade {trade_id} not in closing state "
+                f"finalize_close: trade {trade_id} not in closing/open state "
                 f"(status={trade.get('status') if trade else 'not found'})"
             )
             return None
@@ -1272,13 +1280,13 @@ class TradeService:
                     scale_out_decision.quantity,
                 )
                 if so_exit_oid is not None:
+                    await self.trade_repo.append_exit_order_id(so_trade_id, str(so_exit_oid))
                     await so_logger.log_broker_exit_order(
                         so_trade_id,
                         so_exit_action,
                         scale_out_decision.quantity,
                         so_exit_oid,
                     )
-                    await self.trade_repo.append_exit_order_id(so_trade_id, str(so_exit_oid))
                 else:
                     await so_logger.log_broker_error(
                         so_trade_id,
@@ -1759,6 +1767,62 @@ class TradeService:
             backtest_run_id=backtest_run_id,
             today_start=today_start,
         )
+
+    async def close_opposing_for_rev_exit(
+        self,
+        ticker: str,
+        direction: Optional[str],
+        source: Optional[str],
+        time_context: Optional[TimeContext] = None,
+        backtest_run_id: Optional[str] = None,
+    ) -> int:
+        """
+        Close opposing trades for REV-as-exit (close-only mode).
+
+        Closes opposing-direction trades from FVGREV and REV family sources.
+        Does NOT open a new trade.
+
+        Returns:
+            Number of trades closed.
+        """
+        if not direction:
+            return 0
+
+        backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
+        open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
+
+        opposite_direction = "bearish" if direction == "bullish" else "bullish"
+
+        # Get current price for closing
+        exit_price: Optional[float] = None
+        if self.price_provider:
+            exit_price = await self.price_provider.get_price(ticker, time_context)
+        if exit_price is None:
+            log_warning("REV-as-exit: no price available for closing trades")
+            return 0
+
+        closed_count = 0
+        for trade in open_trades:
+            trade_dir = trade.get("direction")
+            if trade_dir not in (
+                opposite_direction,
+                "short" if direction == "bullish" else "long",
+            ):
+                continue
+
+            trade_source = trade.get("alert_source")
+            # Close trades from FVGREV or same source family (REV/REVM)
+            if trade_source == "FVGREV" or same_source_family(source, trade_source):
+                closed = await self.close_trade(
+                    trade["id"],
+                    exit_price,
+                    "direction_change",
+                    time_context=time_context,
+                )
+                if closed is not None:
+                    closed_count += 1
+
+        return closed_count
 
     async def get_trade(self, trade_id: UUID) -> Optional[Trade]:
         """
@@ -2645,8 +2709,8 @@ class TradeService:
                 )
                 return False
             else:
-                await logger.log_broker_exit_order(trade_id, exit_action, quantity, exit_oid)
                 await self.trade_repo.append_exit_order_id(trade_id, str(exit_oid))
+                await logger.log_broker_exit_order(trade_id, exit_action, quantity, exit_oid)
 
         return True
 
