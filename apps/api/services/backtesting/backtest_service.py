@@ -514,15 +514,15 @@ async def _run_backtest_impl(
         summary: dict[str, JsonValue] | None = None
         if backtest_run_id:
             from utils.qual_batch import get_qual_batch_snapshot
-            from repositories.trades import CLOSED_STATUSES, TradeRepository, _bt_cache
+            from repositories.trades import TradeRepository, _bt_cache
 
             run_uuid = (
                 UUID(backtest_run_id) if isinstance(backtest_run_id, str) else backtest_run_id
             )
             trade_repo = TradeRepository(db_pool)
 
-            # Get ALL closed trades for this run from cache (zero DB)
-            all_closed = await trade_repo.get_trades_by_run(CLOSED_STATUSES, run_uuid)
+            # Get ALL trades for this run from cache (open + closed)
+            all_trades = await trade_repo.get_trades_by_run(["open", "closed"], run_uuid)
 
             # Get disqual breakdown from qual batch snapshot (before flush)
             disqual_entries = get_qual_batch_snapshot()
@@ -551,20 +551,21 @@ async def _run_backtest_impl(
                             day_key = opened_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
                             all_trades_by_opened_date[day_key].append(t)
 
-            if all_closed:
+            if all_trades:
                 # Get exits from cache (zero DB)
-                all_trade_ids = [t["id"] for t in all_closed]
+                all_trade_ids = [t["id"] for t in all_trades]
                 exits_by_trade = await trade_repo.get_exits_for_trades(all_trade_ids)
 
                 # Compute per-day stats for daily_results
+                # Bucket by opened_at (open trades have no closed_at)
                 trades_by_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
-                for t in all_closed:
-                    closed_at = t.get("closed_at")
-                    if closed_at:
-                        day_key = closed_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
+                for t in all_trades:
+                    opened_at = t.get("opened_at")
+                    if opened_at:
+                        day_key = opened_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
                         trades_by_date[day_key].append(t)
 
-                # Collect all day keys (union of closed-trade days and disqual days)
+                # Collect all day keys (union of trade days and disqual days)
                 all_day_keys = sorted(set(trades_by_date.keys()) | set(disqual_per_day.keys()))
 
                 daily_results_list: list[dict[str, JsonValue]] = []
@@ -607,7 +608,7 @@ async def _run_backtest_impl(
 
                 # Compute aggregate stats
                 agg_stats = compute_full_trade_stats(
-                    all_closed, exits_by_trade, display_tz=trading_engine.tz
+                    all_trades, exits_by_trade, display_tz=trading_engine.tz
                 )
 
                 summary = cast(
