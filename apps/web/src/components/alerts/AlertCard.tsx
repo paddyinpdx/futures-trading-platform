@@ -11,6 +11,50 @@ interface AlertCardProps {
 
 const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'MAC', 'ORB', 'HLS', 'FVGREV', 'FVGMO'])
 
+function getSkipReasonDisplay(reason: string): { text: string; color: string } {
+  if (reason === 'outside_market_hours') {
+    return { text: 'outside market hours', color: 'text-amber-400' }
+  }
+  if (reason.startsWith('outside_allowed_window')) {
+    return { text: 'outside allowed window', color: 'text-amber-400' }
+  }
+  if (reason === 'past_last_entry_time_during_rth') {
+    return { text: 'past last entry time', color: 'text-amber-400' }
+  }
+  if (reason.startsWith('conviction_fading')) {
+    return { text: 'conviction fading', color: 'text-orange-400' }
+  }
+  if (reason.includes('congestion')) {
+    return { text: 'level congestion', color: 'text-yellow-400' }
+  }
+  if (reason.includes('ticker') && reason.includes('not_allowed')) {
+    return { text: 'ticker not allowed', color: 'text-slate-400' }
+  }
+  if (reason.includes('ticker_mismatch') || reason.includes('alert_ticker')) {
+    return { text: 'ticker mismatch', color: 'text-slate-400' }
+  }
+  if (reason.startsWith('max_trades')) {
+    return { text: 'max trades reached', color: 'text-violet-400' }
+  }
+  if (reason.startsWith('mac_price')) {
+    return { text: 'price moved against', color: 'text-blue-400' }
+  }
+  if (reason === 'rev_as_exit') {
+    return { text: 'rev as exit', color: 'text-cyan-400' }
+  }
+  if (reason.startsWith('alert_type_disabled')) {
+    return { text: 'alert type disabled', color: 'text-slate-400' }
+  }
+  if (reason === 'no_price_available') {
+    return { text: 'no price available', color: 'text-zinc-400' }
+  }
+  if (reason.startsWith('no_') || reason.startsWith('trade_open')) {
+    return { text: reason.replace(/_/g, ' '), color: 'text-zinc-400' }
+  }
+  // Unknown reason — show unaltered in white
+  return { text: reason, color: 'text-white' }
+}
+
 interface AlertStyle {
   badge?: { icon: string; label: string; color: string }
   borderColor: string
@@ -248,8 +292,12 @@ export function AlertCard({ alert }: AlertCardProps) {
         </span>
       )}
 
-      {/* Message */}
-      <span className='flex-1 min-w-0 font-medium'>{alert.message}</span>
+      {/* Message — strip source|ticker prefix for trade alerts since they're shown as badges */}
+      <span className='flex-1 min-w-0 font-medium'>
+        {isTradeAlert && alert.message?.includes('|')
+          ? alert.message.split('|').slice(2).join('|')
+          : alert.message}
+      </span>
 
       {/* Alert ID Badge */}
       <button
@@ -277,36 +325,35 @@ export function AlertCard({ alert }: AlertCardProps) {
       {/* Blocked (red) = went through qualification but was rejected (has qualification_details with action=skip) */}
       {/* Ignored (gray) = rejected before qualification (no qualification_details or early rejection) */}
       {alert.trade_skip_reason
-        ? (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                {qualificationDetails?.action === 'skip'
-                  ? (
-                    <button
-                      onClick={() => hasQualTrace && setShowQualification(true)}
-                      className={cn(
-                        'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
-                        hasQualTrace
-                          ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
-                          : 'cursor-default',
-                      )}
-                    >
-                      ⊘ Blocked
-                    </button>
-                  )
-                  : (
-                    <span className='px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap cursor-pointer'>
-                      ⊘ Ignored
-                    </span>
-                  )}
-              </TooltipTrigger>
-              <TooltipContent side='bottom' className='bg-zinc-700 text-white border-zinc-600'>
-                {alert.trade_skip_reason.replace(/_/g, ' ')}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )
+        ? (() => {
+          const reasonDisplay = getSkipReasonDisplay(alert.trade_skip_reason)
+          return (
+            <div className='flex items-center gap-2 shrink-0'>
+              {qualificationDetails?.action === 'skip'
+                ? (
+                  <button
+                    onClick={() => hasQualTrace && setShowQualification(true)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+                      hasQualTrace
+                        ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                        : 'cursor-default',
+                    )}
+                  >
+                    ⊘ Blocked
+                  </button>
+                )
+                : (
+                  <span className='px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap'>
+                    ⊘ Ignored
+                  </span>
+                )}
+              <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
+                {reasonDisplay.text}
+              </span>
+            </div>
+          )
+        })()
         : alert.trade_approval_required
         ? (
           <button
