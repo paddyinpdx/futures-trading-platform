@@ -278,6 +278,40 @@ class AlertQualifierSubscriber:
             }
 
         # =======================================================================
+        # REV-AS-EXIT FAST PATH: skip gates when configured
+        # When rev_as_exit + rev_as_exit_skip_gates are both true, REV/REVM
+        # alerts bypass qualification gates entirely. The close-only logic
+        # in TradeOpeningSubscriber handles the actual trade closing.
+        # When skip_gates is false, REV alerts go through normal qualification
+        # and only qualified alerts trigger exits.
+        # =======================================================================
+        from constants.market import REV_FAMILY
+
+        if (
+            event.source in REV_FAMILY
+            and settings.management.rev_as_exit
+            and settings.management.rev_as_exit_skip_gates
+        ):
+            from services.trading._qualification import TradeAlertQualificationResult
+
+            skip_result = TradeAlertQualificationResult(
+                action="trade",
+                tags=["rev_as_exit", "skip_gates"],
+            )
+            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+            qual_id = await alert_repo.store_qualification(
+                alert_id, skip_result, backtest_run_id=effective_backtest_run_id
+            )
+            await self._publish_qualified(
+                event, ["rev_as_exit", "skip_gates"], skip_result, qual_id
+            )
+            return {
+                "action": "qualified",
+                "qualification_tags": ["rev_as_exit", "skip_gates"],
+                "trade_alert_qualification_id": str(qual_id) if qual_id else None,
+            }
+
+        # =======================================================================
         # DAILY LOSS CIRCUIT BREAKER
         # Blocks new trades when combined P&L (realized + unrealized) exceeds
         # the daily limit. The monitoring service handles closing open trades;
@@ -897,6 +931,43 @@ class TradeOpeningSubscriber:
                 "reason": "no_trading_engine",
                 "trade": None,
             }
+
+        # REV-as-exit: qualified REV/REVM alert closes opposing trades, no new trade
+        from constants.market import REV_FAMILY
+
+        if event.source in REV_FAMILY:
+            profile_config_service = self.get_profile_config_service()
+            rev_as_exit = False
+            if profile_config_service:
+                try:
+                    mgmt = await profile_config_service.get_management_settings()
+                    rev_as_exit = mgmt.rev_as_exit
+                except Exception:  # noqa: BLE001
+                    pass
+            if rev_as_exit:
+                closed_count = await trading_engine.close_opposing_for_rev_exit(
+                    ticker=ticker,
+                    direction=event.direction,
+                    source=event.source,
+                    time_context=effective_time_context,
+                    backtest_run_id=effective_backtest_run_id,
+                )
+                if closed_count > 0:
+                    log_info(
+                        f"REV-as-exit: closed {closed_count} opposing trade(s) "
+                        f"for {event.source} {event.direction}"
+                    )
+                else:
+                    log_debug(
+                        f"REV-as-exit: no opposing trades to close "
+                        f"for {event.source} {event.direction}"
+                    )
+                await self._set_skip_reason(alert_id, "rev_as_exit", effective_backtest_run_id)
+                return {
+                    "action": "close_only",
+                    "reason": f"rev_as_exit: closed {closed_count} trade(s)",
+                    "trade": None,
+                }
 
         # Open the trade
         try:

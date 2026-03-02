@@ -550,6 +550,16 @@ class ManagementSettings(BaseModel):
         "(e.g., a new REV trade closes opposite REV/REVM trades but not FVGREV). "
         "When disabled, all opposite-direction trades are closed regardless of source.",
     )
+    rev_as_exit: bool = Field(
+        default=False,
+        description="When enabled, REV/REVM alerts only close opposing FVGREV trades "
+        "(direction_change) without opening a new trade. REV acts purely as an exit signal.",
+    )
+    rev_as_exit_skip_gates: bool = Field(
+        default=False,
+        description="When true, REV-as-exit bypasses qualification gates (conviction fading, "
+        "level congestion, allowed windows). When false, only qualified REV alerts trigger exits.",
+    )
 
     @model_validator(mode="before")
     @classmethod
