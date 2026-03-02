@@ -41,7 +41,7 @@ from services.alerts import (
     ContextAlertService,
     LevelProximityAlertService,
 )
-from utils.logger import log_debug, log_error, log_info
+from utils.logger import log_debug, log_error, log_info, log_warning
 from utils.ticker import normalize_ticker
 from services.tts_service import select_icons
 
@@ -174,9 +174,12 @@ async def handle_context_alert(
     # Handle batch level updates (KDL/MPL)
     if parsed["type"] == "levels":
         levels_parsed = cast(ParsedLevelsAlertDict, parsed)
+        levels_dict = levels_parsed.get("levels", {})
+        if source == "KDL" and len(levels_dict) == 0:
+            log_warning(f"KDL alert produced 0 levels — possible format mismatch. Raw: {message}")
         return await context_service.store_levels_batch(
             ticker=ticker,
-            levels=levels_parsed.get("levels", {}),
+            levels=levels_dict,
             source=source,
             message=message,
             gap_metadata=levels_parsed.get("gap"),

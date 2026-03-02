@@ -664,10 +664,14 @@ if show_table and barstate.islast
 // DATA ALERTS (silent, webhook only)
 // ============================================================================
 
-// RTH Levels — sent at 14:30 PT during EXT (same day as RTH session)
-// Settlement is captured at 13:15 PT, so these values are ready by 14:30 PT.
+// RTH Levels — sent at 15:00 PT during EXT (same day as RTH session)
+// Settlement is captured at 13:15 PT, so these values are ready well before 15:00 PT.
 // Backend is_level_fresh_for_date() recognizes these as fresh for the next trading day.
-is_rth_alert_time = _hour_tz == 14 and _minute_tz >= 30
+is_rth_alert_time = _hour_tz >= 15
+// Debug: log RTH alert conditions at alert time to diagnose delivery issues
+if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_ext and is_rth_alert_time and not rthLevelsSent
+    log.info(str.format("RTH_DEBUG: settlement={0} high={1} low={2} close={3}",
+        rth.settlement, rth.high_final, rth.low_final, rth.close_final))
 if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_ext and is_rth_alert_time and not rthLevelsSent and not na(rth.settlement)
     rthLevelsSent := true
 

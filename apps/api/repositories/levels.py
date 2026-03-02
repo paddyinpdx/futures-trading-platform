@@ -108,8 +108,8 @@ class LevelRepository(BaseRepository):
                 FROM levels
                 WHERE ticker = $1
                   AND (
-                    created_at::date = $2
-                    OR (created_at::date = $3 AND name = ANY($4))
+                    DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+                    OR (DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $3 AND name = ANY($4))
                   )
                 ORDER BY name, created_at DESC
             """
