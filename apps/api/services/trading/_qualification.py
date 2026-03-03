@@ -26,7 +26,7 @@ from domain.types import (
 )
 from utils.trace_builder import QualificationTrace
 
-from ._level_tiers import check_congestion, resample_to_5m_closes
+from ._level_tiers import CongestionBlockingLevel, check_congestion, resample_to_5m_closes
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -50,8 +50,11 @@ class TradeAlertQualificationResult:
     # Qualification trace for visualization (table format)
     qualification_trace: Optional[QualificationTraceDict] = None
 
+    # Blocking level details when level congestion gate blocks
+    congestion_levels: Optional[list[CongestionBlockingLevel]] = None
+
     def to_dict(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "action": self.action,
             "tags": self.tags,
             "skip_reason": self.skip_reason,
@@ -59,6 +62,9 @@ class TradeAlertQualificationResult:
             "nearest_resistance": self.nearest_resistance,
             "qualification_trace": self.qualification_trace,
         }
+        if self.congestion_levels is not None:
+            result["congestion_levels"] = self.congestion_levels
+        return result
 
 
 @dataclass
@@ -301,7 +307,7 @@ class TradeAlertQualifier:
             if absorption_crosses > 0 and price_series and alert_time:
                 bar_closes = resample_to_5m_closes(price_series, up_to=alert_time)
 
-            congestion_reason = check_congestion(
+            congestion_result = check_congestion(
                 levels=levels,
                 direction=direction,
                 reference_price=level_price,
@@ -310,14 +316,17 @@ class TradeAlertQualifier:
                 bar_closes=bar_closes,
                 absorption_crosses=absorption_crosses,
             )
-            if congestion_reason:
+            if congestion_result:
+                congestion_reason = congestion_result["reason"]
                 tags.append("gate:level_congestion:blocked")
                 trace.add_blocker(
                     "Level Congestion Gate",
                     congestion_reason,
                     against=f"{level_ticker or 'Unknown'}:levels",
                 )
-                return _make_blocked(f"level_congestion:{congestion_reason}")
+                blocked = _make_blocked(f"level_congestion:{congestion_reason}")
+                blocked.congestion_levels = congestion_result["blocking_levels"]
+                return blocked
             else:
                 trace.add_step(
                     "Level Congestion Gate",

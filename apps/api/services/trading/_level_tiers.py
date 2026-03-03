@@ -19,6 +19,7 @@ by the KL TP resolver (to adjust targets deeper through damaged zones).
 
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
+from typing import TypedDict
 
 from constants.levels import (
     ALL_TIERED_LEVELS,
@@ -70,6 +71,19 @@ DEFAULT_ABSORPTION_CROSSES: int = 3
 # =============================================================================
 
 Candidate = tuple[str, float, int, float]
+
+
+class CongestionBlockingLevel(TypedDict):
+    name: str
+    price: float
+    tier: int
+    distance: float
+    created_at: str | None  # ISO format
+
+
+class CongestionResult(TypedDict):
+    reason: str
+    blocking_levels: list[CongestionBlockingLevel]
 
 
 def get_tier(name: str) -> int:
@@ -412,10 +426,10 @@ def check_congestion(
     ticker: str = "MES",
     bar_closes: list[tuple[datetime, float]] | None = None,
     absorption_crosses: int = 0,
-) -> str | None:
+) -> CongestionResult | None:
     """Check opposing levels for structural congestion.
 
-    Returns descriptive block reason if congested, None if clear.
+    Returns CongestionResult with reason and blocking levels if congested, None if clear.
 
     Blocks if:
     - Any Tier 1/2 level is within CONGESTION_DISTANCE opposing
@@ -453,10 +467,25 @@ def check_congestion(
         if not candidates:
             return None
 
+    def _blocking_level(c: Candidate) -> CongestionBlockingLevel:
+        """Build a CongestionBlockingLevel from a candidate using enriched dict."""
+        name, price, tier, distance = c
+        created_at_iso: str | None = None
+        level_data = enriched.get(name)
+        if isinstance(level_data, dict):
+            ca = level_data.get("created_at")
+            if isinstance(ca, datetime):
+                created_at_iso = ca.isoformat()
+        return CongestionBlockingLevel(
+            name=name, price=price, tier=tier, distance=distance, created_at=created_at_iso
+        )
+
     # Check 1: Any Tier 1/2 level within CONGESTION_DISTANCE
     for name, _price, tier, distance in candidates:
         if tier <= 2 and distance <= CONGESTION_DISTANCE:
-            return f"{name} is {distance:.1f} pts {position_word}"
+            reason = f"{name} is {distance:.1f} pts {position_word}"
+            blocker = (name, _price, tier, distance)
+            return CongestionResult(reason=reason, blocking_levels=[_blocking_level(blocker)])
 
     # Check 2: Tier 3/4 cluster with center within CONGESTION_DISTANCE
     cluster_groups = find_clusters(candidates)
@@ -465,9 +494,13 @@ def check_congestion(
         cluster_center_dist = sum(c[3] for c in cluster_candidates) / len(cluster_candidates)
         if cluster_center_dist <= CONGESTION_DISTANCE:
             names = ", ".join(c[0] for c in cluster_candidates)
-            return (
+            reason = (
                 f"{len(cluster_candidates)} opposing levels clustered "
                 f"({names}) {cluster_center_dist:.1f} pts {position_word}"
+            )
+            return CongestionResult(
+                reason=reason,
+                blocking_levels=[_blocking_level(c) for c in cluster_candidates],
             )
 
     return None

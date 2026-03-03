@@ -340,6 +340,7 @@ class TestStoreConfidence:
             nearest_resistance = 6010.0
             directional_bias = "bullish"
             qualification_trace = [{"step": "start", "result": "proceed"}]
+            congestion_levels = None
 
         result = MockQualificationResult()
 
@@ -375,6 +376,7 @@ class TestStoreConfidence:
             nearest_resistance = None
             directional_bias = None
             qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
+            congestion_levels = None
 
         result = MockSkipResult()
 
@@ -421,6 +423,7 @@ class TestStoreConfidence:
             nearest_resistance = None
             directional_bias = None
             qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
+            congestion_levels = None
 
         result = MockSkipResult()
 

@@ -553,13 +553,15 @@ class AlertRepository(BaseRepository):
         import json
 
         # Build qualification_details JSONB
-        details = {
+        details: dict[str, object] = {
             "action": qualification_result.action,
             "skip_reason": qualification_result.skip_reason,
             "tags": qualification_result.tags,
             "nearest_support": qualification_result.nearest_support,
             "nearest_resistance": qualification_result.nearest_resistance,
         }
+        if qualification_result.congestion_levels is not None:
+            details["congestion_levels"] = qualification_result.congestion_levels
 
         details_json = json.dumps(details)
         qualification_trace = qualification_result.qualification_trace

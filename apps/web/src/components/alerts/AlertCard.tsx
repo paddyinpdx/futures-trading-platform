@@ -345,9 +345,52 @@ export function AlertCard({ alert }: AlertCardProps) {
                     ⊘ Ignored
                   </span>
                 )}
-              <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
-                {reasonDisplay.text}
-              </span>
+              {qualificationDetails?.congestion_levels
+                ? (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span
+                          className={cn(
+                            'text-xs whitespace-nowrap cursor-help',
+                            reasonDisplay.color,
+                          )}
+                        >
+                          {reasonDisplay.text}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent
+                        side='bottom'
+                        className='bg-zinc-700 text-white border-zinc-600'
+                      >
+                        <ul className='text-xs space-y-0.5'>
+                          {(qualificationDetails.congestion_levels as Array<
+                            { name: string; price: number; created_at: string | null }
+                          >).map((
+                            level: { name: string; price: number; created_at: string | null },
+                            i: number,
+                          ) => (
+                            <li key={i}>
+                              {level.name} @ ${level.price.toFixed(2)}
+                              {level.created_at
+                                && ` (${
+                                  new Date(level.created_at).toLocaleTimeString('en-US', {
+                                    hour: 'numeric',
+                                    minute: '2-digit',
+                                  })
+                                })`}
+                            </li>
+                          ))}
+                        </ul>
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )
+                : (
+                  <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
+                    {reasonDisplay.text}
+                  </span>
+                )}
             </div>
           )
         })()

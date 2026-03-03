@@ -1024,8 +1024,8 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "D8EMA" in reason
-        assert "8.0 pts above" in reason
+        assert "D8EMA" in reason["reason"]
+        assert "8.0 pts above" in reason["reason"]
 
     def test_tier2_within_10pts_blocks(self):
         """Single Tier 2 level (prior_rth_high) within 10 pts should block."""
@@ -1039,8 +1039,8 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "prior_rth_high" in reason
-        assert "5.0 pts above" in reason
+        assert "prior_rth_high" in reason["reason"]
+        assert "5.0 pts above" in reason["reason"]
 
     def test_tier2_beyond_10pts_passes(self):
         """Tier 2 level beyond 10 pts should not block."""
@@ -1081,9 +1081,9 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "2 opposing levels clustered" in reason
-        assert "on_high" in reason
-        assert "rvw_w" in reason
+        assert "2 opposing levels clustered" in reason["reason"]
+        assert "on_high" in reason["reason"]
+        assert "rvw_w" in reason["reason"]
 
     def test_tier3_cluster_center_beyond_10pts_passes(self):
         """Cluster center beyond 10 pts should not block."""
@@ -1126,8 +1126,8 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "prior_rth_low" in reason
-        assert "below" in reason
+        assert "prior_rth_low" in reason["reason"]
+        assert "below" in reason["reason"]
 
     def test_fvg_boundary_within_10pts_blocks(self):
         """FVG zone boundary (Tier 2) within 10 pts should block."""
@@ -1141,7 +1141,7 @@ class TestCongestion:
             zones=zones,
         )
         assert reason is not None
-        assert "fvg_supply_bottom" in reason
+        assert "fvg_supply_bottom" in reason["reason"]
 
     def test_no_opposing_levels_passes(self):
         """No opposing levels should pass."""
@@ -1183,7 +1183,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "poc" in reason
+        assert "poc" in reason["reason"]
 
     def test_stale_ema_not_counted(self):
         """Stale D8EMA (yesterday) should not trigger congestion."""
@@ -1227,9 +1227,9 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "2 opposing levels clustered" in reason
-        assert "rvw_d" in reason
-        assert "rvw_dalt" in reason
+        assert "2 opposing levels clustered" in reason["reason"]
+        assert "rvw_d" in reason["reason"]
+        assert "rvw_dalt" in reason["reason"]
 
     def test_rth_structural_from_prev_day_counted(self):
         """prior_rth_high from prev trading day IS fresh — triggers congestion."""
@@ -1245,7 +1245,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "prior_rth_high" in reason
+        assert "prior_rth_high" in reason["reason"]
 
     def test_mix_stale_fresh_only_fresh_evaluated(self):
         """Stale Tier 1 + fresh single Tier 3 → no block (stale dropped, single T3 passes)."""
@@ -1295,7 +1295,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "prior_rth_high" in reason
+        assert "prior_rth_high" in reason["reason"]
 
     def test_fvg_boundary_still_blocks_when_levels_stale(self):
         """FVG boundary (exempt from freshness) should still block even when all regular levels stale."""
@@ -1312,7 +1312,7 @@ class TestCongestion:
             zones=zones,
         )
         assert reason is not None
-        assert "fvg_supply_bottom" in reason
+        assert "fvg_supply_bottom" in reason["reason"]
 
     def test_stale_rvw_one_fresh_partner_no_cluster(self):
         """Stale rvw_w + fresh on_high → only 1 Tier 3 candidate, no cluster."""
@@ -1360,8 +1360,8 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "D8EMA" in reason  # Tier 1 blocks first
-        assert "clustered" not in reason
+        assert "D8EMA" in reason["reason"]  # Tier 1 blocks first
+        assert "clustered" not in reason["reason"]
 
     def test_three_level_cluster(self):
         """Three Tier 3/4 levels within 5 pts of each other should cluster."""
@@ -1377,7 +1377,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "3 opposing levels clustered" in reason
+        assert "3 opposing levels clustered" in reason["reason"]
 
     def test_tier4_pair_clusters_and_blocks(self):
         """Two Tier 4 levels (rvw_d + rvw_dalt) within 5 pts should cluster."""
@@ -1392,7 +1392,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "2 opposing levels clustered" in reason
+        assert "2 opposing levels clustered" in reason["reason"]
 
     def test_fvg_demand_zone_blocks_bearish(self):
         """FVG demand zone below reference blocks bearish trades."""
@@ -1406,7 +1406,7 @@ class TestCongestion:
             zones=zones,
         )
         assert reason is not None
-        assert "fvg_demand" in reason
+        assert "fvg_demand" in reason["reason"]
 
     def test_congestion_at_exact_10pts_blocks(self):
         """Tier 2 level at exactly 10.0 pts should block (distance <= 10)."""
@@ -1420,7 +1420,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "10.0 pts" in reason
+        assert "10.0 pts" in reason["reason"]
 
     def test_congestion_at_10_point_1_pts_passes(self):
         """Tier 2 level at 10.1 pts should pass (beyond threshold)."""
@@ -1448,7 +1448,7 @@ class TestCongestion:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "2 opposing levels clustered" in reason
+        assert "2 opposing levels clustered" in reason["reason"]
 
     def test_cluster_at_5_point_1_pts_does_not_cluster(self):
         """Two Tier 3 levels 5.1 pts apart should NOT cluster."""
@@ -1479,7 +1479,7 @@ class TestCongestion:
             zones=zones,
         )
         assert reason is not None
-        assert "fvg_supply_bottom_6035.0" in reason
+        assert "fvg_supply_bottom_6035.0" in reason["reason"]
 
 
 # =============================================================================
@@ -2285,7 +2285,7 @@ class TestCongestionWithDayShiftedLevels:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "prior_rth_high" in reason
+        assert "prior_rth_high" in reason["reason"]
 
     def test_settlement_from_prev_day_blocks_bearish(self):
         """Settlement from prev day within 10 pts blocks bearish."""
@@ -2301,7 +2301,7 @@ class TestCongestionWithDayShiftedLevels:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "settlement" in reason
+        assert "settlement" in reason["reason"]
 
     def test_rth_high_from_two_days_ago_not_blocked(self):
         """prior_rth_high from 2 days ago → stale, no block."""
@@ -2332,7 +2332,7 @@ class TestCongestionWithDayShiftedLevels:
             current_date=TODAY,
         )
         assert reason is not None
-        assert "prior_rth_high" in reason
+        assert "prior_rth_high" in reason["reason"]
 
     def test_friday_settlement_blocks_monday_bullish(self):
         """Friday settlement blocks Monday bullish (weekend transition)."""
@@ -2350,7 +2350,7 @@ class TestCongestionWithDayShiftedLevels:
             current_date=monday,
         )
         assert reason is not None
-        assert "settlement" in reason
+        assert "settlement" in reason["reason"]
 
 
 # =============================================================================
@@ -2570,7 +2570,7 @@ class TestCongestionWithAbsorption:
             current_date=_FEB27_DATE,
         )
         assert reason is not None
-        assert "prior_rth_low" in reason
+        assert "prior_rth_low" in reason["reason"]
 
     def test_alert10_passes_with_absorption(self):
         """Alert 10 at $6864.75 bullish: prior_rth_low absorbed → passes."""
@@ -2594,7 +2594,7 @@ class TestCongestionWithAbsorption:
             current_date=_FEB27_DATE,
         )
         assert reason is not None
-        assert "poc" in reason
+        assert "poc" in reason["reason"]
 
     def test_alert11_poc_also_absorbed(self):
         """Alert 11: poc at 6880.50 was ALSO oscillated around (12 crosses) → passes."""
@@ -2626,7 +2626,7 @@ class TestCongestionWithAbsorption:
         )
         # settlement never crossed in today's data → not absorbed → blocks
         assert reason is not None
-        assert "settlement" in reason
+        assert "settlement" in reason["reason"]
 
     def test_non_absorbed_level_still_blocks(self):
         """A level with no crossings should still block normally."""
@@ -2647,7 +2647,7 @@ class TestCongestionWithAbsorption:
             absorption_crosses=3,
         )
         assert reason is not None
-        assert "prior_rth_high" in reason
+        assert "prior_rth_high" in reason["reason"]
 
     def test_absorption_disabled_when_zero_crosses(self):
         """absorption_crosses=0 disables absorption, level blocks normally."""
@@ -2660,7 +2660,7 @@ class TestCongestionWithAbsorption:
             absorption_crosses=0,
         )
         assert reason is not None
-        assert "prior_rth_low" in reason
+        assert "prior_rth_low" in reason["reason"]
 
     def test_absorption_without_bar_closes(self):
         """No bar_closes provided → absorption check skipped, level blocks."""
@@ -2673,7 +2673,7 @@ class TestCongestionWithAbsorption:
             absorption_crosses=3,
         )
         assert reason is not None
-        assert "prior_rth_low" in reason
+        assert "prior_rth_low" in reason["reason"]
 
     def test_absorbed_tier3_excluded_from_cluster(self):
         """Tier 3/4 levels that are absorbed should not form clusters."""
@@ -2700,7 +2700,7 @@ class TestCongestionWithAbsorption:
             current_date=TODAY,
         )
         assert reason_no_abs is not None
-        assert "clustered" in reason_no_abs
+        assert "clustered" in reason_no_abs["reason"]
 
         # With absorption → absorbed levels removed, no cluster
         reason_abs = check_congestion(
@@ -2738,5 +2738,5 @@ class TestCongestionWithAbsorption:
         )
         # on_high absorbed → removed. rvw_w + on_low still cluster (2 pts apart)
         assert reason is not None
-        assert "clustered" in reason
-        assert "on_high" not in reason
+        assert "clustered" in reason["reason"]
+        assert "on_high" not in reason["reason"]
