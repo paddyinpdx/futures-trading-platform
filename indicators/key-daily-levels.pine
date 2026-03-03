@@ -676,6 +676,13 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
 if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_on and is_rth_alert_time and not rthLevelsSent and not na(rth.settlement)
     rthLevelsSent := true
 
+    // CSV Logging for backfill — RTH levels use rth (current day, just closed)
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_close", nz(rth.close_final, 0), "Prior RTH Close")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "settlement", nz(rth.settlement, 0), "Settlement")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_high", nz(rth.high_final, 0), "Prior RTH High")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_low", nz(rth.low_final, 0), "Prior RTH Low")
+    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_halfback", nz(rth.hb_final, 0), "Prior Halfback")
+
     // Webhook alert — RTH structural levels
     rthMsg = "KDL|" + syminfo.ticker
     rthMsg += "|prior_rth_close:" + str.tostring(nz(rth.close_final, 0))
@@ -690,15 +697,7 @@ if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirme
 if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_rth and not onLevelsSent
     onLevelsSent := true
 
-    // CSV Logging for backfill
-    // RTH levels use rth[1] (previous day's finalized data, available at first RTH bar)
-    // Note: log_level() calls must be in this block (06:30 AM) — TradingView's log.info()
-    // does not output during EXT session bars (14:30 PT), so CSV export misses them.
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_close", nz((rth[1]).close_final, 0), "Prior RTH Close")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "settlement", nz((rth[1]).settlement, 0), "Settlement")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_high", nz((rth[1]).high_final, 0), "Prior RTH High")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_rth_low", nz((rth[1]).low_final, 0), "Prior RTH Low")
-    utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "prior_halfback", nz((rth[1]).hb_final, 0), "Prior Halfback")
+    // CSV Logging for backfill — ON levels only (RTH levels now logged at 15:00 PT above)
     utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "on_high", nz(on.high_curr, 0), "ON High")
     utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "KDL", "on_low", nz(on.low_curr, 0), "ON Low")
 

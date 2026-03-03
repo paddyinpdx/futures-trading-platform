@@ -127,6 +127,9 @@ class DataHealthResponse(BaseModel):
     )
     expected: Optional[list[str]] = Field(default=None, description="Expected items")
     missing: Optional[list[str]] = Field(default=None, description="Missing items")
+    stale: Optional[list[str]] = Field(
+        default=None, description="Stale items (present but outdated)"
+    )
     auto_calculated: Optional[list[str]] = Field(
         default=None, description="Levels auto-calculated from price data (not DB-sourced)"
     )

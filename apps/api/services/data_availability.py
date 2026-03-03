@@ -578,6 +578,7 @@ async def check_live_data_health(
             count=len(level_result.present),
             expected=level_result.expected,
             missing=level_result.missing if level_result.missing else None,
+            stale=level_result.stale if level_result.stale else None,
             stale_minutes=level_result.stale_minutes,
             reason=reason,
             auto_calculated=auto_calculated,

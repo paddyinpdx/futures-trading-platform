@@ -128,15 +128,18 @@ function DataHealthTooltip(
             }[] = []
             for (const name of check.expected ?? []) {
               const isMissing = check.missing?.includes(name)
-              const staleInfo = check.stale_minutes != null && check.stale_minutes > 0
-                ? `${check.stale_minutes}m stale`
+              const isStale = check.stale?.includes(name)
+              const staleDetail = isStale
+                ? (check.stale_minutes != null && check.stale_minutes > 0
+                  ? `${check.stale_minutes}m stale`
+                  : 'stale')
                 : undefined
               items.push({
                 name,
                 displayName: LEVEL_DISPLAY_NAMES[name] ?? name,
                 source,
-                status: isMissing ? 'error' : (staleInfo ? 'warning' : 'ok'),
-                detail: isMissing ? 'missing' : staleInfo,
+                status: isMissing ? 'error' : (isStale ? 'warning' : 'ok'),
+                detail: isMissing ? 'missing' : staleDetail,
               })
             }
             for (const name of check.auto_calculated ?? []) {
