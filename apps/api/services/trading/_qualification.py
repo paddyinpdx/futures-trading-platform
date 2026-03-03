@@ -347,6 +347,9 @@ class TradeAlertQualifier:
             market_conditions.get("opposing_conviction_details") if market_conditions else None
         )
         if conviction_cfg.get("enabled", False):
+            mode = conviction_cfg.get("mode", "ratio")
+            threshold = conviction_cfg.get("threshold", 0.5)
+
             if alert_source not in ("REV", "REVM"):
                 trace.add_step(
                     "Opposing Conviction Gate",
@@ -355,56 +358,106 @@ class TradeAlertQualifier:
                     reported_at=conditions_reported_at,
                 )
             elif market_conditions:
-                bull_fading = market_conditions.get("bull_conviction_fading")
-                bear_fading = market_conditions.get("bear_conviction_fading")
-                if bull_fading is not None or bear_fading is not None:
-                    # For bullish trade: require bear_conviction_fading (opposing conviction weakening)
-                    # For bearish trade: require bull_conviction_fading
-                    if direction == "bullish":
-                        if bear_fading is not None and not bear_fading:
-                            tags.append("gate:opposing_conviction:blocked:bears_still_strong")
-                            trace.add_blocker(
-                                "Opposing Conviction Gate",
-                                "Bears still strong (bullish trade blocked)",
-                                against=f"{conditions_ticker}:conviction",
-                                reported_at=conditions_reported_at,
-                            )
-                            blocked = _make_blocked("opposing_conviction:bears_still_strong")
-                            blocked.opposing_conviction_details = oc_details
-                            return blocked
+                if mode == "ratio":
+                    # Ratio mode: block when opposing_avg / trade_direction_avg >= threshold
+                    bull_avg = market_conditions.get("bull_conviction_avg")
+                    bear_avg = market_conditions.get("bear_conviction_avg")
+
+                    if bull_avg is not None and bear_avg is not None:
+                        if direction == "bullish":
+                            opposing_avg, trade_dir_avg = bear_avg, bull_avg
+                            side_label = "Bears"
                         else:
+                            opposing_avg, trade_dir_avg = bull_avg, bear_avg
+                            side_label = "Bulls"
+
+                        MIN_AVG_FLOOR = 0.001
+                        if trade_dir_avg < MIN_AVG_FLOOR:
                             trace.add_step(
                                 "Opposing Conviction Gate",
-                                f"Pass (bear_fading={bear_fading})",
+                                f"Pass (trade direction avg {trade_dir_avg:.4f} too small)",
                                 against=f"{conditions_ticker}:conviction",
                                 reported_at=conditions_reported_at,
                             )
-                    elif direction == "bearish":
-                        if bull_fading is not None and not bull_fading:
-                            tags.append("gate:opposing_conviction:blocked:bulls_still_strong")
-                            trace.add_blocker(
-                                "Opposing Conviction Gate",
-                                "Bulls still strong (bearish trade blocked)",
-                                against=f"{conditions_ticker}:conviction",
-                                reported_at=conditions_reported_at,
-                            )
-                            blocked = _make_blocked("opposing_conviction:bulls_still_strong")
-                            blocked.opposing_conviction_details = oc_details
-                            return blocked
                         else:
-                            trace.add_step(
-                                "Opposing Conviction Gate",
-                                f"Pass (bull_fading={bull_fading})",
-                                against=f"{conditions_ticker}:conviction",
-                                reported_at=conditions_reported_at,
-                            )
+                            ratio = opposing_avg / trade_dir_avg
+                            if ratio >= threshold:
+                                tag_suffix = f"{side_label.lower()}_ratio_high"
+                                tags.append(f"gate:opposing_conviction:blocked:{tag_suffix}")
+                                trace.add_blocker(
+                                    "Opposing Conviction Gate",
+                                    f"{side_label} ratio {ratio:.2f} >= {threshold} "
+                                    f"({direction} trade blocked)",
+                                    against=f"{conditions_ticker}:conviction",
+                                    reported_at=conditions_reported_at,
+                                )
+                                blocked = _make_blocked(f"opposing_conviction:{tag_suffix}")
+                                blocked.opposing_conviction_details = oc_details
+                                return blocked
+                            else:
+                                trace.add_step(
+                                    "Opposing Conviction Gate",
+                                    f"Pass ({side_label} ratio={ratio:.2f} < {threshold})",
+                                    against=f"{conditions_ticker}:conviction",
+                                    reported_at=conditions_reported_at,
+                                )
+                    else:
+                        trace.add_step(
+                            "Opposing Conviction Gate",
+                            "Pass (no conviction avg data)",
+                            against=f"{conditions_ticker}:conviction",
+                            reported_at=conditions_reported_at,
+                        )
                 else:
-                    trace.add_step(
-                        "Opposing Conviction Gate",
-                        "Pass (no conviction data)",
-                        against=f"{conditions_ticker}:conviction",
-                        reported_at=conditions_reported_at,
-                    )
+                    # Fading mode: block when opposing side's conviction is NOT fading
+                    bull_fading = market_conditions.get("bull_conviction_fading")
+                    bear_fading = market_conditions.get("bear_conviction_fading")
+                    if bull_fading is not None or bear_fading is not None:
+                        if direction == "bullish":
+                            if bear_fading is not None and not bear_fading:
+                                tags.append("gate:opposing_conviction:blocked:bears_still_strong")
+                                trace.add_blocker(
+                                    "Opposing Conviction Gate",
+                                    "Bears still strong (bullish trade blocked)",
+                                    against=f"{conditions_ticker}:conviction",
+                                    reported_at=conditions_reported_at,
+                                )
+                                blocked = _make_blocked("opposing_conviction:bears_still_strong")
+                                blocked.opposing_conviction_details = oc_details
+                                return blocked
+                            else:
+                                trace.add_step(
+                                    "Opposing Conviction Gate",
+                                    f"Pass (bear_fading={bear_fading})",
+                                    against=f"{conditions_ticker}:conviction",
+                                    reported_at=conditions_reported_at,
+                                )
+                        elif direction == "bearish":
+                            if bull_fading is not None and not bull_fading:
+                                tags.append("gate:opposing_conviction:blocked:bulls_still_strong")
+                                trace.add_blocker(
+                                    "Opposing Conviction Gate",
+                                    "Bulls still strong (bearish trade blocked)",
+                                    against=f"{conditions_ticker}:conviction",
+                                    reported_at=conditions_reported_at,
+                                )
+                                blocked = _make_blocked("opposing_conviction:bulls_still_strong")
+                                blocked.opposing_conviction_details = oc_details
+                                return blocked
+                            else:
+                                trace.add_step(
+                                    "Opposing Conviction Gate",
+                                    f"Pass (bull_fading={bull_fading})",
+                                    against=f"{conditions_ticker}:conviction",
+                                    reported_at=conditions_reported_at,
+                                )
+                    else:
+                        trace.add_step(
+                            "Opposing Conviction Gate",
+                            "Pass (no conviction data)",
+                            against=f"{conditions_ticker}:conviction",
+                            reported_at=conditions_reported_at,
+                        )
             else:
                 trace.add_step(
                     "Opposing Conviction Gate",

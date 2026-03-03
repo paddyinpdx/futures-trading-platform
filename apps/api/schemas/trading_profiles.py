@@ -143,6 +143,24 @@ class OpposingConvictionGateSettings(BaseModel):
     """Opposing conviction gate - blocks trades when the opposing side's conviction is not weakening."""
 
     enabled: bool = Field(False, description="Enable opposing conviction gate")
+    mode: Literal["fading", "ratio"] = Field(
+        "ratio",
+        description="Gate algorithm. 'fading': blocks when opposing side's body SMA hasn't declined enough. "
+        "'ratio': blocks when opposing avg / trade direction avg exceeds threshold.",
+    )
+    sma_period: int = Field(10, ge=2, description="SMA period for body size smoothing")
+    lookback: int = Field(5, ge=1, description="Bars back to compare for fading mode")
+    threshold: float = Field(
+        0.5,
+        gt=0,
+        lt=10,
+        description="Mode-dependent threshold. Fading: ratio below which side is 'fading' (e.g. 0.7 = 30%% decline). "
+        "Ratio: max opposing/trade_direction ratio to allow trade (e.g. 0.5 = opposing must be < 50%% of trade direction).",
+    )
+    normalize_by_range: bool = Field(
+        True,
+        description="Use body/range instead of raw body size. Makes measure volatility-independent.",
+    )
 
 
 class ConsecutiveLossPauseGateSettings(BaseModel):

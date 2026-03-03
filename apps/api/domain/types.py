@@ -1065,6 +1065,11 @@ class OpposingConvictionGateConfigDict(TypedDict, total=False):
     """Opposing conviction gate configuration."""
 
     enabled: bool  # Default: False
+    mode: str  # "fading" | "ratio", default: "ratio"
+    sma_period: int  # Default: 10
+    lookback: int  # Default: 5
+    threshold: float  # Default: 0.5
+    normalize_by_range: bool  # Default: True
 
 
 class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
@@ -1363,6 +1368,10 @@ class OpposingConvictionDetailsDict(TypedDict, total=False):
     bear_ratio: Optional[float]
     threshold: float
     candle_time: str  # ISO format
+    mode: str  # "fading" | "ratio"
+    bull_avg: Optional[float]  # Current smoothed bull body average
+    bear_avg: Optional[float]  # Current smoothed bear body average
+    opposing_ratio: Optional[float]  # Computed opposing/trade_direction ratio (ratio mode)
 
 
 class MarketConditionsDict(TypedDict, total=False):
@@ -1374,6 +1383,8 @@ class MarketConditionsDict(TypedDict, total=False):
     bull_conviction_fading: Optional[bool]
     bear_conviction_fading: Optional[bool]
     opposing_conviction_details: OpposingConvictionDetailsDict
+    bull_conviction_avg: Optional[float]  # Current smoothed bull body average (for ratio mode)
+    bear_conviction_avg: Optional[float]  # Current smoothed bear body average (for ratio mode)
 
 
 # =============================================================================

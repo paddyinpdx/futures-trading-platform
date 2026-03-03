@@ -554,6 +554,15 @@ class AlertQualifierSubscriber:
             market_conditions: Optional[MarketConditionsDict] = None
             price_series: Optional[list[tuple[datetime, float]]] = None
             alert_time_val: Optional[datetime] = None
+
+            # Read conviction gate config from profile settings
+            oc_cfg = settings.qualification.gates.opposing_conviction
+            oc_sma_period = oc_cfg.sma_period
+            oc_lookback = oc_cfg.lookback
+            oc_normalize = oc_cfg.normalize_by_range
+            oc_threshold = oc_cfg.threshold
+            oc_mode = oc_cfg.mode
+
             if event.time_context:
                 levels = event.time_context.get_levels(context_ticker)
                 fvg_zones = event.time_context.get_active_zones(context_ticker)
@@ -562,7 +571,11 @@ class AlertQualifierSubscriber:
 
                 # Compute conviction fading from price data (no COND indicator dependency)
                 cf_detail = event.time_context.get_computed_conviction_fading_detailed(
-                    context_ticker
+                    context_ticker,
+                    sma_period=oc_sma_period,
+                    lookback=oc_lookback,
+                    threshold=oc_threshold,
+                    normalize_by_range=oc_normalize,
                 )
                 if cf_detail is not None and (
                     cf_detail.bull_fading is not None or cf_detail.bear_fading is not None
@@ -570,6 +583,8 @@ class AlertQualifierSubscriber:
                     market_conditions = cast(MarketConditionsDict, {})
                     market_conditions["bull_conviction_fading"] = cf_detail.bull_fading
                     market_conditions["bear_conviction_fading"] = cf_detail.bear_fading
+                    market_conditions["bull_conviction_avg"] = cf_detail.bull_avg
+                    market_conditions["bear_conviction_avg"] = cf_detail.bear_avg
                     market_conditions["opposing_conviction_details"] = {
                         "bull_fading": cf_detail.bull_fading,
                         "bear_fading": cf_detail.bear_fading,
@@ -579,8 +594,15 @@ class AlertQualifierSubscriber:
                         "bear_ratio": round(cf_detail.bear_ratio, 2)
                         if cf_detail.bear_ratio is not None
                         else None,
-                        "threshold": 0.7,
+                        "threshold": oc_threshold,
                         "candle_time": cf_detail.bar_time.isoformat(),
+                        "mode": oc_mode,
+                        "bull_avg": round(cf_detail.bull_avg, 4)
+                        if cf_detail.bull_avg is not None
+                        else None,
+                        "bear_avg": round(cf_detail.bear_avg, 4)
+                        if cf_detail.bear_avg is not None
+                        else None,
                     }
             else:
                 # Live mode - query database via repositories
@@ -637,18 +659,34 @@ class AlertQualifierSubscriber:
                 # Compute conviction fading from price ticks (no COND indicator dependency)
                 from utils.indicators import (
                     build_candle_open_close_from_ticks,
+                    build_candles_ohlc_from_ticks,
                     compute_conviction_fading_detailed,
                 )
 
                 if price_series:
-                    candles = build_candle_open_close_from_ticks(price_series, 5)
-                    if candles:
-                        cf_results = compute_conviction_fading_detailed(candles)
+                    if oc_normalize:
+                        ohlc_candles = build_candles_ohlc_from_ticks(price_series, 5)
+                        cf_candles: (
+                            list[tuple[datetime, float, float]]
+                            | list[tuple[datetime, float, float, float, float]]
+                        ) = ohlc_candles
+                    else:
+                        cf_candles = build_candle_open_close_from_ticks(price_series, 5)
+                    if cf_candles:
+                        cf_results = compute_conviction_fading_detailed(
+                            cf_candles,
+                            sma_period=oc_sma_period,
+                            lookback=oc_lookback,
+                            threshold=oc_threshold,
+                            normalize_by_range=oc_normalize,
+                        )
                         if cf_results:
                             cf_detail = cf_results[-1]
                             market_conditions = cast(MarketConditionsDict, {})
                             market_conditions["bull_conviction_fading"] = cf_detail.bull_fading
                             market_conditions["bear_conviction_fading"] = cf_detail.bear_fading
+                            market_conditions["bull_conviction_avg"] = cf_detail.bull_avg
+                            market_conditions["bear_conviction_avg"] = cf_detail.bear_avg
                             market_conditions["opposing_conviction_details"] = {
                                 "bull_fading": cf_detail.bull_fading,
                                 "bear_fading": cf_detail.bear_fading,
@@ -658,8 +696,15 @@ class AlertQualifierSubscriber:
                                 "bear_ratio": round(cf_detail.bear_ratio, 2)
                                 if cf_detail.bear_ratio is not None
                                 else None,
-                                "threshold": 0.7,
+                                "threshold": oc_threshold,
                                 "candle_time": cf_detail.bar_time.isoformat(),
+                                "mode": oc_mode,
+                                "bull_avg": round(cf_detail.bull_avg, 4)
+                                if cf_detail.bull_avg is not None
+                                else None,
+                                "bear_avg": round(cf_detail.bear_avg, 4)
+                                if cf_detail.bear_avg is not None
+                                else None,
                             }
 
             # Create fresh qualifier with current settings (no caching)

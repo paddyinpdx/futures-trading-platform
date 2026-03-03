@@ -749,13 +749,19 @@ class TimeContext:
         return detail.bull_fading, detail.bear_fading
 
     def get_computed_conviction_fading_detailed(
-        self, ticker: str
+        self,
+        ticker: str,
+        sma_period: int = 10,
+        lookback: int = 5,
+        threshold: float = 0.7,
+        normalize_by_range: bool = False,
     ) -> "Optional[ConvictionFadingDetail]":
         """
         Compute conviction fading with ratio details at current_time.
 
         Returns ConvictionFadingDetail with bull/bear ratios for diagnostics,
-        or None if insufficient data.
+        or None if insufficient data. Config params are included in the cache key
+        so different configs don't collide.
         """
         if ticker != self.ticker:
             return None
@@ -766,19 +772,34 @@ class TimeContext:
         from utils.indicators import (
             ConvictionFadingDetail,
             build_candle_open_close_from_ticks,
+            build_candles_ohlc_from_ticks,
             compute_conviction_fading_detailed,
         )
 
-        cache_key = "cf_detailed"
+        cache_key = f"cf_detailed:{sma_period}:{lookback}:{threshold}:{normalize_by_range}"
 
         if cache_key not in self._computed_emas:
             all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
-            candles = build_candle_open_close_from_ticks(all_prices, 5)
+
+            if normalize_by_range:
+                ohlc_candles = build_candles_ohlc_from_ticks(all_prices, 5)
+                candles: (
+                    list[tuple[datetime, float, float]]
+                    | list[tuple[datetime, float, float, float, float]]
+                ) = ohlc_candles
+            else:
+                candles = build_candle_open_close_from_ticks(all_prices, 5)
 
             if not candles:
                 return None
 
-            cf_series = compute_conviction_fading_detailed(candles)
+            cf_series = compute_conviction_fading_detailed(
+                candles,
+                sma_period=sma_period,
+                lookback=lookback,
+                threshold=threshold,
+                normalize_by_range=normalize_by_range,
+            )
 
             # Store as list of (timestamp, detail_object) for bisect
             ts_list: list[datetime] = []
@@ -795,7 +816,10 @@ class TimeContext:
             ]  # placeholder for ts check
             # Store actual detail objects via a module-level cache since _computed_emas
             # expects list[tuple[datetime, float]]. Use object reference via list.
-            self._cf_details_cache = detail_list
+            # Use a dict keyed by cache_key to support multiple configs
+            if not hasattr(self, "_cf_details_caches"):
+                self._cf_details_caches: dict[str, list[ConvictionFadingDetail]] = {}
+            self._cf_details_caches[cache_key] = detail_list
 
         ts_list = self._computed_emas_ts.get(cache_key, [])
         if not ts_list:
@@ -805,7 +829,8 @@ class TimeContext:
         if idx < 0:
             return None
 
-        detail_list = getattr(self, "_cf_details_cache", [])
+        caches = getattr(self, "_cf_details_caches", {})
+        detail_list = caches.get(cache_key, [])
         if idx >= len(detail_list):
             return None
 

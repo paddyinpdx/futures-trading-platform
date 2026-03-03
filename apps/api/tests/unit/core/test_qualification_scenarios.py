@@ -352,7 +352,7 @@ class TestMultipleGatesScenarios:
         """Blocked qualification includes a trace."""
         q = _make_qualifier(
             {
-                "opposing_conviction": {"enabled": True},
+                "opposing_conviction": {"enabled": True, "mode": "fading"},
             }
         )
         # Opposing conviction gate blocks REV when opposing conviction is NOT fading
@@ -370,7 +370,7 @@ class TestMultipleGatesScenarios:
 
     def test_opposing_conviction_bullish_blocked_skip_reason(self):
         """Bullish REV blocked by bears_still_strong has correct skip_reason and tags."""
-        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "fading"}})
         result = _qualify(
             q,
             direction="bullish",
@@ -383,7 +383,7 @@ class TestMultipleGatesScenarios:
 
     def test_opposing_conviction_bearish_blocked_skip_reason(self):
         """Bearish REV blocked by bulls_still_strong has correct skip_reason and tags."""
-        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "fading"}})
         result = _qualify(
             q,
             direction="bearish",
@@ -396,7 +396,7 @@ class TestMultipleGatesScenarios:
 
     def test_opposing_conviction_details_in_to_dict(self):
         """Blocked result includes opposing_conviction_details in to_dict() output."""
-        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "fading"}})
         result = _qualify(
             q,
             direction="bullish",
@@ -419,7 +419,7 @@ class TestMultipleGatesScenarios:
 
     def test_opposing_conviction_details_on_qualified_result(self):
         """Qualifying result also includes opposing_conviction_details when available."""
-        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "fading"}})
         result = _qualify(
             q,
             direction="bullish",
@@ -439,3 +439,178 @@ class TestMultipleGatesScenarios:
         assert result.action == "trade"
         d = result.to_dict()
         assert "opposing_conviction_details" in d
+
+
+class TestOpposingConvictionRatioMode:
+    """Ratio mode: blocks when opposing_avg / trade_direction_avg >= threshold."""
+
+    def test_ratio_mode_bullish_allowed(self):
+        """bear_avg/bull_avg < 0.5 → trade allowed."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.5}}
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 4.0,
+                "bear_conviction_avg": 1.0,  # 1.0/4.0 = 0.25 < 0.5
+            },
+        )
+        assert result.action == "trade"
+
+    def test_ratio_mode_bullish_blocked(self):
+        """bear_avg/bull_avg >= 0.5 → trade blocked."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.5}}
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 4.0,
+                "bear_conviction_avg": 3.0,  # 3.0/4.0 = 0.75 >= 0.5
+            },
+        )
+        assert result.action == "skip"
+        assert "opposing_conviction" in (result.skip_reason or "")
+        assert "bears_ratio_high" in (result.skip_reason or "")
+
+    def test_ratio_mode_bearish_allowed(self):
+        """bull_avg/bear_avg < 0.5 → trade allowed."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.5}}
+        )
+        result = _qualify(
+            q,
+            direction="bearish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 1.0,  # 1.0/4.0 = 0.25 < 0.5
+                "bear_conviction_avg": 4.0,
+            },
+        )
+        assert result.action == "trade"
+
+    def test_ratio_mode_bearish_blocked(self):
+        """bull_avg/bear_avg >= 0.5 → trade blocked."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.5}}
+        )
+        result = _qualify(
+            q,
+            direction="bearish",
+            alert_source="REVM",
+            market_conditions={
+                "bull_conviction_avg": 3.0,  # 3.0/4.0 = 0.75 >= 0.5
+                "bear_conviction_avg": 4.0,
+            },
+        )
+        assert result.action == "skip"
+        assert "opposing_conviction" in (result.skip_reason or "")
+        assert "bulls_ratio_high" in (result.skip_reason or "")
+
+    def test_ratio_mode_denominator_guard(self):
+        """Trade direction avg near zero → gate passes."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.5}}
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 0.0001,  # Near zero denominator
+                "bear_conviction_avg": 2.0,
+            },
+        )
+        assert result.action == "trade"
+
+    def test_ratio_mode_custom_threshold(self):
+        """threshold=0.3 (tighter) blocks more."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.3}}
+        )
+        # Ratio = 1.0/4.0 = 0.25 < 0.3 → allowed
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 4.0,
+                "bear_conviction_avg": 1.0,
+            },
+        )
+        assert result.action == "trade"
+
+        # Ratio = 1.5/4.0 = 0.375 >= 0.3 → blocked
+        result2 = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 4.0,
+                "bear_conviction_avg": 1.5,
+            },
+        )
+        assert result2.action == "skip"
+
+    def test_ratio_mode_skip_non_rev(self):
+        """FVGREV source → gate skipped."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.5}}
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="FVGREV",
+            market_conditions={
+                "bull_conviction_avg": 1.0,
+                "bear_conviction_avg": 5.0,  # Would block if REV
+            },
+        )
+        assert result.action == "trade"
+
+    def test_ratio_mode_no_market_conditions(self):
+        """Missing market conditions data → gate passes."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.5}}
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions=None,
+        )
+        assert result.action == "trade"
+
+    def test_fading_mode_explicit(self):
+        """mode: 'fading' with existing fading behavior."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "fading", "threshold": 0.7}}
+        )
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={"bear_conviction_fading": False},
+        )
+        assert result.action == "skip"
+        assert result.skip_reason == "opposing_conviction:bears_still_strong"
+
+    def test_fading_mode_custom_threshold(self):
+        """Fading mode with custom threshold — config is respected in computation."""
+        q = _make_qualifier(
+            {"opposing_conviction": {"enabled": True, "mode": "fading", "threshold": 0.6}}
+        )
+        # Fading mode reads bull/bear_conviction_fading from market_conditions
+        # (threshold affects computation, not gate logic)
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={"bear_conviction_fading": True},  # Fading → passes
+        )
+        assert result.action == "trade"

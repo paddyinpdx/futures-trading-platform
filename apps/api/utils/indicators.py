@@ -147,6 +147,50 @@ def build_candle_open_close_from_ticks(
     return [(t, o, c) for t, (o, c) in sorted(candles.items())]
 
 
+def build_candles_ohlc_from_ticks(
+    ticks: list[tuple[datetime, float]],
+    interval_minutes: int,
+) -> list[tuple[datetime, float, float, float, float]]:
+    """
+    Aggregate tick data into OHLC candles.
+
+    Same bucketing logic as build_candle_open_close_from_ticks but also
+    tracks high and low per bucket.
+
+    Args:
+        ticks: Sorted list of (timestamp, price) tuples
+        interval_minutes: Candle interval in minutes (e.g., 5 for 5m candles)
+
+    Returns:
+        List of (bar_close_time, open, high, low, close) tuples, sorted by time.
+    """
+    if not ticks or interval_minutes <= 0:
+        return []
+
+    interval = timedelta(minutes=interval_minutes)
+    # Track (open, high, low, close) per bucket
+    candles: dict[datetime, tuple[float, float, float, float]] = {}
+
+    for ts, price in ticks:
+        total_minutes = ts.hour * 60 + ts.minute
+        bucket_minutes = (total_minutes // interval_minutes) * interval_minutes
+        bucket_start = ts.replace(
+            hour=bucket_minutes // 60,
+            minute=bucket_minutes % 60,
+            second=0,
+            microsecond=0,
+        )
+        bar_close_time = bucket_start + interval
+
+        if bar_close_time in candles:
+            o, h, l, _ = candles[bar_close_time]
+            candles[bar_close_time] = (o, max(h, price), min(l, price), price)
+        else:
+            candles[bar_close_time] = (price, price, price, price)
+
+    return [(t, o, h, l, c) for t, (o, h, l, c) in sorted(candles.items())]
+
+
 def compute_conviction_fading(
     candles: list[tuple[datetime, float, float]],
     sma_period: int = 10,
@@ -223,6 +267,8 @@ class ConvictionFadingDetail:
         "bear_fading",
         "bull_ratio",
         "bear_ratio",
+        "bull_avg",
+        "bear_avg",
     )
 
     def __init__(
@@ -232,36 +278,67 @@ class ConvictionFadingDetail:
         bear_fading: bool,
         bull_ratio: float | None,
         bear_ratio: float | None,
+        bull_avg: float | None = None,
+        bear_avg: float | None = None,
     ):
         self.bar_time = bar_time
         self.bull_fading = bull_fading
         self.bear_fading = bear_fading
         self.bull_ratio = bull_ratio  # curr_avg / prev_avg (< threshold = fading)
         self.bear_ratio = bear_ratio
+        self.bull_avg = bull_avg  # Current smoothed bull body average (for ratio mode)
+        self.bear_avg = bear_avg  # Current smoothed bear body average (for ratio mode)
 
 
 def compute_conviction_fading_detailed(
-    candles: list[tuple[datetime, float, float]],
+    candles: (
+        list[tuple[datetime, float, float]] | list[tuple[datetime, float, float, float, float]]
+    ),
     sma_period: int = 10,
     lookback: int = 5,
     threshold: float = 0.7,
+    normalize_by_range: bool = False,
 ) -> list[ConvictionFadingDetail]:
     """
     Compute conviction fading with ratios for diagnostic display.
 
     Same logic as compute_conviction_fading but also returns the ratio
     (curr_avg / prev_avg) so the UI can show how close to the threshold
-    the conviction is.
+    the conviction is. Also populates bull_avg/bear_avg (current SMA values)
+    for ratio mode gate computation.
+
+    Args:
+        candles: Chronologically sorted candles.
+            When normalize_by_range=False: (bar_time, open, close) tuples.
+            When normalize_by_range=True: (bar_time, open, high, low, close) tuples.
+        sma_period: Period for SMA of body sizes (default 10)
+        lookback: How many bars back to compare the SMA (default 5)
+        threshold: Fraction threshold for fading (default 0.7)
+        normalize_by_range: When True, use body/range instead of raw body size.
 
     Returns:
-        List of ConvictionFadingDetail. Ratios are None when insufficient data.
+        List of ConvictionFadingDetail. Ratios/avgs are None when insufficient data.
     """
     if not candles:
         return []
 
     n = len(candles)
-    bull_bodies = [max(close - open_, 0.0) for _, open_, close in candles]
-    bear_bodies = [max(open_ - close, 0.0) for _, open_, close in candles]
+
+    if normalize_by_range:
+        bull_bodies: list[float] = []
+        bear_bodies: list[float] = []
+        for candle in candles:
+            _, open_, high, low, close = candle  # type: ignore[misc]
+            bar_range = high - low
+            if bar_range > 0:
+                bull_bodies.append(max(close - open_, 0.0) / bar_range)
+                bear_bodies.append(max(open_ - close, 0.0) / bar_range)
+            else:
+                bull_bodies.append(0.0)
+                bear_bodies.append(0.0)
+    else:
+        bull_bodies = [max(candle[2] - candle[1], 0.0) for candle in candles]
+        bear_bodies = [max(candle[1] - candle[2], 0.0) for candle in candles]
 
     avg_bull = compute_sma(bull_bodies, sma_period)
     avg_bear = compute_sma(bear_bodies, sma_period)
@@ -270,8 +347,16 @@ def compute_conviction_fading_detailed(
 
     result: list[ConvictionFadingDetail] = []
     for i in range(n):
+        bar_time = candles[i][0]
         if i < min_bars or avg_bull[i] is None or avg_bull[i - lookback] is None:
-            result.append(ConvictionFadingDetail(candles[i][0], False, False, None, None))
+            # Still populate bull_avg/bear_avg if SMA is available (for ratio mode)
+            b_avg = avg_bull[i] if i >= sma_period - 1 and avg_bull[i] is not None else None
+            r_avg = avg_bear[i] if i >= sma_period - 1 and avg_bear[i] is not None else None
+            result.append(
+                ConvictionFadingDetail(
+                    bar_time, False, False, None, None, bull_avg=b_avg, bear_avg=r_avg
+                )
+            )
             continue
 
         curr_bull = avg_bull[i]
@@ -288,7 +373,15 @@ def compute_conviction_fading_detailed(
         bear_ratio = (curr_bear / prev_bear) if prev_bear > 0 else None
 
         result.append(
-            ConvictionFadingDetail(candles[i][0], bull_fading, bear_fading, bull_ratio, bear_ratio)
+            ConvictionFadingDetail(
+                bar_time,
+                bull_fading,
+                bear_fading,
+                bull_ratio,
+                bear_ratio,
+                bull_avg=curr_bull,
+                bear_avg=curr_bear,
+            )
         )
 
     return result

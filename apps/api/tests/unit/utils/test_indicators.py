@@ -14,6 +14,8 @@ import pytest
 from constants.market import ET_TZ
 from utils.indicators import (
     build_candles_from_ticks,
+    build_candles_ohlc_from_ticks,
+    compute_conviction_fading_detailed,
     compute_ema,
     compute_vwap,
     compute_vwap_2d,
@@ -618,3 +620,207 @@ class TestComputeVwap2d:
 
         assert len(result) == 2
         assert result[-1][1] == pytest.approx(150.0)
+
+
+# =============================================================================
+# Test: build_candles_ohlc_from_ticks
+# =============================================================================
+
+
+class TestBuildCandlesOhlcFromTicks:
+    def test_empty_ticks(self):
+        assert build_candles_ohlc_from_ticks([], 5) == []
+
+    def test_single_tick(self):
+        base = ET.localize(datetime(2026, 1, 23, 10, 0, 0))
+        ticks = [(base, 6000.0)]
+        candles = build_candles_ohlc_from_ticks(ticks, 5)
+
+        assert len(candles) == 1
+        t, o, h, l, c = candles[0]
+        assert o == h == l == c == 6000.0
+
+    def test_ohlc_tracked_correctly(self):
+        base = ET.localize(datetime(2026, 1, 23, 10, 0, 0))
+        ticks = [
+            (base, 6000.0),  # open
+            (base + timedelta(seconds=30), 6010.0),  # high
+            (base + timedelta(minutes=2), 5990.0),  # low
+            (base + timedelta(minutes=4, seconds=59), 6005.0),  # close
+        ]
+        candles = build_candles_ohlc_from_ticks(ticks, 5)
+
+        assert len(candles) == 1
+        _, o, h, l, c = candles[0]
+        assert o == 6000.0
+        assert h == 6010.0
+        assert l == 5990.0
+        assert c == 6005.0
+
+
+# =============================================================================
+# Test: compute_conviction_fading_detailed
+# =============================================================================
+
+
+class TestConvictionFadingDetailed:
+    """Tests for conviction fading computation including ratio mode support."""
+
+    def _make_oc_candles(
+        self,
+        count: int,
+        bull_body: float = 2.0,
+        bear_body: float = 2.0,
+        bull_decay_start: int | None = None,
+        bull_decay_factor: float = 0.5,
+        bear_decay_start: int | None = None,
+        bear_decay_factor: float = 0.5,
+    ) -> list[tuple[datetime, float, float]]:
+        """Create OC candles with controllable body sizes.
+
+        Generates alternating bull/bear candles. Decay starts at specified index.
+        """
+        base = ET.localize(datetime(2026, 2, 10, 6, 30, 0))
+        candles = []
+        for i in range(count):
+            bar_time = base + timedelta(minutes=i * 5)
+            if i % 2 == 0:
+                # Bull candle: close > open
+                body = bull_body
+                if bull_decay_start is not None and i >= bull_decay_start:
+                    body = bull_body * bull_decay_factor
+                candles.append((bar_time, 6000.0, 6000.0 + body))
+            else:
+                # Bear candle: open > close
+                body = bear_body
+                if bear_decay_start is not None and i >= bear_decay_start:
+                    body = bear_body * bear_decay_factor
+                candles.append((bar_time, 6000.0 + body, 6000.0))
+        return candles
+
+    def test_basic_fading(self):
+        """Bear bodies shrink significantly → bear_fading=True."""
+        # 20 candles, bear bodies decay at bar 10 to 30% of original → bear_fading
+        candles = self._make_oc_candles(
+            20, bear_body=5.0, bear_decay_start=10, bear_decay_factor=0.2
+        )
+        results = compute_conviction_fading_detailed(candles)
+
+        last = results[-1]
+        assert last.bear_fading is True
+        assert last.bear_avg is not None
+
+    def test_no_fading(self):
+        """Stable bodies → no fading."""
+        candles = self._make_oc_candles(20, bull_body=3.0, bear_body=3.0)
+        results = compute_conviction_fading_detailed(candles)
+
+        last = results[-1]
+        assert last.bull_fading is False
+        assert last.bear_fading is False
+
+    def test_insufficient_data(self):
+        """< min_bars → fading=False, ratios=None."""
+        candles = self._make_oc_candles(5)
+        results = compute_conviction_fading_detailed(candles)
+
+        for r in results:
+            assert r.bull_fading is False
+            assert r.bear_fading is False
+            assert r.bull_ratio is None
+            assert r.bear_ratio is None
+
+    def test_raw_averages_populated(self):
+        """bull_avg and bear_avg are set when sufficient data."""
+        candles = self._make_oc_candles(20, bull_body=4.0, bear_body=2.0)
+        results = compute_conviction_fading_detailed(candles)
+
+        last = results[-1]
+        assert last.bull_avg is not None
+        assert last.bear_avg is not None
+        assert last.bull_avg > 0
+        assert last.bear_avg > 0
+
+    def test_normalize_by_range(self):
+        """Normalization by range makes body measure range-independent."""
+        base = ET.localize(datetime(2026, 2, 10, 6, 30, 0))
+        # OHLC candles: (time, open, high, low, close)
+        ohlc_candles: list[tuple[datetime, float, float, float, float]] = []
+        for i in range(20):
+            t = base + timedelta(minutes=i * 5)
+            # Bull candle: body=5, range=10 → normalized=0.5
+            ohlc_candles.append((t, 6000.0, 6010.0, 6000.0, 6005.0))
+
+        results = compute_conviction_fading_detailed(ohlc_candles, normalize_by_range=True)
+        last = results[-1]
+        # With constant body/range ratio, averages should be stable
+        assert last.bull_avg is not None
+        assert last.bull_avg == pytest.approx(0.5, abs=0.01)
+
+    def test_normalize_zero_range_doji(self):
+        """Doji bar (open=close=high=low) → body=0."""
+        base = ET.localize(datetime(2026, 2, 10, 6, 30, 0))
+        ohlc_candles: list[tuple[datetime, float, float, float, float]] = []
+        for i in range(20):
+            t = base + timedelta(minutes=i * 5)
+            # Doji: no range → body = 0
+            ohlc_candles.append((t, 6000.0, 6000.0, 6000.0, 6000.0))
+
+        results = compute_conviction_fading_detailed(ohlc_candles, normalize_by_range=True)
+        last = results[-1]
+        assert last.bull_avg == pytest.approx(0.0)
+        assert last.bear_avg == pytest.approx(0.0)
+
+    def test_custom_sma_period(self):
+        """sma_period=5 changes required minimum bars."""
+        candles = self._make_oc_candles(12, bull_body=3.0, bear_body=3.0)
+        results = compute_conviction_fading_detailed(candles, sma_period=5, lookback=3)
+
+        # min_bars = 5 - 1 + 3 = 7. Bar index 7 should have ratio data.
+        assert results[7].bull_ratio is not None
+        # Bar index 6 should not
+        assert results[6].bull_ratio is None
+
+    def test_custom_lookback(self):
+        """lookback=3 uses different comparison point."""
+        candles = self._make_oc_candles(
+            20, bear_body=5.0, bear_decay_start=12, bear_decay_factor=0.2
+        )
+        results_lb3 = compute_conviction_fading_detailed(candles, lookback=3)
+        results_lb5 = compute_conviction_fading_detailed(candles, lookback=5)
+
+        # Different lookback can produce different fading results
+        last_lb3 = results_lb3[-1]
+        last_lb5 = results_lb5[-1]
+        # Both should have ratio data
+        assert last_lb3.bear_ratio is not None
+        assert last_lb5.bear_ratio is not None
+
+    def test_custom_threshold(self):
+        """Tighter threshold = more fading detected."""
+        candles = self._make_oc_candles(
+            20, bear_body=5.0, bear_decay_start=10, bear_decay_factor=0.8
+        )
+        # threshold=0.9 (tight) — 20% decline triggers fading
+        results_tight = compute_conviction_fading_detailed(candles, threshold=0.9)
+        # threshold=0.5 (loose) — only 50%+ decline triggers fading
+        results_loose = compute_conviction_fading_detailed(candles, threshold=0.5)
+
+        last_tight = results_tight[-1]
+        last_loose = results_loose[-1]
+        # Tight threshold more likely to detect fading
+        assert last_tight.bear_fading is True
+        assert last_loose.bear_fading is False
+
+    def test_prev_avg_zero(self):
+        """When previous average is 0, fading=False, ratio=None."""
+        base = ET.localize(datetime(2026, 2, 10, 6, 30, 0))
+        # All candles are flat (open=close) → bull_body=0, bear_body=0
+        candles = [(base + timedelta(minutes=i * 5), 6000.0, 6000.0) for i in range(20)]
+        results = compute_conviction_fading_detailed(candles)
+
+        last = results[-1]
+        assert last.bull_fading is False
+        assert last.bear_fading is False
+        assert last.bull_ratio is None
+        assert last.bear_ratio is None
