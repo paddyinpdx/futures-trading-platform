@@ -669,8 +669,8 @@ if show_table and barstate.islast
 // Fires in ON session (1500-0630 PT) which is proven to work (ON alert fires daily at 06:35).
 // Backend is_level_fresh_for_date() recognizes these as fresh for the next trading day.
 is_rth_alert_time = _hour_tz == 15 and _minute_tz == 0
-// Debug: log RTH alert conditions at alert time to diagnose delivery issues
-if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_on and is_rth_alert_time and not rthLevelsSent
+// Debug: log RTH alert conditions (only when not in CSV mode to avoid polluting exports)
+if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_on and is_rth_alert_time and not rthLevelsSent and not use_csv_logging
     log.info(str.format("RTH_DEBUG: settlement={0} high={1} low={2} close={3}",
         rth.settlement, rth.high_final, rth.low_final, rth.close_final))
 if (timeframe.period == "5" or timeframe.period == "15") and barstate.isconfirmed and is_on and is_rth_alert_time and not rthLevelsSent and not na(rth.settlement)

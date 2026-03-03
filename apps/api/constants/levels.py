@@ -20,7 +20,7 @@ LEVEL_SOURCES: dict[str, list[str]] = {
         "on_low",
         "prior_halfback",
     ],
-    "POC": ["poc"],
+    "POC": ["poc", "vah", "val"],
     "RVW": ["rvw_m", "rvw_q", "rvw_y"],
 }
 
@@ -140,7 +140,9 @@ DYNAMIC_SOURCES: frozenset[str] = frozenset()
 
 # Level tiers for KL TP resolution and Level Congestion gate
 TIER_1_LEVELS: frozenset[str] = frozenset({"D8EMA", "D21EMA", "D50SMA", "D200SMA"})
-TIER_2_LEVELS: frozenset[str] = frozenset({"prior_rth_high", "prior_rth_low", "settlement", "poc"})
+TIER_2_LEVELS: frozenset[str] = frozenset(
+    {"prior_rth_high", "prior_rth_low", "settlement", "poc", "vah", "val"}
+)
 TIER_3_LEVELS: frozenset[str] = frozenset(
     {
         "on_high",

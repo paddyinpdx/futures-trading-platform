@@ -94,6 +94,8 @@ KDL_DISPLAY_NAMES = {
 # Display names for POC (Volume Profile POC)
 POC_DISPLAY_NAMES = {
     "poc": "POC",
+    "vah": "VAH",
+    "val": "VAL",
 }
 
 # Valid timeframes for PRICE alerts

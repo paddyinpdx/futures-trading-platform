@@ -180,6 +180,10 @@ def parse_csv_rows(
         try:
             message = row.get("Message", "").strip()
 
+            # Skip known non-data rows (debug output from Pine indicators)
+            if message.startswith("RTH_DEBUG:"):
+                continue
+
             # Determine row type
             if data_type == "auto":
                 row_type = detect_type_from_source_prefix(message)
