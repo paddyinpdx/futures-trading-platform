@@ -27,6 +27,7 @@ from constants.levels import (
     DYNAMIC_SOURCES,
     LEVEL_SOURCES,
     PRIMARY_SOURCES,
+    RTH_SESSION_LEVELS,
     SECONDARY_SOURCES,
 )
 from constants.market import PT_TZ, RTH_CLOSE_TIME
@@ -285,6 +286,21 @@ async def check_latest(
                             stale.append(name)
                             if max_stale_minutes is None or age_minutes > max_stale_minutes:
                                 max_stale_minutes = int(age_minutes)
+
+        # For KDL RTH session levels, enforce they were reported after 14:55 PT
+        # (from the 15:00 PT ON-session alert, not stale data from RTH open at 06:35)
+        RTH_LEVEL_MIN_TIME = time(14, 55)
+        if source == "KDL":
+            for name in present:
+                if name in RTH_SESSION_LEVELS:
+                    level_data = all_levels[name]
+                    created_at = (
+                        level_data.get("created_at") if isinstance(level_data, dict) else None
+                    )
+                    if isinstance(created_at, datetime):
+                        created_at_pt = created_at.astimezone(PT_TZ)
+                        if created_at_pt.time() < RTH_LEVEL_MIN_TIME:
+                            stale.append(name)
 
         status = _determine_level_status(len(present), len(expected_levels), len(stale))
 
