@@ -20,7 +20,7 @@ LEVEL_SOURCES: dict[str, list[str]] = {
         "on_low",
         "prior_halfback",
     ],
-    "VPL": ["poc", "vah", "val"],
+    "VPL": ["vah", "poc", "val"],
     "RVW": ["rvw_m", "rvw_q", "rvw_y"],
 }
 

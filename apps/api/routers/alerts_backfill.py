@@ -32,7 +32,12 @@ from domain.types import (
 from repositories import Repositories
 from schemas.alerts import TradeAlertRequest
 from services.alerts import TradeAlertService
-from services.alerts._parser import KDL_DISPLAY_NAMES, MA_DISPLAY_NAMES, parse_trade_alert
+from services.alerts._parser import (
+    KDL_DISPLAY_NAMES,
+    MA_DISPLAY_NAMES,
+    VPL_DISPLAY_NAMES,
+    parse_trade_alert,
+)
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
 from utils.ticker import normalize_ticker
@@ -322,6 +327,8 @@ def parse_row_by_type(
             # Use canonical display names to match live webhook parser
             if source == "KDL" and level_name in KDL_DISPLAY_NAMES:
                 display_name = KDL_DISPLAY_NAMES[level_name]
+            elif source == "VPL" and level_name in VPL_DISPLAY_NAMES:
+                display_name = VPL_DISPLAY_NAMES[level_name]
             elif len(level_parts) >= 5:
                 display_name = level_parts[4]
             else:

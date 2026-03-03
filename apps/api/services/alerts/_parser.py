@@ -93,7 +93,7 @@ KDL_DISPLAY_NAMES = {
 
 # Display names for VPL (Volume Profile Levels)
 VPL_DISPLAY_NAMES = {
-    "poc": "POC",
+    "poc": "Point of Control",
     "vah": "Value Area High",
     "val": "Value Area Low",
 }

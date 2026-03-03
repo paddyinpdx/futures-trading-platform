@@ -14,6 +14,13 @@ import { useEffect, useState } from 'react'
 const STATIC_SOURCES = ['KDL', 'VPL']
 const DYNAMIC_SOURCES = ['MA', 'RVW', '2DVW']
 
+// Fallback display names for VPL levels (when display_name is missing from DB)
+const VPL_DISPLAY_NAMES: Record<string, string> = {
+  poc: 'Point of Control',
+  vah: 'Value Area High',
+  val: 'Value Area Low',
+}
+
 // Check if viewing today's date
 function isToday(dateStr: string): boolean {
   const today = new Date()
@@ -385,7 +392,7 @@ export function Levels() {
 
         {/* Name */}
         <span className={cn('flex-1 min-w-0 font-medium', textColor)}>
-          {level.display_name || level.name}
+          {level.display_name || VPL_DISPLAY_NAMES[level.name] || level.name}
         </span>
 
         {/* Delta from previous level */}
