@@ -7,6 +7,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { formatDateForTitle } from '@/lib/utils'
 import { useAlertsFiltersStore } from '@/stores/useAlertsFiltersStore'
 import { useAlertsStore } from '@/stores/useAlertsStore'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { Send, Upload, X } from 'lucide-react'
@@ -16,6 +17,7 @@ import { toast } from 'sonner'
 export function Alerts() {
   const { alerts, loading, fetchAlerts, sourceFilter } = useAlertsStore()
   const { currentPrice, globalDate, isGlobalDateToday, setGlobalDate } = useSystemStore()
+  const { excludeBacktest } = usePositionsStore()
 
   // Persisted filter state
   const {
@@ -89,8 +91,9 @@ export function Alerts() {
       globalDate,
       selectedProfile || undefined,
       hoursFilter,
+      excludeBacktest,
     )
-  }, [fetchAlerts, globalDate, selectedProfile, hoursFilter])
+  }, [fetchAlerts, globalDate, selectedProfile, hoursFilter, excludeBacktest])
 
   const handleSubmitManualAlert = async () => {
     if (!manualPattern.trim()) {

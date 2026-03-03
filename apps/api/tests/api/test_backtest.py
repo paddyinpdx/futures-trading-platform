@@ -105,6 +105,52 @@ class TestBacktestRunAPI:
         assert response.status_code == 200
 
 
+class TestLatestBacktestForDate:
+    """Tests for GET /backtest/runs/latest-for-date endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_returns_null_when_no_backtest(self, client):
+        """Should return null for a date with no completed backtest runs."""
+        # Use a far-future date unlikely to have any backtest runs
+        response = await client.get(
+            "backtest/runs/latest-for-date",
+            params={"date": "2099-01-01"},
+        )
+        assert response.status_code == 200
+        assert response.json() is None
+
+    @pytest.mark.asyncio
+    async def test_returns_run_for_date_with_backtest(self, client, test_data):
+        """Should return {id, completed_at} when a completed backtest exists for the date."""
+        run_id = await test_data.insert_backtest_run("2025-01-15")
+
+        response = await client.get(
+            "backtest/runs/latest-for-date",
+            params={"date": "2025-01-15"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data is not None
+        assert data["id"] == run_id
+        assert "completed_at" in data
+
+    @pytest.mark.asyncio
+    async def test_requires_date_param(self, client):
+        """Should return 422 when date parameter is missing."""
+        response = await client.get("backtest/runs/latest-for-date")
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_invalid_date_format(self, client):
+        """Should return 422 for invalid date format."""
+        response = await client.get(
+            "backtest/runs/latest-for-date",
+            params={"date": "not-a-date"},
+        )
+        assert response.status_code == 422
+
+
 class TestBacktestCheckAvailability:
     """Tests for GET /backtest/check-availability endpoint."""
 

@@ -12,7 +12,7 @@ import { StatusDot } from '@/components/common/ConnectionStatus'
 import { LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import type { BacktestResult, ContextDataDay } from '@/types/backtest'
 
-type DaySortField = 'date' | 'trades' | 'disqual' | 'maxOpen' | 'wins' | 'winRate' | 'points' | 'pnl' | 'peak' | 'drawdown'
+type DaySortField = 'date' | 'trades' | 'disqual' | 'maxOpen' | 'wins' | 'winRate' | 'points' | 'pnl' | 'drawdown'
 
 interface BacktestRunPanelProps {
   result: BacktestResult
@@ -45,7 +45,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
 
     if (selectedDay === 'all' || !result.daily_results) {
       const aggregate = result.equity_metrics?.['_aggregate']
-      const aggMaxProfit = aggregate?.max_profit ?? null
       const aggMaxDrawdown = aggregate?.max_drawdown ?? null
       return {
         alerts: result.alerts_processed,
@@ -63,11 +62,8 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         sourceBreakdown: result.source_breakdown || {},
         disqualBreakdown: result.disqual_breakdown,
         tradeSummaries: result.trade_summaries || [],
-        maxProfit: aggMaxProfit,
-        maxProfitPoints: aggregate?.max_profit_points ?? null,
         maxDrawdown: aggMaxDrawdown,
         maxDrawdownPoints: aggregate?.max_drawdown_points ?? null,
-        maxProfitTs: null as number | null,
         maxDrawdownTs: null as number | null,
         circuitBreaker: aggregate?.circuit_breaker_count
           ? { triggered: true, dayCount: aggregate.circuit_breaker_count }
@@ -95,11 +91,8 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
       exitBreakdown: dayResult.exit_breakdown || {},
       sourceBreakdown: dayResult.source_breakdown || {},
       tradeSummaries: dayResult.trade_summaries || [],
-      maxProfit: dayEquity?.max_profit ?? null,
-      maxProfitPoints: dayEquity?.max_profit_points ?? null,
       maxDrawdown: dayEquity?.max_drawdown ?? null,
       maxDrawdownPoints: dayEquity?.max_drawdown_points ?? null,
-      maxProfitTs: dayEquity?.max_profit_ts ?? null,
       maxDrawdownTs: dayEquity?.max_drawdown_ts ?? null,
       circuitBreaker: dayEquity?.circuit_breaker?.triggered
         ? {
@@ -313,8 +306,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         totalPoints={displayedStats.points}
         totalPnl={displayedStats.pnl}
         winRate={displayedStats.winRate}
-        maxProfit={displayedStats.maxProfit}
-        maxProfitPoints={displayedStats.maxProfitPoints}
         maxDrawdown={displayedStats.maxDrawdown}
         maxDrawdownPoints={displayedStats.maxDrawdownPoints}
         openCount={displayedStats.openCount}
@@ -382,7 +373,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
             case 'winRate': cmp = (a.win_rate ?? 0) - (b.win_rate ?? 0); break
             case 'points': cmp = (a.points || 0) - (b.points || 0); break
             case 'pnl': cmp = a.pnl_dollars - b.pnl_dollars; break
-            case 'peak': cmp = (eqA?.max_profit ?? 0) - (eqB?.max_profit ?? 0); break
             case 'drawdown': cmp = (eqA?.max_drawdown ?? 0) - (eqB?.max_drawdown ?? 0); break
           }
           return daySortAsc ? cmp : -cmp
@@ -444,7 +434,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
                       <SortHeader field="winRate">Win %</SortHeader>
                       <SortHeader field="points">Points</SortHeader>
                       <SortHeader field="pnl">P&L</SortHeader>
-                      {hasEquity && <SortHeader field="peak">Peak P&L</SortHeader>}
                       {hasEquity && <SortHeader field="drawdown">Max Drawdown</SortHeader>}
                       <th className="p-2 w-10"></th>
                     </tr>
@@ -507,13 +496,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
                           <td className={`p-2 font-bold ${pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
                             {pnl >= 0 ? '+' : ''}${pnl.toFixed(0)}
                           </td>
-                          {hasEquity && (
-                            <td className="p-2 text-green-500">
-                              {dayEquity && dayEquity.max_profit > 0
-                                ? `+${dayEquity.max_profit_points != null ? dayEquity.max_profit_points.toFixed(1) : '?'} / +$${dayEquity.max_profit.toFixed(0)}`
-                                : '—'}
-                            </td>
-                          )}
                           {hasEquity && (
                             <td className="p-2 text-red-500">
                               {dayEquity && dayEquity.max_drawdown < 0

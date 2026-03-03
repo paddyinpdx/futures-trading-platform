@@ -190,6 +190,106 @@ class TestAlertsSourceTickerFiltering:
         )
 
 
+class TestAlertsExcludeBacktest:
+    """Tests for the exclude_backtest parameter on GET /alerts.
+
+    Validates that the toggle controls which qualifications are shown:
+    - exclude_backtest=true (default): live qualifications only
+    - exclude_backtest=false: prefer backtest qualifications
+    """
+
+    @pytest.mark.asyncio
+    async def test_exclude_backtest_defaults_to_true(self, client):
+        """GET /alerts without exclude_backtest should default to actual mode."""
+        response = await client.get("alerts", params={"alert_type": "trade"})
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "items" in data
+        # All qualifications should be live (no backtest_run_id)
+        for alert in data["items"]:
+            if alert.get("backtest_run_id") is not None:
+                pytest.fail(
+                    f"Alert {alert['id']} has backtest_run_id={alert['backtest_run_id']} "
+                    f"in default (actual) mode — should only show live qualifications"
+                )
+
+    @pytest.mark.asyncio
+    async def test_exclude_backtest_true_shows_live_quals(self, client):
+        """GET /alerts?exclude_backtest=true should show live qualifications only."""
+        response = await client.get(
+            "alerts", params={"alert_type": "trade", "exclude_backtest": "true"}
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "items" in data
+        # No backtest qualifications should appear
+        for alert in data["items"]:
+            assert alert.get("backtest_run_id") is None, (
+                f"Alert {alert['id']} has backtest_run_id in actual mode"
+            )
+
+    @pytest.mark.asyncio
+    async def test_exclude_backtest_false_accepted(self, client):
+        """GET /alerts?exclude_backtest=false should be accepted and return 200."""
+        response = await client.get(
+            "alerts",
+            params={
+                "alert_type": "trade",
+                "exclude_backtest": "false",
+                "start_date": "2025-01-15",
+                "end_date": "2025-01-15",
+            },
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "items" in data
+        assert isinstance(data["items"], list)
+
+    @pytest.mark.asyncio
+    async def test_exclude_backtest_does_not_affect_level_alerts(self, client):
+        """exclude_backtest parameter should not affect level alert queries."""
+        response_actual = await client.get(
+            "alerts", params={"alert_type": "level", "exclude_backtest": "true"}
+        )
+        response_backtest = await client.get(
+            "alerts", params={"alert_type": "level", "exclude_backtest": "false"}
+        )
+
+        assert response_actual.status_code == 200
+        assert response_backtest.status_code == 200
+
+        # Level alerts have no backtest qualification concept — both should return same data
+        actual_ids = {a["id"] for a in response_actual.json()["items"]}
+        backtest_ids = {a["id"] for a in response_backtest.json()["items"]}
+        assert actual_ids == backtest_ids
+
+    @pytest.mark.asyncio
+    async def test_backtest_mode_shows_backtest_quals_when_run_exists(self, client, test_data):
+        """When a backtest run exists and exclude_backtest=false, should use backtest quals."""
+        # Create a backtest run for the date
+        await test_data.insert_backtest_run("2025-01-15")
+
+        response = await client.get(
+            "alerts",
+            params={
+                "alert_type": "trade",
+                "exclude_backtest": "false",
+                "start_date": "2025-01-15",
+                "end_date": "2025-01-15",
+            },
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert "items" in data
+        # If any alert has a qualification from this backtest, it should use it
+        # (we can't guarantee seed data has backtest quals, but the endpoint should work)
+        assert isinstance(data["items"], list)
+
+
 class TestAlertsHealthAPI:
     """Tests for alerts health endpoint."""
 

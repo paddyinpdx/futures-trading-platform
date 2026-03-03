@@ -14,6 +14,7 @@ interface AlertsStore {
     endDate?: string,
     profileName?: string,
     hoursFilter?: string,
+    excludeBacktest?: boolean,
   ) => Promise<void>
   addAlert: (alert: Alert) => void
   clearAlerts: () => void
@@ -52,6 +53,7 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
     endDate?: string,
     profileName?: string,
     hoursFilter?: string,
+    excludeBacktest?: boolean,
   ) => {
     set({ loading: true, error: null })
     try {
@@ -78,7 +80,16 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
       // Fetch both trade and level alerts with date parameters
       const limit = dateRange ? 500 : 100
       const [tradeResult, levelResult] = await Promise.all([
-        api.getAlerts(limit, 0, 'trade', actualStartDate, actualEndDate, profileName, hoursFilter),
+        api.getAlerts(
+          limit,
+          0,
+          'trade',
+          actualStartDate,
+          actualEndDate,
+          profileName,
+          hoursFilter,
+          excludeBacktest,
+        ),
         api.getAlerts(limit, 0, 'level', actualStartDate, actualEndDate),
       ])
 

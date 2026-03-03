@@ -231,6 +231,10 @@ async def get_alerts(
     hours_filter: Literal["rth", "extended", "all"] = Query(
         default="all", description="Filter by trading hours: rth, extended, or all"
     ),
+    exclude_backtest: bool = Query(
+        default=True,
+        description="When true, show only live qualifications; when false, prefer backtest qualifications",
+    ),
     repos: Repositories = Depends(get_repositories),
 ):
     """Recent alerts with optional filtering by type and date range."""
@@ -253,6 +257,14 @@ async def get_alerts(
             repos, parsed_start, parsed_end, profile_name=profile_name
         )
 
+        # Resolve backtest_run_id for explicit filtering
+        backtest_run_id = None
+        if not exclude_backtest:
+            target_date = parsed_start or parsed_end or date.today()
+            latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+            if latest_run:
+                backtest_run_id = latest_run["id"]
+
         trade_alerts = await repos.alerts.get_trade_alerts(
             start_date=parsed_start,
             end_date=parsed_end,
@@ -260,6 +272,7 @@ async def get_alerts(
             offset=offset,
             source_ticker_pairs=pairs,
             hours_filter=hours_filter,
+            backtest_run_id=backtest_run_id,
         )
         items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 

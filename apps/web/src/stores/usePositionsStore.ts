@@ -41,6 +41,7 @@ interface PositionsStore {
   loading: boolean
   error: string | null
   excludeBacktest: boolean
+  backtestRunId: string | null
 
   fetchOpenPositions: () => Promise<void>
   fetchClosedPositions: () => Promise<void>
@@ -54,6 +55,7 @@ interface PositionsStore {
   setPendingOrders: (orders: PendingOrder[]) => void
   setSummary: (summary: PositionsPnL) => void
   setExcludeBacktest: (value: boolean) => void
+  setBacktestRunId: (id: string | null) => void
 }
 
 export const usePositionsStore = create<PositionsStore>((set, get) => ({
@@ -65,6 +67,7 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
   loading: false,
   error: null,
   excludeBacktest: true,
+  backtestRunId: null,
 
   fetchOpenPositions: async () => {
     set({ loading: true, error: null })
@@ -202,5 +205,9 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
 
   setExcludeBacktest: (value) => {
     set({ excludeBacktest: value })
+  },
+
+  setBacktestRunId: (id) => {
+    set({ backtestRunId: id })
   },
 }))

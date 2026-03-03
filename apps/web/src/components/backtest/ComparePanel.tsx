@@ -39,8 +39,6 @@ export function ComparePanel({ runs, selectedDay }: ComparePanelProps) {
           profitFactor: null as number | null,
           maxDrawdown: dayEquity?.max_drawdown ?? null,
           maxDrawdownPoints: dayEquity?.max_drawdown_points ?? null,
-          maxProfit: dayEquity?.max_profit ?? null,
-          maxProfitPoints: dayEquity?.max_profit_points ?? null,
         }
       }
 
@@ -55,8 +53,6 @@ export function ComparePanel({ runs, selectedDay }: ComparePanelProps) {
         profitFactor: result.profit_factor ?? null,
         maxDrawdown: aggregate?.max_drawdown ?? null,
         maxDrawdownPoints: aggregate?.max_drawdown_points ?? null,
-        maxProfit: aggregate?.max_profit ?? null,
-        maxProfitPoints: aggregate?.max_profit_points ?? null,
       }
     }
 
@@ -90,12 +86,6 @@ export function ComparePanel({ runs, selectedDay }: ComparePanelProps) {
       label: 'Profit Factor',
       values: allStats.map(s => s?.profitFactor ?? null),
       format: 'ratio',
-      higherIsBetter: true,
-    })
-    rows.push({
-      label: 'Peak Profit',
-      values: allStats.map(s => s?.maxProfit ?? null),
-      format: 'dollars',
       higherIsBetter: true,
     })
     rows.push({

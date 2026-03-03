@@ -321,6 +321,27 @@ def _validate_backtest_request(
 # === Run History Endpoints ===
 
 
+@router.get("/runs/latest-for-date", summary="Latest Backtest Run for Date")
+async def get_latest_backtest_for_date(
+    date: str = Query(..., description="Date to check (YYYY-MM-DD)"),
+    repos: Repositories = Depends(get_repositories),
+):
+    """Get the latest completed backtest run that includes a specific date.
+
+    Returns {id, completed_at} or null if no backtest exists for the date.
+    """
+    try:
+        parsed_date = dt_date.fromisoformat(date)
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid date format: {date}. Expected YYYY-MM-DD"
+        )
+    run = await repos.backtest_runs.get_latest_for_date(parsed_date)
+    if not run:
+        return None
+    return {"id": str(run["id"]), "completed_at": run.get("completed_at")}
+
+
 @router.post("/runs/{run_id}/cancel")
 async def cancel_backtest_run(
     run_id: UUID,

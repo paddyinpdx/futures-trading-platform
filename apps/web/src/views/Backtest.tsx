@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PlayCircle, Database, ArrowRight, RefreshCw, FileJson, BarChart3, Loader2, Plus, X, GitCompareArrows } from 'lucide-react'
 import { api } from '@/api/client'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useBacktestStore } from '@/stores/useBacktestStore'
 import { BacktestRunPanel } from '@/components/backtest/BacktestRunPanel'
@@ -713,11 +714,19 @@ export function Backtest() {
     }
 
     // Enter historical mode with first slot's first day P&L
-    const firstResult = useBacktestStore.getState().runs[0]?.result
+    const firstSlot = useBacktestStore.getState().runs[0]
+    const firstResult = firstSlot?.result
     if (firstResult) {
       const dailyResults = firstResult.daily_results || []
       const firstDayPnL = dailyResults[0]?.pnl_dollars ?? 0
       enterHistoricalMode(startDate, selectedProfile, firstDayPnL)
+    }
+
+    // Auto-switch to Backtest view with the completed run ID
+    const firstRunId = firstSlot?.runId
+    if (firstRunId) {
+      usePositionsStore.getState().setBacktestRunId(firstRunId)
+      usePositionsStore.getState().setExcludeBacktest(false)
     }
 
     setLoading(false)

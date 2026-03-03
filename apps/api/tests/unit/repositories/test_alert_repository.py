@@ -161,6 +161,194 @@ class TestSourceTickerPairFiltering:
             assert a["ticker"] == "SPX"
 
 
+class TestBacktestRunIdFiltering:
+    """Tests for backtest_run_id parameter in get_trade_alerts.
+
+    Validates explicit backtest filtering:
+    - backtest_run_id=None → only live qualifications (actual mode)
+    - backtest_run_id=UUID → prefer backtest quals, fall back to live (backtest mode)
+    """
+
+    @pytest.fixture
+    async def db_with_backtest_quals(self, db):
+        """Database with alerts having both live and backtest qualifications."""
+        from tests.unit.conftest import insert_backtest_run
+
+        # Create a completed backtest run
+        await insert_backtest_run(db)
+        run_id = (await db.fetchrow("SELECT id FROM backtest_runs LIMIT 1"))["id"]
+
+        # Alert 1: has both live and backtest qualifications
+        alert1_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            VALUES ($1, 'MES', 'REV', 'bullish', 6000.00, 'REV|MES|bullish|6000', NOW())
+            """,
+            alert1_id,
+        )
+        # Live qual (skip)
+        live_qual1_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_qualifications
+                (id, trade_alert_id, qualification_details, trade_skip_reason, backtest_run_id, created_at)
+            VALUES ($1, $2, '{"action": "skip"}'::jsonb, 'opposing_conviction', NULL, NOW() - INTERVAL '1 hour')
+            """,
+            live_qual1_id,
+            alert1_id,
+        )
+        # Backtest qual (trade)
+        bt_qual1_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_qualifications
+                (id, trade_alert_id, qualification_details, backtest_run_id, created_at)
+            VALUES ($1, $2, '{"action": "trade", "tags": []}'::jsonb, $3, NOW())
+            """,
+            bt_qual1_id,
+            alert1_id,
+            run_id,
+        )
+
+        # Alert 2: only has a live qualification (no backtest qual)
+        alert2_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            VALUES ($1, 'MES', 'REV', 'bearish', 5990.00, 'REV|MES|bearish|5990', NOW() - INTERVAL '5 minutes')
+            """,
+            alert2_id,
+        )
+        live_qual2_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_qualifications
+                (id, trade_alert_id, qualification_details, backtest_run_id, created_at)
+            VALUES ($1, $2, '{"action": "trade", "tags": []}'::jsonb, NULL, NOW())
+            """,
+            live_qual2_id,
+            alert2_id,
+        )
+
+        # Alert 3: only has a backtest qualification (no live qual)
+        alert3_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, created_at)
+            VALUES ($1, 'MES', 'FVGREV', 'bullish', 6010.00, 'FVGREV|MES|bullish|6010', NOW() - INTERVAL '10 minutes')
+            """,
+            alert3_id,
+        )
+        bt_qual3_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_alert_qualifications
+                (id, trade_alert_id, qualification_details, backtest_run_id, created_at)
+            VALUES ($1, $2, '{"action": "trade", "tags": []}'::jsonb, $3, NOW())
+            """,
+            bt_qual3_id,
+            alert3_id,
+            run_id,
+        )
+
+        yield {
+            "db": db,
+            "run_id": run_id,
+            "alert1_id": alert1_id,
+            "alert2_id": alert2_id,
+            "alert3_id": alert3_id,
+            "live_qual1_id": live_qual1_id,
+            "bt_qual1_id": bt_qual1_id,
+            "live_qual2_id": live_qual2_id,
+            "bt_qual3_id": bt_qual3_id,
+        }
+
+    @pytest.mark.asyncio
+    async def test_actual_mode_uses_only_live_quals(self, db_with_backtest_quals):
+        """Without backtest_run_id, should only use live qualifications."""
+        data = db_with_backtest_quals
+        repo = AlertRepository(data["db"])
+
+        alerts = await repo.get_trade_alerts(backtest_run_id=None)
+
+        # Alert 1: should use live qual (skip reason)
+        alert1 = next(a for a in alerts if a["id"] == data["alert1_id"])
+        assert alert1["trade_alert_qualification_id"] == data["live_qual1_id"]
+        assert alert1["trade_skip_reason"] == "opposing_conviction"
+        assert alert1["backtest_run_id"] is None
+
+        # Alert 2: should use live qual
+        alert2 = next(a for a in alerts if a["id"] == data["alert2_id"])
+        assert alert2["trade_alert_qualification_id"] == data["live_qual2_id"]
+
+        # Alert 3: only has backtest qual, so no qualification in actual mode
+        alert3 = next(a for a in alerts if a["id"] == data["alert3_id"])
+        assert alert3["trade_alert_qualification_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_backtest_mode_prefers_backtest_quals(self, db_with_backtest_quals):
+        """With backtest_run_id, should prefer backtest qual over live qual."""
+        data = db_with_backtest_quals
+        repo = AlertRepository(data["db"])
+
+        alerts = await repo.get_trade_alerts(backtest_run_id=data["run_id"])
+
+        # Alert 1: should use backtest qual (trade, not skip)
+        alert1 = next(a for a in alerts if a["id"] == data["alert1_id"])
+        assert alert1["trade_alert_qualification_id"] == data["bt_qual1_id"]
+        assert alert1["trade_skip_reason"] is None
+        assert alert1["backtest_run_id"] == data["run_id"]
+
+        # Alert 3: should use backtest qual
+        alert3 = next(a for a in alerts if a["id"] == data["alert3_id"])
+        assert alert3["trade_alert_qualification_id"] == data["bt_qual3_id"]
+
+    @pytest.mark.asyncio
+    async def test_backtest_mode_falls_back_to_live_qual(self, db_with_backtest_quals):
+        """With backtest_run_id, alerts without backtest qual should fall back to live."""
+        data = db_with_backtest_quals
+        repo = AlertRepository(data["db"])
+
+        alerts = await repo.get_trade_alerts(backtest_run_id=data["run_id"])
+
+        # Alert 2: only has live qual, should fall back to it
+        alert2 = next(a for a in alerts if a["id"] == data["alert2_id"])
+        assert alert2["trade_alert_qualification_id"] == data["live_qual2_id"]
+        assert alert2["backtest_run_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_traded_flag_respects_backtest_mode(self, db_with_backtest_quals):
+        """Traded flag should reflect whether a trade exists for the shown qualification."""
+        data = db_with_backtest_quals
+        repo = AlertRepository(data["db"])
+
+        # Create a trade linked to the backtest qual for alert 1
+        trade_id = uuid4()
+        await data["db"].execute(
+            """
+            INSERT INTO trades (id, ticker, direction, status, entry_price,
+                              trade_alert_qualification_id, backtest_run_id,
+                              trading_account, exit_settings)
+            VALUES ($1, 'MES', 'long', 'open', 6000.00, $2, $3, 'test',
+                   '{"stop_loss_points": 10}')
+            """,
+            trade_id,
+            data["bt_qual1_id"],
+            data["run_id"],
+        )
+
+        # In backtest mode, alert 1 should show traded=True
+        bt_alerts = await repo.get_trade_alerts(backtest_run_id=data["run_id"])
+        alert1_bt = next(a for a in bt_alerts if a["id"] == data["alert1_id"])
+        assert alert1_bt["traded"] is True
+
+        # In actual mode, alert 1 should show traded=False (trade is backtest, qual is live)
+        actual_alerts = await repo.get_trade_alerts(backtest_run_id=None)
+        alert1_actual = next(a for a in actual_alerts if a["id"] == data["alert1_id"])
+        assert alert1_actual["traded"] is False
+
+
 class TestGetLevelAlerts:
     """Tests for get_level_alerts method."""
 
@@ -341,6 +529,7 @@ class TestStoreConfidence:
             directional_bias = "bullish"
             qualification_trace = [{"step": "start", "result": "proceed"}]
             congestion_levels = None
+            opposing_conviction_details = None
 
         result = MockQualificationResult()
 
@@ -377,6 +566,7 @@ class TestStoreConfidence:
             directional_bias = None
             qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
             congestion_levels = None
+            opposing_conviction_details = None
 
         result = MockSkipResult()
 
@@ -424,6 +614,7 @@ class TestStoreConfidence:
             directional_bias = None
             qualification_trace = [{"step": "min_score_check", "result": "disqualified"}]
             congestion_levels = None
+            opposing_conviction_details = None
 
         result = MockSkipResult()
 

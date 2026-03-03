@@ -17,8 +17,6 @@ interface StatsGridProps {
   totalPoints: number
   totalPnl: number
   winRate: number
-  maxProfit?: number | null
-  maxProfitPoints?: number | null
   maxDrawdown?: number | null
   maxDrawdownPoints?: number | null
   openCount?: number
@@ -34,21 +32,20 @@ export function StatsGrid({
   totalPoints,
   totalPnl,
   winRate,
-  maxProfit,
-  maxProfitPoints,
   maxDrawdown,
   maxDrawdownPoints,
   openCount,
   circuitBreaker,
   days,
 }: StatsGridProps) {
-  const showEquity = (maxProfit != null && maxProfit > 0)
-    || (maxDrawdown != null && maxDrawdown < 0)
+  const showDrawdown = maxDrawdown != null && maxDrawdown < 0
+  const hasDrawdownPoints = showDrawdown && maxDrawdownPoints != null
 
   // Base: 4 cards (Trades, W/L, Points, Trade P&L)
-  // +2 for equity (peak + drawdown), +1 for circuit breaker
+  // +1 for worst intraday P&L, +1 for worst intraday points (if available), +1 for circuit breaker
   let cols = 4
-  if (showEquity) cols += 2
+  if (showDrawdown) cols++
+  if (hasDrawdownPoints) cols++
   if (circuitBreaker?.triggered) cols++
 
   const gridColsClass: Record<number, string> = {
@@ -132,41 +129,27 @@ export function StatsGrid({
         </CardContent>
       </Card>
 
-      {maxProfit != null && maxProfit > 0 && (
+      {showDrawdown && maxDrawdownPoints != null && (
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-            <CardTitle className='text-sm font-medium'>Best Intraday P&L</CardTitle>
+            <CardTitle className='text-sm font-medium'>Worst Intraday Points</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className='flex items-baseline gap-2 text-green-500'>
-              <span className='text-2xl font-bold'>
-                {maxProfitPoints != null
-                  ? `+${maxProfitPoints.toFixed(1)}`
-                  : `+${maxProfit.toFixed(0)}`}
-              </span>
-              {maxProfitPoints != null && (
-                <span className='text-sm font-medium'>+${maxProfit.toFixed(0)}</span>
-              )}
+            <div className='text-2xl font-bold text-red-500'>
+              {maxDrawdownPoints.toFixed(1)}
             </div>
           </CardContent>
         </Card>
       )}
 
-      {maxDrawdown != null && maxDrawdown < 0 && (
+      {showDrawdown && (
         <Card>
           <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
             <CardTitle className='text-sm font-medium'>Worst Intraday P&L</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className='flex items-baseline gap-2 text-red-500'>
-              <span className='text-2xl font-bold'>
-                {maxDrawdownPoints != null
-                  ? maxDrawdownPoints.toFixed(1)
-                  : `$${maxDrawdown.toFixed(0)}`}
-              </span>
-              {maxDrawdownPoints != null && (
-                <span className='text-sm font-medium'>${maxDrawdown.toFixed(0)}</span>
-              )}
+            <div className='text-2xl font-bold text-red-500'>
+              ${maxDrawdown!.toFixed(0)}
             </div>
           </CardContent>
         </Card>

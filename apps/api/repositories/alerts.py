@@ -92,15 +92,15 @@ class AlertRepository(BaseRepository):
         offset: int = 0,
         source_ticker_pairs: Optional[set[tuple[str, str]]] = None,
         hours_filter: str = "all",
+        backtest_run_id: Optional[UUID] = None,
     ) -> list[TradeAlertWithQualification]:
         """
         Get trade alerts with optional date filtering.
         Includes confidence/qualification data if available.
 
-        Shows the "effective" qualification state:
-        1. If a backtest was run for the date range, use qualifications from the LATEST backtest
-        2. Also include live qualifications created AFTER the latest backtest completed
-        3. The "traded" status reflects whether a trade was created from the SHOWN qualification
+        Uses explicit backtest filtering controlled by the caller:
+        - When backtest_run_id is provided: prefer quals from that run, fall back to live
+        - When backtest_run_id is None: use only live quals (backtest_run_id IS NULL)
 
         Args:
             start_date: Optional start date filter (PT timezone)
@@ -109,24 +109,23 @@ class AlertRepository(BaseRepository):
             offset: Number of results to skip
             source_ticker_pairs: Optional set of (source, ticker) pairs to filter by
             hours_filter: Time filter - "rth" (0630-1300 PT weekdays), "extended" (outside RTH), or "all"
+            backtest_run_id: When set, prefer qualifications from this backtest run
 
         Returns:
             List of trade alert dicts with confidence info
         """
-        # Build date range conditions - params will start at $1
-        # We need to reserve $1 and $2 for the backtest date range lookup
-        backtest_start = start_date or date.today()
-        backtest_end = end_date or date.today()
+        params: list[date | int | list[str] | UUID] = []
+        param_idx = 1
+
+        # Reserve $1 for backtest_run_id if provided
+        if backtest_run_id is not None:
+            params.append(backtest_run_id)
+            param_idx = 2
 
         date_conditions, date_params, param_idx = self.build_date_range_conditions(
-            "a.created_at", start_date, end_date, param_idx=3
+            "a.created_at", start_date, end_date, param_idx=param_idx
         )
-        # Prepend backtest date params (dates now, limit/offset appended later as int)
-        params: list[date | int | list[str]] = [
-            backtest_start,
-            backtest_end,
-            *date_params,
-        ]
+        params.extend(date_params)
 
         # Add (source, ticker) pair filter if provided
         if source_ticker_pairs is not None:
@@ -156,27 +155,11 @@ class AlertRepository(BaseRepository):
 
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
-        # Complex query to get the "effective" qualification for each alert:
-        # 1. Find the latest completed backtest run for the date range
-        # 2. For each alert, prefer:
-        #    a) Qualification from the latest backtest run (if alert was part of backtest)
-        #    b) Most recent live qualification (for alerts not in backtest or new alerts)
-        # 3. Exclude qualifications from OLD backtests (not the latest)
-        # 4. Check traded status only for the SHOWN qualification
-        query = f"""
-            WITH latest_backtest AS (
-                -- Find the most recent completed backtest for the REQUESTED date range
-                -- Use the passed dates, not CURRENT_DATE (which is UTC and may differ from PT)
-                SELECT id, completed_at
-                FROM backtest_runs
-                WHERE status = 'completed'
-                  AND date_range_start <= $1
-                  AND date_range_end >= $2
-                ORDER BY completed_at DESC
-                LIMIT 1
-            ),
+        # Build effective_quals CTE based on mode
+        if backtest_run_id is not None:
+            # Backtest mode: prefer quals from specified run, fall back to live
+            effective_quals_cte = """
             effective_quals AS (
-                -- For each alert, get the "effective" qualification
                 SELECT DISTINCT ON (c.trade_alert_id)
                     c.id,
                     c.trade_alert_id,
@@ -185,16 +168,40 @@ class AlertRepository(BaseRepository):
                     c.trade_skip_reason,
                     c.backtest_run_id
                 FROM trade_alert_qualifications c
-                CROSS JOIN (SELECT id, completed_at FROM latest_backtest UNION ALL SELECT NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM latest_backtest)) lb
-                WHERE
-                    -- Exclude qualifications from OLD backtests (keep latest backtest + live)
-                    c.backtest_run_id IS NULL OR c.backtest_run_id = lb.id
+                WHERE c.backtest_run_id = $1 OR c.backtest_run_id IS NULL
                 ORDER BY
                     c.trade_alert_id,
-                    -- Prefer latest backtest qual over live qual
-                    CASE WHEN c.backtest_run_id = lb.id THEN 0 ELSE 1 END,
+                    CASE WHEN c.backtest_run_id = $1 THEN 0 ELSE 1 END,
                     c.created_at DESC
-            )
+            )"""
+            # Traded check: backtest trades from this run, or live trades
+            traded_filter = """
+                    WHERE t.trade_alert_qualification_id = eq.id
+                      AND (
+                          eq.backtest_run_id = $1
+                          OR eq.backtest_run_id IS NULL
+                      )"""
+        else:
+            # Actual mode: live quals only
+            effective_quals_cte = """
+            effective_quals AS (
+                SELECT DISTINCT ON (c.trade_alert_id)
+                    c.id,
+                    c.trade_alert_id,
+                    c.qualification_details,
+                    c.qualification_trace,
+                    c.trade_skip_reason,
+                    c.backtest_run_id
+                FROM trade_alert_qualifications c
+                WHERE c.backtest_run_id IS NULL
+                ORDER BY c.trade_alert_id, c.created_at DESC
+            )"""
+            traded_filter = """
+                    WHERE t.trade_alert_qualification_id = eq.id
+                      AND t.backtest_run_id IS NULL"""
+
+        query = f"""
+            WITH {effective_quals_cte}
             SELECT
                 a.id,
                 a.created_at as timestamp,
@@ -209,34 +216,15 @@ class AlertRepository(BaseRepository):
                 eq.qualification_trace,
                 eq.trade_skip_reason,
                 eq.backtest_run_id,
-                -- Check if trade exists for THIS specific qualification
-                -- IMPORTANT: Simulated (live) trades created BEFORE a backtest run should NOT be shown
-                -- A backtest "replaces" all simulated trading up to that point
                 EXISTS (
                     SELECT 1 FROM trades t
-                    CROSS JOIN (SELECT completed_at FROM latest_backtest UNION ALL SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM latest_backtest)) bt
-                    WHERE t.trade_alert_qualification_id = eq.id
+                    {traded_filter}
                       AND t.status = 'pending' AND t.approval_required = true
-                      AND (
-                          -- Backtest qualification: always show its trades
-                          eq.backtest_run_id IS NOT NULL
-                          OR
-                          -- Live qualification: only show trades opened after backtest completed (or no backtest)
-                          bt.completed_at IS NULL OR t.opened_at > bt.completed_at
-                      )
                 ) as trade_approval_required,
                 EXISTS (
                     SELECT 1 FROM trades t
-                    CROSS JOIN (SELECT completed_at FROM latest_backtest UNION ALL SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM latest_backtest)) bt
-                    WHERE t.trade_alert_qualification_id = eq.id
+                    {traded_filter}
                       AND t.status <> 'pending'
-                      AND (
-                          -- Backtest qualification: always show its trades
-                          eq.backtest_run_id IS NOT NULL
-                          OR
-                          -- Live qualification: only show trades opened after backtest completed (or no backtest)
-                          bt.completed_at IS NULL OR t.opened_at > bt.completed_at
-                      )
                 ) as traded
             FROM trade_alerts a
             LEFT JOIN effective_quals eq ON eq.trade_alert_id = a.id
@@ -562,6 +550,10 @@ class AlertRepository(BaseRepository):
         }
         if qualification_result.congestion_levels is not None:
             details["congestion_levels"] = qualification_result.congestion_levels
+        if qualification_result.opposing_conviction_details is not None:
+            details["opposing_conviction_details"] = (
+                qualification_result.opposing_conviction_details
+            )
 
         details_json = json.dumps(details)
         qualification_trace = qualification_result.qualification_trace

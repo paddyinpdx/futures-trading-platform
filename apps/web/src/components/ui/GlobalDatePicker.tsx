@@ -1,19 +1,62 @@
+import { api } from '@/api/client'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { RotateCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from './button'
 import { TradingDatePicker } from './TradingDatePicker'
 
 export function GlobalDatePicker() {
   const { globalDate, setGlobalDate, returnToLive, isGlobalDateToday } = useSystemStore()
+  const {
+    excludeBacktest,
+    setExcludeBacktest,
+    backtestRunId,
+    setBacktestRunId,
+  } = usePositionsStore()
 
   // Local state for the picker - only applied when Set is clicked
   const [pendingDate, setPendingDate] = useState(globalDate)
+
+  // Track whether we're currently fetching the latest backtest run
+  const fetchingRef = useRef(false)
 
   // Sync pending date when global date changes externally (e.g., Reset button)
   useEffect(() => {
     setPendingDate(globalDate)
   }, [globalDate])
+
+  // Fetch latest backtest run when globalDate changes
+  useEffect(() => {
+    let cancelled = false
+    fetchingRef.current = true
+
+    api.getLatestBacktestForDate(globalDate).then((result) => {
+      if (cancelled) return
+      fetchingRef.current = false
+
+      if (result) {
+        setBacktestRunId(result.id)
+        // If navigated from Backtester, default to Backtest view
+        const fromBacktest = useSystemStore.getState().backtestProfileName !== null
+        if (fromBacktest) {
+          setExcludeBacktest(false)
+        }
+      } else {
+        setBacktestRunId(null)
+        setExcludeBacktest(true)
+      }
+    }).catch(() => {
+      if (cancelled) return
+      fetchingRef.current = false
+      setBacktestRunId(null)
+      setExcludeBacktest(true)
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [globalDate, setBacktestRunId, setExcludeBacktest])
 
   const isToday = isGlobalDateToday()
   const hasPendingChanges = pendingDate !== globalDate
@@ -64,6 +107,68 @@ export function GlobalDatePicker() {
         <RotateCw className='w-3.5 h-3.5 mr-1' />
         Today
       </Button>
+
+      {/* Actual / Backtest toggle */}
+      <div className='flex items-center gap-3 ml-3 pl-3 border-l border-border'>
+        <label className='flex items-center gap-1.5 cursor-pointer'>
+          <input
+            type='radio'
+            name='data-source-global'
+            checked={excludeBacktest}
+            onChange={() => setExcludeBacktest(true)}
+            className='accent-emerald-500'
+          />
+          <span
+            className={`text-sm ${
+              excludeBacktest ? 'text-foreground font-semibold' : 'text-muted-foreground'
+            }`}
+          >
+            Actual
+          </span>
+        </label>
+        <label
+          className={`flex items-center gap-1.5 ${
+            backtestRunId ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+          }`}
+          title={!backtestRunId ? 'None for selected date' : undefined}
+        >
+          <input
+            type='radio'
+            name='data-source-global'
+            checked={!excludeBacktest}
+            onChange={() => {
+              if (backtestRunId) setExcludeBacktest(false)
+            }}
+            disabled={!backtestRunId}
+            className='accent-purple-500'
+          />
+          <span
+            className={`text-sm ${
+              !excludeBacktest ? 'text-foreground font-semibold' : 'text-muted-foreground'
+            }`}
+          >
+            Backtest
+          </span>
+          {backtestRunId
+            ? (
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                  excludeBacktest
+                    ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
+                    : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
+                }`}
+                onClick={(e) => {
+                  e.preventDefault()
+                  navigator.clipboard.writeText(backtestRunId)
+                }}
+                title={`Click to copy: ${backtestRunId}`}
+              >
+                {backtestRunId.substring(0, 8)}
+              </span>
+            )
+            : null}
+        </label>
+      </div>
     </div>
   )
 }

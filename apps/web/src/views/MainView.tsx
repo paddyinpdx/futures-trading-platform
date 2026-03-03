@@ -149,25 +149,24 @@ export function MainView() {
                 >
                   Profiles
                 </TabsTrigger>
+                <TabsTrigger
+                  active={activeTab === 'backtest'}
+                  onClick={() => setActiveTab('backtest')}
+                  className='bg-black text-green-600 hover:bg-gray-900 hover:text-green-500'
+                  style={{
+                    borderLeft: '1px solid rgba(255,255,255,0.2)',
+                    marginLeft: '8px',
+                    paddingLeft: '12px',
+                  }}
+                >
+                  Backtester
+                </TabsTrigger>
               </TabsList>
             </Tabs>
             <div className='mt-2 ml-[5px]'>
               <GlobalDatePicker />
             </div>
           </div>
-
-          {/* Backtester tab - standalone */}
-          <Tabs className='w-auto mt-[9px]'>
-            <TabsList>
-              <TabsTrigger
-                active={activeTab === 'backtest'}
-                onClick={() => setActiveTab('backtest')}
-                className='bg-black text-green-600 hover:bg-gray-900 hover:text-green-500'
-              >
-                Backtester
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
         </div>
 
         {/* Right side: Open Position button - hidden in historical mode */}

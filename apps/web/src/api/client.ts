@@ -414,6 +414,7 @@ class KeryxAPI {
     endDate?: string,
     profileName?: string,
     hoursFilter?: string,
+    excludeBacktest?: boolean,
   ): Promise<{ items: Alert[]; source_filter: SourceFilterInfo | null }> {
     let path = `/alerts?limit=${limit}&offset=${offset}`
     if (alertType) {
@@ -430,6 +431,9 @@ class KeryxAPI {
     }
     if (hoursFilter) {
       path += `&hours_filter=${hoursFilter}`
+    }
+    if (excludeBacktest !== undefined) {
+      path += `&exclude_backtest=${excludeBacktest}`
     }
     const response = await this.request<{
       items: Alert[]
@@ -630,6 +634,12 @@ class KeryxAPI {
       path += `&group_id=${groupId}`
     }
     return this.request(path)
+  }
+
+  async getLatestBacktestForDate(
+    date: string,
+  ): Promise<{ id: string; completed_at: string } | null> {
+    return this.request(`/backtest/runs/latest-for-date?date=${date}`)
   }
 
   async getBacktestRun(runId: string, lightweight = false): Promise<BacktestRun> {

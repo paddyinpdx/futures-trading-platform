@@ -50,7 +50,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     loading,
     fetchAll,
     excludeBacktest,
-    setExcludeBacktest,
+    setBacktestRunId,
   } = usePositionsStore()
   const { globalDate, isGlobalDateToday } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
@@ -84,18 +84,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   // Track the current request to prevent race conditions when switching dates quickly
   const abortControllerRef = useRef<AbortController | null>(null)
 
-  // Persist backtest run ID across toggle — excludeBacktest stats won't include it
-  const backtestRunIdRef = useRef<string | null>(null)
-
   const isToday = isGlobalDateToday()
-
-  // Reset excludeBacktest and cached backtest run ID when date changes.
-  // If navigated from Backtester (backtestProfileName is set), default to Backtest view.
-  useEffect(() => {
-    const fromBacktest = useSystemStore.getState().backtestProfileName !== null
-    setExcludeBacktest(!fromBacktest)
-    backtestRunIdRef.current = null
-  }, [globalDate, setExcludeBacktest])
 
   // Fetch stats and positions for any date (unified approach)
   const fetchData = useCallback(async () => {
@@ -119,7 +108,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         const statsData = await api.getTradeStats(undefined, excludeParam)
         if (abortController.signal.aborted) return
         setStats(statsData)
-        backtestRunIdRef.current = statsData.backtest_run_id ?? null
+        if (statsData.backtest_run_id) setBacktestRunId(statsData.backtest_run_id)
         setHistoricalPositions([])
         setCarriedOverPositions([])
         setHistoricalOpenPositions([])
@@ -137,7 +126,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setCarriedOverPositions(positionData.carried_over)
         setHistoricalOpenPositions(positionData.open_positions)
         setStats(statsData)
-        backtestRunIdRef.current = statsData.backtest_run_id ?? null
+        if (statsData.backtest_run_id) setBacktestRunId(statsData.backtest_run_id)
       }
     } catch (error) {
       if (abortController.signal.aborted) return
@@ -283,62 +272,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     ? summary.total_pnl_dollars
     : (stats?.total_pnl_dollars ?? 0)
 
-  const btRunId = backtestRunIdRef.current
-
   return (
     <div className='space-y-6'>
-      {/* Data source selector */}
-      {btRunId && (
-        <div className='flex items-center gap-5 pl-4'>
-          <label className='flex items-center gap-2 cursor-pointer'>
-            <input
-              type='radio'
-              name='data-source'
-              checked={excludeBacktest}
-              onChange={() => setExcludeBacktest(true)}
-              className='accent-emerald-500'
-            />
-            <span
-              className={`text-base ${
-                excludeBacktest ? 'text-foreground font-semibold' : 'text-muted-foreground'
-              }`}
-            >
-              Actual
-            </span>
-          </label>
-          <label className='flex items-center gap-2 cursor-pointer'>
-            <input
-              type='radio'
-              name='data-source'
-              checked={!excludeBacktest}
-              onChange={() => setExcludeBacktest(false)}
-              className='accent-purple-500'
-            />
-            <span
-              className={`text-base ${
-                !excludeBacktest ? 'text-foreground font-semibold' : 'text-muted-foreground'
-              }`}
-            >
-              Backtest
-            </span>
-            <span
-              className={`text-[10px] font-mono px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
-                excludeBacktest
-                  ? 'bg-purple-500/5 text-purple-400/40 border-purple-500/10'
-                  : 'bg-purple-500/10 text-purple-400 border-purple-500/20 hover:text-purple-300'
-              }`}
-              onClick={(e) => {
-                e.preventDefault()
-                navigator.clipboard.writeText(btRunId)
-              }}
-              title={`Click to copy: ${btRunId}`}
-            >
-              {btRunId.substring(0, 8)}
-            </span>
-          </label>
-        </div>
-      )}
-
       {/* Stats Row */}
       <StatsGrid
         totalTrades={stats?.total_trades ?? 0}
@@ -347,8 +282,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         totalPoints={resolvedPoints}
         totalPnl={resolvedPnl}
         winRate={stats?.win_rate ?? 0}
-        maxProfit={stats?.max_profit}
-        maxProfitPoints={stats?.max_profit_points}
         maxDrawdown={stats?.max_drawdown}
         maxDrawdownPoints={stats?.max_drawdown_points}
         openCount={stats?.open_count ?? 0}
