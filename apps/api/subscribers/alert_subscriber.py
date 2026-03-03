@@ -27,6 +27,7 @@ import pytz
 
 from constants.market import TIMEZONE_PT
 from domain.types import (
+    ClosedTradeLossCheckRow,
     ExitSettingsDict,
     FVGZoneDict,
     JsonValue,
@@ -412,13 +413,13 @@ class AlertQualifierSubscriber:
 
             if closed_trades:
 
-                def _pnl(t: dict[str, object]) -> float:
-                    return float(cast(float, t.get("pnl_points", 1)))
+                def _pnl(t: ClosedTradeLossCheckRow) -> float:
+                    return float(t["pnl_points"])
 
                 # Rule 1: First FVGREV loss
                 if loss_pause_config.pause_on_first_fvgrev_loss:
                     first = closed_trades[0]
-                    if first.get("alert_source") == "FVGREV" and _pnl(first) <= 0:
+                    if first["alert_source"] == "FVGREV" and _pnl(first) <= 0:
                         loss_pause_reason = "consecutive_loss_pause:first_fvgrev_loss"
 
                 # Rule 2: N consecutive losses (check last N trades)

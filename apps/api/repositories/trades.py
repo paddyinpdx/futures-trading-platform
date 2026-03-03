@@ -12,6 +12,7 @@ from typing import Dict, List, Literal, Optional, Union, cast
 from uuid import UUID, uuid4
 
 from domain.types import (
+    ClosedTradeLossCheckRow,
     PendingOrderSummaryDict,
     PendingTradeUpdateInput,
     ScaleOutTargetDict,
@@ -751,7 +752,7 @@ class TradeRepository(BaseRepository):
         self,
         today_start: datetime,
         backtest_run_id: Optional[UUID] = None,
-    ) -> list[dict[str, object]]:
+    ) -> list[ClosedTradeLossCheckRow]:
         """Get closed trades for consecutive loss pause gate.
 
         Returns list of {pnl_points, alert_source} ordered by opened_at ASC.

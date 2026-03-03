@@ -172,6 +172,13 @@ class TradePnlRow(TypedDict):
     initial_quantity: int
 
 
+class ClosedTradeLossCheckRow(TypedDict):
+    """Partial trade row for consecutive loss pause gate checks."""
+
+    pnl_points: float
+    alert_source: Optional[str]
+
+
 class PendingOrderSummaryDict(TypedDict):
     """Partial trade row for pending limit orders summary."""
 
