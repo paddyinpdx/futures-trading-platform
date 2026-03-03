@@ -36,8 +36,10 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   prior_close: 'Prior Close',
   prior_rth_close: 'Prior RTH Close',
   gap_fill: 'Gap Fill',
-  // POC
-  poc: 'POC',
+  // VPL (Volume Profile Levels)
+  vah: 'Value Area High',
+  poc: 'Point of Control',
+  val: 'Value Area Low',
   // RVW (DB-sourced)
   rvw_m: 'Monthly VWAP',
   rvw_q: 'Quarterly VWAP',
