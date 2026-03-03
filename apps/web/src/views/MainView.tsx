@@ -11,7 +11,6 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect, useState } from 'react'
 import { Alerts } from './Alerts'
 import { Backtest } from './Backtest'
-import { Conditions } from './Conditions'
 import { Dashboard } from './Dashboard'
 import { Gaps } from './Gaps'
 import { Levels } from './Levels'
@@ -147,12 +146,6 @@ export function MainView() {
                   Gaps
                 </TabsTrigger>
                 <TabsTrigger
-                  active={activeTab === 'conditions'}
-                  onClick={() => setActiveTab('conditions')}
-                >
-                  Conditions
-                </TabsTrigger>
-                <TabsTrigger
                   active={activeTab === 'profiles'}
                   onClick={() => setActiveTab('profiles')}
                 >
@@ -208,7 +201,6 @@ export function MainView() {
       {activeTab === 'levels' && <Levels />}
       {activeTab === 'zones' && <Zones />}
       {activeTab === 'gaps' && <Gaps />}
-      {activeTab === 'conditions' && <Conditions />}
       {activeTab === 'backtest' && <Backtest />}
       {activeTab === 'profiles' && <TradingProfiles />}
 

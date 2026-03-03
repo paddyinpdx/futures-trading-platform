@@ -27,7 +27,6 @@ import pytz
 
 from context import TimeContext
 from domain.types import (
-    ConditionAtTimeRow,
     FVGZoneDict,
     GapRow,
     LevelLookupDict,
@@ -42,7 +41,6 @@ from services.trading._qualification import (
 )
 from repositories import Repositories
 from repositories.alerts import AlertRepository
-from repositories.conditions import ConditionsRepository
 from repositories.levels import LevelRepository
 from repositories.trades import TradeRepository
 from repositories.zones import ZoneRepository
@@ -124,7 +122,6 @@ class TradeAlertProcessingService:
         self.trade_repo = TradeRepository(db_pool)
         self.level_repo = LevelRepository(db_pool)
         self.zone_repo = ZoneRepository(db_pool)
-        self.conditions_repo = ConditionsRepository(db_pool)
 
         # Price provider for alert qualification
         self.price_provider = price_provider
@@ -394,22 +391,18 @@ class TradeAlertProcessingService:
         # All context data comes from position_ticker, not alert ticker
         # This allows SPX alerts to be qualified against MES levels/conditions
         levels: dict[str, LevelLookupDict]
-        market_conditions: Optional[ConditionAtTimeRow]
+        market_conditions: Optional[MarketConditionsDict] = None
         fvg_zones: list[FVGZoneDict]
         if time_context:
             levels = time_context.get_levels(position_ticker)
             # Cast zones from TimeContext to FVGZoneDict - qualifier handles field differences
             fvg_zones = cast(list[FVGZoneDict], time_context.get_active_zones(position_ticker))
-            # TimeContext returns dict, cast to ConditionAtTimeRow (structure matches)
-            raw_conditions = time_context.get_market_conditions(position_ticker)
-            market_conditions = raw_conditions  # type: ignore[assignment]  # TimeContext returns compatible dict
         else:
             # Live mode - query database via repositories using position_ticker
             levels = await self.level_repo.get_levels_as_dict(position_ticker)
             zones = await self.zone_repo.get_current_zones(position_ticker)
             # Cast zone rows to FVGZoneDict - qualifier handles field name differences via .get()
             fvg_zones = cast(list[FVGZoneDict], [dict(z) for z in zones])
-            market_conditions = await self.conditions_repo.get_latest(position_ticker)
 
         # Unified price lookup via price_provider (handles both backtest and live)
         current_price = None
@@ -436,10 +429,8 @@ class TradeAlertProcessingService:
                 pass  # Use current time if parsing fails
 
         # Process through qualifier
-        # Cast to MarketConditionsDict - ConditionAtTimeRow is structurally compatible
-        conditions_dict = (
-            cast(MarketConditionsDict, market_conditions) if market_conditions else None
-        )
+        # CF is computed from prices by the event-driven path (alert_subscriber.py).
+        # This legacy path passes None for market_conditions.
         return self.qualifier.process(
             alert={
                 "direction": alert.get("direction"),
@@ -448,7 +439,7 @@ class TradeAlertProcessingService:
             levels=levels,
             current_price=current_price,
             fvg_zones=fvg_zones,
-            market_conditions=conditions_dict,
+            market_conditions=market_conditions,
             level_ticker=position_ticker,
             # get_price_func not passed - qualifier doesn't use it currently
             alert_time=alert_time,

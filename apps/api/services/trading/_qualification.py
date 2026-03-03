@@ -15,6 +15,7 @@ from constants.market import PT_TZ
 from utils.instruments import is_market_open
 
 from domain.types import (
+    OpposingConvictionDetailsDict,
     FVGZoneDict,
     LevelsDict,
     MarketConditionsDict,
@@ -53,6 +54,9 @@ class TradeAlertQualificationResult:
     # Blocking level details when level congestion gate blocks
     congestion_levels: Optional[list[CongestionBlockingLevel]] = None
 
+    # Opposing conviction details (always included when gate runs with data)
+    opposing_conviction_details: Optional[OpposingConvictionDetailsDict] = None
+
     def to_dict(self) -> dict[str, object]:
         result: dict[str, object] = {
             "action": self.action,
@@ -64,6 +68,8 @@ class TradeAlertQualificationResult:
         }
         if self.congestion_levels is not None:
             result["congestion_levels"] = self.congestion_levels
+        if self.opposing_conviction_details is not None:
+            result["opposing_conviction_details"] = self.opposing_conviction_details
         return result
 
 
@@ -198,12 +204,17 @@ class TradeAlertQualifier:
             if op_result is not None:
                 return op_result
 
+        # Include opposing conviction details on qualifying results too (for UI diagnostics)
+        oc_details = (
+            market_conditions.get("opposing_conviction_details") if market_conditions else None
+        )
         return TradeAlertQualificationResult(
             action="trade",
             tags=tags,
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
             qualification_trace=trace.build("qualified"),
+            opposing_conviction_details=oc_details,
         )
 
     def _trace_data_completeness(
@@ -289,12 +300,8 @@ class TradeAlertQualifier:
                 qualification_trace=trace.build("disqualified"),
             )
 
-        conditions_ticker = (
-            market_conditions.get("ticker", level_ticker or "Unknown")
-            if market_conditions
-            else level_ticker or "Unknown"
-        )
-        conditions_reported_at = market_conditions.get("created_at") if market_conditions else None
+        conditions_ticker = level_ticker or "Unknown"
+        conditions_reported_at: Optional[datetime] = None  # CF is computed, no stored timestamp
 
         # --- Level Congestion (tier-aware) ---
         congestion_cfg = gates_config.get("level_congestion") or {}
@@ -334,12 +341,15 @@ class TradeAlertQualifier:
                     against=f"{level_ticker or 'Unknown'}:levels",
                 )
 
-        # --- Conviction Fading (REV/REVM only) ---
-        conviction_cfg = gates_config.get("conviction_fading") or {}
+        # --- Opposing Conviction (REV/REVM only) ---
+        conviction_cfg = gates_config.get("opposing_conviction") or {}
+        oc_details = (
+            market_conditions.get("opposing_conviction_details") if market_conditions else None
+        )
         if conviction_cfg.get("enabled", False):
             if alert_source not in ("REV", "REVM"):
                 trace.add_step(
-                    "Conviction Fading Gate",
+                    "Opposing Conviction Gate",
                     f"N/A (source={alert_source}, REV/REVM only)",
                     against=f"{conditions_ticker}:conviction",
                     reported_at=conditions_reported_at,
@@ -352,48 +362,52 @@ class TradeAlertQualifier:
                     # For bearish trade: require bull_conviction_fading
                     if direction == "bullish":
                         if bear_fading is not None and not bear_fading:
-                            tags.append("gate:conviction_fading:blocked:bear_not_fading")
+                            tags.append("gate:opposing_conviction:blocked:bears_still_strong")
                             trace.add_blocker(
-                                "Conviction Fading Gate",
-                                "Bear conviction not fading (bullish trade blocked)",
+                                "Opposing Conviction Gate",
+                                "Bears still strong (bullish trade blocked)",
                                 against=f"{conditions_ticker}:conviction",
                                 reported_at=conditions_reported_at,
                             )
-                            return _make_blocked("conviction_fading:bear_not_fading")
+                            blocked = _make_blocked("opposing_conviction:bears_still_strong")
+                            blocked.opposing_conviction_details = oc_details
+                            return blocked
                         else:
                             trace.add_step(
-                                "Conviction Fading Gate",
+                                "Opposing Conviction Gate",
                                 f"Pass (bear_fading={bear_fading})",
                                 against=f"{conditions_ticker}:conviction",
                                 reported_at=conditions_reported_at,
                             )
                     elif direction == "bearish":
                         if bull_fading is not None and not bull_fading:
-                            tags.append("gate:conviction_fading:blocked:bull_not_fading")
+                            tags.append("gate:opposing_conviction:blocked:bulls_still_strong")
                             trace.add_blocker(
-                                "Conviction Fading Gate",
-                                "Bull conviction not fading (bearish trade blocked)",
+                                "Opposing Conviction Gate",
+                                "Bulls still strong (bearish trade blocked)",
                                 against=f"{conditions_ticker}:conviction",
                                 reported_at=conditions_reported_at,
                             )
-                            return _make_blocked("conviction_fading:bull_not_fading")
+                            blocked = _make_blocked("opposing_conviction:bulls_still_strong")
+                            blocked.opposing_conviction_details = oc_details
+                            return blocked
                         else:
                             trace.add_step(
-                                "Conviction Fading Gate",
+                                "Opposing Conviction Gate",
                                 f"Pass (bull_fading={bull_fading})",
                                 against=f"{conditions_ticker}:conviction",
                                 reported_at=conditions_reported_at,
                             )
                 else:
                     trace.add_step(
-                        "Conviction Fading Gate",
+                        "Opposing Conviction Gate",
                         "Pass (no conviction data)",
                         against=f"{conditions_ticker}:conviction",
                         reported_at=conditions_reported_at,
                     )
             else:
                 trace.add_step(
-                    "Conviction Fading Gate",
+                    "Opposing Conviction Gate",
                     "Pass (no conditions data)",
                     against=f"{conditions_ticker}:conviction",
                     reported_at=conditions_reported_at,

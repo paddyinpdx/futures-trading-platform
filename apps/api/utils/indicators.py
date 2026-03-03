@@ -214,6 +214,86 @@ def compute_conviction_fading(
     return result
 
 
+class ConvictionFadingDetail:
+    """Detailed conviction fading result with ratios for diagnostics."""
+
+    __slots__ = (
+        "bar_time",
+        "bull_fading",
+        "bear_fading",
+        "bull_ratio",
+        "bear_ratio",
+    )
+
+    def __init__(
+        self,
+        bar_time: datetime,
+        bull_fading: bool,
+        bear_fading: bool,
+        bull_ratio: float | None,
+        bear_ratio: float | None,
+    ):
+        self.bar_time = bar_time
+        self.bull_fading = bull_fading
+        self.bear_fading = bear_fading
+        self.bull_ratio = bull_ratio  # curr_avg / prev_avg (< threshold = fading)
+        self.bear_ratio = bear_ratio
+
+
+def compute_conviction_fading_detailed(
+    candles: list[tuple[datetime, float, float]],
+    sma_period: int = 10,
+    lookback: int = 5,
+    threshold: float = 0.7,
+) -> list[ConvictionFadingDetail]:
+    """
+    Compute conviction fading with ratios for diagnostic display.
+
+    Same logic as compute_conviction_fading but also returns the ratio
+    (curr_avg / prev_avg) so the UI can show how close to the threshold
+    the conviction is.
+
+    Returns:
+        List of ConvictionFadingDetail. Ratios are None when insufficient data.
+    """
+    if not candles:
+        return []
+
+    n = len(candles)
+    bull_bodies = [max(close - open_, 0.0) for _, open_, close in candles]
+    bear_bodies = [max(open_ - close, 0.0) for _, open_, close in candles]
+
+    avg_bull = compute_sma(bull_bodies, sma_period)
+    avg_bear = compute_sma(bear_bodies, sma_period)
+
+    min_bars = sma_period - 1 + lookback
+
+    result: list[ConvictionFadingDetail] = []
+    for i in range(n):
+        if i < min_bars or avg_bull[i] is None or avg_bull[i - lookback] is None:
+            result.append(ConvictionFadingDetail(candles[i][0], False, False, None, None))
+            continue
+
+        curr_bull = avg_bull[i]
+        prev_bull = avg_bull[i - lookback]
+        curr_bear = avg_bear[i]
+        prev_bear = avg_bear[i - lookback]
+        assert curr_bull is not None and prev_bull is not None
+        assert curr_bear is not None and prev_bear is not None
+
+        bull_fading = prev_bull > 0 and curr_bull < prev_bull * threshold
+        bear_fading = prev_bear > 0 and curr_bear < prev_bear * threshold
+
+        bull_ratio = (curr_bull / prev_bull) if prev_bull > 0 else None
+        bear_ratio = (curr_bear / prev_bear) if prev_bear > 0 else None
+
+        result.append(
+            ConvictionFadingDetail(candles[i][0], bull_fading, bear_fading, bull_ratio, bear_ratio)
+        )
+
+    return result
+
+
 def compute_ema(
     closes: list[float],
     period: int,

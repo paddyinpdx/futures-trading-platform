@@ -324,23 +324,6 @@ class ProfileConfigChangedEvent:
 
 
 @dataclass
-class MarketConditionsChangedEvent:
-    """
-    Market conditions changed - emitted when TradingView sends conditions update.
-
-    Publishers:
-        - handlers/alerts.py (MAC alert type)
-
-    Subscribers:
-        - WebSocket broadcast
-    """
-
-    ticker: str
-    conditions: dict[str, JsonValue]  # opinion_score, momentum, volatility, etc.
-    timestamp: datetime
-
-
-@dataclass
 class ZoneFilledEvent:
     """
     Zone filled - price filled an FVG or gap zone.

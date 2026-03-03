@@ -2,7 +2,7 @@
 Alerts Backfill Router
 
 Handles CSV file uploads for historical alert data ingestion.
-Supports trade_alerts, levels, zones, and conditions.
+Supports trade_alerts, levels, zones, and level_alerts.
 
 Trade alerts are stored as-is without qualification. Qualification happens
 when a backtest is run on the imported data.
@@ -23,7 +23,6 @@ from pydantic import BaseModel
 
 from context import invalidate_cache_for_date
 from domain.types import (
-    BackfillConditionRow,
     BackfillLevelAlertRow,
     BackfillLevelRow,
     BackfillRow,
@@ -47,7 +46,7 @@ def _clean_price(raw: str) -> Decimal:
 
 
 # Type definitions
-DataType = Literal["trade_alerts", "levels", "zones", "conditions", "level_alerts", "auto"]
+DataType = Literal["trade_alerts", "levels", "zones", "level_alerts", "auto"]
 
 # Source prefix to data type mapping for smart routing
 SOURCE_TO_TYPE: dict[str, DataType] = {
@@ -72,8 +71,6 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "RES": "zones",
     "SUPFILL": "zones",
     "RESFILL": "zones",
-    # Conditions
-    "COND": "conditions",
     # Level alerts (proximity alerts)
     "LVLALERT": "level_alerts",
 }
@@ -217,7 +214,6 @@ def parse_row_by_type(
     - trade_alerts: pipe-delimited message (parsed by alert_parser)
     - levels: timestamp,source,ticker,level_name,price,display_name
     - zones: timestamp,source,ticker,zone_name,top_price,bottom_price
-    - conditions: timestamp,source,ticker,condition_name,value
     - level_alerts: timestamp,source,ticker,level_name,level_price,current_price,distance,proximity_type
 
     The timestamp is the bar CLOSE time (when the alert was confirmed), embedded by Pine Script.
@@ -494,56 +490,6 @@ def parse_row_by_type(
             tv_alert_message=tv_alert_message,
         )
 
-    elif data_type == "conditions":
-        # Format: source,ticker,opinion,overext,mom,vol,price_dev,vol_surge,structure,time_mult,session_pct
-        #   [,adx,adx_exhausted,chop,bull_fading,bear_fading]  (optional new fields)
-        if len(parts) < 11:
-            raise ValueError(f"Expected at least 11 fields, got {len(parts)}")
-
-        source = parts[0]
-        ticker = normalize_ticker(parts[1])
-
-        try:
-            opinion_score = float(parts[2]) if parts[2] else None
-            overextension = float(parts[3]) if parts[3] else None
-            momentum_state = parts[4] if parts[4] else None
-            volatility_percentile = int(float(parts[5])) if parts[5] else None
-            price_deviation = float(parts[6]) if parts[6] else None
-            volume_surge = parts[7] == "1"
-            price_structure = parts[8] if parts[8] else None
-            time_multiplier = float(parts[9]) if parts[9] else None
-            session_progress = int(float(parts[10])) if parts[10] else None
-
-            # New fields (v26+): adx, adx_exhausted, choppiness, bull/bear conviction fading
-            adx = float(parts[11]) if len(parts) > 11 and parts[11] else None
-            adx_exhausted = parts[12] == "1" if len(parts) > 12 and parts[12] else None
-            choppiness = float(parts[13]) if len(parts) > 13 and parts[13] else None
-            bull_conviction_fading = parts[14] == "1" if len(parts) > 14 and parts[14] else None
-            bear_conviction_fading = parts[15] == "1" if len(parts) > 15 and parts[15] else None
-        except (ValueError, IndexError) as e:
-            raise ValueError(f"Invalid condition value: {e}")
-
-        return BackfillConditionRow(
-            created_at=timestamp,
-            ticker=ticker,
-            opinion_score=opinion_score,
-            overextension=overextension,
-            momentum_state=momentum_state,
-            volatility_percentile=volatility_percentile,
-            price_deviation=price_deviation,
-            volume_surge=volume_surge,
-            price_structure=price_structure,
-            time_multiplier=time_multiplier,
-            session_progress=session_progress,
-            source=source,
-            tv_alert_message=message,
-            adx=adx,
-            adx_exhausted=adx_exhausted,
-            choppiness=choppiness,
-            bull_conviction_fading=bull_conviction_fading,
-            bear_conviction_fading=bear_conviction_fading,
-        )
-
     elif data_type == "level_alerts":
         # New format: source,ticker,level_name,level_price,current_price,distance,proximity_type
         if len(parts) < 7:
@@ -675,7 +621,6 @@ async def clear_date_range_for_backfill(
     table_map: dict[str, tuple[str, str, bool]] = {
         "levels": ("levels", "created_at", True),
         "zones": ("zones", "created_at", False),  # zones doesn't have source column
-        "conditions": ("conditions", "created_at", True),
         "level_alerts": ("level_alerts", "created_at", True),
     }
 
@@ -737,7 +682,7 @@ async def insert_rows_by_type(
     Trade alerts are stored via AlertService (same code path as live alerts).
     Qualification happens when a backtest is run on the imported data.
     """
-    allowed_types = {"trade_alerts", "levels", "zones", "conditions", "level_alerts"}
+    allowed_types = {"trade_alerts", "levels", "zones", "level_alerts"}
     if row_type not in allowed_types:
         raise ValueError(f"Unsupported row_type: {row_type}")
 
@@ -824,44 +769,6 @@ async def insert_rows_by_type(
                     inserted += 1
                 else:
                     skipped_duplicates += 1
-
-    elif row_type == "conditions":
-        # Each row is already a complete conditions record (no pivoting needed)
-        for cond_row in cast(list[BackfillConditionRow], rows):
-            result = await repos.db.execute(
-                """
-                INSERT INTO conditions (
-                    created_at, ticker, opinion_score, overextension, momentum_state,
-                    volatility_percentile, price_deviation, volume_surge, price_structure,
-                    time_multiplier, session_progress, source, tv_alert_message,
-                    adx, adx_exhausted, choppiness, bull_conviction_fading, bear_conviction_fading
-                )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-                ON CONFLICT DO NOTHING
-                """,
-                cond_row["created_at"],
-                cond_row["ticker"],
-                cond_row["opinion_score"],
-                cond_row["overextension"],
-                cond_row["momentum_state"],
-                cond_row["volatility_percentile"],
-                cond_row["price_deviation"],
-                cond_row["volume_surge"],
-                cond_row["price_structure"],
-                cond_row["time_multiplier"],
-                cond_row["session_progress"],
-                cond_row["source"],
-                cond_row["tv_alert_message"],
-                cond_row["adx"],
-                cond_row["adx_exhausted"],
-                cond_row["choppiness"],
-                cond_row["bull_conviction_fading"],
-                cond_row["bear_conviction_fading"],
-            )
-            if "INSERT 0 1" in result:
-                inserted += 1
-            else:
-                skipped_duplicates += 1
 
     elif row_type == "level_alerts":
         for la_row in cast(list[BackfillLevelAlertRow], rows):

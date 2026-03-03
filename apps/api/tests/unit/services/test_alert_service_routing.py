@@ -3,7 +3,7 @@ Unit tests for alert service routing.
 
 Tests the complete flow from alert message to correct database table:
 - TRADE alerts (REV, REVM, FVGREV) → AlertRepository → trade_alerts table
-- CONTEXT alerts (KDL, POC, MA, FVG, COND) → AlertRepository/ZoneRepository → levels/zones/conditions tables
+- CONTEXT alerts (KDL, POC, MA, FVG) → AlertRepository/ZoneRepository → levels/zones tables
 - PROXIMITY alerts (unknown sources) → LevelAlertRepository → level_alerts table
 
 Following CLAUDE-testing.md guidelines:
@@ -17,7 +17,6 @@ Following CLAUDE-testing.md guidelines:
 import pytest
 
 from repositories.alerts import AlertRepository
-from repositories.conditions import ConditionsRepository
 
 
 class TestTradeAlertRouting:
@@ -109,8 +108,8 @@ class TestContextAlertRouting:
     """
     Test that CONTEXT alerts are stored correctly via repositories.
 
-    CONTEXT alert sources: KDL, POC, MA, RVW, 2DVW, FVGNEW, FVGFILL, COND
-    Target tables: levels, zones, conditions, gaps
+    CONTEXT alert sources: KDL, POC, MA, RVW, 2DVW, FVGNEW, FVGFILL
+    Target tables: levels, zones, gaps
     """
 
     @pytest.mark.asyncio
@@ -155,42 +154,6 @@ class TestContextAlertRouting:
             ticker,
         )
         assert level_alerts_count == 0, "MA level should NOT be in level_alerts table"
-
-    @pytest.mark.asyncio
-    async def test_conditions_stored_in_conditions_table(self, db):
-        """
-        COND (market conditions) alert should be stored in conditions table.
-        """
-        ticker = "SPX"
-        source = "COND"
-
-        repo = ConditionsRepository(db)
-        await repo.insert(
-            ticker=ticker,
-            opinion_score=6.5,
-            overextension=1.8,
-            momentum_state="BullAccel",
-            volatility_percentile=65,
-            price_deviation=1.2,
-            source=source,
-            tv_alert_message="COND|SPX|opinion:6.5|overext:1.8|mom:BullAccel|vol:65|price_dev:1.2",
-        )
-
-        # Verify in conditions table
-        row = await db.fetchrow(
-            "SELECT * FROM conditions WHERE ticker = $1 ORDER BY created_at DESC LIMIT 1",
-            ticker,
-        )
-        assert row is not None, "Conditions should be in conditions table"
-        assert float(row["opinion_score"]) == 6.5
-        assert row["momentum_state"] == "BullAccel"
-
-        # Verify NOT in trade_alerts table
-        trade_alerts_count = await db.fetchval(
-            "SELECT COUNT(*) FROM trade_alerts WHERE source = 'COND' AND ticker = $1",
-            ticker,
-        )
-        assert trade_alerts_count == 0, "Conditions should NOT be in trade_alerts table"
 
 
 class TestProximityAlertRouting:
@@ -433,7 +396,6 @@ class TestIsContextAlertRouting:
         context_messages = [
             "MA|MES|5m8EMA|6048.75",
             "KDL|SPX|prior_rth_high|6100.00",
-            "COND|SPX|opinion:6.5|overext:1.8",
             "SUP|MES!|6880.00|6920.00",
             "RES|MES!|6950.00|6975.00",
         ]
@@ -464,7 +426,6 @@ class TestServiceConsistency:
         "RVW",
         "2DVW",
         "PRICE",
-        "COND",
     }
 
     def test_trade_alert_service_handles_documented_sources(self):

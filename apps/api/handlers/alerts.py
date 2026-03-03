@@ -12,7 +12,7 @@ Event-driven flow for trade alerts:
 
 Alert routing:
     - TRADE alerts (REV, REVM, FVGREV) → TradeAlertService → trade_alerts table
-    - CONTEXT alerts (KDL, MPL, MA, etc.) → ContextAlertService → levels/zones/conditions tables
+    - CONTEXT alerts (KDL, MPL, MA, etc.) → ContextAlertService → levels/zones tables
     - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
 """
 
@@ -20,9 +20,7 @@ from datetime import datetime
 from typing import Literal, cast
 
 from domain.types import (
-    ConditionsInputDict,
     ContextAlertResult,
-    ParsedConditionsAlertDict,
     ParsedLevelsAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedZoneFillAlertDict,
@@ -126,50 +124,6 @@ async def handle_context_alert(
                 ticker, zone_type, float(top_price), float(bottom_price)
             )
         return {"status": "ok", "type": "zone_fill", "zone_type": zone_type or "unknown"}
-
-    # Handle market conditions (COND alerts)
-    if parsed["type"] == "market_conditions":
-        cond_parsed = cast(ParsedConditionsAlertDict, parsed)
-        # Build typed ConditionsInputDict from parsed data
-        conditions: ConditionsInputDict = {
-            "opinion_score": int(cond_parsed["opinion_score"]),
-            "overextension": str(cond_parsed["overextension"]),
-            "momentum_state": str(cond_parsed["momentum_state"]),
-            "volatility_percentile": int(cond_parsed["volatility_percentile"]),
-            "price_deviation": float(cond_parsed["price_deviation"]),
-        }
-        # Add optional fields if present
-        if "volume_surge" in cond_parsed:
-            conditions["volume_surge"] = cond_parsed["volume_surge"]
-        if "price_structure" in cond_parsed:
-            conditions["price_structure"] = (
-                str(cond_parsed["price_structure"]) if cond_parsed["price_structure"] else None
-            )
-        if "time_multiplier" in cond_parsed:
-            conditions["time_multiplier"] = (
-                float(cond_parsed["time_multiplier"]) if cond_parsed["time_multiplier"] else None
-            )
-        if "session_progress" in cond_parsed:
-            conditions["session_progress"] = (
-                int(cond_parsed["session_progress"]) if cond_parsed["session_progress"] else None
-            )
-        if "adx" in cond_parsed:
-            conditions["adx"] = float(cond_parsed["adx"])
-        if "adx_exhausted" in cond_parsed:
-            conditions["adx_exhausted"] = cond_parsed["adx_exhausted"]
-        if "choppiness" in cond_parsed:
-            conditions["choppiness"] = float(cond_parsed["choppiness"])
-        if "bull_conviction_fading" in cond_parsed:
-            conditions["bull_conviction_fading"] = cond_parsed["bull_conviction_fading"]
-        if "bear_conviction_fading" in cond_parsed:
-            conditions["bear_conviction_fading"] = cond_parsed["bear_conviction_fading"]
-
-        return await context_service.store_market_conditions(
-            ticker=ticker,
-            conditions=conditions,
-            source=str(parsed["source"]),
-            message=message,
-        )
 
     # Handle batch level updates (KDL/MPL)
     if parsed["type"] == "levels":

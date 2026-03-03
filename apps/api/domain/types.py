@@ -528,34 +528,6 @@ class ParsedPriceAlertDict(TypedDict):
     source: str  # "PRICE"
 
 
-class ParsedConditionsAlertDict(TypedDict, total=False):
-    """
-    Output of _parse_conditions_alert() for COND alerts.
-
-    Market conditions from COND alerts. type is always "market_conditions".
-    """
-
-    type: str  # "market_conditions"
-    ticker: str
-    opinion_score: float
-    overextension: float
-    momentum_state: str
-    volatility_percentile: int
-    price_deviation: float
-    source: str  # "COND"
-    # Optional fields (newer enhanced version)
-    volume_surge: bool
-    price_structure: str
-    time_multiplier: float
-    session_progress: int
-    # New condition metrics (for qualification gates)
-    adx: float
-    adx_exhausted: bool
-    choppiness: float
-    bull_conviction_fading: bool
-    bear_conviction_fading: bool
-
-
 # Union of all possible context alert return types
 ParsedContextAlertResult = Union[
     ParsedLevelsAlertDict,
@@ -564,7 +536,6 @@ ParsedContextAlertResult = Union[
     ParsedZoneFillAlertDict,
     ParsedSingleLevelAlertDict,
     ParsedPriceAlertDict,
-    ParsedConditionsAlertDict,
 ]
 
 
@@ -831,50 +802,6 @@ class ConditionRow(TypedDict, total=False):
     bear_conviction_fading: Optional[bool]
 
 
-class ConditionSummaryRow(TypedDict, total=False):
-    """Condition row for API queries (from get_conditions)."""
-
-    id: UUID
-    ticker: str
-    timestamp: datetime  # Aliased from created_at
-    opinion_score: Decimal
-    overextension: Optional[Decimal]
-    momentum_state: Optional[str]
-    volatility_percentile: Optional[int]
-    price_deviation: Optional[Decimal]
-    volume_surge: bool
-    price_structure: Optional[str]
-    time_multiplier: Optional[Decimal]
-    session_progress: Optional[int]
-    source: Optional[str]
-    adx: Optional[Decimal]
-    adx_exhausted: Optional[bool]
-    choppiness: Optional[Decimal]
-    bull_conviction_fading: Optional[bool]
-    bear_conviction_fading: Optional[bool]
-
-
-class ConditionAtTimeRow(TypedDict, total=False):
-    """Condition snapshot at a specific time (from get_at_time/get_latest)."""
-
-    ticker: str
-    opinion_score: Decimal
-    overextension: Optional[Decimal]
-    momentum_state: Optional[str]
-    volatility_percentile: Optional[int]
-    price_deviation: Optional[Decimal]
-    volume_surge: bool
-    price_structure: Optional[str]
-    time_multiplier: Optional[Decimal]
-    session_progress: Optional[int]
-    created_at: datetime
-    adx: Optional[Decimal]
-    adx_exhausted: Optional[bool]
-    choppiness: Optional[Decimal]
-    bull_conviction_fading: Optional[bool]
-    bear_conviction_fading: Optional[bool]
-
-
 # =============================================================================
 # Trade Log TypedDicts
 # =============================================================================
@@ -1134,8 +1061,8 @@ class LevelCongestionGateConfigDict(TypedDict, total=False):
     absorption_crosses: int  # Default: 3 (0 = disabled)
 
 
-class ConvictionFadingGateConfigDict(TypedDict, total=False):
-    """Conviction fading gate configuration."""
+class OpposingConvictionGateConfigDict(TypedDict, total=False):
+    """Opposing conviction gate configuration."""
 
     enabled: bool  # Default: False
 
@@ -1159,7 +1086,7 @@ class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
     level_congestion: LevelCongestionGateConfigDict
-    conviction_fading: ConvictionFadingGateConfigDict
+    opposing_conviction: OpposingConvictionGateConfigDict
     rev_counter_fvgrev: RevCounterFvgrevGateConfigDict
     consecutive_loss_pause: ConsecutiveLossPauseGateConfigDict
 
@@ -1427,53 +1354,26 @@ class GapMetadataDict(TypedDict, total=False):
     fill_price: float
 
 
-class ConditionsInputDict(TypedDict, total=False):
-    """Input dict for storing market conditions (COND alerts)."""
+class OpposingConvictionDetailsDict(TypedDict, total=False):
+    """Detailed opposing conviction data for qualification_details display."""
 
-    opinion_score: int
-    overextension: str
-    momentum_state: str
-    volatility_percentile: int
-    price_deviation: float
-    volume_surge: Optional[bool]
-    price_structure: Optional[str]
-    time_multiplier: Optional[float]
-    session_progress: Optional[int]
-    adx: Optional[float]
-    adx_exhausted: Optional[bool]
-    choppiness: Optional[float]
-    bull_conviction_fading: Optional[bool]
-    bear_conviction_fading: Optional[bool]
+    bull_fading: bool
+    bear_fading: bool
+    bull_ratio: Optional[float]  # curr_avg / prev_avg (< threshold = fading)
+    bear_ratio: Optional[float]
+    threshold: float
+    candle_time: str  # ISO format
 
 
 class MarketConditionsDict(TypedDict, total=False):
-    """Market conditions from COND indicator for qualification.
+    """Market conditions for qualification.
 
-    Note: Fields come from both the conditions table (created_at, ticker, etc.)
-    and computed values (opinion_score, momentum_state, etc.).
+    CF (conviction fading) is computed from 5-min candle body sizes.
     """
 
-    # Database fields
-    ticker: str
-    created_at: datetime  # When the conditions were recorded
-
-    # Computed/transformed fields used by qualifier
-    volatility_percentile: int
-    momentum_state: str  # "BullAccel", "BullDecel", "BearAccel", "BearDecel", etc.
-    opinion_score: float  # Numeric score (e.g., 6.5)
-    opinion: Optional[str]  # Categorical: "prime", "developing", "weak", or None
-    overextension: Optional[float]  # Numeric (sigma), e.g., 2.0 for extreme, 1.5 for high
-    freight_train: bool
-    deceleration: bool
-    direction: Optional[str]  # "bullish", "bearish", or None
-    price_structure: Optional[str]  # "TrendingUp", "TrendingDown", "Ranging", etc.
-    last_condition: str  # For display
-    # New condition metrics (for qualification gates)
-    adx: Optional[float]
-    adx_exhausted: Optional[bool]
-    choppiness: Optional[float]
     bull_conviction_fading: Optional[bool]
     bear_conviction_fading: Optional[bool]
+    opposing_conviction_details: OpposingConvictionDetailsDict
 
 
 # =============================================================================
@@ -1639,29 +1539,6 @@ class BackfillZoneRow(TypedDict):
     tv_alert_message: str
 
 
-class BackfillConditionRow(TypedDict):
-    """Parsed condition from CSV backfill."""
-
-    created_at: datetime
-    ticker: str
-    opinion_score: Optional[float]
-    overextension: Optional[float]
-    momentum_state: Optional[str]
-    volatility_percentile: Optional[int]
-    price_deviation: Optional[float]
-    volume_surge: bool
-    price_structure: Optional[str]
-    time_multiplier: Optional[float]
-    session_progress: Optional[int]
-    source: str
-    tv_alert_message: str
-    adx: Optional[float]
-    adx_exhausted: Optional[bool]
-    choppiness: Optional[float]
-    bull_conviction_fading: Optional[bool]
-    bear_conviction_fading: Optional[bool]
-
-
 class BackfillLevelAlertRow(TypedDict):
     """Parsed level alert (proximity alert) from CSV backfill."""
 
@@ -1787,23 +1664,6 @@ class ZoneLikeDict(TypedDict, total=False):
     health: float
 
 
-class TimeContextConditionDict(TypedDict):
-    """Market condition data pre-loaded in TimeContext for backtesting."""
-
-    timestamp: datetime
-    ticker: str
-    volatility_percentile: Optional[int]
-    opinion_score: Optional[float]
-    overextension: Optional[float]
-    momentum_state: Optional[str]
-    price_structure: Optional[str]
-    adx: Optional[float]
-    adx_exhausted: Optional[bool]
-    choppiness: Optional[float]
-    bull_conviction_fading: Optional[bool]
-    bear_conviction_fading: Optional[bool]
-
-
 class CacheStatsDict(TypedDict):
     """Cache statistics from TimeContext cache."""
 
@@ -1817,6 +1677,5 @@ BackfillRow = Union[
     BackfillTradeAlertRow,
     BackfillLevelRow,
     BackfillZoneRow,
-    BackfillConditionRow,
     BackfillLevelAlertRow,
 ]

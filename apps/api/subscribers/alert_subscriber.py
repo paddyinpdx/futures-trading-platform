@@ -153,7 +153,6 @@ class AlertQualifierSubscriber:
         """
         from repositories.alerts import AlertRepository
         from utils.qual_batch import record_alert_meta
-        from repositories.conditions import ConditionsRepository
         from repositories.levels import LevelRepository
         from repositories.zones import ZoneRepository
 
@@ -558,39 +557,48 @@ class AlertQualifierSubscriber:
             if event.time_context:
                 levels = event.time_context.get_levels(context_ticker)
                 fvg_zones = event.time_context.get_active_zones(context_ticker)
-                mc = event.time_context.get_market_conditions(context_ticker)
-                market_conditions = cast(MarketConditionsDict, mc) if mc else None
                 price_series = event.time_context.prices
                 alert_time_val = event.time_context.current_time
 
-                # Inject dynamically computed conviction fading for backtest path.
-                # Overrides DB-sourced values and provides CF data for dates before
-                # the COND indicator started sending conviction fields (2025-12-16).
-                bull_f, bear_f = event.time_context.get_computed_conviction_fading(context_ticker)
-                if bull_f is not None or bear_f is not None:
-                    if market_conditions is None:
-                        market_conditions = cast(MarketConditionsDict, {})
-                    market_conditions["bull_conviction_fading"] = bull_f
-                    market_conditions["bear_conviction_fading"] = bear_f
+                # Compute conviction fading from price data (no COND indicator dependency)
+                cf_detail = event.time_context.get_computed_conviction_fading_detailed(
+                    context_ticker
+                )
+                if cf_detail is not None and (
+                    cf_detail.bull_fading is not None or cf_detail.bear_fading is not None
+                ):
+                    market_conditions = cast(MarketConditionsDict, {})
+                    market_conditions["bull_conviction_fading"] = cf_detail.bull_fading
+                    market_conditions["bear_conviction_fading"] = cf_detail.bear_fading
+                    market_conditions["opposing_conviction_details"] = {
+                        "bull_fading": cf_detail.bull_fading,
+                        "bear_fading": cf_detail.bear_fading,
+                        "bull_ratio": round(cf_detail.bull_ratio, 2)
+                        if cf_detail.bull_ratio is not None
+                        else None,
+                        "bear_ratio": round(cf_detail.bear_ratio, 2)
+                        if cf_detail.bear_ratio is not None
+                        else None,
+                        "threshold": 0.7,
+                        "candle_time": cf_detail.bar_time.isoformat(),
+                    }
             else:
                 # Live mode - query database via repositories
                 level_repo = LevelRepository(db_pool)
                 zone_repo = ZoneRepository(db_pool)
-                conditions_repo = ConditionsRepository(db_pool)
                 levels = await level_repo.get_levels_as_dict(context_ticker)
 
                 # Inject computed daily MAs into levels (live mode)
                 # Daily MAs are computed from price data, not stored in DB
                 from context.time import _load_daily_closes, compute_daily_ma_levels
 
-                from datetime import date as date_type
+                from datetime import timedelta
 
-                today = date_type.today()
-                daily_closes = await _load_daily_closes(
-                    db_pool, context_ticker, today, pytz.timezone(TIMEZONE_PT)
-                )
+                pt_tz = pytz.timezone(TIMEZONE_PT)
+                today = datetime.now(pt_tz).date()
+                daily_closes = await _load_daily_closes(db_pool, context_ticker, today, pt_tz)
                 if daily_closes:
-                    session_start = datetime.now(pytz.timezone(TIMEZONE_PT)).replace(
+                    session_start = datetime.now(pt_tz).replace(
                         hour=0, minute=0, second=0, microsecond=0
                     )
                     daily_ma_levels = compute_daily_ma_levels(
@@ -616,33 +624,43 @@ class AlertQualifierSubscriber:
                     }
                     for z in zones
                 ]
-                conditions_row = await conditions_repo.get_latest(context_ticker)
-                market_conditions = (
-                    cast(MarketConditionsDict, dict(conditions_row)) if conditions_row else None
-                )
-                # Fetch price series for level freshness scoring
+                # Load today + yesterday prices for CF warmup (need 14 five-min candles = 70 min)
                 price_repo = PriceRepository(db_pool)
-                price_rows = await price_repo.get_prices_for_date(context_ticker, today)
-                price_series = [(row["timestamp"], row["price"]) for row in price_rows]
+                yesterday = today - timedelta(days=1)
+                yesterday_rows = await price_repo.get_prices_for_date(context_ticker, yesterday)
+                today_rows = await price_repo.get_prices_for_date(context_ticker, today)
+                price_series = [(row["timestamp"], row["price"]) for row in yesterday_rows] + [
+                    (row["timestamp"], row["price"]) for row in today_rows
+                ]
                 alert_time_val = event.timestamp
 
-                # Compute conviction fading from price ticks (same as backtest path).
-                # Replaces dependency on COND indicator for CF data.
+                # Compute conviction fading from price ticks (no COND indicator dependency)
                 from utils.indicators import (
                     build_candle_open_close_from_ticks,
-                    compute_conviction_fading,
+                    compute_conviction_fading_detailed,
                 )
 
                 if price_series:
                     candles = build_candle_open_close_from_ticks(price_series, 5)
                     if candles:
-                        cf_results = compute_conviction_fading(candles)
+                        cf_results = compute_conviction_fading_detailed(candles)
                         if cf_results:
-                            _, bull_f, bear_f = cf_results[-1]
-                            if market_conditions is None:
-                                market_conditions = cast(MarketConditionsDict, {})
-                            market_conditions["bull_conviction_fading"] = bull_f
-                            market_conditions["bear_conviction_fading"] = bear_f
+                            cf_detail = cf_results[-1]
+                            market_conditions = cast(MarketConditionsDict, {})
+                            market_conditions["bull_conviction_fading"] = cf_detail.bull_fading
+                            market_conditions["bear_conviction_fading"] = cf_detail.bear_fading
+                            market_conditions["opposing_conviction_details"] = {
+                                "bull_fading": cf_detail.bull_fading,
+                                "bear_fading": cf_detail.bear_fading,
+                                "bull_ratio": round(cf_detail.bull_ratio, 2)
+                                if cf_detail.bull_ratio is not None
+                                else None,
+                                "bear_ratio": round(cf_detail.bear_ratio, 2)
+                                if cf_detail.bear_ratio is not None
+                                else None,
+                                "threshold": 0.7,
+                                "candle_time": cf_detail.bar_time.isoformat(),
+                            }
 
             # Create fresh qualifier with current settings (no caching)
             qualifier = self._create_qualifier(settings, profile_config_service.system_config)

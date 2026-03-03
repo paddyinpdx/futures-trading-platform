@@ -136,8 +136,8 @@ class TestDataCompletenessAssessment:
         """Trace shows all data available when all data present."""
         levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}, "poc": {"price": 6050.0}}
         conditions: MarketConditionsDict = {
-            "volatility_percentile": 50,
-            "momentum_state": "BullAccel",
+            "bull_conviction_fading": False,
+            "bear_conviction_fading": True,
         }
 
         effect = self._run_trace(qualifier, levels, conditions, [])
@@ -147,7 +147,8 @@ class TestDataCompletenessAssessment:
 
     def test_missing_levels(self, qualifier: TradeAlertQualifier):
         """Reports missing levels when none provided."""
-        effect = self._run_trace(qualifier, {}, {"volatility_percentile": 50}, [])
+        conditions: MarketConditionsDict = {"bull_conviction_fading": False}
+        effect = self._run_trace(qualifier, {}, conditions, [])
 
         assert "Missing" in effect
         assert "levels" in effect
@@ -158,8 +159,8 @@ class TestDataCompletenessAssessment:
             "5m8EMA": {"price": 6100.0},
             "D21EMA": {"price": 6050.0},
         }
-
-        effect = self._run_trace(qualifier, levels, {"volatility_percentile": 50}, [])
+        conditions: MarketConditionsDict = {"bull_conviction_fading": False}
+        effect = self._run_trace(qualifier, levels, conditions, [])
 
         assert "Missing" in effect
         assert "static_levels" in effect
@@ -176,7 +177,7 @@ class TestDataCompletenessAssessment:
     def test_zones_optional(self, qualifier: TradeAlertQualifier):
         """Zones are optional - not reported as missing when empty."""
         levels: LevelsDict = {"prior_rth_high": {"price": 6100.0}}
-        conditions: MarketConditionsDict = {"volatility_percentile": 50}
+        conditions: MarketConditionsDict = {"bull_conviction_fading": False}
 
         effect = self._run_trace(qualifier, levels, conditions, [])
 

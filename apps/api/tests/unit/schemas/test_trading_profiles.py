@@ -13,6 +13,7 @@ from schemas.trading_profiles import (
     QualificationSettings,
     ProfileSettings,
     TimeWindow,
+    TradeGatesSettings,
 )
 
 
@@ -275,3 +276,28 @@ class TestProfileSettingsIntegration:
         )
 
         assert settings.qualification.alert_types.rev.enabled is True
+
+
+class TestGateSettingsBackwardCompat:
+    """Backward compatibility for gate key renames."""
+
+    def test_old_conviction_fading_key_silently_dropped(self):
+        """Old profiles with conviction_fading key should load without error.
+
+        TradeGatesSettings has extra='ignore', so unknown keys are dropped.
+        After the DB migration renames the key, this covers any edge case
+        where an unmigrated profile is loaded.
+        """
+        gates = TradeGatesSettings.model_validate(
+            {
+                "conviction_fading": {"enabled": True},
+                "opposing_conviction": {"enabled": False},
+            }
+        )
+        # Old key silently ignored, new key used
+        assert gates.opposing_conviction.enabled is False
+
+    def test_opposing_conviction_gate_parses(self):
+        """New opposing_conviction gate key parses correctly."""
+        gates = TradeGatesSettings.model_validate({"opposing_conviction": {"enabled": True}})
+        assert gates.opposing_conviction.enabled is True

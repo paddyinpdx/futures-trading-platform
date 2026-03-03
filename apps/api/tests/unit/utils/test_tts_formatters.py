@@ -75,12 +75,26 @@ class TestFormatQualificationResultForTts:
         msg = format_qualification_result_for_tts("REV", None, "max_trades", qualified=False)
         assert msg == "REV trade alert ignored. Maximum open trades reached."
 
-    def test_conviction_fading_gate_says_blocked(self):
-        """Gate rejection (conviction_fading) → 'blocked'."""
+    def test_opposing_conviction_bulls_still_strong_blocked(self):
+        """Gate rejection (opposing_conviction:bulls_still_strong) → 'blocked'."""
         msg = format_qualification_result_for_tts(
-            "REV", "bearish", "conviction_fading", qualified=False
+            "REV", "bearish", "opposing_conviction:bulls_still_strong", qualified=False
         )
-        assert msg == "REV bearish trade alert blocked. Conviction not fading."
+        assert msg == "REV bearish trade alert blocked. Bulls still strong."
+
+    def test_opposing_conviction_bears_still_strong_blocked(self):
+        """Gate rejection (opposing_conviction:bears_still_strong) → 'blocked'."""
+        msg = format_qualification_result_for_tts(
+            "REV", "bullish", "opposing_conviction:bears_still_strong", qualified=False
+        )
+        assert msg == "REV bullish trade alert blocked. Bears still strong."
+
+    def test_opposing_conviction_generic_fallback_blocked(self):
+        """Generic opposing_conviction reason (no colon suffix) → 'blocked'."""
+        msg = format_qualification_result_for_tts(
+            "REV", "bearish", "opposing_conviction", qualified=False
+        )
+        assert msg == "REV bearish trade alert blocked. Opposing conviction not weakening."
 
     def test_disqualified_unknown_reason_says_ignored(self):
         """Unknown reasons default to 'ignored' (not a known gate)."""

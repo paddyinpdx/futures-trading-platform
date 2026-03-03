@@ -29,7 +29,6 @@ class TestBackfillCSVRouting:
     - REV -> trade_alerts table
     - KDL, POC, RVW, 2DVW -> levels table
     - FVG -> zones table
-    - COND -> conditions table
     """
 
     def _create_csv_content(self, rows: list[str]) -> str:

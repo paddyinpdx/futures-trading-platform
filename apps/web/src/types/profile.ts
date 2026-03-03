@@ -85,7 +85,7 @@ export interface TradingProfileSettings {
       freight_train?: { enabled: boolean }
       choppiness?: { enabled: boolean; max_choppiness?: number }
       adx_exhaustion?: { enabled: boolean }
-      conviction_fading?: { enabled: boolean }
+      opposing_conviction?: { enabled: boolean }
       level_congestion?: { enabled: boolean }
       consecutive_loss_pause?: {
         enabled: boolean

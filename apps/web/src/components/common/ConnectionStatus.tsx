@@ -170,17 +170,8 @@ function DataHealthTooltip(
         </div>
       </div>
 
-      {/* Conditions (auto-calculated) & Zones */}
+      {/* Zones */}
       <div className='space-y-0.5'>
-        {(health.conditions.auto_calculated ?? []).map(name => (
-          <div key={name} className='flex items-center justify-between gap-3 text-xs'>
-            <div className='flex items-center gap-1.5'>
-              <StatusDot status='ok' />
-              <span className='text-blue-200'>{name}</span>
-            </div>
-            <span className='text-blue-300/50 text-[10px]'>auto-calculated</span>
-          </div>
-        ))}
         <div className='flex items-center justify-between gap-3 text-xs'>
           <div className='flex items-center gap-1.5'>
             <StatusDot status={health.zones.status} />

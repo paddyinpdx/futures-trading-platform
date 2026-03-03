@@ -18,7 +18,6 @@ from .alerts import AlertRepository
 from .backtest_runs import BacktestRunRepository
 from .base import BaseRepository as BaseRepository  # Re-exported
 from .base import DbConnection
-from .conditions import ConditionsRepository
 from .data import DataRepository
 from .events import EventRepository
 from .gaps import GapRepository
@@ -42,7 +41,6 @@ class Repositories:
         self._gaps: Optional[GapRepository] = None
         self._alerts: Optional[AlertRepository] = None
         self._trades: Optional[TradeRepository] = None
-        self._conditions: Optional[ConditionsRepository] = None
         self._data: Optional[DataRepository] = None
         self._trading_profiles: Optional[TradingProfileRepository] = None
         self._backtest_runs: Optional[BacktestRunRepository] = None
@@ -81,12 +79,6 @@ class Repositories:
         if self._trades is None:
             self._trades = TradeRepository(self.db)
         return self._trades
-
-    @property
-    def conditions(self) -> ConditionsRepository:
-        if self._conditions is None:
-            self._conditions = ConditionsRepository(self.db)
-        return self._conditions
 
     @property
     def data(self) -> DataRepository:

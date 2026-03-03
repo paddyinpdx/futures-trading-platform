@@ -214,10 +214,6 @@ export function useWebSocket() {
       },
 
       // Market Events
-      MarketConditionsChangedEvent: () => {
-        // Conditions are displayed via REST API fetch, no action needed
-      },
-
       GapDetectedEvent: (data) => {
         const newGap = {
           ticker: data.ticker,

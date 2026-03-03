@@ -62,7 +62,6 @@ export interface AlertsHealth {
   overall_status: 'ok' | 'warning' | 'degraded' | 'error'
   /** Levels availability by source (KDL, POC, MA, RVW, 2DVW) */
   levels: Record<string, DataHealthCheck>
-  conditions: DataHealthCheck
   zones: DataHealthCheck
   warnings: string[]
 }

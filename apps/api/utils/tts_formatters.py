@@ -16,11 +16,14 @@ _SOURCE_NAMES: dict[str, str] = {
 }
 
 # Skip reason code → spoken phrase
+# Full colon-separated reasons are checked first, then base reason as fallback
 _SKIP_REASON_SPEECH: dict[str, str] = {
     "outside_allowed_window": "outside its allowed trading window",
     "max_trades": "maximum open trades reached",
     "level_congestion": "level congestion ahead",
-    "conviction_fading": "conviction not fading",
+    "opposing_conviction:bulls_still_strong": "bulls still strong",
+    "opposing_conviction:bears_still_strong": "bears still strong",
+    "opposing_conviction": "opposing conviction not weakening",
     "alert_type_disabled": "alert type disabled",
     "alert_ticker_mismatch": "ticker mismatch",
     "daily_loss_limit_reached": "daily loss limit reached",
@@ -31,7 +34,7 @@ _SKIP_REASON_SPEECH: dict[str, str] = {
 _GATE_REASONS: frozenset[str] = frozenset(
     {
         "level_congestion",
-        "conviction_fading",
+        "opposing_conviction",
     }
 )
 
@@ -79,9 +82,11 @@ def format_qualification_result_for_tts(
     if qualified:
         return f"{source}{dir_str} trade alert qualified."
 
-    # Extract base reason (strip any colon-separated details)
+    # Check full reason first (e.g. "opposing_conviction:bulls_still_strong"), then base
     base_reason = reason.split(":")[0] if reason else "unknown"
-    spoken = _SKIP_REASON_SPEECH.get(base_reason, base_reason.replace("_", " "))
+    spoken = _SKIP_REASON_SPEECH.get(reason) or _SKIP_REASON_SPEECH.get(
+        base_reason, base_reason.replace("_", " ")
+    )
     verb = "blocked" if base_reason in _GATE_REASONS else "ignored"
     return f"{source}{dir_str} trade alert {verb}. {spoken.capitalize()}."
 

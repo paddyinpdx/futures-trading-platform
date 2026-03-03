@@ -99,8 +99,8 @@ function getEnabledAlertTypes(configSnapshot: Record<string, unknown>): string[]
 
 /**
  * Convert a nested override object back to dot-notation text for the textarea.
- * E.g., { qualification: { gates: { conviction_fading: { enabled: true } } } }
- * becomes "qualification.gates.conviction_fading.enabled: true"
+ * E.g., { qualification: { gates: { opposing_conviction: { enabled: true } } } }
+ * becomes "qualification.gates.opposing_conviction.enabled: true"
  */
 function overrideToText(override: Record<string, unknown>): string {
   const lines: string[] = []
@@ -985,7 +985,7 @@ export function Backtest() {
                         value={slot.overrideText}
                         onChange={(e) => store.setRunSlot(variationIndex, { overrideText: e.target.value })}
                         disabled={loading}
-                        placeholder="stop_loss_points: 3.0&#10;conviction_fading: false"
+                        placeholder="stop_loss_points: 3.0&#10;opposing_conviction: false"
                         rows={3}
                         className={`flex-1 min-w-[350px] font-mono text-xs p-2 border rounded bg-background resize-y placeholder:text-muted-foreground/30 placeholder:italic ${
                           parseError ? 'border-red-500' : 'border-border'

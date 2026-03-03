@@ -1046,26 +1046,23 @@ class TestDayCheckResultFormatLog:
         assert "on_low" not in log
         assert "prior_halfback" not in log
 
-    def test_format_log_conditions_and_zones(self):
-        """Always ends with conditions and zones segments."""
-        # Conditions present
+    def test_format_log_cf_and_zones(self):
+        """Always ends with CF auto-calculated and zones segments."""
         result = _make_day_check(
-            conditions=ConditionsCheckResult(status="ok", has_data=True),
             zones=ZonesCheckResult(status="ok", nearby_count=3, total_count=5, threshold=50),
         )
         log = result.format_log()
 
-        assert "Conditions ok" in log
+        assert "CF auto-calculated" in log
         assert "Zones: 3/5" in log
 
-        # Conditions missing
+        # Different zone counts
         result2 = _make_day_check(
-            conditions=ConditionsCheckResult(status="error", has_data=False),
             zones=ZonesCheckResult(status="ok", nearby_count=0, total_count=0, threshold=50),
         )
         log2 = result2.format_log()
 
-        assert "Conditions missing" in log2
+        assert "CF auto-calculated" in log2
         assert "Zones: 0/0" in log2
 
 

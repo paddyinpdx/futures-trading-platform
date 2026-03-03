@@ -292,13 +292,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
                   <div className="grid grid-cols-3 gap-x-4 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <StatusDot status={day.conditions.status} />
-                        <span className="text-muted-foreground">Conditions</span>
-                      </div>
-                      <span className="text-muted-foreground/50 text-[10px]">COND</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
                         <StatusDot status={day.zones.status} />
                         <span className="text-muted-foreground">Zones</span>
                       </div>

@@ -658,17 +658,17 @@ export function TradingProfiles() {
                     </TooltipProvider>
                   </div>
 
-                  {/* Conviction Fading */}
+                  {/* Opposing Conviction */}
                   <div className='flex items-center gap-3 min-h-[32px]'>
                     <input
                       type='checkbox'
-                      checked={editedSettings.qualification?.gates?.conviction_fading?.enabled
+                      checked={editedSettings.qualification?.gates?.opposing_conviction?.enabled
                         ?? false}
                       onChange={(e) =>
                         updateQualification({
                           gates: {
                             ...editedSettings.qualification?.gates,
-                            conviction_fading: {
+                            opposing_conviction: {
                               enabled: e.target.checked,
                             },
                           },
@@ -676,10 +676,10 @@ export function TradingProfiles() {
                       className='h-4 w-4'
                     />
                     <Label
-                      path='qualification.gates.conviction_fading'
+                      path='qualification.gates.opposing_conviction'
                       className='text-sm font-medium text-white w-40'
                     >
-                      Conviction Fading
+                      Opposing Conviction
                     </Label>
                     <TooltipProvider>
                       <Tooltip>
@@ -689,12 +689,12 @@ export function TradingProfiles() {
                           </span>
                         </TooltipTrigger>
                         <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Conviction Fading Gate</p>
+                          <p className='font-medium mb-1'>Opposing Conviction Gate</p>
                           <p>
-                            Blocks trades when opposing conviction is NOT fading. Bullish trades
-                            require bear_conviction_fading = true (bears losing steam). Bearish
-                            trades require bull_conviction_fading = true. Uses COND indicator's
-                            conviction fading booleans. Missing data = pass.
+                            Blocks trades when the opposing side's conviction (candle body sizes) is
+                            not weakening. For bullish trades, bears must be weakening. For bearish
+                            trades, bulls must be weakening. Computed from 5-min candle body SMA
+                            ratios.
                           </p>
                         </TooltipContent>
                       </Tooltip>

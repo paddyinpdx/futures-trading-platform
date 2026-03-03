@@ -10,7 +10,6 @@ Subscribers:
 - TradeAlertStoredEvent: Alert qualification (AlertQualifierSubscriber)
 - TradeAlertQualifiedEvent: Trade opening (TradeOpeningSubscriber), Frontend notifications
 - TradeAlertDisqualifiedEvent: Frontend notifications
-- MarketConditionsChangedEvent: Dashboard updates
 - ProfileConfigChangedEvent: Config reload, TTS
 - GapDetectedEvent: Frontend notifications
 
@@ -43,7 +42,6 @@ from .price_subscriber import (
     # Config handlers
     ProfileConfigChangedSubscriber,
     # Market handlers
-    MarketConditionsChangedSubscriber,
     GapDetectedSubscriber,
     # Registration
     register_subscribers,
@@ -72,7 +70,6 @@ __all__ = [
     # Config handlers
     "ProfileConfigChangedSubscriber",
     # Market handlers
-    "MarketConditionsChangedSubscriber",
     "GapDetectedSubscriber",
     # Registration
     "register_subscribers",

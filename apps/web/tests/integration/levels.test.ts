@@ -70,32 +70,3 @@ describe('Zones API', () => {
     }
   })
 })
-
-describe('Conditions API', () => {
-  beforeAll(async () => {
-    const isAvailable = await checkTestBackend()
-    if (!isAvailable) {
-      throw new Error('Test backend not available')
-    }
-  })
-
-  it('should return current conditions', async () => {
-    const response = await fetch(`${TEST_API_BASE}/conditions/current?ticker=SPX&limit=10`)
-    expect(response.ok).toBe(true)
-
-    const data = await response.json()
-    expect(data).toHaveProperty('items')
-    expect(data).toHaveProperty('count')
-    expect(Array.isArray(data.items)).toBe(true)
-  })
-
-  it('should return condition thresholds', async () => {
-    const response = await fetch(`${TEST_API_BASE}/conditions/thresholds`)
-    expect(response.ok).toBe(true)
-
-    const data = await response.json()
-    expect(data).toHaveProperty('volatility')
-    expect(data).toHaveProperty('overextension')
-    expect(data).toHaveProperty('opinion_score')
-  })
-})

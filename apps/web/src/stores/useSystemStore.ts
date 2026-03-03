@@ -8,7 +8,6 @@ type TabType =
   | 'levels'
   | 'zones'
   | 'gaps'
-  | 'conditions'
   | 'backtest'
   | 'profiles'
 

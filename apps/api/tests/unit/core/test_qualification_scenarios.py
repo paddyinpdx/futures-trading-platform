@@ -324,7 +324,7 @@ class TestMultipleGatesScenarios:
         """All gates enabled but all conditions are favorable."""
         q = _make_qualifier(
             {
-                "conviction_fading": {"enabled": True},
+                "opposing_conviction": {"enabled": True},
             }
         )
         result = _qualify(
@@ -338,7 +338,7 @@ class TestMultipleGatesScenarios:
         """Successful qualification includes a trace."""
         q = _make_qualifier(
             {
-                "conviction_fading": {"enabled": True},
+                "opposing_conviction": {"enabled": True},
             }
         )
         result = _qualify(
@@ -352,10 +352,10 @@ class TestMultipleGatesScenarios:
         """Blocked qualification includes a trace."""
         q = _make_qualifier(
             {
-                "conviction_fading": {"enabled": True},
+                "opposing_conviction": {"enabled": True},
             }
         )
-        # Conviction fading gate blocks REV when opposing conviction is NOT fading
+        # Opposing conviction gate blocks REV when opposing conviction is NOT fading
         result = _qualify(
             q,
             direction="bullish",
@@ -367,3 +367,75 @@ class TestMultipleGatesScenarios:
         )
         assert result.action == "skip"
         assert result.qualification_trace is not None
+
+    def test_opposing_conviction_bullish_blocked_skip_reason(self):
+        """Bullish REV blocked by bears_still_strong has correct skip_reason and tags."""
+        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={"bear_conviction_fading": False},
+        )
+        assert result.action == "skip"
+        assert result.skip_reason == "opposing_conviction:bears_still_strong"
+        assert "gate:opposing_conviction:blocked:bears_still_strong" in result.tags
+
+    def test_opposing_conviction_bearish_blocked_skip_reason(self):
+        """Bearish REV blocked by bulls_still_strong has correct skip_reason and tags."""
+        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            alert_source="REV",
+            market_conditions={"bull_conviction_fading": False},
+        )
+        assert result.action == "skip"
+        assert result.skip_reason == "opposing_conviction:bulls_still_strong"
+        assert "gate:opposing_conviction:blocked:bulls_still_strong" in result.tags
+
+    def test_opposing_conviction_details_in_to_dict(self):
+        """Blocked result includes opposing_conviction_details in to_dict() output."""
+        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bear_conviction_fading": False,
+                "opposing_conviction_details": {
+                    "bull_fading": True,
+                    "bear_fading": False,
+                    "bull_ratio": 0.5,
+                    "bear_ratio": 1.2,
+                    "threshold": 0.7,
+                    "candle_time": "2026-02-04T10:00:00",
+                },
+            },
+        )
+        d = result.to_dict()
+        assert "opposing_conviction_details" in d
+        assert d["opposing_conviction_details"]["bear_fading"] is False
+
+    def test_opposing_conviction_details_on_qualified_result(self):
+        """Qualifying result also includes opposing_conviction_details when available."""
+        q = _make_qualifier({"opposing_conviction": {"enabled": True}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bear_conviction_fading": True,  # fading → passes
+                "opposing_conviction_details": {
+                    "bull_fading": False,
+                    "bear_fading": True,
+                    "bull_ratio": 1.1,
+                    "bear_ratio": 0.5,
+                    "threshold": 0.7,
+                    "candle_time": "2026-02-04T10:00:00",
+                },
+            },
+        )
+        assert result.action == "trade"
+        d = result.to_dict()
+        assert "opposing_conviction_details" in d

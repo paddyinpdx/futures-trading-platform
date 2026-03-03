@@ -8,7 +8,6 @@ Subscribers:
 - PriceUpdatedEvent: WebSocket broadcast, trade monitoring, positions snapshot
 - Trade lifecycle events: WebSocket broadcast, TTS announcements
 - TradeAlertQualifiedEvent/TradeAlertDisqualifiedEvent: Frontend notifications
-- MarketConditionsChangedEvent: Dashboard updates
 - ProfileConfigChangedEvent: Config reload, TTS
 - GapDetectedEvent: Frontend notifications
 
@@ -34,7 +33,6 @@ from services.broadcaster import send_to_frontend, should_suppress_broadcast
 from events import (
     EventBus,
     GapDetectedEvent,
-    MarketConditionsChangedEvent,
     PriceUpdatedEvent,
     ProfileConfigChangedEvent,
     TradeAlertDisqualifiedEvent,
@@ -707,24 +705,6 @@ class ProfileConfigChangedSubscriber:
 # =============================================================================
 
 
-class MarketConditionsChangedSubscriber:
-    """Broadcasts market conditions updates to WebSocket clients."""
-
-    async def handle(self, event: MarketConditionsChangedEvent) -> None:
-        """Broadcast market conditions to dashboard."""
-        if should_suppress_broadcast():
-            return
-
-        try:
-            conditions_data = {
-                **event.conditions,
-                "timestamp": event.timestamp.isoformat(),
-            }
-            await send_to_frontend("MarketConditionsChangedEvent", conditions_data)
-        except Exception as e:  # noqa: BLE001 - event handler boundary
-            log_error(f"Error broadcasting market conditions: {e}")
-
-
 class GapDetectedSubscriber:
     """Forwards gap detection events to frontend."""
 
@@ -861,11 +841,6 @@ def register_subscribers(
     )
 
     # Market event subscribers (skip_during_backtest — not fired during backtest)
-    market_conditions = MarketConditionsChangedSubscriber()
-    event_bus.subscribe(
-        "MarketConditionsChangedEvent", market_conditions.handle, skip_during_backtest=True
-    )
-
     gap_detected = GapDetectedSubscriber()
     event_bus.subscribe("GapDetectedEvent", gap_detected.handle, skip_during_backtest=True)
 
@@ -873,7 +848,7 @@ def register_subscribers(
         "Event subscribers registered: PriceUpdatedEvent, TradePendingEvent, "
         "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeScaleOutEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
-        "ProfileConfigChangedEvent, MarketConditionsChangedEvent, GapDetectedEvent, "
+        "ProfileConfigChangedEvent, GapDetectedEvent, "
         "PositionReconciliationSubscriber"
     )
 

@@ -116,21 +116,12 @@ def mock_zone_repo():
 
 
 @pytest.fixture
-def mock_conditions_repo():
-    """Mock ConditionsRepository."""
-    repo = MagicMock()
-    repo.get_latest = AsyncMock(return_value={})
-    return repo
-
-
-@pytest.fixture
 def service_with_mocks(
     mock_db_pool,
     mock_alert_repo,
     mock_trade_repo,
     mock_level_repo,
     mock_zone_repo,
-    mock_conditions_repo,
 ):
     """Create service with mocked dependencies but real qualifier.
 
@@ -156,10 +147,6 @@ def service_with_mocks(
                 "services.alert_processing.ZoneRepository",
                 return_value=mock_zone_repo,
             ),
-            patch(
-                "services.alert_processing.ConditionsRepository",
-                return_value=mock_conditions_repo,
-            ),
         ):
             service = TradeAlertProcessingService(
                 mock_db_pool, system_config, None, qualification_config
@@ -170,7 +157,6 @@ def service_with_mocks(
         service.trade_repo = mock_trade_repo
         service.level_repo = mock_level_repo
         service.zone_repo = mock_zone_repo
-        service.conditions_repo = mock_conditions_repo
 
         # Mock the Repositories container for open trade queries
         mock_repos_container = MagicMock()
@@ -198,9 +184,6 @@ def create_patches(market_hours=True, max_open_trades=3, last_entry_time_during_
     mock_zone_repo = MagicMock()
     mock_zone_repo.get_current_zones = AsyncMock(return_value=[])
 
-    mock_conditions_repo = MagicMock()
-    mock_conditions_repo.get_latest = AsyncMock(return_value={})
-
     return [
         patch(
             "services.alert_processing.LevelRepository",
@@ -209,10 +192,6 @@ def create_patches(market_hours=True, max_open_trades=3, last_entry_time_during_
         patch(
             "services.alert_processing.ZoneRepository",
             return_value=mock_zone_repo,
-        ),
-        patch(
-            "services.alert_processing.ConditionsRepository",
-            return_value=mock_conditions_repo,
         ),
         patch(
             "services.alert_processing.is_market_open",

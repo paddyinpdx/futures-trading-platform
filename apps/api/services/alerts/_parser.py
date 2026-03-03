@@ -7,7 +7,7 @@ Parses incoming TradingView webhook alerts:
 
 Alert Categories:
 - TRADE: REV, REVM, FVGREV (actionable, may trigger trades)
-- CONTEXT: KDL, POC, MA, RVW, DVW, COND, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
+- CONTEXT: KDL, POC, MA, RVW, DVW, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
@@ -26,7 +26,6 @@ from typing import Optional
 from domain.types import (
     GapMetadataDict,
     LevelPriceEntryDict,
-    ParsedConditionsAlertDict,
     ParsedContextAlertResult,
     ParsedLevelsAlertDict,
     ParsedPriceAlertDict,
@@ -172,7 +171,6 @@ def parse_context_alert(
     - MA|MES1!|5m8EMA|6048.75             (Moving Average)
     - RVW|MES1!|D|6045.25                 (Rolling VWAP)
     - 2DVW|MES1!|6042.75                  (2-Day VWAP)
-    - COND|SPX|Fade Longs|8.5|PRIME|...  (Conditions/Reversal Setup)
 
     Args:
         message: Raw alert message
@@ -239,10 +237,6 @@ def parse_context_alert(
     # Price update (for trade management)
     elif alert_type == "PRICE":
         result = _parse_price_alert(ticker, parts[2:], message)
-
-    # Conditions (reversal setup conditions)
-    elif alert_type == "COND":
-        result = _parse_conditions_alert(ticker, parts[2:], message)
 
     else:
         log_warning(f"Skipping unknown context alert type: {alert_type}. Message: {message}")
@@ -615,72 +609,6 @@ def _parse_price_alert(
         price=price,
         source="PRICE",
     )
-
-
-def _parse_conditions_alert(
-    ticker: str, parts: list[str], message: str = ""
-) -> Optional[ParsedConditionsAlertDict]:
-    """
-    Parse COND alert (market conditions).
-
-    Format: COND|ticker|opinion:6.5|overext:1.8|mom:BearDecel|vol:65|price_dev:1.2
-    """
-    if not parts or ":" not in parts[0]:
-        log_warning(f"Skipping invalid COND alert: expected key:value format. Message: {message}")
-        return None
-
-    metrics: dict[str, str] = {}
-    for part in parts:
-        if ":" in part:
-            key, value = part.split(":", 1)
-            metrics[key] = value
-
-    # Validate required fields
-    required = ["opinion", "overext", "mom", "vol", "price_dev"]
-    if not all(k in metrics for k in required):
-        log_warning(
-            f"Skipping invalid COND alert: missing required fields. Got: {list(metrics.keys())}. Message: {message}"
-        )
-        return None
-
-    try:
-        result: ParsedConditionsAlertDict = {
-            "type": "market_conditions",
-            "ticker": ticker,
-            "opinion_score": float(metrics["opinion"]),
-            "overextension": float(metrics["overext"]),
-            "momentum_state": metrics["mom"],
-            "volatility_percentile": int(metrics["vol"]),
-            "price_deviation": float(metrics["price_dev"]),
-            "source": "COND",
-        }
-
-        # Optional fields (new in enhanced version)
-        if "vol_surge" in metrics:
-            result["volume_surge"] = metrics["vol_surge"] == "1"
-        if "structure" in metrics:
-            result["price_structure"] = metrics["structure"]
-        if "time_mult" in metrics:
-            result["time_multiplier"] = float(metrics["time_mult"])
-        if "session_pct" in metrics:
-            result["session_progress"] = int(metrics["session_pct"])
-
-        # New condition metrics (for qualification gates)
-        if "adx" in metrics:
-            result["adx"] = float(metrics["adx"])
-        if "adx_exhausted" in metrics:
-            result["adx_exhausted"] = metrics["adx_exhausted"] == "1"
-        if "chop" in metrics:
-            result["choppiness"] = float(metrics["chop"])
-        if "bull_fading" in metrics:
-            result["bull_conviction_fading"] = metrics["bull_fading"] == "1"
-        if "bear_fading" in metrics:
-            result["bear_conviction_fading"] = metrics["bear_fading"] == "1"
-
-        return result
-    except (ValueError, KeyError) as e:
-        log_warning(f"Skipping invalid COND alert values: {e}. Message: {message}")
-        return None
 
 
 def parse_trade_alert(message: str) -> ParsedTradeAlertDict:

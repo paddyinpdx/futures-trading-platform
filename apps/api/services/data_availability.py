@@ -38,7 +38,6 @@ if TYPE_CHECKING:
 
 from domain.types import JsonValue, LevelLookupDict, TradeAlertForBacktest, ZoneSummaryRow
 from repositories.alerts import AlertRepository
-from repositories.conditions import ConditionsRepository
 from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
 from schemas.trading_profiles import ExitSettings, ProfileSettings
@@ -56,22 +55,11 @@ if TYPE_CHECKING:
 # This file defines staleness thresholds, conditions fields, and check logic.
 
 # Staleness thresholds (minutes) during market hours
-STALE_THRESHOLD_CONDITIONS = 10  # Conditions should update every ~5 min
 STALE_THRESHOLD_DYNAMIC_LEVELS = 5  # EMAs should update frequently
 
 # Default zone proximity threshold for data availability checks.
 # Matches ZONE_HEALTH_MAX_DISTANCE constant in _qualification.py (50.0).
 ZONE_PROXIMITY_THRESHOLD = 50
-
-# Market Conditions fields
-CONDITIONS_FIELDS = [
-    "volatility_percentile",  # Blocker if too low
-    "momentum_state",  # Freight train penalty / deceleration boost
-    "opinion_score",  # Prime/developing/weak adjustments
-    "overextension",  # Rubber band boost
-]
-REQUIRED_CONDITIONS = ["volatility_percentile", "momentum_state"]
-OPTIONAL_CONDITIONS = ["opinion_score", "overextension"]
 
 
 # =============================================================================
@@ -235,8 +223,7 @@ class DayCheckResult:
             if source not in self.levels:
                 parts.append(f"{source} auto-calculated")
 
-        cond_str = "ok" if self.conditions.has_data else "missing"
-        parts.append(f"Conditions {cond_str}")
+        parts.append("CF auto-calculated")
         parts.append(f"Zones: {self.zones.nearby_count}/{self.zones.total_count}")
 
         return "Context: " + " | ".join(parts)
@@ -311,32 +298,10 @@ async def check_latest(
             stale_minutes=max_stale_minutes,
         )
 
-    # Check conditions - get LATEST conditions (use full-day window so
-    # staleness is assessed here, not pre-filtered by the repository)
-    conditions_data = await repos.conditions.get_latest(ticker, max_age_minutes=1440)
-    has_conditions = conditions_data is not None
-
-    stale_minutes = None
-    last_updated = None
-    if has_conditions and should_check_staleness and conditions_data is not None:
-        conditions_created_at: datetime | None = conditions_data.get("created_at")
-        if isinstance(conditions_created_at, datetime):
-            stale_minutes = int(
-                (now - conditions_created_at.astimezone(now.tzinfo)).total_seconds() / 60
-            )
-            last_updated = conditions_created_at.isoformat()
-
-    conditions_status = _determine_conditions_status(
-        has_conditions,
-        stale_minutes if should_check_staleness else None,
-        STALE_THRESHOLD_CONDITIONS,
-    )
-
+    # Conviction fading is auto-calculated from price data (no COND indicator dependency)
     conditions_result = ConditionsCheckResult(
-        status=conditions_status,
-        has_data=has_conditions,
-        stale_minutes=stale_minutes if should_check_staleness else None,
-        last_updated=last_updated,
+        status="ok",
+        has_data=True,
     )
 
     # Check zones - get CURRENT active zones
@@ -400,14 +365,10 @@ async def check_day(
             expected=expected_levels,
         )
 
-    # Check conditions - did conditions exist for this date?
-    has_conditions = await repos.conditions.has_conditions_for_date(ticker, check_date)
-
-    conditions_status = _determine_conditions_status(has_conditions)
-
+    # Conviction fading is auto-calculated from price data (no COND indicator dependency)
     conditions_result = ConditionsCheckResult(
-        status=conditions_status,
-        has_data=has_conditions,
+        status="ok",
+        has_data=True,
     )
 
     # Check zones - get zones that were active on this date
@@ -479,19 +440,6 @@ def _determine_level_status(
     if present_count >= expected_count // 2:
         return "warning"
     return "error"
-
-
-def _determine_conditions_status(
-    has_conditions: bool,
-    stale_minutes: int | None = None,
-    stale_threshold: int = 10,
-) -> str:
-    """Determine status for conditions check."""
-    if not has_conditions:
-        return "error"
-    if stale_minutes is not None and stale_minutes > stale_threshold:
-        return "warning"
-    return "ok"
 
 
 def filter_zones_by_proximity(
@@ -693,7 +641,6 @@ class DataType(str, Enum):
     LEVELS = "levels"
     ZONES = "zones"
     TRADE_ALERTS = "trade_alerts"
-    CONDITIONS = "conditions"  # Market conditions for qualification
 
 
 class AvailabilityStatus(str, Enum):
@@ -920,15 +867,6 @@ def extract_requirements_from_profile(
             priority=Priority.EXIT_CONDITIONS,
         )
         requirements[(req.data_type, req.ticker, req.name)] = req
-
-    # Market conditions are required for qualification (volatility, momentum, etc.)
-    req = DataRequirement(
-        data_type=DataType.CONDITIONS,
-        ticker=position_ticker,
-        source="qualification.conditions",
-        priority=Priority.EXIT_CONDITIONS,
-    )
-    requirements[(req.data_type, req.ticker, req.name)] = req
 
     # FVG zones are optional but used for proximity qualification
     req = DataRequirement(
@@ -1274,45 +1212,6 @@ async def _check_zone_availability(
     )
 
 
-async def _check_conditions_availability(
-    db_pool: "asyncpg.Pool[asyncpg.Record]",
-    ticker: str,
-    start_date: date,
-    end_date: date,
-) -> AvailabilityResult:
-    """Check if market conditions data exists for the date range."""
-    conditions_repo = ConditionsRepository(db_pool)
-    days_with_data = await conditions_repo.count_days_with_conditions(ticker, start_date, end_date)
-    expected_days = _count_trading_days(start_date, end_date, ticker)
-
-    if expected_days == 0:
-        status = AvailabilityStatus.OK
-        coverage = 100.0
-    elif days_with_data == 0:
-        status = AvailabilityStatus.MISSING
-        coverage = 0.0
-    elif days_with_data >= expected_days * 0.8:
-        status = AvailabilityStatus.OK
-        coverage = min(100.0, (days_with_data / expected_days) * 100)
-    else:
-        status = AvailabilityStatus.PARTIAL
-        coverage = (days_with_data / expected_days) * 100
-
-    return AvailabilityResult(
-        requirement=DataRequirement(
-            data_type=DataType.CONDITIONS,
-            ticker=ticker,
-            source="",
-        ),
-        status=status,
-        available=days_with_data,
-        expected=expected_days,
-        missing=max(0, expected_days - days_with_data),
-        coverage_pct=coverage,
-        details=f"Conditions data for {days_with_data}/{expected_days} days",
-    )
-
-
 def get_enabled_source_ticker_pairs(
     profile_settings: ProfileSettings,
 ) -> set[tuple[str, str]]:
@@ -1554,10 +1453,6 @@ async def check_backtest_requirements(
             result = await _check_trade_alerts_availability(
                 db_pool, req.ticker, start_date, end_date, usable_alert_pairs
             )
-            result.requirement = req
-
-        elif req.data_type == DataType.CONDITIONS:
-            result = await _check_conditions_availability(db_pool, req.ticker, start_date, end_date)
             result.requirement = req
 
         else:

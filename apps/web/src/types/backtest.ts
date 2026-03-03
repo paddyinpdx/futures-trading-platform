@@ -138,7 +138,6 @@ export interface ContextDataDay {
   date: string
   overall_status: 'ok' | 'warning' | 'degraded' | 'error'
   levels: Record<string, DataHealthCheck>
-  conditions: DataHealthCheck
   zones: DataHealthCheck
 }
 

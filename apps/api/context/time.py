@@ -26,7 +26,6 @@ from domain.types import (
     ActiveZoneDict,
     CacheStatsDict,
     LevelLookupDict,
-    TimeContextConditionDict,
     TimeContextLevelDict,
     TimeContextZoneDict,
 )
@@ -36,6 +35,8 @@ from utils.logger import log_debug
 if TYPE_CHECKING:
     import asyncpg
     import pytz
+
+    from utils.indicators import ConvictionFadingDetail
 
 # =============================================================================
 # TimeContext Cache for Backtesting
@@ -165,8 +166,6 @@ class TimeContext:
     prices: list[tuple[datetime, float]] = field(default_factory=list)
     levels: list[TimeContextLevelDict] = field(default_factory=list)
     zones: list[TimeContextZoneDict] = field(default_factory=list)
-    market_conditions: list[TimeContextConditionDict] = field(default_factory=list)
-
     # Pre-loaded warmup prices from previous days (for EMA seeding)
     warmup_prices: list[tuple[datetime, float]] = field(default_factory=list)
 
@@ -198,8 +197,6 @@ class TimeContext:
     )
     # Timestamps extracted from zones for bisect on created_at
     _zone_created_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
-    # Timestamps extracted from market_conditions for bisect
-    _condition_timestamps: list[datetime] = field(default_factory=list, init=False, repr=False)
     # Parallel timestamp lists for computed EMA series
     _computed_emas_ts: dict[str, list[datetime]] = field(
         default_factory=dict, init=False, repr=False
@@ -225,9 +222,6 @@ class TimeContext:
 
         # Zone created_at timestamps (zones are sorted by created_at)
         self._zone_created_ts = [z["created_at"] for z in self.zones]
-
-        # Condition timestamps (conditions are sorted by timestamp)
-        self._condition_timestamps = [mc["timestamp"] for mc in self.market_conditions]
 
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
@@ -487,51 +481,6 @@ class TimeContext:
                     )
                 )
         return active
-
-    def get_market_conditions(self, ticker: str) -> Optional[TimeContextConditionDict]:
-        """
-        Get market conditions at current simulation time.
-
-        Args:
-            ticker: Ticker symbol
-
-        Returns:
-            Market conditions dict or None
-        """
-        if ticker != self.ticker:
-            return None
-
-        if not self.current_time or not self._condition_timestamps:
-            return None
-
-        idx = bisect_right(self._condition_timestamps, self.current_time) - 1
-        if idx < 0:
-            return None
-        return self.market_conditions[idx]
-
-    def get_market_conditions_at(
-        self, ts: datetime, ticker: str
-    ) -> Optional[TimeContextConditionDict]:
-        """
-        Get market conditions at a specific timestamp.
-
-        Args:
-            ts: Timestamp to look up
-            ticker: Ticker symbol
-
-        Returns:
-            Market conditions dict or None
-        """
-        if ticker != self.ticker:
-            return None
-
-        if not self._condition_timestamps:
-            return None
-
-        idx = bisect_right(self._condition_timestamps, ts) - 1
-        if idx < 0:
-            return None
-        return self.market_conditions[idx]
 
     def get_computed_ema(self, ticker: str, timeframe: str, period: int) -> Optional[float]:
         """
@@ -794,55 +743,73 @@ class TimeContext:
             (bull_conviction_fading, bear_conviction_fading) at current_time,
             or (None, None) if insufficient data.
         """
-        if ticker != self.ticker:
+        detail = self.get_computed_conviction_fading_detailed(ticker)
+        if detail is None:
             return None, None
+        return detail.bull_fading, detail.bear_fading
+
+    def get_computed_conviction_fading_detailed(
+        self, ticker: str
+    ) -> "Optional[ConvictionFadingDetail]":
+        """
+        Compute conviction fading with ratio details at current_time.
+
+        Returns ConvictionFadingDetail with bull/bear ratios for diagnostics,
+        or None if insufficient data.
+        """
+        if ticker != self.ticker:
+            return None
 
         if not self.current_time or not self.prices:
-            return None, None
+            return None
 
-        from utils.indicators import build_candle_open_close_from_ticks, compute_conviction_fading
+        from utils.indicators import (
+            ConvictionFadingDetail,
+            build_candle_open_close_from_ticks,
+            compute_conviction_fading_detailed,
+        )
 
-        cache_key_bull = "cf_bull_fading"
-        cache_key_bear = "cf_bear_fading"
+        cache_key = "cf_detailed"
 
-        if cache_key_bull not in self._computed_emas:
+        if cache_key not in self._computed_emas:
             all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
             candles = build_candle_open_close_from_ticks(all_prices, 5)
 
             if not candles:
-                return None, None
+                return None
 
-            cf_series = compute_conviction_fading(candles)
+            cf_series = compute_conviction_fading_detailed(candles)
 
-            bull_series: list[tuple[datetime, float]] = []
-            bear_series: list[tuple[datetime, float]] = []
-            bull_ts: list[datetime] = []
-            bear_ts: list[datetime] = []
-            for bar_time, bull_f, bear_f in cf_series:
-                bull_series.append((bar_time, 1.0 if bull_f else 0.0))
-                bear_series.append((bar_time, 1.0 if bear_f else 0.0))
-                bull_ts.append(bar_time)
-                bear_ts.append(bar_time)
+            # Store as list of (timestamp, detail_object) for bisect
+            ts_list: list[datetime] = []
+            detail_list: list[ConvictionFadingDetail] = []
+            for detail in cf_series:
+                ts_list.append(detail.bar_time)
+                detail_list.append(detail)
 
-            self._computed_emas[cache_key_bull] = bull_series
-            self._computed_emas_ts[cache_key_bull] = bull_ts
-            self._computed_emas[cache_key_bear] = bear_series
-            self._computed_emas_ts[cache_key_bear] = bear_ts
+            # Use _computed_emas for timestamp list (bisect index)
+            # Store detail objects separately in _computed_emas dict using a special key
+            self._computed_emas_ts[cache_key] = ts_list
+            self._computed_emas[cache_key] = [
+                (d.bar_time, 0.0) for d in detail_list
+            ]  # placeholder for ts check
+            # Store actual detail objects via a module-level cache since _computed_emas
+            # expects list[tuple[datetime, float]]. Use object reference via list.
+            self._cf_details_cache = detail_list
 
-        # Bisect lookup for bull
-        bull_series = self._computed_emas[cache_key_bull]
-        bear_series = self._computed_emas[cache_key_bear]
-        if not bull_series:
-            return None, None
+        ts_list = self._computed_emas_ts.get(cache_key, [])
+        if not ts_list:
+            return None
 
-        ts_list = self._computed_emas_ts[cache_key_bull]
         idx = bisect_right(ts_list, self.current_time) - 1
         if idx < 0:
-            return None, None
+            return None
 
-        bull_val = bull_series[idx][1] > 0.5
-        bear_val = bear_series[idx][1] > 0.5
-        return bull_val, bear_val
+        detail_list = getattr(self, "_cf_details_cache", [])
+        if idx >= len(detail_list):
+            return None
+
+        return detail_list[idx]
 
     def get_computed_vwap_band(self, ticker: str, anchor_type: str, band: str) -> Optional[float]:
         """
@@ -1043,7 +1010,6 @@ async def load_time_context(
             prices=cached.prices,
             levels=cached.levels,
             zones=cached.zones,
-            market_conditions=cached.market_conditions,
             warmup_prices=cached.warmup_prices,
             daily_closes=cached.daily_closes,
             price_volumes=cached.price_volumes,
@@ -1175,68 +1141,11 @@ async def load_time_context(
         for row in zones_raw
     ]
 
-    # Load market conditions
-    # SPX has no volume data, so conditions are reported under MES (ES futures proxy)
-    # Try SPX first, fall back to MES
-    conditions_tickers = [ticker]
-    if ticker == "SPX":
-        conditions_tickers = ["SPX", "MES"]
-
-    conditions_raw = []
-    conditions_ticker = ticker
-    cond_start, cond_end = date_to_utc_range(backtest_date, tz)
-    for ct in conditions_tickers:
-        conditions_raw = await db_pool.fetch(
-            """
-            SELECT
-                created_at as timestamp,
-                volatility_percentile,
-                opinion_score,
-                overextension,
-                momentum_state,
-                price_structure,
-                adx,
-                adx_exhausted,
-                choppiness,
-                bull_conviction_fading,
-                bear_conviction_fading
-            FROM conditions
-            WHERE ticker = $1
-              AND created_at >= $2 AND created_at < $3
-            ORDER BY created_at
-            """,
-            ct,
-            cond_start,
-            cond_end,
-        )
-        if conditions_raw:
-            conditions_ticker = ct
-            break
-
-    market_conditions: list[TimeContextConditionDict] = [
-        TimeContextConditionDict(
-            timestamp=row["timestamp"],
-            ticker=conditions_ticker,
-            volatility_percentile=row["volatility_percentile"],
-            opinion_score=float(row["opinion_score"]) if row["opinion_score"] else None,
-            overextension=float(row["overextension"]) if row["overextension"] else None,
-            momentum_state=row["momentum_state"],
-            price_structure=row["price_structure"],
-            adx=float(row["adx"]) if row["adx"] is not None else None,
-            adx_exhausted=row["adx_exhausted"],
-            choppiness=float(row["choppiness"]) if row["choppiness"] is not None else None,
-            bull_conviction_fading=row["bull_conviction_fading"],
-            bear_conviction_fading=row["bear_conviction_fading"],
-        )
-        for row in conditions_raw
-    ]
-
     context = TimeContext(
         ticker=ticker,
         prices=prices,
         levels=levels,
         zones=zones,
-        market_conditions=market_conditions,
         warmup_prices=warmup_prices,
         daily_closes=daily_closes,
         price_volumes=price_volumes,

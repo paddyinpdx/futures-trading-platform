@@ -29,7 +29,6 @@ CONTEXT_ALERT_SOURCES = {
     "RVW",  # Rolling VWAP
     "2DVW",  # 2-Day VWAP
     "PRICE",  # Price updates
-    "COND",  # Market conditions
 }
 
 # Backwards compatibility alias (will be removed in future)

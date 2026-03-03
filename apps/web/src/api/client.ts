@@ -6,7 +6,6 @@ import type {
   BacktestRequest,
   BacktestRun,
   BacktestRunListResponse,
-  Condition,
   DataAvailabilityResponse,
   Level,
   MarketStatus,
@@ -464,22 +463,6 @@ class KeryxAPI {
     }
     const response = await this.request<{ items: Zone[]; count: number }>(path)
     return response.items
-  }
-
-  async getConditions(ticker: string, limit = 100): Promise<Condition[]> {
-    const response = await this.request<{ items: Condition[]; count: number }>(
-      `/conditions/current?ticker=${ticker}&limit=${limit}`,
-    )
-    return response.items
-  }
-
-  async getConditionsCriteria(): Promise<{
-    volatility: { excellent_threshold: number }
-    overextension: { high_threshold: number; extreme_threshold: number }
-    opinion_score: { prime_threshold: number; developing_threshold: number; weak_threshold: number }
-    price_deviation: { significant_threshold: number }
-  }> {
-    return this.request('/conditions/thresholds')
   }
 
   // Backtest

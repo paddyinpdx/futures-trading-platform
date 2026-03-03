@@ -21,8 +21,8 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'past_last_entry_time_during_rth') {
     return { text: 'past last entry time', color: 'text-amber-400' }
   }
-  if (reason.startsWith('conviction_fading')) {
-    return { text: 'conviction fading', color: 'text-orange-400' }
+  if (reason.startsWith('opposing_conviction')) {
+    return { text: 'opposing conviction', color: 'text-orange-400' }
   }
   if (reason.includes('congestion')) {
     return { text: 'level congestion', color: 'text-yellow-400' }
@@ -386,6 +386,37 @@ export function AlertCard({ alert }: AlertCardProps) {
                     </Tooltip>
                   </TooltipProvider>
                 )
+                : qualificationDetails?.opposing_conviction_details
+                ? (() => {
+                  const cf = qualificationDetails.opposing_conviction_details as {
+                    bull_ratio: number | null
+                    bear_ratio: number | null
+                    candle_time: string
+                  }
+                  const candleTime = cf.candle_time
+                    ? new Date(cf.candle_time).toLocaleTimeString('en-US', {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                    : null
+                  return (
+                    <>
+                      <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
+                        {reasonDisplay.text}
+                      </span>
+                      <span className='text-xs whitespace-nowrap text-zinc-400'>
+                        {cf.bear_ratio != null && `bear ${Math.round(cf.bear_ratio * 100)}%`}
+                        {cf.bear_ratio != null && cf.bull_ratio != null && ' · '}
+                        {cf.bull_ratio != null && `bull ${Math.round(cf.bull_ratio * 100)}%`}
+                      </span>
+                      {candleTime && (
+                        <span className='text-xs whitespace-nowrap text-zinc-500'>
+                          @ {candleTime}
+                        </span>
+                      )}
+                    </>
+                  )
+                })()
                 : (
                   <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
                     {reasonDisplay.text}

@@ -30,7 +30,6 @@ export type WebSocketEventType =
   | 'TradeAlertQualifiedEvent'
   | 'TradeAlertDisqualifiedEvent'
   // Market Events
-  | 'MarketConditionsChangedEvent'
   | 'GapDetectedEvent'
   | 'GapFilledEvent'
   | 'ZoneFilledEvent'
@@ -246,17 +245,6 @@ export interface TradeAlertDisqualifiedEventData {
 // Market Events
 // =============================================================================
 
-export type MomentumState = 'BullAccel' | 'BullDecel' | 'BearAccel' | 'BearDecel'
-
-export interface MarketConditionsChangedEventData {
-  ticker?: string
-  opinion_score: number
-  momentum_state?: MomentumState
-  volatility_percentile?: number
-  timestamp: string
-  [key: string]: unknown
-}
-
 export type GapType = 'gap_up' | 'gap_down'
 
 export interface GapDetectedEventData {
@@ -343,7 +331,6 @@ export interface WebSocketMessageHandlers {
   TradeAlertQualifiedEvent?: (data: TradeAlertQualifiedEventData) => void
   TradeAlertDisqualifiedEvent?: (data: TradeAlertDisqualifiedEventData) => void
   // Market Events
-  MarketConditionsChangedEvent?: (data: MarketConditionsChangedEventData) => void
   GapDetectedEvent?: (data: GapDetectedEventData) => void
   GapFilledEvent?: (data: GapFilledEventData) => void
   ZoneFilledEvent?: (data: ZoneFilledEventData) => void

@@ -139,10 +139,10 @@ class LevelCongestionGateSettings(BaseModel):
     )
 
 
-class ConvictionFadingGateSettings(BaseModel):
-    """Conviction fading gate - blocks trades when opposing conviction is NOT fading."""
+class OpposingConvictionGateSettings(BaseModel):
+    """Opposing conviction gate - blocks trades when the opposing side's conviction is not weakening."""
 
-    enabled: bool = Field(False, description="Enable conviction fading gate")
+    enabled: bool = Field(False, description="Enable opposing conviction gate")
 
 
 class ConsecutiveLossPauseGateSettings(BaseModel):
@@ -173,8 +173,8 @@ class TradeGatesSettings(BaseModel):
     level_congestion: LevelCongestionGateSettings = Field(
         default_factory=lambda: LevelCongestionGateSettings(enabled=False)
     )
-    conviction_fading: ConvictionFadingGateSettings = Field(
-        default_factory=lambda: ConvictionFadingGateSettings(enabled=False)
+    opposing_conviction: OpposingConvictionGateSettings = Field(
+        default_factory=lambda: OpposingConvictionGateSettings(enabled=False)
     )
     consecutive_loss_pause: ConsecutiveLossPauseGateSettings = Field(
         default_factory=lambda: ConsecutiveLossPauseGateSettings(enabled=False)
@@ -400,7 +400,7 @@ class ManagementSettings(BaseModel):
     )
     rev_as_exit_skip_gates: bool = Field(
         default=False,
-        description="When true, REV-as-exit bypasses qualification gates (conviction fading, "
+        description="When true, REV-as-exit bypasses qualification gates (opposing conviction, "
         "level congestion, allowed windows). When false, only qualified REV alerts trigger exits.",
     )
 

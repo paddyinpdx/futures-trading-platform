@@ -63,19 +63,6 @@ class TestAccountsAPI:
         assert isinstance(data["accounts"], list)
 
 
-class TestConditionsAPI:
-    """Tests for conditions endpoints."""
-
-    @pytest.mark.asyncio
-    async def test_get_current_conditions(self, client):
-        """GET conditions/current?ticker=SPX - market conditions"""
-        response = await client.get("conditions/current", params={"ticker": "SPX"})
-
-        assert response.status_code == 200
-        response.json()
-        # Returns conditions object or null
-
-
 class TestBacktestAPI:
     """Tests for backtest endpoints."""
 

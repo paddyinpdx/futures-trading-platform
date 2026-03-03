@@ -56,22 +56,6 @@ class TestTimeContextCrossTickerLookup:
                     "invalidated_at": None,
                 },
             ],
-            market_conditions=[
-                {
-                    "timestamp": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
-                    "ticker": "MES",
-                    "volatility_percentile": 50,
-                    "opinion_score": 0.8,
-                    "momentum_state": "BullAccel",
-                    "overextension": None,
-                    "price_structure": "TrendingUp",
-                    "adx": None,
-                    "adx_exhausted": None,
-                    "choppiness": None,
-                    "bull_conviction_fading": None,
-                    "bear_conviction_fading": None,
-                },
-            ],
         )
         return tc
 
@@ -100,19 +84,6 @@ class TestTimeContextCrossTickerLookup:
         tc = self._make_time_context()
         zones = tc.get_active_zones("SPX")
         assert zones == []
-
-    def test_get_market_conditions_with_matching_ticker_returns_data(self):
-        """get_market_conditions('MES') should return conditions."""
-        tc = self._make_time_context()
-        conditions = tc.get_market_conditions("MES")
-        assert conditions is not None
-        assert conditions["opinion_score"] == 0.8
-
-    def test_get_market_conditions_with_wrong_ticker_returns_none(self):
-        """get_market_conditions('SPX') should return None when TimeContext has MES."""
-        tc = self._make_time_context()
-        conditions = tc.get_market_conditions("SPX")
-        assert conditions is None
 
 
 class TestAlertSubscriberUsesPositionTicker:
