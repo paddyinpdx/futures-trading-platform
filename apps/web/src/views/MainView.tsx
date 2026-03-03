@@ -21,8 +21,6 @@ export function MainView() {
   const {
     activeTab,
     setActiveTab,
-    activeProfileName,
-    hasRestrictions,
     setActiveProfile,
     globalDate,
     isHistoricalMode,
@@ -153,17 +151,8 @@ export function MainView() {
                 </TabsTrigger>
               </TabsList>
             </Tabs>
-            <div className='mt-2 ml-[5px] flex items-center justify-between'>
+            <div className='mt-2 ml-[5px]'>
               <GlobalDatePicker />
-              {!isHistorical && (
-                <div className='flex items-center gap-2 text-sm mr-2'>
-                  <span className='text-muted-foreground'>Active:</span>
-                  <span className='font-medium'>{activeProfileName || 'None'}</span>
-                  {hasRestrictions && (
-                    <span className='text-red-500 font-medium'>Restrictions active</span>
-                  )}
-                </div>
-              )}
             </div>
           </div>
 
