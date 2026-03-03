@@ -203,11 +203,10 @@ class IBKRExecutionService:
 
             status = trade.get("status")
 
-            if status in ("closing", "open"):
+            if status == "closing":
                 # Trade awaiting fill confirmation — check if fully filled
                 remaining = trade.get("remaining_quantity") or trade.get("quantity", 1)
                 if cum_qty >= remaining and self._finalize_callback:
-                    # Fully filled — finalize with IBKR's volume-weighted avg price
                     finalize_price = avg_price if avg_price > 0 else fill_price
                     log_info(
                         f"Exit fill complete for closing trade {trade_id}: "
@@ -219,6 +218,27 @@ class IBKRExecutionService:
                         f"Partial exit fill for closing trade {trade_id}: "
                         f"cumQty={cum_qty}/{remaining} (orderId={order_id})"
                     )
+
+            elif status == "open":
+                if is_stop:
+                    # Race condition: stop filled before set_closing() ran
+                    remaining = trade.get("remaining_quantity") or trade.get("quantity", 1)
+                    if cum_qty >= remaining and self._finalize_callback:
+                        finalize_price = avg_price if avg_price > 0 else fill_price
+                        log_info(
+                            f"Stop fill on open trade {trade_id} (race): "
+                            f"cumQty={cum_qty}/{remaining}, avgPrice={finalize_price:.2f}"
+                        )
+                        await self._finalize_callback(trade_id, finalize_price)
+                elif is_exit:
+                    # Scale-out fill — partial_close_trade() already recorded the exit.
+                    # Reconcile fill price on the existing partial exit record.
+                    reconcile_price = avg_price if avg_price > 0 else fill_price
+                    log_info(
+                        f"Scale-out fill for open trade {trade_id}: "
+                        f"price={reconcile_price:.2f} (orderId={order_id})"
+                    )
+                    await self._reconcile_scale_out_fill(trade_id, order_id_str, reconcile_price)
 
             elif status == "closed":
                 # Already closed — existing slippage reconciliation behavior
@@ -248,6 +268,24 @@ class IBKRExecutionService:
 
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")
+
+    async def _reconcile_scale_out_fill(
+        self, trade_id: UUID, order_id: str, fill_price: float
+    ) -> None:
+        """Reconcile a scale-out fill price on the latest partial exit row."""
+        try:
+            old_price = await self._trade_repo.reconcile_latest_partial_exit(trade_id, fill_price)
+            if old_price is not None and float(old_price) != fill_price:
+                slippage = fill_price - float(old_price)
+                logger = TradeLogger(Repositories(self._db))
+                await logger.log(
+                    trade_id,
+                    f"SCALE-OUT RECONCILED: fill ${fill_price:.2f} "
+                    f"vs expected ${float(old_price):.2f} "
+                    f"({slippage:+.2f} pts slippage, orderId={order_id})",
+                )
+        except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
+            log_error(f"Failed to reconcile scale-out fill for trade {trade_id}: {e}")
 
     # Empty ticker means "sync all" — intentional for IBKR session-level sync
     async def sync_executions(self, ticker: str = "") -> int:

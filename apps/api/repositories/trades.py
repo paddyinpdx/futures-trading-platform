@@ -1087,6 +1087,63 @@ class TradeRepository(BaseRepository):
         )
         return cast(TradeRow, row) if row else None
 
+    async def reconcile_latest_partial_exit(
+        self,
+        trade_id: UUID,
+        new_exit_price: float,
+    ) -> Optional[Decimal]:
+        """
+        Reconcile the latest partial exit row with the actual IBKR fill price.
+
+        Called when a scale-out fill arrives for a still-open trade. Updates
+        the highest-sequence trade_exits row with the new price and recalculated
+        P&L points.
+
+        Args:
+            trade_id: The trade UUID
+            new_exit_price: Actual fill price from IBKR
+
+        Returns:
+            The old exit price (for slippage logging), or None if no exit found
+        """
+        # Fetch trade direction + entry_price
+        trade = await self.fetchrow(
+            "SELECT direction, entry_price FROM trades WHERE id = $1",
+            trade_id,
+        )
+        if not trade:
+            return None
+
+        direction = trade["direction"]
+        entry_price = float(trade["entry_price"])
+
+        # Recalculate pnl_points for the new fill price
+        if direction in ("long", "bullish"):
+            new_pnl_points = new_exit_price - entry_price
+        else:
+            new_pnl_points = entry_price - new_exit_price
+
+        # Fetch old price from the latest partial exit
+        old_row = await self.fetchrow(
+            "SELECT id, exit_price FROM trade_exits "
+            "WHERE trade_id = $1 ORDER BY exit_sequence DESC LIMIT 1",
+            trade_id,
+        )
+        if not old_row:
+            return None
+
+        old_price = old_row["exit_price"]
+
+        # Update with actual fill price and recalculated P&L
+        await self.execute(
+            "UPDATE trade_exits SET exit_price = $1, pnl_points = $2 WHERE id = $3",
+            Decimal(str(new_exit_price)),
+            Decimal(str(round(new_pnl_points, 2))),
+            old_row["id"],
+        )
+
+        return cast(Decimal, old_price)
+
     # =========================================================================
     # Trade Monitoring Updates (moved from TradeManager)
     # =========================================================================
