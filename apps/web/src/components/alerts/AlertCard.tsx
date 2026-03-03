@@ -36,9 +36,6 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason.startsWith('max_trades')) {
     return { text: 'max trades reached', color: 'text-violet-400' }
   }
-  if (reason.startsWith('mac_price')) {
-    return { text: 'price moved against', color: 'text-blue-400' }
-  }
   if (reason === 'rev_as_exit') {
     return { text: 'rev as exit', color: 'text-cyan-400' }
   }

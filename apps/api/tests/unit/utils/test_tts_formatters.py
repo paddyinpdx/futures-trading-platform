@@ -35,37 +35,11 @@ class TestFormatTradeAlertForTts:
         msg = format_trade_alert_for_tts("REVM", "MES", "bullish", 6950.0, "REVM|MES|bullish")
         assert msg == "MES bullish manual reversal at 6950"
 
-    def test_mac(self):
-        msg = format_trade_alert_for_tts("MAC", "MES", "bullish", 6911.0, "MAC|MES|bullish|6911")
-        assert msg == "MES bullish moving average cross at 6911"
-
-    def test_orb(self):
-        msg = format_trade_alert_for_tts("ORB", "MES", "bullish", 6060.0, "ORB|MES|bullish|6060")
-        assert msg == "MES bullish opening range breakout at 6060"
-
     def test_fvgrev(self):
         msg = format_trade_alert_for_tts(
             "FVGREV", "MES", "bullish", 6911.0, "FVGREV|MES|bullish|6911"
         )
         assert msg == "MES bullish FVG reversal at 6911"
-
-    def test_fvgmo(self):
-        msg = format_trade_alert_for_tts(
-            "FVGMO", "MES", "bullish", 6050.0, "FVGMO|MES|bullish|6050"
-        )
-        assert msg == "MES bullish FVG momentum at 6050"
-
-    def test_hls_bullish(self):
-        msg = format_trade_alert_for_tts(
-            "HLS", "MES", "bullish", 6950.25, "HLS|MES|bullish|Prior RTH High touch at 6950.25"
-        )
-        assert msg == "MES bullish prior rth high scalp at 6950"
-
-    def test_hls_bearish(self):
-        msg = format_trade_alert_for_tts(
-            "HLS", "MES", "bearish", 6040.0, "HLS|MES|bearish|Prior RTH Low touch at 6040.00"
-        )
-        assert msg == "MES bearish prior rth low scalp at 6040"
 
     def test_no_direction(self):
         msg = format_trade_alert_for_tts("REV", "MES", None, 6935.0, "REV|MES||Pin Bar|78|6935")

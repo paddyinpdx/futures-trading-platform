@@ -215,14 +215,6 @@ class ScaleOutFieldsDict(TypedDict, total=False):
     realized_pnl_dollars: float
 
 
-class ScaleOutExitActionDict(TypedDict):
-    """Scale-out exit action returned by trade monitoring."""
-
-    quantity: int
-    exit_price: float
-    exit_reason: str
-
-
 class TradeCreateInput(TypedDict, total=False):
     """Input data for creating a new trade."""
 
@@ -1231,7 +1223,7 @@ class EMAExitSettingsDict(TypedDict, total=False):
 
 
 class ScaleOutTargetDict(TypedDict):
-    """Single exit target in a scale-out sequence (HLS strategy or manual edit)."""
+    """Single exit target in a scale-out sequence (manual price target edit)."""
 
     points: float  # Target in points from entry
     quantity: int  # Contracts to close at this target
@@ -1239,7 +1231,7 @@ class ScaleOutTargetDict(TypedDict):
 
 
 class ScaleOutSettingsDict(TypedDict, total=False):
-    """Scale-out exit configuration (HLS strategy only)."""
+    """Scale-out exit configuration (manual price target edit)."""
 
     enabled: bool
     targets: list[ScaleOutTargetDict]
@@ -1266,7 +1258,7 @@ class ExitSettingsDict(TypedDict, total=False):
     # Alert-based stop loss (REV opt-in, FVGREV always on)
     use_alert_stop: Optional[bool]
 
-    # HLS-internal: scale-out for HLS strategy only
+    # Scale-out targets (manual price target edit)
     scale_out: Optional[ScaleOutSettingsDict]
 
 
@@ -1724,22 +1716,6 @@ class PositionsPnlUpdateDict(TypedDict):
     pending_count: int
     summary: PnlSummaryDict
     ticker_prices: dict[str, TickerPriceInfoDict]
-
-
-class ScaleOutExitTargetDict(TypedDict):
-    """A single scale-out target (points + quantity)."""
-
-    points: float
-    quantity: int
-
-
-class HLSExitSettingsDict(TypedDict, total=False):
-    """Exit settings built for HLS (Prior RTH High/Low Scalp) trades."""
-
-    scale_out: ScaleOutSettingsDict
-    stop_loss_points: float
-    tighter_stop_trigger: float
-    tighter_stop_points: float
 
 
 # =============================================================================

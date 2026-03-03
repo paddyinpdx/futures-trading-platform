@@ -76,7 +76,6 @@ class TradeGatingContext:
     last_entry_time_during_rth: Optional[str]  # "HH:MM" from profile, None = skip check
     allowed_tickers: list[str]  # From system config, empty = all allowed
     system_timezone: str  # For market hours check
-    current_market_price: Optional[float]  # Fresh price for MAC check
     opposing_trade_count: int = 0  # Open trades in opposite direction to alert
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
     allowed_windows: list[tuple[int, int]] = field(
@@ -468,8 +467,6 @@ class TradeAlertQualifier:
             None if all gates pass.
         """
         ticker = alert.get("ticker") or ""
-        direction = (alert.get("direction") or "").lower()
-        source = alert.get("source") or ""
 
         def _make_result(
             action: str, skip_reason: str, trace_outcome: str
@@ -548,36 +545,7 @@ class TradeAlertQualifier:
             f", {ctx.opposing_trade_count} opposing)",
         )
 
-        # === Stage 11: MAC price movement ===
-        if source == "MAC" and ctx.current_market_price is not None:
-            alert_price = alert.get("price")
-            if alert_price is not None:
-                alert_price_f = float(alert_price)
-                current_price_f = ctx.current_market_price
-                if direction == "bearish" and current_price_f >= alert_price_f:
-                    reason = (
-                        f"mac_price_moved_up_bearish:{alert_price_f:.2f}->{current_price_f:.2f}"
-                    )
-                    trace.add_blocker(
-                        "MAC Price Movement",
-                        f"Bearish but price moved up ({alert_price_f:.2f} → {current_price_f:.2f})",
-                    )
-                    return _make_result("skip", reason, "disqualified")
-                elif direction == "bullish" and current_price_f <= alert_price_f:
-                    reason = (
-                        f"mac_price_moved_down_bullish:{alert_price_f:.2f}->{current_price_f:.2f}"
-                    )
-                    trace.add_blocker(
-                        "MAC Price Movement",
-                        f"Bullish but price moved down ({alert_price_f:.2f} → {current_price_f:.2f})",
-                    )
-                    return _make_result("skip", reason, "disqualified")
-
-            trace.add_step("MAC Price Movement", "Pass (price moved favorably)")
-        elif source == "MAC":
-            trace.add_step("MAC Price Movement", "N/A (no current price)")
-
-        # === Stage 12: Last entry time (RTH only) ===
+        # === Stage 11: Last entry time (RTH only) ===
         if ctx.last_entry_time_during_rth is not None:
             # Only apply during RTH — extended hours are not subject to this gate
             in_rth = is_market_open(ticker, ctx.current_time, allow_extended_hours=False)

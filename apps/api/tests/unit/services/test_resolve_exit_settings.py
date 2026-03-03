@@ -20,8 +20,6 @@ from schemas.trading_profiles import (
     ExitSettings,
     KeyLevelSettings,
     RemainderSettings,
-    ScaleOutSettings,
-    ScaleOutTarget,
     TakeProfitSettings,
     TighterStopSettings,
 )
@@ -125,30 +123,6 @@ class TestResolveExitSettingsFromConfig:
         assert result["ema_exit"]["timeframe"] == "5m"
         assert result["ema_exit"]["period"] == 8
 
-    def test_typed_exit_settings_with_scale_out(self, resolver):
-        """Test typed ExitSettings with scale_out (HLS only, passed through)."""
-        exit_settings = ExitSettings(
-            stop_loss_points=10.0,
-            scale_out=ScaleOutSettings(
-                enabled=True,
-                targets=[
-                    ScaleOutTarget(points=5.0, quantity=5),
-                    ScaleOutTarget(points=20.0, quantity=5),
-                ],
-            ),
-        )
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
-
-        assert "stop_loss_points" in result
-        assert result["stop_loss_points"] == 10.0
-        assert "scale_out" in result
-        assert result["scale_out"]["enabled"] is True
-        assert len(result["scale_out"]["targets"]) == 2
-        assert result["scale_out"]["targets"][0]["points"] == 5.0
-        assert result["scale_out"]["targets"][0]["quantity"] == 5
-        assert result["scale_out"]["targets"][1]["points"] == 20.0
-
     def test_typed_exit_settings_all_options(self, resolver):
         """Test typed ExitSettings with all options set."""
         exit_settings = ExitSettings(
@@ -168,13 +142,6 @@ class TestResolveExitSettingsFromConfig:
                 reclaim_minutes=10,
                 loss_buffer_points=3.0,
             ),
-            scale_out=ScaleOutSettings(
-                enabled=True,
-                targets=[
-                    ScaleOutTarget(points=5.0, quantity=5),
-                    ScaleOutTarget(points=20.0, quantity=5),
-                ],
-            ),
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
@@ -182,7 +149,6 @@ class TestResolveExitSettingsFromConfig:
         assert "stop_loss_points" in result
         assert "take_profit" in result
         assert "ema_exit" in result
-        assert "scale_out" in result
 
     # =========================================================================
     # RAW DICT FORMAT TESTS (from config_snapshot JSONB)
@@ -235,28 +201,6 @@ class TestResolveExitSettingsFromConfig:
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert result["ema_exit"]["enabled"] is True
-
-    def test_dict_with_scale_out(self, resolver):
-        """Test raw dict with scale_out (HLS only, passed through as-is)."""
-        exit_settings = {
-            "stop_loss_points": 10.0,
-            "scale_out": {
-                "enabled": True,
-                "targets": [
-                    {"points": 5.0, "quantity": 5},
-                    {"points": 20.0, "quantity": 5},
-                ],
-            },
-        }
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
-
-        assert "stop_loss_points" in result
-        assert result["stop_loss_points"] == 10.0
-        assert "scale_out" in result
-        assert result["scale_out"]["enabled"] is True
-        assert len(result["scale_out"]["targets"]) == 2
-        assert result["scale_out"]["targets"][0]["points"] == 5.0
 
     # =========================================================================
     # EDGE CASES
@@ -456,13 +400,6 @@ class TestResolveExitSettings:
                             "reclaim_minutes": 10,
                             "loss_buffer_points": 3.0,
                         },
-                        "scale_out": {
-                            "enabled": True,
-                            "targets": [
-                                {"points": 5.0, "quantity": 5},
-                                {"points": 20.0, "quantity": 5},
-                            ],
-                        },
                     },
                 },
             },
@@ -481,12 +418,9 @@ class TestResolveExitSettings:
         assert "stop_loss_points" in result
         assert "take_profit" in result
         assert "ema_exit" in result
-        assert "scale_out" in result
 
         # Verify take_profit sub-settings are passed through
         assert result["take_profit"]["key_level"]["enabled"] is True
         assert result["take_profit"]["remainder"]["points"] == 40.0
         assert result["take_profit"]["tighter_stop"]["trigger_points"] == 15.0
         assert result["ema_exit"]["timeframe"] == "5m"
-        assert result["scale_out"]["enabled"] is True
-        assert len(result["scale_out"]["targets"]) == 2

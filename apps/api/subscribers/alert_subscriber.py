@@ -826,14 +826,6 @@ class AlertQualifierSubscriber:
                     )
                 )
 
-        # Get current market price for MAC check
-        current_market_price: Optional[float] = None
-        if event.time_context:
-            current_market_price = event.time_context.get_price(ticker)
-        elif db_pool:
-            price_repo = PriceRepository(db_pool)
-            current_market_price = await price_repo.get_ticker_price(ticker)
-
         # Last entry time during RTH (always pass, including backtests)
         last_entry_time_during_rth: Optional[str] = settings.management.last_entry_time_during_rth
 
@@ -862,7 +854,6 @@ class AlertQualifierSubscriber:
             last_entry_time_during_rth=last_entry_time_during_rth,
             allowed_tickers=system_config.get("allowed_tickers", []),
             system_timezone=timezone,
-            current_market_price=current_market_price,
             opposing_trade_count=opposing_trade_count,
             allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,
             allowed_windows=allowed_windows_minutes,

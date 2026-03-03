@@ -3,10 +3,10 @@ Alert Parser - Private module for parsing TradingView alerts
 
 Parses incoming TradingView webhook alerts:
 - Context alerts (pipe-delimited): KDL|..., POC|..., MA|..., SUP|..., RES|..., etc.
-- Trade alerts (pipe-delimited): REV|..., MAC|..., etc.
+- Trade alerts (pipe-delimited): REV|..., FVGREV|..., etc.
 
 Alert Categories:
-- TRADE: REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS (actionable, may trigger trades)
+- TRADE: REV, REVM, FVGREV (actionable, may trigger trades)
 - CONTEXT: KDL, POC, MA, RVW, DVW, COND, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
@@ -131,7 +131,7 @@ def is_context_alert(message: str) -> bool:
 
     Returns:
         True if this is a context alert (KDL, POC, MA, etc.)
-        False if this is a trade alert (REV, REVM, MAC, etc.) or unknown
+        False if this is a trade alert (REV, REVM, FVGREV) or unknown
     """
     if "|" not in message:
         return False
@@ -144,10 +144,7 @@ def is_context_alert(message: str) -> bool:
     trade_alert_sources = {
         "REV",  # Reversal alerts from indicator
         "REVM",  # Manual reversal alerts from UI
-        "MAC",  # MA Cross alerts (golden/death crosses)
-        "ORB",  # Opening Range Breakout alerts
         "FVGREV",  # FVG Reversal alerts (demand/supply zone reversals)
-        "HLS",  # Prior RTH High/Low Scalp (internal level touch alerts)
     }
 
     # If from a trade alert source, this is NOT a context alert
@@ -696,9 +693,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
        - OHLC = alert candle; stored in metadata for analysis
     2. Pipe-delimited REV format (legacy): "REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]"
        - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
-    3. Pipe-delimited MAC format: "MAC|TICKER|DIRECTION|PATTERN|PRICE"
-       - Example: "MAC|SPX|bullish|Golden Cross|6935.88"
-    4. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
+    3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
        - Includes metadata with cancel_pending_price, zone_low, zone_high
 
@@ -774,26 +769,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                             pass
                 return result  # Fully parsed, no need for fallback parsing
 
-            elif result["source"] == "MAC" and len(parts) >= 5:
-                # MAC format: MAC|TICKER|DIRECTION|PATTERN|PRICE
-                result["direction"] = parts[2].lower()
-                result["pattern_type"] = parts[3]
-                try:
-                    result["price"] = float(parts[4])
-                except (ValueError, TypeError):
-                    pass
-                return result  # Fully parsed, no need for fallback parsing
-
-            elif result["source"] == "ORB" and len(parts) >= 4:
-                # Format: ORB|TICKER|DIRECTION|PRICE
-                result["direction"] = parts[2].lower()
-                result["pattern_type"] = "ORB"
-                try:
-                    result["price"] = float(parts[3])
-                except (ValueError, TypeError):
-                    pass
-                return result  # Fully parsed, no need for fallback parsing
-
             elif result["source"] == "FVGREV" and len(parts) >= 9:
                 # FVGREV format: FVGREV|TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
                 # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45
@@ -813,42 +788,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     }
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
-                return result  # Fully parsed, no need for fallback parsing
-
-            elif result["source"] == "FVGMO" and len(parts) >= 6:
-                # FVGMO format: FVGMO|TICKER|DIRECTION|ENTRY|ZONE_HIGH|ZONE_LOW
-                # Example: FVGMO|MES1|bullish|6050.25|6055.00|6045.00
-                result["direction"] = parts[2].lower()
-                result["pattern_type"] = "FVG MO"
-                try:
-                    result["price"] = float(parts[3])  # Entry price
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    result["metadata"] = {
-                        "zone_high": float(parts[4]),
-                        "zone_low": float(parts[5]),
-                    }
-                except (ValueError, TypeError):
-                    log_warning(f"FVGMO parse error: could not parse zone data from {parts}")
-                return result  # Fully parsed, no need for fallback parsing
-
-            elif result["source"] == "HLS" and len(parts) >= 4:
-                # HLS format: HLS|TICKER|DIRECTION|LEVEL_NAME touch at PRICE
-                # Example: HLS|MES|bearish|PrevHigh touch at 6050.25
-                result["direction"] = parts[2].lower()
-                # Extract level name and price from parts[3]
-                # Format: "PrevHigh touch at 6050.25"
-                touch_text = parts[3]
-                touch_match = re.match(r"(.+?)\s+touch\s+at\s+([\d.]+)", touch_text)
-                if touch_match:
-                    result["pattern_type"] = touch_match.group(1)
-                    try:
-                        result["price"] = float(touch_match.group(2))
-                    except (ValueError, TypeError):
-                        pass
-                else:
-                    result["pattern_type"] = touch_text
                 return result  # Fully parsed, no need for fallback parsing
 
             # Fallback for other pipe-delimited formats

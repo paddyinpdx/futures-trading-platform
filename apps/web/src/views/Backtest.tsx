@@ -93,7 +93,7 @@ function getEnabledAlertTypes(configSnapshot: Record<string, unknown>): string[]
   const qual = configSnapshot?.qualification as Record<string, unknown> | undefined
   const alertTypes = qual?.alert_types as Record<string, { enabled?: boolean }> | undefined
   if (!alertTypes) return []
-  const ORDER = ['rev', 'mac', 'orb', 'fvgrev', 'fvgmo', 'hls']
+  const ORDER = ['rev', 'fvgrev']
   return ORDER.filter(key => alertTypes[key]?.enabled).map(k => k.toUpperCase())
 }
 

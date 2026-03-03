@@ -292,7 +292,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
 
     Extracts stop/target from exit_settings JSONB column.
     - Stop loss: from stop_loss_points
-    - Profit targets: from take_profit.remainder or scale_out.targets (HLS)
+    - Profit targets: from take_profit.remainder or scale_out.targets (manual edit)
     """
     price_stop_loss = None
     price_profit_target = None
@@ -355,7 +355,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                         if price_profit_target is None:
                             price_profit_target = round(kl_price, 2)
 
-            # Extract profit targets from scale_out.targets (HLS or manual edit)
+            # Extract profit targets from scale_out.targets (manual price target edit)
             scale_out = exit_settings.get("scale_out")
             if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
                 targets = scale_out.get("targets", [])

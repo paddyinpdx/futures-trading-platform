@@ -11,7 +11,7 @@ Event-driven flow for trade alerts:
     5. TradeOpeningSubscriber → trade opening decision
 
 Alert routing:
-    - TRADE alerts (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS) → TradeAlertService → trade_alerts table
+    - TRADE alerts (REV, REVM, FVGREV) → TradeAlertService → trade_alerts table
     - CONTEXT alerts (KDL, MPL, MA, etc.) → ContextAlertService → levels/zones/conditions tables
     - PROXIMITY alerts (unknown sources) → LevelProximityAlertService → level_alerts table
 """
@@ -211,7 +211,7 @@ async def handle_trade_alert(
     Handle trade alert - parse and store, triggering event-driven flow.
 
     Routes alerts to appropriate service:
-    - TRADE alerts (REV, REVM, MAC, ORB, FVGREV, FVGMO, HLS) → TradeAlertService
+    - TRADE alerts (REV, REVM, FVGREV) → TradeAlertService
     - Unknown sources → LevelProximityAlertService
 
     Event-driven flow for TRADE alerts:
@@ -287,8 +287,8 @@ async def handle_trade_alert(
             log_debug(f"Skipping alert with unknown source: {message}")
             result = {"action": "skipped", "reason": "unknown source"}
 
-        elif source.upper() in ("REV", "REVM", "ORB", "FVGREV", "FVGMO", "HLS"):
-            # Reversal/ORB/FVGREV/FVGMO alerts - store as trade alerts (event-driven flow)
+        elif source.upper() in ("REV", "REVM", "FVGREV"):
+            # Trade alerts - store via TradeAlertService (event-driven flow)
             direction = parsed.get("direction")
             price = parsed.get("price")
             if direction and direction in ("bullish", "bearish") and price is not None:
@@ -322,37 +322,6 @@ async def handle_trade_alert(
                 # Malformed alert
                 log_info(f"Skipping malformed {source} alert: {message}", "⚠️")
                 result = {"action": "skipped", "reason": f"malformed {source} alert"}
-
-        elif source.upper() == "MAC":
-            # MAC alerts (Golden Cross, Death Cross) - store as trade alerts
-            direction = parsed.get("direction")
-            price = parsed.get("price")
-            if not direction or direction not in ("bullish", "bearish") or price is None:
-                log_info(f"Skipping malformed MAC alert: {message}", "⚠️")
-                return {"status": "ok", "action": "skipped", "reason": "malformed MAC alert"}
-            # Parse timestamp if string, pass through if datetime
-            mac_ts_raw = parsed.get("timestamp")
-            mac_ts_value: datetime | None = None
-            if isinstance(mac_ts_raw, datetime):
-                mac_ts_value = mac_ts_raw
-            elif isinstance(mac_ts_raw, str):
-                mac_ts_value = datetime.fromisoformat(mac_ts_raw)
-            alert = TradeAlertRequest(
-                ticker=ticker,
-                source=source,
-                message=message,
-                direction=cast(Literal["bullish", "bearish"], direction),
-                price=float(price),
-                icons=icons,
-                timestamp=mac_ts_value,
-            )
-            trade_alert_service = TradeAlertService(db_pool)
-            alert_id, is_new = await trade_alert_service.store_trade_alert(alert)
-            result = {
-                "action": "stored" if is_new else "duplicate",
-                "alert_id": str(alert_id),
-            }
-            log_debug(f"Stored MAC alert: {ticker} @ {parsed.get('price')}")
 
         else:
             # Other sources - store as proximity alerts (informational)

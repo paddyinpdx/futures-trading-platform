@@ -472,31 +472,25 @@ class TestBuildUsableAlertPairs:
     """Tests for _build_usable_alert_pairs helper function."""
 
     def test_default_config_returns_all_enabled_types(self, base_profile_settings):
-        """Default config should enable reversals (REV + REVM) and always-on HLS."""
+        """Default config should enable reversals (REV + REVM)."""
         from services.data_availability import _build_usable_alert_pairs
 
         pairs = _build_usable_alert_pairs(base_profile_settings, "MES")
 
-        # Default: reversals (REV + REVM) enabled; HLS always-on
+        # Default: reversals (REV + REVM) enabled
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs  # REVM is also enabled when reversals enabled
-        assert ("HLS", "MES") in pairs  # HLS is always-on
-        # mac, orb, etc. are disabled by default
-        assert ("MAC", "MES") not in pairs
-        assert ("ORB", "MES") not in pairs
 
     def test_boolean_format_backward_compatibility(self):
         """Old boolean format should work correctly (Pydantic coerces to objects)."""
         from services.data_availability import _build_usable_alert_pairs
 
-        # Create profile with explicit reversals enabled, others disabled
+        # Create profile with explicit reversals enabled
         profile = _make_profile(
             {
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True},
-                        "mac": {"enabled": False},
-                        "orb": {"enabled": False},
                     },
                 },
             }
@@ -505,9 +499,6 @@ class TestBuildUsableAlertPairs:
 
         assert ("REV", "SPX") in pairs
         assert ("REVM", "SPX") in pairs  # REVM is also enabled when reversals enabled
-        assert ("HLS", "SPX") in pairs  # HLS is always-on
-        assert ("MAC", "SPX") not in pairs  # mac disabled
-        assert ("ORB", "SPX") not in pairs
 
     def test_all_types_use_position_ticker(self):
         """All enabled alert types should use the position ticker."""
@@ -518,21 +509,20 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True},
-                        "mac": {"enabled": True},
+                        "fvgrev": {"enabled": True},
                     },
                 },
             }
         )
         pairs = _build_usable_alert_pairs(profile, "MES")
 
-        # Both types use position ticker MES; HLS always-on
+        # Both types use position ticker MES
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
-        assert ("MAC", "MES") in pairs
-        assert ("HLS", "MES") in pairs  # HLS is always-on
+        assert ("FVGREV", "MES") in pairs
         # No SPX pairs since position ticker is MES
         assert ("REV", "SPX") not in pairs
-        assert ("MAC", "SPX") not in pairs
+        assert ("FVGREV", "SPX") not in pairs
 
     def test_stale_trade_alert_ticker_ignored(self):
         """Stale trade_alert_ticker in JSONB should be ignored — position ticker used."""
@@ -552,20 +542,18 @@ class TestBuildUsableAlertPairs:
         # Should use position ticker MES, NOT the stale trade_alert_ticker
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
-        assert ("HLS", "MES") in pairs  # HLS is always-on
         assert ("REV", "SPX") not in pairs
 
     def test_disabled_alert_type_not_in_pairs(self):
         """Disabled alert types should not appear in usable pairs."""
         from services.data_availability import _build_usable_alert_pairs
 
-        # Must have at least one alert type enabled per Pydantic validation
         profile = _make_profile(
             {
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": False},
-                        "mac": {"enabled": True},
+                        "fvgrev": {"enabled": True},
                     },
                 },
             }
@@ -575,10 +563,8 @@ class TestBuildUsableAlertPairs:
         # Reversals should not be in pairs since disabled
         assert ("REV", "MES") not in pairs
         assert ("REVM", "MES") not in pairs
-        # mac should be in pairs with position ticker
-        assert ("MAC", "MES") in pairs
-        # HLS is always-on regardless of config
-        assert ("HLS", "MES") in pairs
+        # fvgrev should be in pairs with position ticker
+        assert ("FVGREV", "MES") in pairs
 
     def test_all_enabled_types_use_same_ticker(self):
         """All enabled types use the position ticker — no per-type ticker config."""
@@ -589,8 +575,6 @@ class TestBuildUsableAlertPairs:
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True},
-                        "mac": {"enabled": True},
-                        "orb": {"enabled": True},
                         "fvgrev": {"enabled": True},
                     },
                 },
@@ -600,12 +584,9 @@ class TestBuildUsableAlertPairs:
 
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
-        assert ("MAC", "MES") in pairs
-        assert ("ORB", "MES") in pairs
         assert ("FVGREV", "MES") in pairs
-        assert ("HLS", "MES") in pairs  # HLS is always-on
-        # REV, REVM, MAC, ORB, FVGREV, HLS — all MES
-        assert len(pairs) == 6
+        # REV, REVM, FVGREV — all MES
+        assert len(pairs) == 3
 
 
 class TestGetEnabledSourceTickerPairs:
@@ -634,7 +615,6 @@ class TestGetEnabledSourceTickerPairs:
         # position.ticker is MES (from _make_base_profile_dict)
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
-        assert ("HLS", "MES") in pairs  # HLS is always-on
 
     def test_all_enabled_types_use_position_ticker(self):
         """All enabled alert types should use the position ticker."""
@@ -645,7 +625,7 @@ class TestGetEnabledSourceTickerPairs:
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True},
-                        "mac": {"enabled": True},
+                        "fvgrev": {"enabled": True},
                     },
                 },
             }
@@ -654,11 +634,10 @@ class TestGetEnabledSourceTickerPairs:
 
         assert ("REV", "MES") in pairs
         assert ("REVM", "MES") in pairs
-        assert ("MAC", "MES") in pairs
-        assert ("HLS", "MES") in pairs  # HLS is always-on
+        assert ("FVGREV", "MES") in pairs
 
     def test_disabled_types_excluded(self):
-        """Disabled alert types should not appear in pairs (except always-on types)."""
+        """Disabled alert types should not appear in pairs."""
         from services.data_availability import get_enabled_source_ticker_pairs
 
         profile = _make_profile(
@@ -666,7 +645,7 @@ class TestGetEnabledSourceTickerPairs:
                 "qualification": {
                     "alert_types": {
                         "rev": {"enabled": True},
-                        "mac": {"enabled": False},
+                        "fvgrev": {"enabled": False},
                     },
                 },
             }
@@ -674,8 +653,7 @@ class TestGetEnabledSourceTickerPairs:
         pairs = get_enabled_source_ticker_pairs(profile)
 
         assert ("REV", "MES") in pairs
-        assert ("MAC", "MES") not in pairs
-        assert ("HLS", "MES") in pairs  # HLS is always-on even when others disabled
+        assert ("FVGREV", "MES") not in pairs
 
 
 # =============================================================================

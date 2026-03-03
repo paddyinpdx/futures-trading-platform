@@ -9,14 +9,10 @@ from domain.types import TradeRow
 from utils.instruments import get_trade_pnl_dollars
 
 # Source code → human-readable name for trade alert TTS
-_SOURCE_NAMES: dict[str, str | None] = {
+_SOURCE_NAMES: dict[str, str] = {
     "REV": "reversal",
     "REVM": "manual reversal",
-    "MAC": "moving average cross",
-    "ORB": "opening range breakout",
     "FVGREV": "FVG reversal",
-    "FVGMO": "FVG momentum",
-    "HLS": None,  # special handling: "previous RTH high scalp" / "previous RTH low scalp"
 }
 
 # Skip reason code → spoken phrase
@@ -50,25 +46,13 @@ def format_trade_alert_for_tts(
     """Format a trade alert for TTS. Converts structured fields to natural speech.
 
     Args:
-        source: Alert source code (REV, MAC, etc.)
+        source: Alert source code (REV, REVM, FVGREV)
         ticker: Instrument ticker
         direction: bullish/bearish or None
         price: Alert price or None
-        message: Raw pipe-delimited message (used for HLS level extraction)
+        message: Raw pipe-delimited message
     """
-    # Build source name
-    if source == "HLS":
-        # Extract level from message: "HLS|MES|bearish|Prior RTH High touch at 6050.25"
-        parts = message.split("|")
-        touch_text = parts[3] if len(parts) > 3 else "level"
-        # Strip " touch at PRICE" suffix to get the display name
-        level_spoken = (
-            touch_text.split(" touch at")[0].strip() if " touch at" in touch_text else touch_text
-        )
-        name = f"{level_spoken.lower()} scalp"
-    else:
-        # HLS handled above; remaining sources always have str values in _SOURCE_NAMES
-        name = _SOURCE_NAMES.get(source) or source
+    name = _SOURCE_NAMES.get(source) or source
 
     # Build the sentence
     dir_str = f" {direction}" if direction else ""

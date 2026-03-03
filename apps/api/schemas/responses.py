@@ -492,7 +492,7 @@ class TradeItem(BaseModel):
         default=None, description="Qualification decision details"
     )
     alert_source: Optional[str] = Field(
-        default=None, description="Trade alert source (REV, MAC, etc.)"
+        default=None, description="Trade alert source (REV, REVM, FVGREV)"
     )
     approval_required: Optional[bool] = Field(
         default=None, description="Whether pending trade requires approval"
@@ -926,7 +926,7 @@ class SourcePerformanceItem(BaseModel):
 class TradeSummaryItem(BaseModel):
     """Minimal per-trade data for client-side cross-filtering (e.g. source x time-of-day)."""
 
-    alert_source: str = Field(description="Alert source (REV, MAC, etc.) or 'Manual'")
+    alert_source: str = Field(description="Alert source (REV, REVM, FVGREV) or 'Manual'")
     opened_at: str = Field(description="ISO timestamp when trade opened")
     pnl_dollars: float = Field(description="Realized P&L in dollars")
     pnl_points: float = Field(description="Realized P&L in points")
@@ -982,11 +982,11 @@ class TradeStatsResponse(BaseModel):
     )
     source_breakdown: dict[str, int] = Field(
         default_factory=dict,
-        description="Trade count by alert source (e.g., {'REV': 3, 'MAC': 2})",
+        description="Trade count by alert source (e.g., {'REV': 3, 'FVGREV': 2})",
     )
     source_performance: dict[str, SourcePerformanceItem] = Field(
         default_factory=dict,
-        description="Performance breakdown by alert source (e.g., {'REV': {...}, 'MAC': {...}})",
+        description="Performance breakdown by alert source (e.g., {'REV': {...}, 'FVGREV': {...}})",
     )
     tag_analysis: dict[str, TagAnalysisItem] = Field(
         default_factory=dict,
@@ -1036,7 +1036,7 @@ class TradeStatsResponse(BaseModel):
                 "avg_loss_dollars": 75.50,
                 "profit_factor": 1.98,
                 "exit_breakdown": {"target": 5, "stop_loss": 2, "ema_exit": 1},
-                "source_breakdown": {"REV": 5, "MAC": 2, "ORB": 1},
+                "source_breakdown": {"REV": 5, "FVGREV": 2},
                 "tag_analysis": {
                     "reversal": {"count": 4, "wins": 3, "total_pnl": 320.00},
                     "breakout": {"count": 2, "wins": 1, "total_pnl": 100.00},
@@ -1132,7 +1132,7 @@ class OpenPosition(BaseModel):
         default=None, description="Qualification decision details"
     )
     alert_source: Optional[str] = Field(
-        default=None, description="Trade alert source (REV, MAC, etc.)"
+        default=None, description="Trade alert source (REV, REVM, FVGREV)"
     )
 
     # Instrument info (derived from ticker)
@@ -1232,7 +1232,7 @@ class ClosedPosition(BaseModel):
         default=None, description="Qualification decision details"
     )
     alert_source: Optional[str] = Field(
-        default=None, description="Trade alert source (REV, MAC, etc.)"
+        default=None, description="Trade alert source (REV, REVM, FVGREV)"
     )
 
     # Instrument info (derived from ticker)

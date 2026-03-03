@@ -108,11 +108,9 @@ class TestAlertsSourceTickerFiltering:
     The active DEFAULT profile in seed data has:
       - position.ticker: MES
       - reversals: enabled=True
-      - mac: enabled=True
-      - orb: enabled=True
 
     All alert types use the position ticker, so enabled (source, ticker) pairs are:
-      ("REV", "MES"), ("REVM", "MES"), ("MAC", "MES"), ("ORB", "MES")
+      ("REV", "MES"), ("REVM", "MES")
 
     Seed data on 2025-01-15 includes:
       - MES REV alerts (should pass through)
@@ -173,11 +171,11 @@ class TestAlertsSourceTickerFiltering:
         """Alerts created with a non-configured (source, ticker) pair should not appear.
 
         DEFAULT profile uses position ticker MES for all types.
-        Creating a SPX MAC alert should not show up in results.
+        Creating a SPX REV alert should not show up in results.
         """
-        # Create a MAC alert for SPX (not configured — profile position ticker is MES)
+        # Create a REV alert for SPX (not configured — profile position ticker is MES)
         alert_id = await test_data.create_alert(
-            source="MAC", ticker="SPX", direction="bearish", price=5990.0
+            source="REV", ticker="SPX", direction="bearish", price=5990.0
         )
 
         response = await client.get("alerts", params={"alert_type": "trade", "limit": 100})
@@ -185,10 +183,10 @@ class TestAlertsSourceTickerFiltering:
         assert response.status_code == 200
         data = response.json()
 
-        # The SPX MAC alert should NOT appear in filtered results
+        # The SPX REV alert should NOT appear in filtered results
         returned_ids = [a["id"] for a in data["items"]]
         assert alert_id not in returned_ids, (
-            "SPX MAC alert should be filtered out — profile position ticker is MES"
+            "SPX REV alert should be filtered out — profile position ticker is MES"
         )
 
 

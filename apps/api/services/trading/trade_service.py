@@ -38,7 +38,6 @@ from domain.types import (
     ExitSettingsDict,
     FVGZoneDict,
     JsonValue,
-    HLSExitSettingsDict,
     MarketConditionsDict,
     ParsedTradeAlertDict,
     PartialCloseResultDict,
@@ -46,8 +45,6 @@ from domain.types import (
     ResolvedKeyLevelTargetDict,
     PositionsPnlUpdateDict,
     QualificationConfigDict,
-    ScaleOutSettingsDict,
-    ScaleOutTargetDict,
     TakeProfitSettingsDict,
     TickerPriceInfoDict,
     TradeActionResultDict,
@@ -65,7 +62,6 @@ from schemas.trading_profiles import (
     ExitSettings,
     PositionSettings,
     ProfileSettings,
-    ScaleOutSettings,
 )
 from services.profile_config import get_profile_config_service
 from utils.config import TradingConfig
@@ -116,15 +112,6 @@ class PendingTradeDecision:
     trigger_price: float
     trade_alert_qualification_id: Optional[UUID] = None
     alert_id: Optional[UUID] = None
-
-
-@dataclass
-class ScaleOutExitAction:
-    """A scale-out exit action to be executed."""
-
-    quantity: int
-    exit_price: float
-    exit_reason: str
 
 
 class TradeService:
@@ -1064,84 +1051,6 @@ class TradeService:
             "pnl_dollars": pnl_dollars,
             "trade_closed": trade_closed,
         }
-
-    def check_scale_out_exits(
-        self,
-        trade: TradeRow,
-        current_price: float,
-        scale_out_settings: ScaleOutSettings,
-    ) -> list[ScaleOutExitAction]:
-        """
-        Check if any scale-out profit targets are hit.
-
-        Scale-out is purely for taking profits at multiple levels.
-        Stop loss is handled separately via exit_settings.stop_loss_points.
-
-        Args:
-            trade: Trade dict with entry_price, direction, remaining_quantity, etc.
-            current_price: Current market price
-            scale_out_settings: ScaleOutSettings from profile
-
-        Returns:
-            List of ScaleOutExitAction for exits that should be executed
-        """
-        if not scale_out_settings.enabled:
-            return []
-
-        exits: list[ScaleOutExitAction] = []
-        entry_price = float(trade["entry_price"])
-        remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
-        initial = trade.get("initial_quantity", trade.get("quantity", 1))
-        direction = trade.get("direction", "long")
-        tighter_stop_triggered = trade.get("tighter_stop_triggered", False)
-
-        if remaining <= 0:
-            return []
-
-        # Calculate P&L in points based on direction
-        if direction in ("long", "bullish"):
-            pnl_points = current_price - entry_price
-        else:
-            pnl_points = entry_price - current_price
-
-        # Track how many contracts have been closed already
-        closed_so_far = initial - remaining
-
-        # Check each profit target in sequence
-        for i, target in enumerate(scale_out_settings.targets):
-            # Calculate cumulative quantity that should be closed by this target
-            target_qty_cumulative = sum(t.quantity for t in scale_out_settings.targets[: i + 1])
-
-            # If we haven't closed enough yet AND we've hit the target price
-            if closed_so_far < target_qty_cumulative and pnl_points >= target.points:
-                # Close the target quantity (or remaining if less)
-                qty_to_close = min(target.quantity, remaining - len(exits))
-                if qty_to_close <= 0:
-                    continue
-
-                exit_action = ScaleOutExitAction(
-                    quantity=qty_to_close,
-                    exit_price=current_price,
-                    exit_reason=f"target_{i + 1}",
-                )
-
-                exits.append(exit_action)
-                closed_so_far += qty_to_close
-
-        # Check tighter stop exit (if triggered and price returns to stop level)
-        if tighter_stop_triggered:
-            remaining_after_exits = remaining - sum(e.quantity for e in exits)
-            stop_pts = scale_out_settings.tighter_stop_points
-            if pnl_points <= -stop_pts and remaining_after_exits > 0:
-                exits.append(
-                    ScaleOutExitAction(
-                        quantity=remaining_after_exits,
-                        exit_price=current_price,
-                        exit_reason="tighter_stop",
-                    )
-                )
-
-        return exits
 
     async def check_exits(
         self,
@@ -2245,19 +2154,6 @@ class TradeService:
                         f"using extreme={extreme_delta:.2f}pts"
                     )
 
-        # For HLS alerts, inject scale-out exit strategy from hls_strategy
-        if alert_source == "HLS":
-            hls_exit_settings = await self._build_hls_scale_out_settings(trade_quantity)
-            if hls_exit_settings:
-                if exit_settings_resolved is None:
-                    exit_settings_resolved = {}
-                exit_settings_resolved["scale_out"] = hls_exit_settings["scale_out"]
-                exit_settings_resolved["stop_loss_points"] = hls_exit_settings["stop_loss_points"]
-                log_info(
-                    f"HLS trade: applied scale-out settings "
-                    f"(qty={trade_quantity}, targets={len(hls_exit_settings['scale_out'].get('targets', []))})"
-                )
-
         # Resolve key level take profit target (if enabled in take_profit settings)
         tp_settings = exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
         if isinstance(tp_settings, dict):
@@ -2718,66 +2614,6 @@ class TradeService:
     # PRIVATE - Helpers
     # =========================================================================
 
-    async def _build_hls_scale_out_settings(
-        self, trade_quantity: int
-    ) -> HLSExitSettingsDict | None:
-        """
-        Build scale-out settings for HLS trades from profile's hls_strategy.
-
-        Converts percentage-based targets to absolute quantities.
-        For single-contract positions, 100% exits at first target (no runner).
-
-        Args:
-            trade_quantity: Number of contracts/shares in the trade
-
-        Returns:
-            Scale-out settings dict ready to be stored in exit_settings, or None
-        """
-        profile_config_service = get_profile_config_service()
-        if not profile_config_service:
-            return None
-
-        settings = await profile_config_service.get_profile_settings()
-        exit_strategy = settings.hls_strategy.exit_strategy
-
-        # Convert percentage targets to absolute quantities
-        targets: list[ScaleOutTargetDict] = []
-        remaining_qty = trade_quantity
-
-        for target in exit_strategy.targets:
-            # Calculate quantity from percentage
-            qty = max(1, round(trade_quantity * target.quantity_pct / 100))
-
-            # Don't exceed remaining quantity
-            qty = min(qty, remaining_qty)
-            if qty <= 0:
-                break
-
-            entry: ScaleOutTargetDict = {
-                "points": target.points,
-                "quantity": qty,
-            }
-            targets.append(entry)
-            remaining_qty -= qty
-
-            # If single contract, exit 100% at first target
-            if trade_quantity == 1:
-                break
-
-        if not targets:
-            return None
-
-        result: HLSExitSettingsDict = {
-            "scale_out": {
-                "enabled": True,
-                "targets": targets,
-                "tighter_stop_trigger": exit_strategy.tighter_stop_trigger,
-                "tighter_stop_points": exit_strategy.tighter_stop_points,
-            },
-            "stop_loss_points": exit_strategy.stop_loss_points,
-        }
-        return result
-
     async def _resolve_exit_settings(
         self, entry_price: float, direction: str, profile_name: Optional[str] = None
     ) -> ExitSettingsDict | None:
@@ -2824,10 +2660,6 @@ class TradeService:
         if exit_settings.ema_exit:
             resolved["ema_exit"] = cast(EMAExitSettingsDict, exit_settings.ema_exit.model_dump())
 
-        # Copy scale_out as-is (HLS strategy only)
-        if exit_settings.scale_out:
-            resolved["scale_out"] = cast(ScaleOutSettingsDict, exit_settings.scale_out.model_dump())
-
         # Alert-based stop
         if exit_settings.use_alert_stop is not None:
             resolved["use_alert_stop"] = exit_settings.use_alert_stop
@@ -2872,10 +2704,6 @@ class TradeService:
                 resolved["ema_exit"] = cast(
                     EMAExitSettingsDict, exit_settings.ema_exit.model_dump()
                 )
-            if exit_settings.scale_out:
-                resolved["scale_out"] = cast(
-                    ScaleOutSettingsDict, exit_settings.scale_out.model_dump()
-                )
             if exit_settings.use_alert_stop is not None:
                 resolved["use_alert_stop"] = exit_settings.use_alert_stop
         else:
@@ -2887,8 +2715,6 @@ class TradeService:
                 resolved["take_profit"] = exit_settings["take_profit"]
             if exit_settings.get("ema_exit"):
                 resolved["ema_exit"] = exit_settings["ema_exit"]
-            if exit_settings.get("scale_out"):
-                resolved["scale_out"] = exit_settings["scale_out"]
             if exit_settings.get("use_alert_stop") is not None:
                 resolved["use_alert_stop"] = exit_settings["use_alert_stop"]
 

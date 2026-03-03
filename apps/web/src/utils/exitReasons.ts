@@ -3,7 +3,7 @@
  * Used by both Backtest results and Dashboard views.
  */
 
-const ACRONYMS = new Set(['rth', 'ema', 'vwap', 'fvg', 'hls', 'ma', 'poc', 'vah', 'val'])
+const ACRONYMS = new Set(['rth', 'ema', 'vwap', 'fvg', 'ma', 'poc', 'vah', 'val'])
 
 function titleWithAcronyms(text: string): string {
   return text

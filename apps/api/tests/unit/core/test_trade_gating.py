@@ -47,7 +47,6 @@ def _make_gating_context(**overrides: Any) -> TradeGatingContext:
         "last_entry_time_during_rth": None,
         "allowed_tickers": [],
         "system_timezone": TIMEZONE_PT,
-        "current_market_price": None,
     }
     defaults.update(overrides)
     return TradeGatingContext(**defaults)
@@ -521,126 +520,6 @@ class TestStage10MaxOpenTrades:
 
         assert result.action == "skip"
         assert result.skip_reason == "max_trades_3_reached"
-
-
-class TestStage11MacPriceMovement:
-    """Stage 11: MAC price movement check."""
-
-    def test_bearish_mac_price_rose_skips(self, qualifier):
-        """Bearish MAC with price moved up should be skipped."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {
-            "direction": "bearish",
-            "ticker": "MES",
-            "source": "MAC",
-            "price": 6950.00,
-        }
-        ctx = _make_gating_context(current_market_price=6960.00)
-
-        result = qualifier.process(alert, {}, 6950.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "skip"
-        assert result.skip_reason == "mac_price_moved_up_bearish:6950.00->6960.00"
-
-    def test_bearish_mac_price_dropped_passes(self, qualifier):
-        """Bearish MAC with price moved down should pass."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {
-            "direction": "bearish",
-            "ticker": "MES",
-            "source": "MAC",
-            "price": 6950.00,
-        }
-        ctx = _make_gating_context(current_market_price=6940.00)
-
-        result = qualifier.process(alert, {}, 6950.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "trade"
-
-    def test_bullish_mac_price_dropped_skips(self, qualifier):
-        """Bullish MAC with price moved down should be skipped."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {
-            "direction": "bullish",
-            "ticker": "MES",
-            "source": "MAC",
-            "price": 6950.00,
-        }
-        ctx = _make_gating_context(current_market_price=6940.00)
-
-        result = qualifier.process(alert, {}, 6950.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "skip"
-        assert result.skip_reason == "mac_price_moved_down_bullish:6950.00->6940.00"
-
-    def test_bullish_mac_price_rose_passes(self, qualifier):
-        """Bullish MAC with price moved up should pass."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {
-            "direction": "bullish",
-            "ticker": "MES",
-            "source": "MAC",
-            "price": 6950.00,
-        }
-        ctx = _make_gating_context(current_market_price=6960.00)
-
-        result = qualifier.process(alert, {}, 6950.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "trade"
-
-    def test_non_mac_alert_not_affected(self, qualifier):
-        """Non-MAC alerts should not be affected by MAC price check."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {
-            "direction": "bearish",
-            "ticker": "MES",
-            "source": "REV",
-            "price": 6950.00,
-        }
-        # Price moved against direction — should still pass for REV
-        ctx = _make_gating_context(current_market_price=6960.00)
-
-        result = qualifier.process(alert, {}, 6950.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "trade"
-
-    def test_mac_no_current_price_passes(self, qualifier):
-        """MAC alert with no current price available should pass."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {
-            "direction": "bearish",
-            "ticker": "MES",
-            "source": "MAC",
-            "price": 6950.00,
-        }
-        ctx = _make_gating_context(current_market_price=None)
-
-        result = qualifier.process(alert, {}, 6950.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "trade"
-
-    def test_bearish_mac_price_equal_skips(self, qualifier):
-        """Bearish MAC with price equal to alert price should be skipped."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {
-            "direction": "bearish",
-            "ticker": "MES",
-            "source": "MAC",
-            "price": 6950.00,
-        }
-        ctx = _make_gating_context(current_market_price=6950.00)
-
-        result = qualifier.process(alert, {}, 6950.0, alert_time=alert_time, gating_context=ctx)
-
-        assert result.action == "skip"
-        assert result.skip_reason == "mac_price_moved_up_bearish:6950.00->6950.00"
 
 
 class TestStage12LastEntryTime:

@@ -24,12 +24,11 @@ from uuid import UUID
 import pytz
 
 from context import TimeContext
-from domain.types import ResolvedKeyLevelTargetDict, ScaleOutExitActionDict, TradeRow
+from domain.types import ResolvedKeyLevelTargetDict, TradeRow
 from repositories import Repositories
 from schemas.trading_profiles import (
     EMAExitSettings,
     ExitSettings,
-    ScaleOutSettings,
 )
 from services.trading.trade_logger import TradeLogger
 from utils.logger import log_debug, log_error, log_info, log_warning
@@ -392,46 +391,6 @@ class TradeMonitoringService:
                                 )
                             )
                             remaining_qty = 0
-
-            # =================================================================
-            # SCALE-OUT EXITS (HLS strategy — internal multi-target exits)
-            # =================================================================
-            if exit_settings_dict and remaining_qty > 0:
-                scale_out = exit_settings_dict.get("scale_out")
-                if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
-                    try:
-                        scale_out_settings = ScaleOutSettings.model_validate(scale_out)
-                        scale_out_exits = self._check_scale_out_exits(
-                            trade=trade,
-                            current_price=current_price,
-                            scale_out_settings=scale_out_settings,
-                        )
-                        for exit_action in scale_out_exits:
-                            result.scale_out_exits.append(
-                                ScaleOutExitDecision(
-                                    trade_id=trade["id"],
-                                    trade=trade,
-                                    quantity=exit_action["quantity"],
-                                    exit_price=exit_action["exit_price"],
-                                    exit_reason=exit_action["exit_reason"],
-                                )
-                            )
-                        # If scale-out handled this trade, skip other exit checks
-                        if scale_out_exits:
-                            # Check if tighter stop should be triggered from scale-out
-                            if (
-                                scale_out_settings.tighter_stop_trigger is not None
-                                and not tighter_stop_triggered
-                                and pnl_points >= scale_out_settings.tighter_stop_trigger
-                            ):
-                                result.tighter_stop_triggers.append(
-                                    (trade["id"], scale_out_settings.tighter_stop_points)
-                                )
-                            continue
-                    except Exception as e:  # noqa: BLE001 - scale-out parse failure
-                        log_error(
-                            f"Failed to parse scale_out settings for trade {trade['id']}: {e}"
-                        )
 
             # =================================================================
             # CONDITION-BASED EXITS
@@ -929,98 +888,3 @@ class TradeMonitoringService:
         """Parse time string (HH:MM) to time object."""
         parts = time_str.split(":")
         return time(int(parts[0]), int(parts[1]))
-
-    def _check_scale_out_exits(
-        self,
-        trade: TradeRow,
-        current_price: float,
-        scale_out_settings: ScaleOutSettings,
-    ) -> list[ScaleOutExitActionDict]:
-        """
-        Check if any scale-out profit targets are hit (HLS strategy).
-
-        Scale-out is purely for taking profits at multiple levels.
-        Stop loss is handled separately via exit_settings.stop_loss_points.
-
-        Args:
-            trade: Trade dict with entry_price, direction, remaining_quantity, etc.
-            current_price: Current market price
-            scale_out_settings: ScaleOutSettings from exit_settings
-
-        Returns:
-            List of exit action dicts with quantity, exit_price, exit_reason
-        """
-        if not scale_out_settings.enabled:
-            return []
-
-        exits: list[ScaleOutExitActionDict] = []
-        entry_price = float(trade["entry_price"])
-        remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
-        initial = trade.get("initial_quantity", trade.get("quantity", 1))
-        direction = trade.get("direction", "long")
-        tighter_stop_triggered = trade.get("tighter_stop_triggered", False)
-
-        if remaining <= 0:
-            return []
-
-        # Calculate P&L in points based on direction
-        if direction in ("long", "bullish"):
-            pnl_points = current_price - entry_price
-        else:
-            pnl_points = entry_price - current_price
-
-        # Track how many contracts have been closed already
-        closed_so_far = initial - remaining
-
-        # Check each profit target in sequence
-        for i, target in enumerate(scale_out_settings.targets):
-            # Calculate cumulative quantity that should be closed by this target
-            target_qty_cumulative = sum(t.quantity for t in scale_out_settings.targets[: i + 1])
-
-            # If we haven't closed enough yet AND we've hit the target price
-            if closed_so_far < target_qty_cumulative and pnl_points >= target.points:
-                # Close the target quantity (or remaining if less)
-                qty_to_close = min(target.quantity, remaining - sum(e["quantity"] for e in exits))
-                if qty_to_close <= 0:
-                    continue
-
-                exit_action: ScaleOutExitActionDict = {
-                    "quantity": qty_to_close,
-                    "exit_price": current_price,
-                    "exit_reason": f"target_{i + 1}",
-                }
-
-                exits.append(exit_action)
-                # Update closed_so_far for next iteration
-                closed_so_far += qty_to_close
-
-        # Check tighter stop exit (if triggered and price returns to stop level)
-        if tighter_stop_triggered:
-            remaining_after_exits = remaining - sum(e["quantity"] for e in exits)
-            stop_pts = scale_out_settings.tighter_stop_points
-            if pnl_points <= -stop_pts and remaining_after_exits > 0:
-                exits.append(
-                    {
-                        "quantity": remaining_after_exits,
-                        "exit_price": current_price,
-                        "exit_reason": "tighter_stop",
-                    }
-                )
-
-        # Over-exit guard: ensure total exit quantity never exceeds remaining
-        total_exit_qty = sum(e["quantity"] for e in exits)
-        if total_exit_qty > remaining:
-            log_warning(
-                f"Scale-out would exceed remaining qty ({total_exit_qty} > {remaining}), capping"
-            )
-            overage = total_exit_qty - remaining
-            while overage > 0 and exits:
-                last = exits[-1]
-                if last["quantity"] <= overage:
-                    overage -= last["quantity"]
-                    exits.pop()
-                else:
-                    last["quantity"] -= overage
-                    overage = 0
-
-        return exits

@@ -3,23 +3,19 @@ Unit tests for additional TradeService helper methods.
 
 Tests cover:
 - _build_ticker_prices: Multi-ticker price aggregation
-- _build_hls_scale_out_settings: HLS scale-out builder
 - get_open_trades_filtered: Filtered trade retrieval
 - check_live_orders: Live order checking
 - _get_check_time / _get_check_datetime: Time extraction helpers
 """
 
 from datetime import date, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from constants.market import PT_TZ
 
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
-
-from schemas.trading_profiles import HLSExitStrategy, HLSExitTarget
-from tests.unit.conftest import make_profile_settings
 
 
 # =============================================================================
@@ -150,143 +146,6 @@ class TestBuildTickerPrices:
         assert "SPX" in result
         assert result["SPX"]["current"] is None
         assert result["SPX"]["reference"] is None
-
-
-# =============================================================================
-# Test: _build_hls_scale_out_settings
-# =============================================================================
-
-
-class TestBuildHlsScaleOutSettings:
-    """Test _build_hls_scale_out_settings for HLS scale-out."""
-
-    @pytest.mark.asyncio
-    async def test_builds_scale_out_from_profile(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Should build scale-out settings from profile configuration."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        # Real Pydantic models for profile settings
-        exit_strategy = HLSExitStrategy(
-            targets=[
-                HLSExitTarget(points=10.0, quantity_pct=50),
-                HLSExitTarget(points=20.0, quantity_pct=50),
-            ],
-            tighter_stop_trigger=15.0,
-            stop_loss_points=10.0,
-        )
-        profile_settings = make_profile_settings()
-        profile_settings.hls_strategy.exit_strategy = exit_strategy
-
-        mock_config_service = MagicMock()
-        mock_config_service.get_profile_settings = AsyncMock(return_value=profile_settings)
-
-        with patch(
-            "services.trading.trade_service.get_profile_config_service",
-            return_value=mock_config_service,
-        ):
-            result = await service._build_hls_scale_out_settings(trade_quantity=10)
-
-        assert result is not None
-        assert result["scale_out"]["enabled"] is True
-        assert len(result["scale_out"]["targets"]) == 2
-        assert result["scale_out"]["targets"][0]["points"] == 10.0
-        assert result["scale_out"]["targets"][0]["quantity"] == 5  # 50% of 10
-        assert result["scale_out"]["targets"][1]["points"] == 20.0
-        assert result["scale_out"]["targets"][1]["quantity"] == 5  # 50% of 10
-        assert result["scale_out"]["tighter_stop_trigger"] == 15.0
-        assert result["stop_loss_points"] == 10.0
-
-    @pytest.mark.asyncio
-    async def test_single_contract_exits_at_first_target(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Single contract should exit 100% at first target."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        exit_strategy = HLSExitStrategy(
-            targets=[
-                HLSExitTarget(points=10.0, quantity_pct=50),
-                HLSExitTarget(points=20.0, quantity_pct=50),
-            ],
-            tighter_stop_trigger=20.0,
-            stop_loss_points=10.0,
-        )
-        profile_settings = make_profile_settings()
-        profile_settings.hls_strategy.exit_strategy = exit_strategy
-
-        mock_config_service = MagicMock()
-        mock_config_service.get_profile_settings = AsyncMock(return_value=profile_settings)
-
-        with patch(
-            "services.trading.trade_service.get_profile_config_service",
-            return_value=mock_config_service,
-        ):
-            result = await service._build_hls_scale_out_settings(trade_quantity=1)
-
-        assert result is not None
-        # Single contract = only 1 target, quantity = 1
-        assert len(result["scale_out"]["targets"]) == 1
-        assert result["scale_out"]["targets"][0]["quantity"] == 1
-
-    @pytest.mark.asyncio
-    async def test_no_config_service_returns_none(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Missing config service should return None."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        with patch(
-            "services.trading.trade_service.get_profile_config_service",
-            return_value=None,
-        ):
-            result = await service._build_hls_scale_out_settings(trade_quantity=10)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_ensures_minimum_quantity_of_one(
-        self, mock_db_pool, mock_system_config, mock_repos
-    ):
-        """Small percentages should still yield at least 1 contract."""
-        from services.trading.trade_service import TradeService
-
-        service = TradeService(mock_db_pool, mock_system_config)
-        service.repos = mock_repos
-
-        # 30% of 2 contracts = 0.6 → should round up to minimum 1
-        exit_strategy = HLSExitStrategy(
-            targets=[
-                HLSExitTarget(points=10.0, quantity_pct=30),
-                HLSExitTarget(points=20.0, quantity_pct=70),
-            ],
-            tighter_stop_trigger=20.0,
-            stop_loss_points=10.0,
-        )
-        profile_settings = make_profile_settings()
-        profile_settings.hls_strategy.exit_strategy = exit_strategy
-
-        mock_config_service = MagicMock()
-        mock_config_service.get_profile_settings = AsyncMock(return_value=profile_settings)
-
-        with patch(
-            "services.trading.trade_service.get_profile_config_service",
-            return_value=mock_config_service,
-        ):
-            result = await service._build_hls_scale_out_settings(trade_quantity=2)
-
-        # 30% of 2 = 0.6 → minimum 1
-        assert result["scale_out"]["targets"][0]["quantity"] >= 1
 
 
 # =============================================================================

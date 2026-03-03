@@ -51,11 +51,6 @@ class TestProfileWithExitSettings:
             "test_simple_stop",
             exit_settings={
                 "stop_loss_points": 10.0,  # 10 points against the trade
-                "scale_out": {
-                    "enabled": True,
-                    "targets": [{"points": 10.0, "quantity": 5}, {"points": 20.0, "quantity": 5}],
-                    "stop_loss_points": 10.0,
-                },
             },
         )
 
@@ -72,9 +67,6 @@ class TestProfileWithExitSettings:
 
         exit_settings = data["settings"]["management"]["exit_settings"]
         assert exit_settings["stop_loss_points"] == 10.0
-        assert exit_settings["scale_out"]["enabled"] is True
-        assert len(exit_settings["scale_out"]["targets"]) == 2
-        assert exit_settings["scale_out"]["targets"][0]["points"] == 10.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_simple_stop")

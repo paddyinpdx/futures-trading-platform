@@ -679,11 +679,7 @@ CHECK_SECONDS_PER_DAY = 1
 # Some alert types have multiple source codes (e.g., REV and REVM for reversals)
 ALERT_TYPE_TO_SOURCES = {
     "rev": ["REV", "REVM"],  # REVM = manually submitted REV
-    "mac": ["MAC"],
-    "orb": ["ORB"],
     "fvgrev": ["FVGREV"],
-    "fvgmo": ["FVGMO"],
-    "hls": ["HLS"],
 }
 
 # Progress callback type: (message: str, percent_complete: int) -> None
@@ -1347,21 +1343,10 @@ def _build_usable_alert_pairs(
     """
     usable_pairs: set[tuple[str, str]] = set()
 
-    # HLS is always-on: detection runs regardless of profile toggle,
-    # gating happens downstream in AlertQualifierSubscriber
-    ALWAYS_ON_TYPES = {"hls"}
-
     alert_types = profile_settings.qualification.alert_types
     for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
-        if alert_type_name in ALWAYS_ON_TYPES:
-            enabled = True
-        else:
-            config = getattr(alert_types, alert_type_name, None)
-            if config is None:
-                enabled = alert_type_name != "orb"
-            else:
-                enabled = config.enabled
-        if enabled:
+        config = getattr(alert_types, alert_type_name, None)
+        if config is not None and config.enabled:
             for source_code in source_codes:
                 usable_pairs.add((source_code, position_ticker))
 

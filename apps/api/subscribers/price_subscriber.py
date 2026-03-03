@@ -62,7 +62,6 @@ from utils.tts_formatters import (
 )
 
 if TYPE_CHECKING:
-    from services.level_touch_detector import LevelTouchDetector
     from services.profile_config import ProfileConfigService
     from services.trading import TradeService
 
@@ -755,120 +754,6 @@ class GapDetectedSubscriber:
 # =============================================================================
 
 
-class LevelTouchSubscriber:
-    """
-    Detects level touches on price updates and generates internal trade alerts.
-
-    This subscriber is ALWAYS-ON — it monitors price updates and generates HLS
-    alerts whenever price touches key levels (PrevHigh, PrevLow, etc.), regardless
-    of whether HLS is enabled in the trading profile. Trade gating happens
-    downstream in AlertQualifierSubscriber (disabled HLS → "Ignored" in UI).
-
-    The generated alerts flow through the normal alert pipeline (qualification,
-    trade decision). Exit behavior comes from the trading profile's settings.
-    """
-
-    def __init__(
-        self,
-        get_db_pool: Optional[Callable[[], asyncpg.Pool | None]] = None,
-        get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
-    ):
-        self.get_db_pool = get_db_pool
-        self.get_profile_config_service = get_profile_config_service
-        # Lazy-loaded detector (needs config from profile)
-        self._detector: Optional["LevelTouchDetector"] = None
-        # Track if we've already logged "not enabled" to avoid spam
-        self._logged_not_enabled = False
-
-    async def handle(self, event: PriceUpdatedEvent) -> None:
-        """Handle price update by checking for level touches."""
-        # Skip during backtesting (HLS detection is integrated into the backtest event loop in backtest_service.py)
-        if event.time_context is not None:
-            return
-
-        # Read allow_opening_trades_during_extended_hours from active profile
-        allow_opening_ext = False
-        if self.get_profile_config_service:
-            pcs = self.get_profile_config_service()
-            if pcs:
-                try:
-                    mgmt = await pcs.get_management_settings()
-                    if mgmt:
-                        allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
-                except Exception:  # noqa: BLE001 - graceful fallback
-                    pass
-
-        # Only check during market hours
-        if not is_market_open(event.ticker, allow_extended_hours=allow_opening_ext):
-            return
-
-        # Get config from profile (lazy initialization)
-        if self._detector is None:
-            await self._init_detector(event.ticker)
-
-        if self._detector is None:
-            return  # Level touch detection not enabled
-
-        try:
-            await self._detector.handle_price_update(
-                ticker=event.ticker,
-                price=event.price,
-                timestamp=event.timestamp,
-                time_context=event.time_context,
-            )
-        except Exception as e:  # noqa: BLE001 - event handler boundary
-            log_error(f"Error in level touch detection: {e}")
-
-    async def _init_detector(self, ticker: str) -> None:
-        """Initialize the level touch detector from profile config."""
-        from services.level_touch_detector import LevelTouchConfig, LevelTouchDetector
-
-        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
-        if not db_pool:
-            return
-
-        # Get profile config service and fetch settings asynchronously
-        profile_config_service = (
-            self.get_profile_config_service()
-            if self.get_profile_config_service is not None
-            else None
-        )
-        if not profile_config_service:
-            if not self._logged_not_enabled:
-                log_debug("Level touch detection: no profile config service")
-                self._logged_not_enabled = True
-            return
-
-        try:
-            settings = await profile_config_service.get_profile_settings()
-        except Exception as e:  # noqa: BLE001 - profile may not be configured
-            if not self._logged_not_enabled:
-                log_debug(f"Level touch detection: failed to get profile settings: {e}")
-                self._logged_not_enabled = True
-            return
-
-        # HLS detection is always-on — alerts are always generated and stored.
-        # Trade gating happens downstream: AlertQualifierSubscriber checks hls.enabled
-        # and disqualifies alerts with "alert_type_disabled: HLS" if disabled in profile.
-
-        # Build config from profile's alert_types.hls (levels) + hls_strategy (tuning)
-        hls_config = settings.qualification.alert_types.hls
-        strategy = settings.hls_strategy
-        config = LevelTouchConfig(
-            enabled=True,
-            levels=hls_config.levels,
-            min_travel_points=strategy.min_travel_points,
-            touch_threshold_points=strategy.touch_threshold_points,
-        )
-
-        self._detector = LevelTouchDetector(
-            db_pool=db_pool,
-            ticker=ticker,
-            config=config,
-        )
-        log_info(f"Level touch detector initialized for {ticker}")
-
-
 # =============================================================================
 # Registration
 # =============================================================================
@@ -910,13 +795,6 @@ def register_subscribers(
         event_bus.subscribe(
             "PriceUpdatedEvent", positions_snapshot.handle, skip_during_backtest=True
         )
-
-    if get_db_pool and get_profile_config_service:
-        level_touch = LevelTouchSubscriber(
-            get_db_pool=get_db_pool,
-            get_profile_config_service=get_profile_config_service,
-        )
-        event_bus.subscribe("PriceUpdatedEvent", level_touch.handle, skip_during_backtest=True)
 
     # Position reconciliation (IBKR vs Keryx) — every 5 minutes, live only
     if get_db_pool:
@@ -996,7 +874,7 @@ def register_subscribers(
         "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeScaleOutEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
         "ProfileConfigChangedEvent, MarketConditionsChangedEvent, GapDetectedEvent, "
-        "LevelTouchSubscriber, PositionReconciliationSubscriber"
+        "PositionReconciliationSubscriber"
     )
 
 
