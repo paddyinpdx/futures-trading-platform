@@ -747,6 +747,80 @@ class TradeRepository(BaseRepository):
 
         return total
 
+    async def get_closed_trades_for_loss_check(
+        self,
+        today_start: datetime,
+        backtest_run_id: Optional[UUID] = None,
+    ) -> list[dict[str, object]]:
+        """Get closed trades for consecutive loss pause gate.
+
+        Returns list of {pnl_points, alert_source} ordered by opened_at ASC.
+        JOINs through trade_alert_qualifications → trade_alerts to get source.
+
+        In backtest mode (cache enabled), reads from cache and looks up source
+        via the qualification → alert join path.
+
+        Args:
+            today_start: Start of calendar day (PT, timezone-aware)
+            backtest_run_id: Scope to this backtest run (None = non-backtest)
+
+        Returns:
+            List of dicts with pnl_points (float) and alert_source (str or None)
+        """
+        if _bt_cache is not None:
+            # Backtest cache path — collect closed trades opened today, sorted by opened_at
+            results: list[tuple[datetime, float, str | None]] = []
+            for t in _bt_cache.values():
+                if t.get("status") != "closed":
+                    continue
+                opened_at = t.get("opened_at")
+                if opened_at is None or opened_at < today_start:
+                    continue
+                pnl = float(t.get("pnl_points") or 0)
+                # Source is available via context fields on TradeRowWithContext
+                source = t.get("alert_source")
+                results.append((opened_at, pnl, source))
+            results.sort(key=lambda x: x[0])
+            return [{"pnl_points": pnl, "alert_source": src} for _, pnl, src in results]
+
+        # Live mode: JOIN to get alert source
+        if backtest_run_id:
+            query = """
+                SELECT t.pnl_points, ta.source AS alert_source
+                FROM trades t
+                LEFT JOIN trade_alert_qualifications taq
+                    ON t.trade_alert_qualification_id = taq.id
+                LEFT JOIN trade_alerts ta
+                    ON taq.trade_alert_id = ta.id
+                WHERE t.status = 'closed'
+                AND t.opened_at >= $1
+                AND t.backtest_run_id = $2
+                ORDER BY t.opened_at ASC
+            """
+            rows = await self.fetch(query, today_start, backtest_run_id)
+        else:
+            query = """
+                SELECT t.pnl_points, ta.source AS alert_source
+                FROM trades t
+                LEFT JOIN trade_alert_qualifications taq
+                    ON t.trade_alert_qualification_id = taq.id
+                LEFT JOIN trade_alerts ta
+                    ON taq.trade_alert_id = ta.id
+                WHERE t.status = 'closed'
+                AND t.opened_at >= $1
+                AND t.backtest_run_id IS NULL
+                ORDER BY t.opened_at ASC
+            """
+            rows = await self.fetch(query, today_start)
+
+        return [
+            {
+                "pnl_points": float(r["pnl_points"]) if r["pnl_points"] is not None else 0.0,
+                "alert_source": r["alert_source"],
+            }
+            for r in rows
+        ]
+
     async def cancel_trade(
         self,
         trade_id: UUID,

@@ -90,6 +90,15 @@ class AlertTypesSettings(BaseModel):
         description="FVG zone reversal alerts (FVGREV)",
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def strip_removed_alert_types(cls, data: Any) -> Any:
+        """Silently drop removed alert types from stored JSONB."""
+        if isinstance(data, dict):
+            for key in ("mac", "orb", "hls", "fvgmo"):
+                data.pop(key, None)
+        return data
+
     @field_validator(
         "rev",
         "fvgrev",
@@ -136,6 +145,21 @@ class ConvictionFadingGateSettings(BaseModel):
     enabled: bool = Field(False, description="Enable conviction fading gate")
 
 
+class ConsecutiveLossPauseGateSettings(BaseModel):
+    """Consecutive loss pause gate - blocks trades after consecutive losses on the day."""
+
+    enabled: bool = Field(False, description="Enable consecutive loss pause gate")
+    max_consecutive_losses: int = Field(
+        2,
+        ge=1,
+        description="Block trades after N consecutive losses on the calendar day (PT)",
+    )
+    pause_on_first_fvgrev_loss: bool = Field(
+        True,
+        description="Block trades when the first closed trade of the day is FVGREV with pnl <= 0",
+    )
+
+
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default.
 
@@ -151,6 +175,9 @@ class TradeGatesSettings(BaseModel):
     )
     conviction_fading: ConvictionFadingGateSettings = Field(
         default_factory=lambda: ConvictionFadingGateSettings(enabled=False)
+    )
+    consecutive_loss_pause: ConsecutiveLossPauseGateSettings = Field(
+        default_factory=lambda: ConsecutiveLossPauseGateSettings(enabled=False)
     )
 
 
@@ -430,6 +457,14 @@ class ProfileSettings(BaseModel):
         ..., description="Qualification settings - REQUIRED"
     )
     management: ManagementSettings = Field(..., description="Management settings - REQUIRED")
+
+    @model_validator(mode="before")
+    @classmethod
+    def strip_removed_settings(cls, data: Any) -> Any:
+        """Silently drop removed top-level settings from stored JSONB."""
+        if isinstance(data, dict):
+            data.pop("hls_strategy", None)
+        return data
 
 
 # === API Request/Response Models ===

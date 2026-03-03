@@ -87,6 +87,11 @@ export interface TradingProfileSettings {
       adx_exhaustion?: { enabled: boolean }
       conviction_fading?: { enabled: boolean }
       level_congestion?: { enabled: boolean }
+      consecutive_loss_pause?: {
+        enabled: boolean
+        max_consecutive_losses?: number
+        pause_on_first_fvgrev_loss?: boolean
+      }
     }
   }
   management: {

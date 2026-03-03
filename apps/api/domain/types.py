@@ -1140,12 +1140,21 @@ class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
     max_distance: float  # Default: 20.0
 
 
+class ConsecutiveLossPauseGateConfigDict(TypedDict, total=False):
+    """Consecutive loss pause gate configuration."""
+
+    enabled: bool  # Default: False
+    max_consecutive_losses: int  # Default: 2
+    pause_on_first_fvgrev_loss: bool  # Default: True
+
+
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
     level_congestion: LevelCongestionGateConfigDict
     conviction_fading: ConvictionFadingGateConfigDict
     rev_counter_fvgrev: RevCounterFvgrevGateConfigDict
+    consecutive_loss_pause: ConsecutiveLossPauseGateConfigDict
 
 
 class QualificationConfigDict(TypedDict, total=False):

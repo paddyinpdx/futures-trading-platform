@@ -377,6 +377,74 @@ class AlertQualifierSubscriber:
                     "trade_alert_qualification_id": str(qual_id),
                 }
 
+        # =======================================================================
+        # CONSECUTIVE LOSS PAUSE GATE
+        # Blocks new trades after consecutive losses on the calendar day (PT).
+        # Two rules:
+        #   1. First FVGREV loss: first closed trade is FVGREV with pnl <= 0
+        #   2. Consecutive losses: last N closed trades all have pnl <= 0
+        # =======================================================================
+        loss_pause_config = settings.qualification.gates.consecutive_loss_pause
+        if loss_pause_config.enabled:
+            from repositories.trades import TradeRepository
+
+            tz = pytz.timezone(profile_config_service.system_config.get("timezone", TIMEZONE_PT))
+            if event.time_context and event.time_context.current_time:
+                current_time = event.time_context.current_time
+            else:
+                current_time = datetime.now(tz)
+            today_start = current_time.astimezone(tz).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+
+            trade_repo = TradeRepository(db_pool)
+            backtest_run_uuid = (
+                UUID(effective_backtest_run_id)
+                if isinstance(effective_backtest_run_id, str)
+                else effective_backtest_run_id
+            )
+
+            closed_trades = await trade_repo.get_closed_trades_for_loss_check(
+                today_start, backtest_run_uuid
+            )
+
+            loss_pause_reason: str | None = None
+
+            if closed_trades:
+
+                def _pnl(t: dict[str, object]) -> float:
+                    return float(cast(float, t.get("pnl_points", 1)))
+
+                # Rule 1: First FVGREV loss
+                if loss_pause_config.pause_on_first_fvgrev_loss:
+                    first = closed_trades[0]
+                    if first.get("alert_source") == "FVGREV" and _pnl(first) <= 0:
+                        loss_pause_reason = "consecutive_loss_pause:first_fvgrev_loss"
+
+                # Rule 2: N consecutive losses (check last N trades)
+                if not loss_pause_reason:
+                    n = loss_pause_config.max_consecutive_losses
+                    if len(closed_trades) >= n:
+                        tail = closed_trades[-n:]
+                        if all(_pnl(t) <= 0 for t in tail):
+                            loss_pause_reason = f"consecutive_loss_pause:streak_{n}"
+
+            if loss_pause_reason:
+                log_info(f"TradeAlertDisqualifiedEvent: {loss_pause_reason} | {event.message}", "⏭️")
+                alert_id = (
+                    UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                )
+                qual_id = await alert_repo.store_early_disqualification(
+                    alert_id, loss_pause_reason, backtest_run_uuid
+                )
+                await self._publish_disqualified(event, reason=loss_pause_reason, result=None)
+                return {
+                    "action": "disqualified",
+                    "reason": loss_pause_reason,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": str(qual_id),
+                }
+
         try:
             alert_ticker = event.ticker
             current_price = event.price or 0.0

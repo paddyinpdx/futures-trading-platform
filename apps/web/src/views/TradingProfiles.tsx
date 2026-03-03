@@ -700,6 +700,96 @@ export function TradingProfiles() {
                       </Tooltip>
                     </TooltipProvider>
                   </div>
+
+                  {/* Consecutive Loss Pause */}
+                  <div className='flex items-center gap-3 min-h-[32px]'>
+                    <input
+                      type='checkbox'
+                      checked={editedSettings.qualification?.gates?.consecutive_loss_pause?.enabled
+                        ?? false}
+                      onChange={(e) =>
+                        updateQualification({
+                          gates: {
+                            ...editedSettings.qualification?.gates,
+                            consecutive_loss_pause: {
+                              ...editedSettings.qualification?.gates?.consecutive_loss_pause,
+                              enabled: e.target.checked,
+                            },
+                          },
+                        })}
+                      className='h-4 w-4'
+                    />
+                    <Label
+                      path='qualification.gates.consecutive_loss_pause'
+                      className='text-sm font-medium text-white w-40'
+                    >
+                      Loss Pause
+                    </Label>
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='cursor-help shrink-0 inline-flex'>
+                            <Info size={14} className='text-blue-400' />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                          <p className='font-medium mb-1'>Consecutive Loss Pause Gate</p>
+                          <p>
+                            Blocks new trades after consecutive losses on the calendar day (PT). Two
+                            rules: (1) First FVGREV loss — if the first closed trade of the day is
+                            FVGREV with a loss, pause for the rest of the day. (2) Consecutive
+                            losses — after N consecutive losing trades, pause for the day.
+                          </p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
+                    {editedSettings.qualification?.gates?.consecutive_loss_pause?.enabled && (
+                      <div className='flex items-center gap-3 text-sm'>
+                        <label className='flex items-center gap-1.5'>
+                          <span className='text-muted-foreground'>Max streak:</span>
+                          <input
+                            type='number'
+                            value={editedSettings.qualification?.gates?.consecutive_loss_pause
+                              ?.max_consecutive_losses ?? 2}
+                            onChange={(e) =>
+                              updateQualification({
+                                gates: {
+                                  ...editedSettings.qualification?.gates,
+                                  consecutive_loss_pause: {
+                                    ...editedSettings.qualification?.gates?.consecutive_loss_pause,
+                                    enabled: true,
+                                    max_consecutive_losses: parseInt(e.target.value) || 2,
+                                  },
+                                },
+                              })}
+                            className='w-16 px-2 py-1 border rounded bg-background text-sm'
+                            min='1'
+                            step='1'
+                          />
+                        </label>
+                        <label className='flex items-center gap-1.5'>
+                          <input
+                            type='checkbox'
+                            checked={editedSettings.qualification?.gates?.consecutive_loss_pause
+                              ?.pause_on_first_fvgrev_loss ?? true}
+                            onChange={(e) =>
+                              updateQualification({
+                                gates: {
+                                  ...editedSettings.qualification?.gates,
+                                  consecutive_loss_pause: {
+                                    ...editedSettings.qualification?.gates?.consecutive_loss_pause,
+                                    enabled: true,
+                                    pause_on_first_fvgrev_loss: e.target.checked,
+                                  },
+                                },
+                              })}
+                            className='h-3.5 w-3.5'
+                          />
+                          <span className='text-muted-foreground'>1st FVGREV loss</span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </Section>
 
