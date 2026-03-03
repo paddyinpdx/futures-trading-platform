@@ -1248,6 +1248,19 @@ export function Backtest() {
                 selectedDay={selectedDay}
                 onDaySelect={(day) => store.setSelectedDay(day)}
                 onNavigateToDay={(date) => {
+                  // Pin this specific run so Dashboard/Alerts use it instead of resolving latest
+                  if (slot.runId) {
+                    const dateRange = slot.result?.date_range
+                    const dateStart = dateRange?.start ?? date
+                    const dateEnd = dateRange?.end ?? date
+                    usePositionsStore.getState().setPinnedRun({
+                      id: slot.runId,
+                      dateStart,
+                      dateEnd,
+                    })
+                    usePositionsStore.getState().setBacktestRunId(slot.runId)
+                    usePositionsStore.getState().setExcludeBacktest(false)
+                  }
                   enterHistoricalMode(date, selectedProfile, slot.result?.daily_results?.find(d => d.date === date)?.pnl_dollars ?? slot.result?.total_pnl_dollars ?? 0)
                   setActiveTab('dashboard')
                 }}

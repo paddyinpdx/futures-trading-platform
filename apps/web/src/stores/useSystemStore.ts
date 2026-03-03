@@ -250,6 +250,11 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   returnToLive: () => {
+    // Clear pinned run in positions store (dynamic import to avoid circular dep)
+    import('./usePositionsStore').then(({ usePositionsStore }) => {
+      usePositionsStore.getState().setPinnedRun(null)
+    })
+
     set({
       globalDate: getTodayDate(),
       backtestProfileName: null,

@@ -17,7 +17,7 @@ import { toast } from 'sonner'
 export function Alerts() {
   const { alerts, loading, fetchAlerts, sourceFilter } = useAlertsStore()
   const { currentPrice, globalDate, isGlobalDateToday, setGlobalDate } = useSystemStore()
-  const { excludeBacktest } = usePositionsStore()
+  const { excludeBacktest, backtestRunId } = usePositionsStore()
 
   // Persisted filter state
   const {
@@ -86,14 +86,16 @@ export function Alerts() {
 
   // Fetch alerts when global date or filter params change
   useEffect(() => {
+    const runIdParam = !excludeBacktest ? backtestRunId || undefined : undefined
     fetchAlerts(
       globalDate,
       globalDate,
       selectedProfile || undefined,
       hoursFilter,
       excludeBacktest,
+      runIdParam,
     )
-  }, [fetchAlerts, globalDate, selectedProfile, hoursFilter, excludeBacktest])
+  }, [fetchAlerts, globalDate, selectedProfile, hoursFilter, excludeBacktest, backtestRunId])
 
   const handleSubmitManualAlert = async () => {
     if (!manualPattern.trim()) {

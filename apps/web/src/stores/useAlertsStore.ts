@@ -15,6 +15,7 @@ interface AlertsStore {
     profileName?: string,
     hoursFilter?: string,
     excludeBacktest?: boolean,
+    backtestRunId?: string,
   ) => Promise<void>
   addAlert: (alert: Alert) => void
   clearAlerts: () => void
@@ -54,6 +55,7 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
     profileName?: string,
     hoursFilter?: string,
     excludeBacktest?: boolean,
+    backtestRunId?: string,
   ) => {
     set({ loading: true, error: null })
     try {
@@ -89,6 +91,7 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
           profileName,
           hoursFilter,
           excludeBacktest,
+          backtestRunId,
         ),
         api.getAlerts(limit, 0, 'level', actualStartDate, actualEndDate),
       ])

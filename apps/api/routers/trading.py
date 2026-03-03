@@ -155,15 +155,26 @@ async def _fetch_categorized_trades(
     target_date: date,
     tz: tzinfo,
     exclude_backtest: bool,
+    backtest_run_id: UUID | None = None,
 ) -> CategorizedTrades:
     """Fetch and categorize trades for a date with backtest toggle logic.
 
     Shared by /trades/stats and /trades/closed to ensure consistent behavior.
     Single code path: backtest_run_id is either a UUID or None — both
     get_trades() and get_carried_over_trades() handle both cases.
+
+    If backtest_run_id is provided, use it directly (pinned run from frontend).
+    Otherwise, resolve the latest run for the date.
     """
-    latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
-    backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
+    if backtest_run_id and not exclude_backtest:
+        # Pinned run: validate it exists
+        latest_run = await repos.backtest_runs.get_by_id(backtest_run_id)
+        if not latest_run:
+            latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+            backtest_run_id = latest_run["id"] if latest_run else None
+    else:
+        latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
+        backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
 
     day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=tz)
     day_end = day_start + timedelta(days=1)
@@ -282,6 +293,10 @@ async def get_trade_stats(
         default=False,
         description="When true, show only non-backtest trades. When false, show latest backtest run's trades if one exists.",
     ),
+    backtest_run_id: Optional[str] = Query(
+        default=None,
+        description="Specific backtest run ID. When provided, overrides latest-run resolution.",
+    ),
     repos: Repositories = Depends(get_repositories),
     engine=Depends(get_trading_engine),
 ) -> TradeStatsResponse:
@@ -322,7 +337,10 @@ async def get_trade_stats(
     else:
         target_date = datetime.now(engine.tz).date()
 
-    ctx = await _fetch_categorized_trades(repos, target_date, engine.tz, exclude_backtest)
+    parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
+    ctx = await _fetch_categorized_trades(
+        repos, target_date, engine.tz, exclude_backtest, backtest_run_id=parsed_run_id
+    )
     closed_carried_over, still_open_from_today, still_open_from_prior = _split_carried_trades(
         ctx.carried_over_raw, ctx.carried_in_from_prior
     )
@@ -580,6 +598,10 @@ async def get_closed_trades(
         default=False,
         description="When true, show only non-backtest trades. When false, show latest backtest run's trades if one exists.",
     ),
+    backtest_run_id: Optional[str] = Query(
+        default=None,
+        description="Specific backtest run ID. When provided, overrides latest-run resolution.",
+    ),
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ) -> ClosedTradesResponse:
@@ -612,7 +634,10 @@ async def get_closed_trades(
     else:
         target_date = datetime.now(engine.tz).date()
 
-    ctx = await _fetch_categorized_trades(repos, target_date, engine.tz, exclude_backtest)
+    parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
+    ctx = await _fetch_categorized_trades(
+        repos, target_date, engine.tz, exclude_backtest, backtest_run_id=parsed_run_id
+    )
     closed_carried_over, still_open_from_today, still_open_from_prior = _split_carried_trades(
         ctx.carried_over_raw, ctx.carried_in_from_prior
     )

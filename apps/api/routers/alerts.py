@@ -235,9 +235,15 @@ async def get_alerts(
         default=True,
         description="When true, show only live qualifications; when false, prefer backtest qualifications",
     ),
+    backtest_run_id: Optional[str] = Query(
+        default=None,
+        description="Specific backtest run ID. When provided, overrides latest-run resolution.",
+    ),
     repos: Repositories = Depends(get_repositories),
 ):
     """Recent alerts with optional filtering by type and date range."""
+    from uuid import UUID as _UUID
+
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
@@ -258,12 +264,18 @@ async def get_alerts(
         )
 
         # Resolve backtest_run_id for explicit filtering
-        backtest_run_id = None
-        if not exclude_backtest:
+        resolved_run_id = None
+        if backtest_run_id and not exclude_backtest:
+            # Pinned run: use directly
+            try:
+                resolved_run_id = _UUID(backtest_run_id)
+            except ValueError:
+                pass
+        elif not exclude_backtest:
             target_date = parsed_start or parsed_end or date.today()
             latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
             if latest_run:
-                backtest_run_id = latest_run["id"]
+                resolved_run_id = latest_run["id"]
 
         trade_alerts = await repos.alerts.get_trade_alerts(
             start_date=parsed_start,
@@ -272,7 +284,7 @@ async def get_alerts(
             offset=offset,
             source_ticker_pairs=pairs,
             hours_filter=hours_filter,
-            backtest_run_id=backtest_run_id,
+            backtest_run_id=resolved_run_id,
         )
         items = [_format_trade_alert(dict(a)) for a in trade_alerts]
 

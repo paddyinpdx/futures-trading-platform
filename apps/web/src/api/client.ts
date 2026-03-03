@@ -145,10 +145,12 @@ class KeryxAPI {
   async getClosedPositions(
     date?: string,
     excludeBacktest?: boolean,
+    backtestRunId?: string,
   ): Promise<{ trades: Position[]; carried_over: Position[]; open_positions: Position[] }> {
     const params = new URLSearchParams()
     if (date) params.append('date', date)
     if (excludeBacktest) params.append('exclude_backtest', 'true')
+    if (backtestRunId) params.append('backtest_run_id', backtestRunId)
     const qs = params.toString()
     const path = qs ? `/trades/closed?${qs}` : '/trades/closed'
     const response = await this.request<{
@@ -164,7 +166,7 @@ class KeryxAPI {
   }
 
   // Full trade stats (unified endpoint) - SINGLE SOURCE OF TRUTH for all stats
-  async getTradeStats(date?: string, excludeBacktest?: boolean): Promise<{
+  async getTradeStats(date?: string, excludeBacktest?: boolean, backtestRunId?: string): Promise<{
     date: string
     backtest_run_id: string | null
     total_trades: number
@@ -227,6 +229,7 @@ class KeryxAPI {
     const params = new URLSearchParams()
     if (date) params.append('date', date)
     if (excludeBacktest) params.append('exclude_backtest', 'true')
+    if (backtestRunId) params.append('backtest_run_id', backtestRunId)
     const qs = params.toString()
     const path = qs ? `/trades/stats?${qs}` : '/trades/stats'
     return this.request(path)
@@ -415,6 +418,7 @@ class KeryxAPI {
     profileName?: string,
     hoursFilter?: string,
     excludeBacktest?: boolean,
+    backtestRunId?: string,
   ): Promise<{ items: Alert[]; source_filter: SourceFilterInfo | null }> {
     let path = `/alerts?limit=${limit}&offset=${offset}`
     if (alertType) {
@@ -434,6 +438,9 @@ class KeryxAPI {
     }
     if (excludeBacktest !== undefined) {
       path += `&exclude_backtest=${excludeBacktest}`
+    }
+    if (backtestRunId) {
+      path += `&backtest_run_id=${backtestRunId}`
     }
     const response = await this.request<{
       items: Alert[]

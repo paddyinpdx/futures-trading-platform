@@ -3,6 +3,7 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from './button'
 import { TradingDatePicker } from './TradingDatePicker'
 
@@ -13,6 +14,8 @@ export function GlobalDatePicker() {
     setExcludeBacktest,
     backtestRunId,
     setBacktestRunId,
+    pinnedRun,
+    setPinnedRun,
   } = usePositionsStore()
 
   // Local state for the picker - only applied when Set is clicked
@@ -26,20 +29,39 @@ export function GlobalDatePicker() {
     setPendingDate(globalDate)
   }, [globalDate])
 
-  // Fetch latest backtest run when globalDate changes
+  // Resolve backtest run when globalDate changes
   useEffect(() => {
     let cancelled = false
     fetchingRef.current = true
 
+    // If a pinned run exists, check if the date is within its range
+    if (pinnedRun) {
+      fetchingRef.current = false
+      if (globalDate >= pinnedRun.dateStart && globalDate <= pinnedRun.dateEnd) {
+        // Date is within pinned run's range — use the pinned run directly
+        setBacktestRunId(pinnedRun.id)
+        setExcludeBacktest(false)
+        return
+      }
+      // Date is outside pinned run's range — clear pin and fall through
+      setPinnedRun(null)
+      toast.success(
+        "Switched to latest backtest run — selected date is outside the pinned run's range",
+        { duration: 5000 },
+      )
+    }
+
+    // No pin (or pin just cleared) — fetch latest run for this date
+    const wasInBacktestMode = !excludeBacktest
     api.getLatestBacktestForDate(globalDate).then((result) => {
       if (cancelled) return
       fetchingRef.current = false
 
       if (result) {
         setBacktestRunId(result.id)
-        // If navigated from Backtester, default to Backtest view
+        // Sticky toggle: stay in Backtest mode if already there or navigated from Backtester
         const fromBacktest = useSystemStore.getState().backtestProfileName !== null
-        if (fromBacktest) {
+        if (fromBacktest || wasInBacktestMode) {
           setExcludeBacktest(false)
         }
       } else {
@@ -56,7 +78,9 @@ export function GlobalDatePicker() {
     return () => {
       cancelled = true
     }
-  }, [globalDate, setBacktestRunId, setExcludeBacktest])
+    // pinnedRun deliberately excluded — we read it once at effect start
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globalDate, setBacktestRunId, setExcludeBacktest, setPinnedRun])
 
   const isToday = isGlobalDateToday()
   const hasPendingChanges = pendingDate !== globalDate

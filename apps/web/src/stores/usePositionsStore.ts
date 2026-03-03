@@ -32,6 +32,12 @@ export interface PendingOrder {
   } | null
 }
 
+export interface PinnedRun {
+  id: string
+  dateStart: string
+  dateEnd: string
+}
+
 interface PositionsStore {
   openPositions: Position[]
   closedPositions: Position[]
@@ -42,6 +48,7 @@ interface PositionsStore {
   error: string | null
   excludeBacktest: boolean
   backtestRunId: string | null
+  pinnedRun: PinnedRun | null
 
   fetchOpenPositions: () => Promise<void>
   fetchClosedPositions: () => Promise<void>
@@ -56,6 +63,7 @@ interface PositionsStore {
   setSummary: (summary: PositionsPnL) => void
   setExcludeBacktest: (value: boolean) => void
   setBacktestRunId: (id: string | null) => void
+  setPinnedRun: (run: PinnedRun | null) => void
 }
 
 export const usePositionsStore = create<PositionsStore>((set, get) => ({
@@ -68,6 +76,7 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
   error: null,
   excludeBacktest: true,
   backtestRunId: null,
+  pinnedRun: null,
 
   fetchOpenPositions: async () => {
     set({ loading: true, error: null })
@@ -209,5 +218,9 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
 
   setBacktestRunId: (id) => {
     set({ backtestRunId: id })
+  },
+
+  setPinnedRun: (run) => {
+    set({ pinnedRun: run })
   },
 }))

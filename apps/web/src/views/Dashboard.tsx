@@ -50,6 +50,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     loading,
     fetchAll,
     excludeBacktest,
+    backtestRunId,
     setBacktestRunId,
   } = usePositionsStore()
   const { globalDate, isGlobalDateToday } = useSystemStore()
@@ -98,6 +99,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     abortControllerRef.current = abortController
 
     setStatsLoading(true)
+    // Pass backtestRunId when in backtest mode (not excluding) to pin to a specific run
+    const runIdParam = !excludeBacktest ? backtestRunId || undefined : undefined
     try {
       if (isToday) {
         // Today (both Actual and Backtest): store owns positions via fetchAll(),
@@ -105,7 +108,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         // We also fetch stats separately for the local stats state.
         fetchAll()
         const excludeParam = excludeBacktest || undefined
-        const statsData = await api.getTradeStats(undefined, excludeParam)
+        const statsData = await api.getTradeStats(undefined, excludeParam, runIdParam)
         if (abortController.signal.aborted) return
         setStats(statsData)
         if (statsData.backtest_run_id) setBacktestRunId(statsData.backtest_run_id)
@@ -116,8 +119,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         // Historical: fetch positions and stats directly from API
         const excludeParam = excludeBacktest || undefined
         const [positionData, statsData] = await Promise.all([
-          api.getClosedPositions(globalDate, excludeParam),
-          api.getTradeStats(globalDate, excludeParam),
+          api.getClosedPositions(globalDate, excludeParam, runIdParam),
+          api.getTradeStats(globalDate, excludeParam, runIdParam),
         ])
 
         if (abortController.signal.aborted) return
@@ -140,7 +143,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         setStatsLoading(false)
       }
     }
-  }, [globalDate, isToday, excludeBacktest, fetchAll])
+  }, [globalDate, isToday, excludeBacktest, backtestRunId, fetchAll])
 
   useEffect(() => {
     fetchData()
@@ -166,7 +169,8 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     const refetchStats = async () => {
       try {
         const excludeParam = excludeBacktest || undefined
-        const statsData = await api.getTradeStats(undefined, excludeParam)
+        const runIdParam = !excludeBacktest ? backtestRunId || undefined : undefined
+        const statsData = await api.getTradeStats(undefined, excludeParam, runIdParam)
         setStats(statsData)
       } catch (error) {
         console.error('Failed to refresh stats:', error)
@@ -174,7 +178,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
     refetchStats()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stats is intentionally excluded to prevent infinite loop
-  }, [isToday, excludeBacktest, openCount, closedCount])
+  }, [isToday, excludeBacktest, backtestRunId, openCount, closedCount])
 
   // IBKR Positions + Reconciliation polling — every 15s when viewing today
   useEffect(() => {
