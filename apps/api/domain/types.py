@@ -449,7 +449,7 @@ class ParsedLevelsAlertDict(TypedDict, total=False):
     current_price: Optional[float]
     levels: dict[str, LevelPriceEntryDict]
     gap: "GapMetadataDict"  # Optional gap data from KDL alerts
-    source: str  # "KDL", "POC"
+    source: str  # "KDL", "VPL"
 
 
 class ParsedZoneAlertDict(TypedDict):

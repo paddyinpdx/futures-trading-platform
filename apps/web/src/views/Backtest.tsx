@@ -1313,7 +1313,7 @@ export function Backtest() {
                         {availabilityResult.requirements.map((req, idx) => {
                           const baseType = req.data_type === 'trade_alerts' ? 'Trade Alerts' :
                                           req.data_type.charAt(0).toUpperCase() + req.data_type.slice(1)
-                          const levelSources = ['KDL', 'POC', 'MA']
+                          const levelSources = ['KDL', 'VPL', 'MA']
                           const reqName = req.name && levelSources.includes(req.name) ? `${baseType} (${req.name})` : baseType
 
                           return (

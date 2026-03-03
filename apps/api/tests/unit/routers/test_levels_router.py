@@ -164,8 +164,8 @@ class TestAddIcons:
         result = _add_icons(level)
         assert result["icons"] == "📏"
 
-    def test_poc_source_gets_ruler_icon(self):
-        level = {"name": "poc", "source": "POC"}
+    def test_vpl_source_gets_ruler_icon(self):
+        level = {"name": "poc", "source": "VPL"}
         result = _add_icons(level)
         assert result["icons"] == "📏"
 

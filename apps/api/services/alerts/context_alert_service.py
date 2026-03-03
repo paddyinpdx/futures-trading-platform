@@ -2,7 +2,7 @@
 Context Alert Service - Handles CONTEXT alerts (market data updates)
 
 Stores market context data used for trade alert qualification:
-- Levels (KDL, MPL, MA, RVW, 2DVW) → levels table
+- Levels (KDL, VPL, MA, RVW, 2DVW) → levels table
 - Zones (FVGNEW, FVGFILL, SUP, RES) → zones table
 - Gaps (KDL) → gaps table
 - Price updates (PRICE) → in-memory only (trade monitoring)
@@ -42,7 +42,7 @@ class ContextAlertService:
 
     Alert types handled:
     - KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
-    - POC: Volume Profile POC
+    - VPL: Volume Profile Levels (POC, VAH, VAL)
     - MA: Moving Averages (EMAs, SMAs at various timeframes)
     - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
     - 2DVW: 2-Day VWAP
@@ -53,7 +53,7 @@ class ContextAlertService:
     - PRICE: Price updates (for trade monitoring, in-memory only)
 
     Storage tables:
-    - levels: price levels (KDL, POC, MA, RVW, 2DVW)
+    - levels: price levels (KDL, VPL, MA, RVW, 2DVW)
     - zones: FVG zones, S/R consolidation zones
     - gaps: gap metadata (from KDL)
     """
@@ -112,7 +112,7 @@ class ContextAlertService:
         Args:
             ticker: Ticker symbol
             levels: Dict of level_name -> {price, display_name} or level_name -> price
-            source: Alert source (KDL, POC)
+            source: Alert source (KDL, VPL)
             message: Original alert message
             gap_metadata: Optional gap info from KDL alerts
 

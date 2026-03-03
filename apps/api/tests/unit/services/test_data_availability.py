@@ -694,12 +694,12 @@ def _make_day_check(
                     "prior_halfback",
                 ],
             ),
-            "POC": LevelCheckResult(
-                source="POC",
+            "VPL": LevelCheckResult(
+                source="VPL",
                 status="ok",
-                present=["poc"],
+                present=["poc", "vah", "val"],
                 missing=[],
-                expected=["poc"],
+                expected=["poc", "vah", "val"],
             ),
             "RVW": LevelCheckResult(
                 source="RVW",
@@ -738,7 +738,7 @@ class TestDayCheckResultSerialize:
         assert isinstance(serialized["zones"], dict)
 
         # All 5 sources should be present (3 DB-sourced + 2 auto-calculated)
-        for source in ["KDL", "POC", "MA", "RVW", "2DVW"]:
+        for source in ["KDL", "VPL", "MA", "RVW", "2DVW"]:
             entry = serialized["levels"][source]
             assert entry["status"] == "ok"
             assert isinstance(entry["count"], int)
@@ -775,8 +775,8 @@ class TestDayCheckResultSerialize:
                     "prior_halfback",
                 ],
             ),
-            "POC": LevelCheckResult(
-                source="POC",
+            "VPL": LevelCheckResult(
+                source="VPL",
                 status="ok",
                 present=["poc"],
                 missing=[],
@@ -797,7 +797,7 @@ class TestDayCheckResultSerialize:
         assert kdl["count"] == 4
         assert "missing" in kdl
         assert kdl["missing"] == ["on_low", "prior_halfback"]
-        assert "missing" not in serialized["levels"]["POC"]
+        assert "missing" not in serialized["levels"]["VPL"]
 
     def test_serialize_with_stale_data(self):
         """Stale levels -> 'stale_minutes' key present."""
@@ -823,8 +823,8 @@ class TestDayCheckResultSerialize:
                     "prior_halfback",
                 ],
             ),
-            "POC": LevelCheckResult(
-                source="POC",
+            "VPL": LevelCheckResult(
+                source="VPL",
                 status="ok",
                 present=["poc"],
                 missing=[],
@@ -916,8 +916,8 @@ class TestDayCheckResultSerialize:
                     "prior_halfback",
                 ],
             ),
-            "POC": LevelCheckResult(
-                source="POC",
+            "VPL": LevelCheckResult(
+                source="VPL",
                 status="ok",
                 present=["poc"],
                 missing=[],
@@ -962,7 +962,7 @@ class TestDayCheckResultFormatLog:
 
         assert log.startswith("Context: ")
         assert "KDL ok (6/6)" in log
-        assert "POC ok (1/1)" in log
+        assert "VPL ok (3/3)" in log
         assert "RVW ok (3/3)" in log
         assert "MA auto-calculated" in log
         assert "2DVW auto-calculated" in log
@@ -985,8 +985,8 @@ class TestDayCheckResultFormatLog:
                     "prior_halfback",
                 ],
             ),
-            "POC": LevelCheckResult(
-                source="POC",
+            "VPL": LevelCheckResult(
+                source="VPL",
                 status="ok",
                 present=["poc"],
                 missing=[],
@@ -1022,8 +1022,8 @@ class TestDayCheckResultFormatLog:
                     "prior_halfback",
                 ],
             ),
-            "POC": LevelCheckResult(
-                source="POC",
+            "VPL": LevelCheckResult(
+                source="VPL",
                 status="ok",
                 present=["poc"],
                 missing=[],

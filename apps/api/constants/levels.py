@@ -20,7 +20,7 @@ LEVEL_SOURCES: dict[str, list[str]] = {
         "on_low",
         "prior_halfback",
     ],
-    "POC": ["poc", "vah", "val"],
+    "VPL": ["poc", "vah", "val"],
     "RVW": ["rvw_m", "rvw_q", "rvw_y"],
 }
 
@@ -130,7 +130,7 @@ DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {
 }
 
 # Source classification for overall severity
-PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "POC"})
+PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "VPL"})
 SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW"})  # Only DB-sourced VWAPs remain
 
 # Dynamic sources: check staleness during market hours.

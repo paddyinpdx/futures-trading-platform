@@ -2,17 +2,17 @@
 Alert Parser - Private module for parsing TradingView alerts
 
 Parses incoming TradingView webhook alerts:
-- Context alerts (pipe-delimited): KDL|..., POC|..., MA|..., SUP|..., RES|..., etc.
+- Context alerts (pipe-delimited): KDL|..., VPL|..., MA|..., SUP|..., RES|..., etc.
 - Trade alerts (pipe-delimited): REV|..., FVGREV|..., etc.
 
 Alert Categories:
 - TRADE: REV, REVM, FVGREV (actionable, may trigger trades)
-- CONTEXT: KDL, POC, MA, RVW, DVW, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
+- CONTEXT: KDL, VPL, MA, RVW, DVW, PRICE, SUP, RES, SUPFILL, RESFILL (market data)
 - PROXIMITY: Unknown sources (informational, stored in level_alerts)
 
 Context Alert Prefixes:
 - KDL: Key Daily Levels (prior day OHLC, overnight H/L, etc.)
-- POC: Volume Profile POC
+- VPL: Volume Profile Levels (POC, VAH, VAL)
 - MA:  Moving Averages (EMAs, SMAs at various timeframes)
 - RVW: Rolling VWAP (daily, weekly, monthly, quarterly, yearly)
 - 2DVW: 2-Day VWAP
@@ -91,11 +91,11 @@ KDL_DISPLAY_NAMES = {
     "gap_fill": "Gap Fill",
 }
 
-# Display names for POC (Volume Profile POC)
-POC_DISPLAY_NAMES = {
+# Display names for VPL (Volume Profile Levels)
+VPL_DISPLAY_NAMES = {
     "poc": "POC",
-    "vah": "VAH",
-    "val": "VAL",
+    "vah": "Value Area High",
+    "val": "Value Area Low",
 }
 
 # Valid timeframes for PRICE alerts
@@ -131,7 +131,7 @@ def is_context_alert(message: str) -> bool:
     Context alerts provide market data used for trade qualification.
 
     Returns:
-        True if this is a context alert (KDL, POC, MA, etc.)
+        True if this is a context alert (KDL, VPL, MA, etc.)
         False if this is a trade alert (REV, REVM, FVGREV) or unknown
     """
     if "|" not in message:
@@ -152,7 +152,7 @@ def is_context_alert(message: str) -> bool:
     if alert_type in trade_alert_sources:
         return False
 
-    # Everything else is a context alert (MA, RVW, 2DVW, FVG, KDL, POC, etc.)
+    # Everything else is a context alert (MA, RVW, 2DVW, FVG, KDL, VPL, etc.)
     return True
 
 
@@ -169,7 +169,7 @@ def parse_context_alert(
 
     Formats:
     - KDL|MES1!|sett:6050|ph:6075|...     (Key Daily Levels)
-    - POC|MES1!|poc:6045                  (Volume Profile POC)
+    - VPL|MES1!|poc:6045|vah:6060|val:6030 (Volume Profile Levels)
     - MA|MES1!|5m8EMA|6048.75             (Moving Average)
     - RVW|MES1!|D|6045.25                 (Rolling VWAP)
     - 2DVW|MES1!|6042.75                  (2-Day VWAP)
@@ -202,11 +202,11 @@ def parse_context_alert(
         if result:
             result["source"] = "KDL"
 
-    # Volume Profile POC (batch, key:value format)
-    elif alert_type == "POC":
-        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="POC")
+    # Volume Profile Levels (batch, key:value format)
+    elif alert_type == "VPL":
+        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="VPL")
         if result:
-            result["source"] = "POC"
+            result["source"] = "VPL"
 
     elif alert_type == "FVGNEW":
         result = _parse_fvg_new_alert(ticker, parts[2:], message)
@@ -261,7 +261,7 @@ def _parse_level_alert(
     level_names: dict[str, str],
     source: Optional[str] = None,
 ) -> ParsedLevelsAlertDict:
-    """Parse KDL or POC level alert (batch key:value format)."""
+    """Parse KDL or VPL level alert (batch key:value format)."""
     levels: dict[str, LevelPriceEntryDict] = {}
     current_price: Optional[float] = None
     gap_metadata: GapMetadataDict = {}
@@ -306,8 +306,8 @@ def _parse_level_alert(
             display_name = None
             if source == "KDL":
                 display_name = KDL_DISPLAY_NAMES.get(full_name, full_name.replace("_", " ").title())
-            elif source == "POC":
-                display_name = POC_DISPLAY_NAMES.get(full_name, full_name.upper())
+            elif source == "VPL":
+                display_name = VPL_DISPLAY_NAMES.get(full_name, full_name.upper())
 
             # Store both price and display_name
             levels[full_name] = {"price": price, "display_name": display_name}

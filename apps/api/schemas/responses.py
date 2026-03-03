@@ -172,7 +172,7 @@ class AlertsHealthResponse(BaseModel):
                 "overall_status": "ok",
                 "levels": {
                     "KDL": {"status": "ok", "count": 6},
-                    "POC": {"status": "ok", "count": 1},
+                    "VPL": {"status": "ok", "count": 3},
                     "MA": {"status": "ok", "count": 6},
                     "RVW": {"status": "ok", "count": 6},
                     "2DVW": {"status": "ok", "count": 1},

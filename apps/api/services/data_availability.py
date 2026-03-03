@@ -1111,7 +1111,7 @@ async def _check_levels_by_source(
     Args:
         db_pool: Database connection pool
         ticker: Position ticker
-        source_name: Level source (e.g., "KDL", "POC", "MA")
+        source_name: Level source (e.g., "KDL", "VPL", "MA")
         start_date: Start of date range
         end_date: End of date range
 
@@ -1450,7 +1450,7 @@ async def check_backtest_requirements(
             # Level requirements must have a name
             assert req.name is not None, f"Level requirement missing name: {req}"
 
-            # Check if this is a source-based check (e.g., "KDL", "POC", "MA")
+            # Check if this is a source-based check (e.g., "KDL", "VPL", "MA")
             if req.name in LEVEL_SOURCES:
                 result = await _check_levels_by_source(
                     db_pool, req.ticker, req.name, start_date, end_date

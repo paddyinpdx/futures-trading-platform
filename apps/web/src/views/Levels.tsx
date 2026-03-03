@@ -11,7 +11,7 @@ import { Loader2, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 // Static vs Dynamic source classification
-const STATIC_SOURCES = ['KDL', 'POC']
+const STATIC_SOURCES = ['KDL', 'VPL']
 const DYNAMIC_SOURCES = ['MA', 'RVW', '2DVW']
 
 // Check if viewing today's date
@@ -161,12 +161,12 @@ export function Levels() {
       }
     }
 
-    // POC (Volume Profile)
-    if (name.includes('poc')) {
+    // Volume Profile Levels (POC, VAH, VAL)
+    if (level.source === 'VPL') {
       return {
         badge: {
           icon: '📏',
-          label: 'POC',
+          label: 'VPL',
           color: 'bg-lime-500/20 text-lime-700 dark:text-lime-400 border-lime-500/30',
         },
         borderColor: 'border-l-lime-500',
@@ -200,12 +200,12 @@ export function Levels() {
       }
     }
 
-    // Volume Profile POC
-    if (level.source === 'POC') {
+    // Legacy POC source fallback
+    if (name.includes('poc') || name.includes('vah') || name.includes('val')) {
       return {
         badge: {
           icon: '📏',
-          label: 'POC',
+          label: 'VPL',
           color: 'bg-lime-500/20 text-lime-700 dark:text-lime-400 border-lime-500/30',
         },
         borderColor: 'border-l-lime-500',
