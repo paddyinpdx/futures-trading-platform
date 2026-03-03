@@ -53,8 +53,8 @@ from utils.instruments import (
     get_contract_multiplier,
     get_market_status,
     get_trade_pnl_dollars,
-    is_market_closed,
-    is_market_hours_for_ticker,
+    is_market_open,
+    is_trading_day,
     normalize_ticker,
 )
 from utils.dependencies import (
@@ -107,8 +107,8 @@ async def check_market_status(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
 
-    is_closed, reason = is_market_closed(check_date, ticker)
-    return MarketDateCheckResponse(is_closed=is_closed, is_trading_day=not is_closed, reason=reason)
+    is_tday, reason = is_trading_day(check_date, ticker)
+    return MarketDateCheckResponse(is_closed=not is_tday, is_trading_day=is_tday, reason=reason)
 
 
 # --- Trade-specific helpers ---
@@ -1066,7 +1066,7 @@ async def open_manual_trade(
                 allow_extended = mgmt.allow_opening_trades_during_extended_hours
         except Exception:  # noqa: BLE001 - graceful fallback
             pass
-    if not is_market_hours_for_ticker(body.ticker, allow_extended_hours=allow_extended):
+    if not is_market_open(body.ticker, allow_extended_hours=allow_extended):
         raise ValidationError(
             "Cannot open trades outside market hours",
             code="MARKET_CLOSED",

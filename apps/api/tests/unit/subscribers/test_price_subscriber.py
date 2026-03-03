@@ -57,7 +57,7 @@ class TestTradeMonitoringSubscriberFailure:
     """
 
     @pytest.mark.asyncio
-    @patch("subscribers.price_subscriber.is_market_hours_for_ticker", return_value=True)
+    @patch("subscribers.price_subscriber.is_market_open", return_value=True)
     async def test_skips_tick_when_settings_lookup_fails(self, _mock_market_hours):
         """When get_management_settings() throws, the tick is skipped entirely."""
         from subscribers.price_subscriber import TradeMonitoringSubscriber
@@ -80,7 +80,7 @@ class TestTradeMonitoringSubscriberFailure:
         mock_engine.check_live_trades.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch("subscribers.price_subscriber.is_market_hours_for_ticker", return_value=True)
+    @patch("subscribers.price_subscriber.is_market_open", return_value=True)
     async def test_does_not_default_to_close_at_eod_on_failure(self, _mock_market_hours):
         """Verify close_at_eod is not defaulted to True when settings fail.
 
@@ -110,7 +110,7 @@ class TestTradeMonitoringSubscriberFailure:
         mock_engine.check_open_trades.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch("subscribers.price_subscriber.is_market_hours_for_ticker", return_value=True)
+    @patch("subscribers.price_subscriber.is_market_open", return_value=True)
     async def test_respects_close_at_eod_false(self, _mock_market_hours):
         """When close_trades_at_end_of_rth=False, it's passed to check_open_trades."""
         from subscribers.price_subscriber import TradeMonitoringSubscriber

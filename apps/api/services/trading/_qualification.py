@@ -12,7 +12,7 @@ from datetime import datetime, time, tzinfo
 from typing import Callable, Optional, cast
 
 from constants.market import PT_TZ
-from utils.instruments import is_market_hours_for_ticker
+from utils.instruments import is_market_open
 
 from domain.types import (
     FVGZoneDict,
@@ -484,10 +484,9 @@ class TradeAlertQualifier:
             )
 
         # === Stage 8: Market hours ===
-        if not is_market_hours_for_ticker(
+        if not is_market_open(
             ticker,
             ctx.current_time,
-            ctx.system_timezone,
             ctx.allow_opening_trades_during_extended_hours,
         ):
             reason = "outside_market_hours"
@@ -581,9 +580,7 @@ class TradeAlertQualifier:
         # === Stage 12: Last entry time (RTH only) ===
         if ctx.last_entry_time_during_rth is not None:
             # Only apply during RTH — extended hours are not subject to this gate
-            in_rth = is_market_hours_for_ticker(
-                ticker, ctx.current_time, ctx.system_timezone, allow_extended_hours=False
-            )
+            in_rth = is_market_open(ticker, ctx.current_time, allow_extended_hours=False)
             if in_rth:
                 parts = ctx.last_entry_time_during_rth.split(":")
                 last_entry = time(int(parts[0]), int(parts[1]))

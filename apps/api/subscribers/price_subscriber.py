@@ -47,7 +47,7 @@ from events import (
     TradeTriggeredEvent,
     TradeSettingsChangedEvent,
 )
-from utils.instruments import get_trade_pnl_dollars, is_market_hours_for_ticker
+from utils.instruments import get_trade_pnl_dollars, is_market_open
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.pushover_service import send_push
 from services.tts_service import announce
@@ -175,7 +175,7 @@ class TradeMonitoringSubscriber:
 
         # Only check during market hours for this ticker (skip check for backtests)
         # Need extended hours if opening trades in ext hours OR if trades carry over (no EOD close)
-        if not is_backtest and not is_market_hours_for_ticker(
+        if not is_backtest and not is_market_open(
             event.ticker, allow_extended_hours=(allow_opening_ext or not close_at_eod)
         ):
             return
@@ -799,7 +799,7 @@ class LevelTouchSubscriber:
                     pass
 
         # Only check during market hours
-        if not is_market_hours_for_ticker(event.ticker, allow_extended_hours=allow_opening_ext):
+        if not is_market_open(event.ticker, allow_extended_hours=allow_opening_ext):
             return
 
         # Get config from profile (lazy initialization)

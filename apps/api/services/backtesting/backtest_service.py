@@ -131,7 +131,7 @@ from utils.instruments import (
     get_instrument_type,
     get_trade_pnl_dollars as _get_trade_pnl_dollars,
     is_futures_ticker,
-    is_market_hours_for_ticker,
+    is_market_open,
 )
 from utils.logger import log_debug, log_info, log_warning
 from utils.stats import (
@@ -418,8 +418,16 @@ async def _run_backtest_impl(
     # Build list of dates to test — only trading days (skip weekends/holidays)
     from utils.instruments import get_trading_days
 
+    include_ext = False
+    if run_config.config_settings:
+        include_ext = (
+            run_config.config_settings.management.allow_opening_trades_during_extended_hours
+        )
     dates_to_test = get_trading_days(
-        run_config.date_start, run_config.date_end, run_config.position.ticker
+        run_config.date_start,
+        run_config.date_end,
+        run_config.position.ticker,
+        include_extended=include_ext,
     )
 
     # Convert to legacy params format
@@ -1069,7 +1077,7 @@ async def _run_single_day_impl(
             # When extended hours enabled for futures, use full Globex schedule;
             # otherwise use RTH open (6:30 AM PT) as early cutoff
             if allow_opening_trades_during_extended_hours and is_futures_ticker(trade_ticker):
-                if not is_market_hours_for_ticker(trade_ticker, ts_tz, allow_extended_hours=True):
+                if not is_market_open(trade_ticker, ts_tz, allow_extended_hours=True):
                     continue
             elif current_time < trading_engine.market_open:
                 continue

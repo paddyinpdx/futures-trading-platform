@@ -12,7 +12,6 @@ import pytz
 from decimal import Decimal
 
 from utils.instruments import (
-    _holiday_cache,
     derive_pnl_dollars,
     derive_pnl_pct,
     get_contract_multiplier,
@@ -23,8 +22,9 @@ from utils.instruments import (
     get_trade_pnl_dollars,
     get_valid_tickers,
     is_futures_ticker,
-    is_market_hours_for_ticker,
+    is_market_open,
     is_stocks_ticker,
+    is_trading_day,
     normalize_ticker,
 )
 
@@ -162,8 +162,66 @@ class TestGetValidTickers:
         assert "MNQ" in tickers
 
 
-class TestIsMarketHoursForTicker:
-    """Tests for is_market_hours_for_ticker()."""
+class TestIsTradingDay:
+    """Tests for is_trading_day() — date-level trading day checks."""
+
+    def test_saturday_always_closed(self):
+        """Saturday is never a trading day, even for futures with extended."""
+        sat = date(2026, 1, 3)  # Saturday
+        assert is_trading_day(sat, "MES", include_extended=True) == (
+            False,
+            "Weekend (Saturday)",
+        )
+        assert is_trading_day(sat, "SPX") == (False, "Weekend (Saturday)")
+
+    def test_sunday_futures_extended_open(self):
+        """Sunday is a trading day for futures with include_extended (Globex)."""
+        sun = date(2026, 1, 4)  # Sunday
+        assert is_trading_day(sun, "MES", include_extended=True) == (True, None)
+
+    def test_sunday_futures_default_closed(self):
+        """Sunday is closed for futures without include_extended."""
+        sun = date(2026, 1, 4)  # Sunday
+        assert is_trading_day(sun, "MES") == (False, "Weekend (Sunday)")
+
+    def test_sunday_stocks_always_closed(self):
+        """Sunday is never a trading day for stocks, even with extended."""
+        sun = date(2026, 1, 4)  # Sunday
+        assert is_trading_day(sun, "SPX", include_extended=True) == (
+            False,
+            "Weekend (Sunday)",
+        )
+
+    def test_weekday_regular(self):
+        """Regular weekday is a trading day."""
+        mon = date(2026, 1, 5)  # Monday
+        assert is_trading_day(mon, "MES") == (True, None)
+        assert is_trading_day(mon, "SPX") == (True, None)
+
+    def test_weekday_holiday_stocks_closed(self):
+        """Stocks are closed on NYSE holidays (Presidents' Day)."""
+        presidents_day = date(2026, 2, 16)  # Monday
+        result = is_trading_day(presidents_day, "SPX")
+        assert result[0] is False
+        assert result[1] is not None  # Has holiday name
+
+    def test_weekday_holiday_futures_default_closed(self):
+        """Futures without extended follow NYSE holiday schedule."""
+        presidents_day = date(2026, 2, 16)
+        result = is_trading_day(presidents_day, "MES")
+        assert result[0] is False
+
+    def test_weekday_holiday_futures_extended_open(self):
+        """Futures with extended trade on NYSE holidays (CME stays open)."""
+        presidents_day = date(2026, 2, 16)
+        assert is_trading_day(presidents_day, "MES", include_extended=True) == (
+            True,
+            None,
+        )
+
+
+class TestIsMarketOpen:
+    """Tests for is_market_open()."""
 
     def _make_datetime(self, year, month, day, hour, minute, tz_str="America/Los_Angeles"):
         """Helper to create timezone-aware datetime."""
@@ -176,25 +234,25 @@ class TestIsMarketHoursForTicker:
         """Stocks should be open during RTH."""
         # Monday 10:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 10, 0)
-        assert is_market_hours_for_ticker("SPX", dt) is True
+        assert is_market_open("SPX", dt) is True
 
     def test_stocks_closed_before_open(self):
         """Stocks should be closed before 6:30 AM PT."""
         # Monday 6:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 6, 0)
-        assert is_market_hours_for_ticker("SPX", dt) is False
+        assert is_market_open("SPX", dt) is False
 
     def test_stocks_closed_after_close(self):
         """Stocks should be closed after 1:00 PM PT."""
         # Monday 2:00 PM PT
         dt = self._make_datetime(2026, 1, 5, 14, 0)
-        assert is_market_hours_for_ticker("SPX", dt) is False
+        assert is_market_open("SPX", dt) is False
 
     def test_stocks_closed_weekend(self):
         """Stocks should be closed on weekends."""
         # Saturday 10:00 AM PT
         dt = self._make_datetime(2026, 1, 3, 10, 0)
-        assert is_market_hours_for_ticker("SPX", dt) is False
+        assert is_market_open("SPX", dt) is False
 
     # Futures default behavior: RTH only (same as stocks)
 
@@ -202,47 +260,47 @@ class TestIsMarketHoursForTicker:
         """Futures should be open during RTH by default."""
         # Monday 10:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 10, 0)
-        assert is_market_hours_for_ticker("MES", dt) is True
+        assert is_market_open("MES", dt) is True
 
     def test_futures_default_closed_before_rth(self):
         """Futures default: closed before RTH (6:30 AM PT)."""
         # Monday 3:00 AM PT
         dt = self._make_datetime(2026, 1, 5, 3, 0)
-        assert is_market_hours_for_ticker("MES", dt) is False
+        assert is_market_open("MES", dt) is False
 
     def test_futures_default_closed_after_rth(self):
         """Futures default: closed after RTH (1:00 PM PT)."""
         # Monday 2:00 PM PT
         dt = self._make_datetime(2026, 1, 5, 14, 0)
-        assert is_market_hours_for_ticker("MES", dt) is False
+        assert is_market_open("MES", dt) is False
 
     def test_futures_default_closed_evening(self):
         """Futures default: closed in evening."""
         # Monday 10:00 PM PT
         dt = self._make_datetime(2026, 1, 5, 22, 0)
-        assert is_market_hours_for_ticker("MES", dt) is False
+        assert is_market_open("MES", dt) is False
 
     def test_futures_closed_saturday(self):
         """Futures should be closed all day Saturday."""
         # Saturday 12:00 PM PT
         dt = self._make_datetime(2026, 1, 3, 12, 0)
-        assert is_market_hours_for_ticker("MES", dt) is False
+        assert is_market_open("MES", dt) is False
 
     def test_futures_closed_sunday(self):
         """Futures should be closed Sunday (default RTH)."""
         # Sunday 7:00 PM PT
         dt = self._make_datetime(2026, 1, 4, 19, 0)
-        assert is_market_hours_for_ticker("MES", dt) is False
+        assert is_market_open("MES", dt) is False
 
     def test_futures_ticker_with_bang(self):
         """Should work with TradingView-style tickers."""
         dt = self._make_datetime(2026, 1, 5, 10, 0)
-        assert is_market_hours_for_ticker("MES!", dt) is True
+        assert is_market_open("MES!", dt) is True
 
     def test_uses_current_time_when_none_provided(self):
         """Should use current time when check_time is None."""
         # Just verify it doesn't crash
-        result = is_market_hours_for_ticker("SPX")
+        result = is_market_open("SPX")
         assert isinstance(result, bool)
 
     # Extended hours tests (allow_extended_hours=True)
@@ -250,109 +308,101 @@ class TestIsMarketHoursForTicker:
     def test_extended_futures_rth_open(self):
         """Extended: futures during RTH should be allowed."""
         dt = self._make_datetime(2026, 1, 5, 10, 0)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_before_maintenance(self):
         """Extended: futures at 14:00 PT should be allowed (before maintenance)."""
         dt = self._make_datetime(2026, 1, 5, 14, 0)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_during_maintenance(self):
         """Extended: futures at 14:30 PT should be blocked (maintenance window)."""
         dt = self._make_datetime(2026, 1, 5, 14, 30)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
+        assert is_market_open("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_after_maintenance(self):
         """Extended: futures at 15:30 PT should be allowed (post-maintenance)."""
         dt = self._make_datetime(2026, 1, 5, 15, 30)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_friday_after_close(self):
         """Extended: futures at 18:00 PT Friday should be blocked (after extended close)."""
         dt = self._make_datetime(2026, 1, 2, 18, 0)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
+        assert is_market_open("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_monday_afternoon(self):
         """Extended: futures at 16:00 PT Mon-Thu should be allowed."""
         dt = self._make_datetime(2026, 1, 5, 16, 0)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_stocks_always_rth(self):
         """Extended: stocks at 14:00 PT should be blocked (stocks always RTH)."""
         dt = self._make_datetime(2026, 1, 5, 14, 0)
-        assert is_market_hours_for_ticker("SPX", dt, allow_extended_hours=True) is False
+        assert is_market_open("SPX", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_overnight_session(self):
         """Extended: futures before 6:30 AM PT should be open (overnight Globex)."""
         dt = self._make_datetime(2026, 1, 5, 5, 0)  # Monday 5:00 AM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_early_morning(self):
         """Extended: futures at 6:09 AM PT should be open (overnight Globex)."""
         dt = self._make_datetime(2026, 1, 6, 6, 9)  # Tuesday 6:09 AM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_friday_before_close(self):
         """Extended: futures at 16:00 PT Friday should be allowed."""
         dt = self._make_datetime(2026, 1, 2, 16, 0)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_saturday_closed(self):
         """Extended: futures closed all day Saturday."""
         dt = self._make_datetime(2026, 1, 3, 10, 0)  # Saturday
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
+        assert is_market_open("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_sunday_before_open(self):
         """Extended: futures closed Sunday before 3 PM PT (Globex hasn't reopened)."""
         dt = self._make_datetime(2026, 1, 4, 14, 0)  # Sunday 2:00 PM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
+        assert is_market_open("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_sunday_after_open(self):
         """Extended: futures open Sunday at 3 PM PT (Globex reopens)."""
         dt = self._make_datetime(2026, 1, 4, 15, 30)  # Sunday 3:30 PM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_midnight(self):
         """Extended: futures at midnight (overnight Globex continuation)."""
         dt = self._make_datetime(2026, 1, 6, 0, 0)  # Tuesday midnight PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_just_before_maintenance(self):
         """Extended: futures at 14:14 PT should still be open (1 min before maintenance)."""
         dt = self._make_datetime(2026, 1, 5, 14, 14)  # Monday 2:14 PM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_futures_maintenance_boundary_start(self):
         """Extended: futures at exactly 14:15 PT should be blocked (maintenance starts)."""
         dt = self._make_datetime(2026, 1, 5, 14, 15)  # Monday 2:15 PM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
+        assert is_market_open("MES", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_maintenance_boundary_end(self):
         """Extended: futures at exactly 15:00 PT should be open (maintenance ends)."""
         dt = self._make_datetime(2026, 1, 5, 15, 0)  # Monday 3:00 PM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_extended_stocks_overnight_still_blocked(self):
         """Extended: stocks at 3 AM should be blocked (stocks always RTH)."""
         dt = self._make_datetime(2026, 1, 6, 3, 0)  # Tuesday 3 AM PT
-        assert is_market_hours_for_ticker("SPX", dt, allow_extended_hours=True) is False
+        assert is_market_open("SPX", dt, allow_extended_hours=True) is False
 
     def test_extended_futures_friday_at_close(self):
         """Extended: futures at exactly 17:00 PT Friday should be blocked."""
         dt = self._make_datetime(2026, 1, 2, 17, 0)  # Friday 5:00 PM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is False
+        assert is_market_open("MES", dt, allow_extended_hours=True) is False
 
 
-class TestIsMarketHoursHolidays:
-    """Tests for holiday awareness in is_market_hours_for_ticker()."""
-
-    def setup_method(self):
-        """Clear holiday cache before each test."""
-        _holiday_cache.clear()
-
-    def teardown_method(self):
-        """Clear holiday cache after each test."""
-        _holiday_cache.clear()
+class TestIsMarketOpenHolidays:
+    """Tests for holiday awareness in is_market_open()."""
 
     def _make_datetime(self, year, month, day, hour, minute, tz_str="America/Los_Angeles"):
         """Helper to create timezone-aware datetime."""
@@ -362,32 +412,32 @@ class TestIsMarketHoursHolidays:
     def test_stocks_closed_on_presidents_day(self):
         """Stocks should be closed on Presidents' Day (2026-02-16, Monday)."""
         dt = self._make_datetime(2026, 2, 16, 10, 0)  # Monday 10:00 AM PT
-        assert is_market_hours_for_ticker("SPX", dt) is False
+        assert is_market_open("SPX", dt) is False
 
     def test_futures_closed_on_presidents_day(self):
         """Futures (default RTH) should be closed on Presidents' Day."""
         dt = self._make_datetime(2026, 2, 16, 10, 0)  # Monday 10:00 AM PT
-        assert is_market_hours_for_ticker("MES", dt) is False
+        assert is_market_open("MES", dt) is False
 
     def test_futures_extended_open_on_presidents_day(self):
         """Futures with extended hours trade on Presidents' Day (CME shortened session)."""
         dt = self._make_datetime(2026, 2, 16, 8, 0)  # Presidents' Day, 8:00 AM PT
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
     def test_stocks_open_on_regular_weekday(self):
         """Control: stocks open on a regular Tuesday during RTH."""
         dt = self._make_datetime(2026, 2, 17, 10, 0)  # Tuesday 10:00 AM PT
-        assert is_market_hours_for_ticker("SPX", dt) is True
+        assert is_market_open("SPX", dt) is True
 
     def test_stocks_closed_on_mlk_day(self):
         """Stocks should be closed on MLK Day (2026-01-19, Monday)."""
         dt = self._make_datetime(2026, 1, 19, 10, 0)  # Monday 10:00 AM PT
-        assert is_market_hours_for_ticker("SPX", dt) is False
+        assert is_market_open("SPX", dt) is False
 
     def test_futures_extended_open_on_mlk_day(self):
         """Futures with extended hours trade on MLK Day (CME shortened session)."""
         dt = self._make_datetime(2026, 1, 19, 5, 0)  # Monday 5:00 AM PT (overnight)
-        assert is_market_hours_for_ticker("MES", dt, allow_extended_hours=True) is True
+        assert is_market_open("MES", dt, allow_extended_hours=True) is True
 
 
 class TestDerivePnlDollars:

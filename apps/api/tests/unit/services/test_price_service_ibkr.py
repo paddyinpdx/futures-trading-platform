@@ -81,7 +81,7 @@ class TestPriceServicePolling:
     """Tests for PriceService.start_polling() IBKR integration."""
 
     @pytest.mark.asyncio
-    @patch("services.price_service.is_market_hours_for_ticker", return_value=True)
+    @patch("services.price_service.is_market_open", return_value=True)
     async def test_polling_calls_on_price_update_with_ibkr_source(
         self, _mock_market_hours, mock_ibkr_client
     ):

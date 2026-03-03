@@ -215,7 +215,7 @@ def create_patches(market_hours=True, max_open_trades=3, last_entry_time_during_
             return_value=mock_conditions_repo,
         ),
         patch(
-            "services.alert_processing.is_market_hours_for_ticker",
+            "services.alert_processing.is_market_open",
             return_value=market_hours,
         ),
         patch(

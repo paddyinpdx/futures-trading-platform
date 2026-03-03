@@ -26,13 +26,8 @@ from constants.market import (
     PT_TZ,
     RTH_CLOSE_TIME,
     RTH_OPEN_TIME,
-    TIMEZONE_PT,
 )
 from utils.ticker import normalize_ticker
-
-# Per-date cache for holiday checks in is_market_hours_for_ticker()
-# Avoids repeated pandas_market_calendars lookups within the same day
-_holiday_cache: dict[tuple[date, str], bool] = {}
 
 
 class FuturesConfig(TypedDict):
@@ -223,14 +218,82 @@ def get_valid_tickers() -> list[str]:
     return list(STOCKS_CONFIG.keys()) + list(FUTURES_CONFIG.keys())
 
 
-def is_market_hours_for_ticker(
+@lru_cache(maxsize=64)
+def is_trading_day(
+    check_date: date, ticker: str, include_extended: bool = False
+) -> tuple[bool, str | None]:
+    """
+    Single source of truth for date-level trading day checks.
+
+    Args:
+        check_date: The date to check
+        ticker: Symbol like SPX, MES — determines exchange rules
+        include_extended: If True and ticker is futures, Sunday counts as a
+            trading day (Globex opens 3 PM PT) and weekday holidays are open.
+
+    Returns:
+        Tuple of (is_trading_day, reason_if_not).
+        - (True, None) for valid trading days
+        - (False, "Weekend (Saturday)") etc. for non-trading days
+    """
+    # Saturday → always closed
+    if check_date.weekday() == 5:
+        return False, "Weekend (Saturday)"
+
+    # Sunday → open only for futures with extended hours (Globex)
+    if check_date.weekday() == 6:
+        if is_futures_ticker(ticker) and include_extended:
+            return True, None
+        return False, "Weekend (Sunday)"
+
+    # Weekday + futures + extended → always open (CME trades most holidays)
+    if is_futures_ticker(ticker) and include_extended:
+        return True, None
+
+    # Weekday without extended → check NYSE calendar for holidays
+    # Both stocks and futures in RTH mode follow NYSE schedule
+    try:
+        calendar = _get_market_calendar("NYSE")
+        schedule = calendar.schedule(
+            start_date=check_date.isoformat(), end_date=check_date.isoformat()
+        )
+
+        if schedule.empty:
+            # Weekday with no schedule → holiday
+            import pandas as pd
+
+            holiday_name = None
+
+            if hasattr(calendar.regular_holidays, "rules"):
+                for rule in calendar.regular_holidays.rules:
+                    try:
+                        dates = rule.dates(f"{check_date.year}-01-01", f"{check_date.year}-12-31")
+                        if pd.Timestamp(check_date) in dates:
+                            holiday_name = rule.name
+                            break
+                    except Exception:  # noqa: BLE001 - calendar rule check
+                        continue
+
+            if not holiday_name:
+                adhoc = getattr(calendar, "adhoc_holidays", [])
+                if pd.Timestamp(check_date) in [pd.Timestamp(h) for h in adhoc]:
+                    holiday_name = "Market Holiday"
+
+            return False, holiday_name or "Market Holiday"
+
+        return True, None
+
+    except Exception:  # noqa: BLE001 - fallback to assume trading day
+        return True, None
+
+
+def is_market_open(
     ticker: str,
-    check_time: Optional[datetime] = None,
-    timezone: str = TIMEZONE_PT,
+    check_time: datetime | None = None,
     allow_extended_hours: bool = False,
 ) -> bool:
     """
-    Check if market is open for a given ticker.
+    Check if market is open for a given ticker at a specific time.
 
     Default (allow_extended_hours=False):
         ALL tickers use RTH: 6:30 AM - 1:00 PM PT, Monday-Friday.
@@ -248,18 +311,16 @@ def is_market_hours_for_ticker(
     Args:
         ticker: Symbol like SPX, MES, etc.
         check_time: Optional datetime to check. If None, uses current time.
-        timezone: Timezone for hours (default: America/Los_Angeles)
         allow_extended_hours: If True, enable extended futures hours
 
     Returns:
         True if market is open for this ticker
     """
-    tz = pytz.timezone(timezone)
-    now = check_time if check_time else datetime.now(tz)
+    now = check_time if check_time else datetime.now(PT_TZ)
 
     # Ensure timezone-aware
     if now.tzinfo is None:
-        now = tz.localize(now)
+        now = PT_TZ.localize(now)
 
     # Convert to PT for all comparisons
     now_pt = now.astimezone(PT_TZ)
@@ -288,32 +349,17 @@ def is_market_hours_for_ticker(
 
     # NYSE holiday check — applies to stocks and futures in RTH-only mode.
     # Futures with extended hours are handled above (Globex schedule).
-    if weekday < 5:
-        today = now_pt.date()
-        cache_key = (today, "NYSE")
-        if cache_key not in _holiday_cache:
-            is_closed, _ = is_market_closed(today, "SPX")
-            _holiday_cache[cache_key] = is_closed
-            stale = [k for k in _holiday_cache if k[0] != today]
-            for k in stale:
-                del _holiday_cache[k]
-        if _holiday_cache[cache_key]:
-            return False
+    # is_trading_day is lru_cached, so no need for manual caching.
+    is_tday, _ = is_trading_day(now_pt.date(), ticker, include_extended=False)
+    if not is_tday:
+        return False
 
     # Default: RTH for all tickers (including futures)
     return RTH_OPEN_TIME <= current_time < RTH_CLOSE_TIME
 
 
-# Market calendar configuration
-# Stocks (SPX, SPY, QQQ) trade on NYSE schedule
-# Futures (MES, MNQ) trade on CME schedule
-EXCHANGE_MAP = {
-    "SPX": "NYSE",
-    "SPY": "NYSE",
-    "QQQ": "NYSE",
-    "MES": "CME_Equity",
-    "MNQ": "CME_Equity",
-}
+# Deprecated alias — use is_market_open() for new code
+is_market_hours_for_ticker = is_market_open
 
 
 @lru_cache(maxsize=4)
@@ -322,127 +368,33 @@ def _get_market_calendar(exchange: str) -> mcal.MarketCalendar:
     return mcal.get_calendar(exchange)
 
 
-def is_market_closed(check_date: date, ticker: str) -> tuple[bool, str | None]:
+def get_trading_days(
+    start_date: date, end_date: date, ticker: str, include_extended: bool = False
+) -> list[date]:
     """
-    Check if the market is closed on a given date (weekend or holiday).
-
-    Args:
-        check_date: The date to check
-        ticker: Symbol like SPX, SPY, MES - determines exchange (NYSE vs CME)
-
-    Returns:
-        Tuple of (is_closed: bool, reason: str | None)
-        - (True, "Weekend") for Saturday/Sunday
-        - (True, "Martin Luther King Jr. Day") for holidays
-        - (False, None) for regular trading days
-    """
-    # Check weekends first (cheapest check)
-    if check_date.weekday() >= 5:
-        day_name = "Saturday" if check_date.weekday() == 5 else "Sunday"
-        return True, f"Weekend ({day_name})"
-
-    # CME futures almost always have evening globex sessions on holidays.
-    # Don't block these dates in the date picker — overnight alerts are valid.
-    normalized = normalize_ticker(ticker)
-    if is_futures_ticker(normalized):
-        return False, None
-    exchange = EXCHANGE_MAP.get(normalized, "NYSE")
-
-    try:
-        calendar = _get_market_calendar(exchange)
-
-        # Get schedule for the specific date
-        schedule = calendar.schedule(
-            start_date=check_date.isoformat(), end_date=check_date.isoformat()
-        )
-
-        # If schedule is empty on a weekday, it's a holiday
-        if schedule.empty:
-            # Try to get the holiday name
-            import pandas as pd
-
-            holiday_name = None
-
-            # Check regular holidays rules (recurring rules like MLK Day)
-            # Rules are in calendar.regular_holidays.rules
-            if hasattr(calendar.regular_holidays, "rules"):
-                for rule in calendar.regular_holidays.rules:
-                    try:
-                        dates = rule.dates(f"{check_date.year}-01-01", f"{check_date.year}-12-31")
-                        if pd.Timestamp(check_date) in dates:
-                            holiday_name = rule.name
-                            break
-                    except Exception:  # noqa: BLE001 - calendar rule check
-                        continue
-
-            # Check adhoc holidays if not found in regular
-            if not holiday_name:
-                adhoc = getattr(calendar, "adhoc_holidays", [])
-                if pd.Timestamp(check_date) in [pd.Timestamp(h) for h in adhoc]:
-                    holiday_name = "Market Holiday"
-
-            return True, holiday_name or "Market Holiday"
-
-        return False, None
-
-    except Exception:  # noqa: BLE001 - fallback to assume trading day
-        # If calendar lookup fails, assume trading day
-        return False, None
-
-
-def get_trading_days(start_date: date, end_date: date, ticker: str) -> list[date]:
-    """
-    Get list of trading days (non-holiday weekdays) in a date range.
+    Get list of trading days in a date range using is_trading_day().
 
     Args:
         start_date: Start of range
         end_date: End of range
-        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
+        ticker: Symbol to check trading schedule for
+        include_extended: If True and futures, include Sundays
 
     Returns:
         List of dates that are trading days
     """
-    normalized = normalize_ticker(ticker)
-    exchange = EXCHANGE_MAP.get(normalized, "NYSE")
-
-    try:
-        calendar = _get_market_calendar(exchange)
-        schedule = calendar.schedule(
-            start_date=start_date.isoformat(), end_date=end_date.isoformat()
-        )
-
-        # Extract dates from the schedule index
-        return [d.date() for d in schedule.index]
-
-    except Exception:  # noqa: BLE001 - fallback to weekday counting
-        # Fallback to simple weekday counting
-        from datetime import timedelta
-
-        trading_days = []
-        current = start_date
-        while current <= end_date:
-            if current.weekday() < 5:
-                trading_days.append(current)
-            current = current + timedelta(days=1)
-        return trading_days
+    trading_days = []
+    current = start_date
+    while current <= end_date:
+        if is_trading_day(current, ticker, include_extended)[0]:
+            trading_days.append(current)
+        current = current + timedelta(days=1)
+    return trading_days
 
 
-def count_trading_days(start_date: date, end_date: date, ticker: str) -> int:
-    """
-    Count trading days (non-holiday weekdays) in a date range.
-
-    Args:
-        start_date: Start of range
-        end_date: End of range
-        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
-
-    Returns:
-        Number of trading days
-    """
-    return len(get_trading_days(start_date, end_date, ticker))
-
-
-def get_most_recent_trading_day(ticker: str, as_of: date | None = None) -> date:
+def get_most_recent_trading_day(
+    ticker: str, as_of: date | None = None, include_extended: bool = False
+) -> date:
     """
     Get the most recent trading day on or before the given date.
 
@@ -450,22 +402,21 @@ def get_most_recent_trading_day(ticker: str, as_of: date | None = None) -> date:
     If as_of is a weekend or holiday, returns the previous trading day.
 
     Args:
-        ticker: Symbol to check holiday schedule for - determines exchange (NYSE vs CME)
+        ticker: Symbol to check holiday schedule for
         as_of: Date to check (default: today)
+        include_extended: If True and futures, Sunday counts as trading day
 
     Returns:
         Most recent trading day
     """
-    from datetime import timedelta
-
     if as_of is None:
         as_of = date.today()
 
     # Check up to 10 days back (covers worst case: Friday holiday + weekend + Thursday holiday)
     for days_back in range(10):
         check_date = as_of - timedelta(days=days_back)
-        is_closed, _ = is_market_closed(check_date, ticker)
-        if not is_closed:
+        is_tday, _ = is_trading_day(check_date, ticker, include_extended)
+        if is_tday:
             return check_date
 
     # Fallback: shouldn't happen, but return the original date
@@ -496,13 +447,13 @@ def get_market_status(ticker: str) -> MarketStatusResult:
     now_et = datetime.now(ET_TZ)
     today = now_et.date()
 
-    # Check if today is a trading day
-    is_closed, reason = is_market_closed(today, ticker)
-    is_trading_day = not is_closed
+    # Check if today is a trading day — for futures, include extended so
+    # Sunday afternoon correctly shows as a trading day.
+    include_ext = is_futures_ticker(ticker)
+    is_tday, reason = is_trading_day(today, ticker, include_extended=include_ext)
 
     # Get exchange calendar for market hours
-    normalized = normalize_ticker(ticker)
-    exchange = EXCHANGE_MAP.get(normalized, "NYSE")
+    exchange = "CME_Equity" if is_futures_ticker(ticker) else "NYSE"
 
     market_open_dt = None
     market_close_dt = None
@@ -511,7 +462,7 @@ def get_market_status(ticker: str) -> MarketStatusResult:
         calendar = _get_market_calendar(exchange)
         now_utc = datetime.now(pytz.UTC)
 
-        if is_trading_day:
+        if is_tday:
             schedule = calendar.schedule(start_date=today.isoformat(), end_date=today.isoformat())
 
             if not schedule.empty:
@@ -542,7 +493,7 @@ def get_market_status(ticker: str) -> MarketStatusResult:
                 next_close_utc = next_schedule.iloc[0]["market_close"]
                 if next_open_utc <= now_utc < next_close_utc:
                     is_open = True
-                    is_trading_day = True
+                    is_tday = True
                     reason = None
                     market_open_dt = next_open_utc.isoformat()
                     market_close_dt = next_close_utc.isoformat()
@@ -556,7 +507,7 @@ def get_market_status(ticker: str) -> MarketStatusResult:
 
     return {
         "is_open": is_open,
-        "is_trading_day": is_trading_day,
+        "is_trading_day": is_tday,
         "is_fomc_day": today in load_fomc_dates(),
         "market_open": market_open_dt,
         "market_close": market_close_dt,

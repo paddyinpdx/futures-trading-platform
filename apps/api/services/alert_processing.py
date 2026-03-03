@@ -47,7 +47,7 @@ from repositories.levels import LevelRepository
 from repositories.trades import TradeRepository
 from repositories.zones import ZoneRepository
 from services.profile_config import get_profile_config_service
-from utils.instruments import is_market_hours_for_ticker
+from utils.instruments import is_market_open
 from utils.logger import log_debug, log_info
 from services.price_provider import PriceProvider
 
@@ -261,9 +261,7 @@ class TradeAlertProcessingService:
             management.allow_opening_trades_during_extended_hours if management else False
         )
 
-        if not is_market_hours_for_ticker(
-            ticker, check_datetime, self.system_config.timezone, allow_extended
-        ):
+        if not is_market_open(ticker, check_datetime, allow_extended):
             skip_reason = "outside_market_hours"
             if trade_alert_qualification_id:
                 await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)

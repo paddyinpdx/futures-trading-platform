@@ -14,7 +14,7 @@ from datetime import time as dt_time
 from typing import Any
 
 from constants.market import PT_TZ
-from utils.instruments import is_market_closed
+from utils.instruments import is_trading_day
 from utils.logger import log_debug, log_error, log_info
 from services.tts_service import announce
 
@@ -76,8 +76,8 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
 
         # Refresh holiday/early-close status once per day
         if cached_date != today:
-            closed, _ = is_market_closed(today, "SPX")
-            is_holiday = closed
+            is_tday, _ = is_trading_day(today, "SPX")
+            is_holiday = not is_tday
             is_early = _is_early_close(today) if not is_holiday else False
             cached_date = today
             log_debug(

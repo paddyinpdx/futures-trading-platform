@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
 
 from repositories.prices import PriceRepository
-from utils.instruments import is_market_hours_for_ticker
+from utils.instruments import is_market_open
 from utils.logger import log_debug, log_error, log_info, log_warning
 
 # Polling interval in seconds (1s with IBKR; prices batch-written to DB)
@@ -112,7 +112,7 @@ class PriceService:
                         # Skip if outside market hours for this ticker.
                         # Futures use extended hours (full Globex session) so prices
                         # display in the header whenever the market is actually open.
-                        if not is_market_hours_for_ticker(ticker, allow_extended_hours=True):
+                        if not is_market_open(ticker, allow_extended_hours=True):
                             continue
 
                         # Read from IBKR's cached Ticker (non-blocking)
