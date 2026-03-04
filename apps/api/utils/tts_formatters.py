@@ -109,7 +109,7 @@ def format_trade_open_for_tts(trade: TradeRow) -> str:
     ticker = trade.get("ticker", "futures")
     direction = trade.get("direction", "")
     entry_price = trade.get("entry_price", 0)
-    return f"Opened {ticker} {direction} at {entry_price:.2f}."
+    return f"Opened {ticker} {direction} at {int(entry_price)}."
 
 
 def format_scale_out_for_tts(

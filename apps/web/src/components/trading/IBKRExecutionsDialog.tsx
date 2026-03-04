@@ -86,7 +86,7 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className='max-w-3xl max-h-[80vh] overflow-hidden flex flex-col'>
         <DialogHeader>
-          <DialogTitle>IBKR Fills - {ticker} ({date})</DialogTitle>
+          <DialogTitle>IBKR Fills ({date})</DialogTitle>
         </DialogHeader>
 
         <div className='flex-1 overflow-y-auto'>
@@ -129,12 +129,12 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
                 <table className='w-full text-sm'>
                   <thead>
                     <tr className='border-b text-left text-muted-foreground'>
+                      <th className='py-2 pr-3'>Ticker</th>
                       <th className='py-2 pr-3'>Time</th>
                       <th className='py-2 pr-3'>Side</th>
                       <th className='py-2 pr-3 text-right'>Qty</th>
                       <th className='py-2 pr-3 text-right'>Price</th>
                       <th className='py-2 pr-3 text-right'>Avg Price</th>
-                      <th className='py-2 pr-3'>Exchange</th>
                       <th className='py-2 pr-3 text-right'>Commission</th>
                       <th className='py-2 pr-3 text-right'>P&L</th>
                       <th className='py-2'>Trade</th>
@@ -143,6 +143,7 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
                   <tbody className='font-mono'>
                     {executions.map((ex) => (
                       <tr key={ex.id} className='border-b border-border/50'>
+                        <td className='py-1.5 pr-3 text-muted-foreground'>{ex.ticker}</td>
                         <td className='py-1.5 pr-3 text-muted-foreground whitespace-nowrap'>
                           {formatTime(ex.executed_at)}
                         </td>
@@ -156,7 +157,6 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
                         <td className='py-1.5 pr-3 text-right'>{ex.quantity}</td>
                         <td className='py-1.5 pr-3 text-right'>{ex.price.toFixed(2)}</td>
                         <td className='py-1.5 pr-3 text-right'>{ex.avg_price.toFixed(2)}</td>
-                        <td className='py-1.5 pr-3 text-muted-foreground'>{ex.exchange}</td>
                         <td className='py-1.5 pr-3 text-right'>
                           {ex.commission != null ? `$${ex.commission.toFixed(2)}` : '-'}
                         </td>
