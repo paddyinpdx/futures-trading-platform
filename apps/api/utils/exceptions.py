@@ -272,8 +272,7 @@ class AlertStopExceedsProfileError(TradeError):
     ) -> None:
         super().__init__(
             message=(
-                f"{source} trade skipped: extreme delta {extreme_delta:.1f}pts "
-                f"exceeds profile stop {profile_stop:.1f}pts"
+                f"required stop {extreme_delta:.1f}pts exceeds profile stop {profile_stop:.1f}pts"
             ),
             code="ALERT_STOP_EXCEEDS_PROFILE",
             details={

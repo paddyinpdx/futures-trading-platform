@@ -45,13 +45,13 @@ function CongestionTooltip(
           <button
             onClick={onClick}
             className={cn(
-              'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+              'px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap',
               hasQualTrace
-                ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                ? 'cursor-pointer hover:bg-blue-500/30 transition-colors'
                 : 'cursor-default',
             )}
           >
-            ⊘ Blocked
+            Skipped
           </button>
         </TooltipTrigger>
         <TooltipContent
@@ -120,13 +120,13 @@ function OpposingConvictionTooltip(
           <button
             onClick={onClick}
             className={cn(
-              'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+              'px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap',
               hasQualTrace
-                ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                ? 'cursor-pointer hover:bg-blue-500/30 transition-colors'
                 : 'cursor-default',
             )}
           >
-            ⊘ Blocked
+            Skipped
           </button>
         </TooltipTrigger>
         <TooltipContent
@@ -176,6 +176,9 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   }
   if (reason === 'no_price_available') {
     return { text: 'No Price Available', color: 'text-zinc-400' }
+  }
+  if (reason.startsWith('trade_skipped:')) {
+    return { text: reason.replace('trade_skipped: ', ''), color: 'text-zinc-400' }
   }
   if (reason.startsWith('no_') || reason.startsWith('trade_open')) {
     return { text: reason.replace(/_/g, ' '), color: 'text-zinc-400' }
@@ -450,9 +453,7 @@ export function AlertCard({ alert }: AlertCardProps) {
       )}
 
       {/* Trade Badge - shows trade status for qualified alerts */}
-      {/* Priority: 1. Blocked/Ignored (skip reason), 2. Pending approval, 3. Traded, 4. Error (qualified but no outcome) */}
-      {/* Blocked (red) = went through qualification but was rejected (has qualification_details with action=skip) */}
-      {/* Ignored (gray) = rejected before qualification (no qualification_details or early rejection) */}
+      {/* Priority: 1. Skipped (skip reason), 2. Pending approval, 3. Traded, 4. Error (qualified but no outcome) */}
       {alert.trade_skip_reason
         ? (() => {
           const reasonDisplay = getSkipReasonDisplay(alert.trade_skip_reason)
@@ -481,18 +482,18 @@ export function AlertCard({ alert }: AlertCardProps) {
                     <button
                       onClick={() => hasQualTrace && setShowQualification(true)}
                       className={cn(
-                        'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+                        'px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap',
                         hasQualTrace
-                          ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                          ? 'cursor-pointer hover:bg-blue-500/30 transition-colors'
                           : 'cursor-default',
                       )}
                     >
-                      ⊘ Blocked
+                      Skipped
                     </button>
                   )
                 : (
-                  <span className='px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap'>
-                    ⊘ Ignored
+                  <span className='px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30 text-xs font-bold whitespace-nowrap'>
+                    Skipped
                   </span>
                 )}
               {qualificationDetails?.congestion_levels
