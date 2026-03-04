@@ -1579,9 +1579,9 @@ class TradeService:
             status = await self._ibkr.get_order_status(int(entry_oid))
             if status and status.get("status") == "Filled":
                 fill_price = status.get("avgFillPrice")
-                if fill_price and float(fill_price) != float(trade["entry_price"]):
+                if fill_price and round(float(fill_price), 2) != float(trade["entry_price"]):
                     old_price = float(trade["entry_price"])
-                    new_price = float(fill_price)
+                    new_price = round(float(fill_price), 2)
                     log_info(
                         f"Order {entry_oid} fill price ${new_price:.2f} differs from "
                         f"entry ${old_price:.2f} — correcting DB"
