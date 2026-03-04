@@ -87,7 +87,11 @@ export interface TradingProfileSettings {
       choppiness?: { enabled: boolean; max_choppiness?: number }
       adx_exhaustion?: { enabled: boolean }
       opposing_conviction?: { enabled: boolean }
-      level_congestion?: { enabled: boolean }
+      level_congestion?: {
+        enabled: boolean
+        congestion_distance?: number
+        cluster_distance?: number
+      }
       consecutive_loss_pause?: {
         enabled: boolean
         max_consecutive_losses?: number

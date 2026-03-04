@@ -27,7 +27,17 @@ from domain.types import (
 )
 from utils.trace_builder import QualificationTrace
 
-from ._level_tiers import CongestionBlockingLevel, check_congestion, resample_to_5m_closes
+from ._level_tiers import (
+    CLUSTER_DISTANCE,
+    CONGESTION_DISTANCE,
+    DEFAULT_ESTABLISHED_DISTANCE,
+    CongestionBlockingLevel,
+    check_congestion,
+    resample_to_5m_closes,
+)
+
+# MNQ point values are ~2.5x MES for equivalent distance
+_MNQ_DISTANCE_MULTIPLIER = 2.5
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -314,6 +324,27 @@ class TradeAlertQualifier:
             if absorption_crosses > 0 and price_series and alert_time:
                 bar_closes = resample_to_5m_closes(price_series, up_to=alert_time)
 
+            # Resolve distance parameters with ticker-based defaults
+            is_mnq = level_ticker == "MNQ"
+            mnq_mult = _MNQ_DISTANCE_MULTIPLIER if is_mnq else 1.0
+            cong_dist_raw = cast(Optional[float], congestion_cfg.get("congestion_distance"))
+            clust_dist_raw = cast(Optional[float], congestion_cfg.get("cluster_distance"))
+            cong_dist = (
+                cong_dist_raw if cong_dist_raw is not None else CONGESTION_DISTANCE * mnq_mult
+            )
+            clust_dist = (
+                clust_dist_raw if clust_dist_raw is not None else CLUSTER_DISTANCE * mnq_mult
+            )
+
+            # Price establishment filter
+            est_lookback = cast(int, congestion_cfg.get("established_lookback_bars", 6))
+            est_dist_raw = cast(Optional[float], congestion_cfg.get("established_distance"))
+            est_dist = (
+                est_dist_raw
+                if est_dist_raw is not None
+                else DEFAULT_ESTABLISHED_DISTANCE * mnq_mult
+            )
+
             congestion_result = check_congestion(
                 levels=levels,
                 direction=direction,
@@ -322,6 +353,10 @@ class TradeAlertQualifier:
                 ticker=level_ticker,
                 bar_closes=bar_closes,
                 absorption_crosses=absorption_crosses,
+                congestion_distance=cong_dist,
+                cluster_distance=clust_dist,
+                established_lookback_bars=est_lookback,
+                established_distance=est_dist,
             )
             if congestion_result:
                 congestion_reason = congestion_result["reason"]

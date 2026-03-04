@@ -67,6 +67,16 @@ ZONE_HEALTH_BAR_INTERVAL_SECONDS: int = 300  # 5-minute bars
 DEFAULT_ABSORPTION_CROSSES: int = 3
 
 # =============================================================================
+# Price Establishment Constants
+# =============================================================================
+
+# Default lookback bars to check if price was established beyond a level
+DEFAULT_ESTABLISHED_LOOKBACK_BARS: int = 6  # 30 min of 5-min bars
+
+# Default minimum distance (pts) beyond level to count as "established"
+DEFAULT_ESTABLISHED_DISTANCE: float = 10.0  # MES; MNQ uses multiplier (25 pts)
+
+# =============================================================================
 # Candidate: (name, price, tier, distance_from_reference)
 # =============================================================================
 
@@ -326,8 +336,11 @@ def build_opposing_candidates(
     return candidates
 
 
-def find_clusters(candidates: list[Candidate]) -> list[list[int]]:
-    """Find clusters of Tier 3/4 candidates within CLUSTER_DISTANCE.
+def find_clusters(
+    candidates: list[Candidate],
+    cluster_distance: float = CLUSTER_DISTANCE,
+) -> list[list[int]]:
+    """Find clusters of Tier 3/4 candidates within cluster_distance.
 
     Candidates must be sorted by distance. Returns lists of indices into
     the candidates list for each cluster (2+ members).
@@ -342,7 +355,7 @@ def find_clusters(candidates: list[Candidate]) -> list[list[int]]:
     for j in range(1, len(weak)):
         prev_dist = weak[j - 1][1][3]
         curr_dist = weak[j][1][3]
-        if curr_dist - prev_dist <= CLUSTER_DISTANCE:
+        if curr_dist - prev_dist <= cluster_distance:
             current_cluster.append(weak[j][0])
         else:
             if len(current_cluster) >= 2:
@@ -357,9 +370,10 @@ def find_clusters(candidates: list[Candidate]) -> list[list[int]]:
 
 def promote_clusters(
     candidates: list[Candidate],
+    cluster_distance: float = CLUSTER_DISTANCE,
 ) -> list[Candidate]:
-    """Promote Tier 3/4 levels to Tier 2 if they cluster within CLUSTER_DISTANCE."""
-    cluster_groups = find_clusters(candidates)
+    """Promote Tier 3/4 levels to Tier 2 if they cluster within cluster_distance."""
+    cluster_groups = find_clusters(candidates, cluster_distance=cluster_distance)
     if not cluster_groups:
         return candidates
 
@@ -417,6 +431,50 @@ def is_level_absorbed(
     return False
 
 
+def was_price_established_beyond(
+    level_price: float,
+    bar_closes: list[tuple[datetime, float]],
+    is_long: bool,
+    lookback_bars: int = DEFAULT_ESTABLISHED_LOOKBACK_BARS,
+    min_distance: float = DEFAULT_ESTABLISHED_DISTANCE,
+) -> bool:
+    """Check if price was recently established beyond a level.
+
+    For a level to count as congestion, price should have been meaningfully
+    on the far side of it recently. If price only approached the level from
+    one side and bounced, the level isn't real congestion — it's just
+    resistance/support that the trade is moving toward.
+
+    For bullish trades (level above price): checks if any recent bar close
+    was >= level_price + min_distance (price was established above).
+    For bearish trades (level below price): checks if any recent bar close
+    was <= level_price - min_distance (price was established below).
+
+    Args:
+        level_price: The price of the level to check.
+        bar_closes: List of (timestamp, close_price) tuples, sorted by time.
+        is_long: True for bullish/long trades (checking levels above).
+        lookback_bars: Number of recent bars to check.
+        min_distance: Minimum pts beyond level to count as established.
+
+    Returns:
+        True if price was established beyond the level recently.
+    """
+    if not bar_closes or lookback_bars <= 0:
+        return True  # No data = permissive (don't filter)
+
+    recent = bar_closes[-lookback_bars:]
+
+    if is_long:
+        # Level is above price — was price ever established above the level?
+        threshold = level_price + min_distance
+        return any(close >= threshold for _, close in recent)
+    else:
+        # Level is below price — was price ever established below the level?
+        threshold = level_price - min_distance
+        return any(close <= threshold for _, close in recent)
+
+
 def check_congestion(
     levels: LevelsDict,
     direction: str,
@@ -426,19 +484,28 @@ def check_congestion(
     ticker: str = "",
     bar_closes: list[tuple[datetime, float]] | None = None,
     absorption_crosses: int = 0,
+    congestion_distance: float = CONGESTION_DISTANCE,
+    cluster_distance: float = CLUSTER_DISTANCE,
+    established_lookback_bars: int = 0,
+    established_distance: float = DEFAULT_ESTABLISHED_DISTANCE,
 ) -> CongestionResult | None:
     """Check opposing levels for structural congestion.
 
     Returns CongestionResult with reason and blocking levels if congested, None if clear.
 
     Blocks if:
-    - Any Tier 1/2 level is within CONGESTION_DISTANCE opposing
-    - 2+ Tier 3/4 levels cluster (within CLUSTER_DISTANCE of each other)
-      with cluster center within CONGESTION_DISTANCE opposing
+    - Any Tier 1/2 level is within congestion_distance opposing
+    - 2+ Tier 3/4 levels cluster (within cluster_distance of each other)
+      with cluster center within congestion_distance opposing
 
     Level absorption: if bar_closes and absorption_crosses > 0, levels
     that price has crossed >= absorption_crosses times are skipped
     (they've been "worked through" and lost significance).
+
+    Price establishment: if bar_closes and established_lookback_bars > 0,
+    levels where price was never established beyond (never had a bar close
+    >= min_distance pts past the level) are skipped — price only approached
+    from one side and bounced, not real congestion.
     """
     # Enrich with FVG boundaries
     enriched = inject_fvg_boundaries(dict(levels), zones)
@@ -467,6 +534,24 @@ def check_congestion(
         if not candidates:
             return None
 
+    # Filter out levels where price was never established beyond
+    if bar_closes and established_lookback_bars > 0:
+        filtered2: list[Candidate] = []
+        for name, price, tier, distance in candidates:
+            if not was_price_established_beyond(
+                price, bar_closes, is_long, established_lookback_bars, established_distance
+            ):
+                log_info(
+                    f"LC gate: {name} at {price} skipped "
+                    f"(price never established {established_distance:.1f}+ pts beyond "
+                    f"in last {established_lookback_bars} bars)"
+                )
+                continue
+            filtered2.append((name, price, tier, distance))
+        candidates = filtered2
+        if not candidates:
+            return None
+
     def _blocking_level(c: Candidate) -> CongestionBlockingLevel:
         """Build a CongestionBlockingLevel from a candidate using enriched dict."""
         name, price, tier, distance = c
@@ -480,19 +565,19 @@ def check_congestion(
             name=name, price=price, tier=tier, distance=distance, created_at=created_at_iso
         )
 
-    # Check 1: Any Tier 1/2 level within CONGESTION_DISTANCE
+    # Check 1: Any Tier 1/2 level within congestion_distance
     for name, _price, tier, distance in candidates:
-        if tier <= 2 and distance <= CONGESTION_DISTANCE:
+        if tier <= 2 and distance <= congestion_distance:
             reason = f"{name} is {distance:.1f} pts {position_word}"
             blocker = (name, _price, tier, distance)
             return CongestionResult(reason=reason, blocking_levels=[_blocking_level(blocker)])
 
-    # Check 2: Tier 3/4 cluster with center within CONGESTION_DISTANCE
-    cluster_groups = find_clusters(candidates)
+    # Check 2: Tier 3/4 cluster with center within congestion_distance
+    cluster_groups = find_clusters(candidates, cluster_distance=cluster_distance)
     for cluster_indices in cluster_groups:
         cluster_candidates = [candidates[i] for i in cluster_indices]
         cluster_center_dist = sum(c[3] for c in cluster_candidates) / len(cluster_candidates)
-        if cluster_center_dist <= CONGESTION_DISTANCE:
+        if cluster_center_dist <= congestion_distance:
             names = ", ".join(c[0] for c in cluster_candidates)
             reason = (
                 f"{len(cluster_candidates)} opposing levels clustered "

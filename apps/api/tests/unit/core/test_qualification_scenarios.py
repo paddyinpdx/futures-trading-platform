@@ -42,6 +42,8 @@ def _qualify(
     market_conditions: dict[str, Any] | None = None,
     fvg_zones: list[Any] | None = None,
     alert_source: str = "",
+    level_ticker: str = "MES",
+    price_series: list[tuple[datetime, float]] | None = None,
 ) -> TradeAlertQualificationResult:
     """Run qualification with sensible defaults."""
     alert: dict[str, Any] = {"direction": direction, "price": price, "source": alert_source}
@@ -49,12 +51,13 @@ def _qualify(
         cast(ParsedTradeAlertDict, alert),
         levels or {},
         price,
-        level_ticker="MES",
+        level_ticker=level_ticker,
         fvg_zones=fvg_zones,
         market_conditions=cast(MarketConditionsDict, market_conditions)
         if market_conditions
         else None,
         alert_time=ALERT_TIME,
+        price_series=price_series,
     )
 
 
@@ -177,6 +180,213 @@ class TestLevelCongestionScenarios:
         result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
         assert result.action == "skip"
         assert "D8EMA" in (result.skip_reason or "")
+
+
+class TestLevelCongestionCustomDistances:
+    """Custom congestion_distance and cluster_distance per profile."""
+
+    def test_custom_congestion_distance_blocks(self):
+        """Tier 1 at 18 pts blocks when congestion_distance set to 20."""
+        q = _make_qualifier({"level_congestion": {"enabled": True, "congestion_distance": 20.0}})
+        levels = {"D8EMA": {"price": 6018.0, "display_name": "D8EMA"}}
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+
+    def test_custom_congestion_distance_passes(self):
+        """Tier 1 at 8 pts passes when congestion_distance narrowed to 5."""
+        q = _make_qualifier({"level_congestion": {"enabled": True, "congestion_distance": 5.0}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_custom_cluster_distance_blocks(self):
+        """Tier 3 levels 8 pts apart cluster when cluster_distance set to 10."""
+        q = _make_qualifier({"level_congestion": {"enabled": True, "cluster_distance": 10.0}})
+        levels = {
+            "on_high": {"price": 6004.0, "display_name": "ON High"},
+            "rvw_w": {"price": 6012.0, "display_name": "Weekly VWAP"},
+        }
+        # 8 pts apart > default 5 but <= custom 10, cluster center at 8 pts
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+
+    def test_custom_cluster_distance_passes(self):
+        """Tier 3 levels 4 pts apart don't cluster when cluster_distance set to 2."""
+        q = _make_qualifier({"level_congestion": {"enabled": True, "cluster_distance": 2.0}})
+        levels = {
+            "on_high": {"price": 6006.0, "display_name": "ON High"},
+            "rvw_w": {"price": 6009.0, "display_name": "Weekly VWAP"},
+        }
+        # 3 pts apart > custom 2, no cluster formed
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+
+    def test_mnq_default_congestion_distance_25(self):
+        """MNQ defaults to 25 pts congestion distance — Tier 1 at 20 pts blocks."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 22020.0, "display_name": "D8EMA"}}
+        result = _qualify(q, direction="bullish", price=22000.0, levels=levels, level_ticker="MNQ")
+        assert result.action == "skip"
+
+    def test_mnq_default_congestion_distance_passes_beyond_25(self):
+        """MNQ defaults to 25 pts — Tier 1 at 30 pts passes."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 22030.0, "display_name": "D8EMA"}}
+        result = _qualify(q, direction="bullish", price=22000.0, levels=levels, level_ticker="MNQ")
+        assert result.action == "trade"
+
+    def test_mnq_default_cluster_distance_12_5(self):
+        """MNQ defaults to 12.5 pts cluster distance — Tier 3 levels 10 pts apart cluster."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {
+            "on_high": {"price": 22010.0, "display_name": "ON High"},
+            "rvw_w": {"price": 22020.0, "display_name": "Weekly VWAP"},
+        }
+        # 10 pts apart <= 12.5, cluster center at 15 pts <= 25 congestion_distance
+        result = _qualify(q, direction="bullish", price=22000.0, levels=levels, level_ticker="MNQ")
+        assert result.action == "skip"
+
+    def test_mnq_explicit_override_takes_precedence(self):
+        """Explicit congestion_distance on MNQ profile overrides the 2.5x default."""
+        q = _make_qualifier({"level_congestion": {"enabled": True, "congestion_distance": 10.0}})
+        levels = {"D8EMA": {"price": 22015.0, "display_name": "D8EMA"}}
+        # 15 pts > explicit 10 override, should pass despite MNQ ticker
+        result = _qualify(q, direction="bullish", price=22000.0, levels=levels, level_ticker="MNQ")
+        assert result.action == "trade"
+
+
+class TestLevelCongestionEstablishmentFilter:
+    """Price establishment filter — skips levels price never established beyond.
+
+    When price only approaches a level from one side and bounces, the level
+    shouldn't count as congestion. Price must have been meaningfully on the
+    far side of the level recently.
+    """
+
+    def _make_bar_closes(
+        self, prices: list[float], start_minutes_before: int = 60
+    ) -> list[tuple[datetime, float]]:
+        """Build bar closes from price list, 5-min intervals ending before ALERT_TIME."""
+        bars = []
+        for i, p in enumerate(prices):
+            offset = start_minutes_before - (i * 5)
+            ts = ALERT_TIME.replace(
+                hour=ALERT_TIME.hour,
+                minute=ALERT_TIME.minute - offset if ALERT_TIME.minute >= offset else 0,
+            )
+            # Use timedelta for cleaner offset
+            from datetime import timedelta
+
+            ts = ALERT_TIME - timedelta(minutes=offset)
+            bars.append((ts, p))
+        return bars
+
+    def test_level_skipped_when_price_never_established_beyond(self):
+        """D8EMA above price, but price was never 10+ pts above it — skip level."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Price stayed below or barely at the level, never 10 pts above 6008
+        bar_closes = self._make_bar_closes([5990, 5995, 6000, 6005, 6008, 6010, 6005, 6000])
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "trade"  # Level skipped — price never established beyond
+
+    def test_level_blocks_when_price_was_established_beyond(self):
+        """D8EMA above price, price was 10+ pts above it recently — blocks."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Price was at 6020 (12 pts above 6008) then dropped back
+        bar_closes = self._make_bar_closes([6020, 6018, 6015, 6010, 6005, 6000])
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "skip"  # Level blocks — price was established beyond
+        assert "D8EMA" in (result.skip_reason or "")
+
+    def test_bearish_level_skipped_when_price_never_established_below(self):
+        """Settlement below price, price was never 10+ pts below it — skip level."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"settlement": {"price": 5993.0, "display_name": "Settlement"}}
+        # Price stayed above or at the level, never 10 pts below 5993
+        bar_closes = self._make_bar_closes([6010, 6005, 6000, 5995, 5993, 5990, 5995, 6000])
+        result = _qualify(
+            q, direction="bearish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "trade"  # Level skipped
+
+    def test_bearish_level_blocks_when_established_below(self):
+        """Settlement below price, price was 10+ pts below it — blocks."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"settlement": {"price": 5993.0, "display_name": "Settlement"}}
+        # Price was at 5980 (13 pts below 5993) then rose back
+        bar_closes = self._make_bar_closes([5980, 5985, 5990, 5995, 6000])
+        result = _qualify(
+            q, direction="bearish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "skip"  # Level blocks
+        assert "settlement" in (result.skip_reason or "")
+
+    def test_no_price_series_is_permissive(self):
+        """Without price data, establishment check doesn't filter (permissive)."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"  # Still blocks (no price data = permissive)
+
+    def test_disabled_with_zero_lookback(self):
+        """established_lookback_bars=0 disables the check."""
+        q = _make_qualifier({"level_congestion": {"enabled": True, "established_lookback_bars": 0}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Price never beyond, but check disabled
+        bar_closes = self._make_bar_closes([5990, 5995, 6000, 6005, 6000])
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "skip"  # Blocks because establishment check disabled
+
+    def test_custom_established_distance(self):
+        """Custom established_distance overrides default."""
+        q = _make_qualifier({"level_congestion": {"enabled": True, "established_distance": 3.0}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Price reached 6012 — 4 pts above level, > custom 3 threshold
+        bar_closes = self._make_bar_closes([6012, 6010, 6005, 6000])
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "skip"  # Blocks — price was 4 pts beyond (> 3 threshold)
+
+    def test_mnq_uses_25pt_established_distance(self):
+        """MNQ defaults to 25 pts established distance (10 * 2.5)."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 22008.0, "display_name": "D8EMA"}}
+        # Price was 20 pts above level — below the 25 pt MNQ threshold
+        bar_closes = self._make_bar_closes([22028, 22020, 22010, 22000])
+        result = _qualify(
+            q,
+            direction="bullish",
+            price=22000.0,
+            levels=levels,
+            level_ticker="MNQ",
+            price_series=bar_closes,
+        )
+        assert result.action == "trade"  # Skipped — 20 pts < 25 pt MNQ threshold
+
+    def test_mnq_blocks_when_established_beyond_25pts(self):
+        """MNQ blocks when price was 25+ pts beyond level."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 22008.0, "display_name": "D8EMA"}}
+        # Price was 35 pts above level — above the 25 pt MNQ threshold
+        bar_closes = self._make_bar_closes([22043, 22030, 22010, 22000])
+        result = _qualify(
+            q,
+            direction="bullish",
+            price=22000.0,
+            levels=levels,
+            level_ticker="MNQ",
+            price_series=bar_closes,
+        )
+        assert result.action == "skip"  # Blocks — 35 pts > 25 pt MNQ threshold
 
 
 class TestLevelCongestionFreshnessScenarios:

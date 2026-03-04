@@ -137,6 +137,29 @@ class LevelCongestionGateSettings(BaseModel):
         description="Number of price crossings to consider a level absorbed (0 = disabled). "
         "When price oscillates around a level repeatedly, it loses significance.",
     )
+    congestion_distance: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Max distance (pts) for Tier 1/2 levels to block. Default: 10 (MES), 25 (MNQ).",
+    )
+    cluster_distance: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Max distance (pts) between Tier 3/4 levels to form a cluster. Default: 5 (MES), 12.5 (MNQ).",
+    )
+    established_lookback_bars: int = Field(
+        6,
+        ge=0,
+        description="Number of recent 5-min bars to check for price establishment beyond a level "
+        "(0 = disabled). If price was never meaningfully on the far side of a level, "
+        "it's just resistance/support — not congestion. Default: 6 (30 min).",
+    )
+    established_distance: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Min pts beyond level for price to count as 'established'. "
+        "Default: 10 (MES), 25 (MNQ).",
+    )
 
 
 class OpposingConvictionGateSettings(BaseModel):

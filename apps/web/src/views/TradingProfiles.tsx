@@ -646,12 +646,66 @@ export function TradingProfiles() {
                             Blocks trades when significant structural levels (daily MAs, prior RTH
                             high/low, settlement, FVG zones) are clustered nearby in the opposing
                             direction. Uses a 4-tier system: Tier 1/2 levels block individually
-                            within 10 pts; Tier 3/4 levels block only when 2+ cluster within 5 pts.
-                            Disabled by default.
+                            within congestion distance; Tier 3/4 levels block only when 2+ cluster
+                            within cluster distance. Disabled by default.
                           </p>
                         </TooltipContent>
                       </Tooltip>
                     </TooltipProvider>
+                    {editedSettings.qualification?.gates?.level_congestion?.enabled && (
+                      <div className='flex items-center gap-3 text-sm'>
+                        <label className='flex items-center gap-1.5'>
+                          <span className='text-muted-foreground'>Congestion dist:</span>
+                          <input
+                            type='number'
+                            value={editedSettings.qualification?.gates?.level_congestion
+                              ?.congestion_distance ?? ''}
+                            placeholder={editedSettings.position?.ticker === 'MNQ' ? '25' : '10'}
+                            onChange={(e) => {
+                              const val = e.target.value ? parseFloat(e.target.value) : undefined
+                              updateQualification({
+                                gates: {
+                                  ...editedSettings.qualification?.gates,
+                                  level_congestion: {
+                                    ...editedSettings.qualification?.gates?.level_congestion,
+                                    enabled: true,
+                                    congestion_distance: val,
+                                  },
+                                },
+                              })
+                            }}
+                            className='w-16 px-2 py-1 border rounded bg-background text-sm'
+                            min='0.1'
+                            step='0.5'
+                          />
+                        </label>
+                        <label className='flex items-center gap-1.5'>
+                          <span className='text-muted-foreground'>Cluster dist:</span>
+                          <input
+                            type='number'
+                            value={editedSettings.qualification?.gates?.level_congestion
+                              ?.cluster_distance ?? ''}
+                            placeholder={editedSettings.position?.ticker === 'MNQ' ? '12.5' : '5'}
+                            onChange={(e) => {
+                              const val = e.target.value ? parseFloat(e.target.value) : undefined
+                              updateQualification({
+                                gates: {
+                                  ...editedSettings.qualification?.gates,
+                                  level_congestion: {
+                                    ...editedSettings.qualification?.gates?.level_congestion,
+                                    enabled: true,
+                                    cluster_distance: val,
+                                  },
+                                },
+                              })
+                            }}
+                            className='w-16 px-2 py-1 border rounded bg-background text-sm'
+                            min='0.1'
+                            step='0.5'
+                          />
+                        </label>
+                      </div>
+                    )}
                   </div>
 
                   {/* Opposing Conviction */}
