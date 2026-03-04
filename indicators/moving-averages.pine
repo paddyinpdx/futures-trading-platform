@@ -8,7 +8,7 @@ time_zone = "America/Los_Angeles"
 indicator_version = input.string("v1.1", "Indicator Version", group="Settings",
     tooltip="Version tag for this indicator configuration")
 
-// CSV Logging (MAC trade alerts only — daily MAs are sent via separate alerts)
+// CSV Logging (daily MA level alerts)
 group_csv = "CSV Logging"
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
     tooltip="Enable to generate downloadable CSV from Pine Logs")
@@ -16,8 +16,6 @@ csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=
     tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
 csv_start_date = input.time(timestamp("2025-01-02 00:00"), "Start Date", group=group_csv)
 csv_end_date = input.time(timestamp("2026-03-01 23:59"), "End Date", group=group_csv)
-
-csv_log_mac = use_csv_logging
 
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var slope_sensitivity = input.float(defval=0.05, title="Slope Sensitivity (for flat)", minval=0.0)
@@ -169,18 +167,6 @@ if golden_cross_raw
 if death_cross_raw
     bar_index_last_death_cross := bar_index
 
-// Send MAC (MA Cross) trade alerts only for qualified crosses on 5m timeframe
-// Use open of the bar - that's when we could enter after seeing the cross form
-if golden_cross and is_5m_timeframe and barstate.isconfirmed
-    alertMsg = "MAC|" + syminfo.ticker + "|bullish|Golden Cross|" + str.tostring(open)
-    alert(alertMsg, alert.freq_once_per_bar)
-    utils.log_trade_alert(csv_log_mac, csv_mode, csv_start_date, csv_end_date, alertMsg)
-
-if death_cross and is_5m_timeframe and barstate.isconfirmed
-    alertMsg = "MAC|" + syminfo.ticker + "|bearish|Death Cross|" + str.tostring(open)
-    alert(alertMsg, alert.freq_once_per_bar)
-    utils.log_trade_alert(csv_log_mac, csv_mode, csv_start_date, csv_end_date, alertMsg)
-
 crossover_yval = (ema_5m_8 + ema_5m_21) / 2
 
 // --- Plot Crossover Circles ---
@@ -261,27 +247,27 @@ utils.update_label(sma_daily_200_label, sma_daily_200, sma_daily_200_title, bold
 // ============================================================================
 csv_log_ma = use_csv_logging
 is_new_day_5m = timeframe.change('D') and barstate.isconfirmed and is_5m_timeframe
-is_daily_bar = timeframe.isdaily and barstate.isconfirmed
+is_new_day = (timeframe.change('D') and barstate.isconfirmed) or (timeframe.isdaily and barstate.isconfirmed)
 
-if (is_new_day_5m or is_daily_bar) and not na(ema_daily_8)
+if is_new_day and not na(ema_daily_8)
     maMsg = "MA|" + syminfo.ticker + "|D8EMA|" + str.tostring(ema_daily_8)
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
 
-if (is_new_day_5m or is_daily_bar) and not na(ema_daily_21)
+if is_new_day and not na(ema_daily_21)
     maMsg = "MA|" + syminfo.ticker + "|D21EMA|" + str.tostring(ema_daily_21)
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
 
-if (is_new_day_5m or is_daily_bar) and not na(sma_daily_50)
+if is_new_day and not na(sma_daily_50)
     maMsg = "MA|" + syminfo.ticker + "|D50SMA|" + str.tostring(sma_daily_50)
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
 
-if (is_new_day_5m or is_daily_bar) and not na(sma_daily_200)
+if is_new_day and not na(sma_daily_200)
     maMsg = "MA|" + syminfo.ticker + "|D200SMA|" + str.tostring(sma_daily_200)
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)

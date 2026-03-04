@@ -22,12 +22,14 @@ LEVEL_SOURCES: dict[str, list[str]] = {
     ],
     "VPL": ["vah", "poc", "val"],
     "RVW": ["rvw_m", "rvw_q", "rvw_y"],
+    "MA": ["D21EMA", "D50SMA", "D200SMA"],
 }
 
 # Computed levels — auto-calculated from price data, never stored in DB.
 # Keyed by source for UI display (e.g., "MA: auto-calculated").
+# Note: D21EMA, D50SMA, D200SMA moved to LEVEL_SOURCES["MA"] (DB-sourced from TradingView).
 COMPUTED_LEVELS_BY_SOURCE: dict[str, list[str]] = {
-    "MA": ["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
+    "MA": ["D8EMA"],
     "RVW": ["rvw_d", "rvw_dalt", "rvw_w"],
     "2DVW": ["2dvw"],
 }
@@ -54,8 +56,7 @@ COMPUTED_VWAP_LEVELS: frozenset[str] = frozenset(
 )
 
 # Seed values for daily EMA computation — TV's known values to bootstrap computation.
-# Without these, the 200-day EMA needs years of history to converge.
-# Monthly seeds correct for drift between our 4PM-ET close and TV's settlement price.
+# Only D8EMA remains computed; D21EMA/D50SMA/D200SMA are now DB-sourced from TradingView.
 # The latest seed present in the daily closes list is used as the starting point.
 # TV logs on the 1st of each month; weekend/holiday dates shifted +1 to next trading day.
 DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {
@@ -75,57 +76,6 @@ DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {
         (date(2026, 1, 2), 6922.15),  # TV Jan 1 (holiday) → Jan 2
         (date(2026, 2, 2), 6980.02),  # TV Feb 1 (Sun) → Mon
         (date(2026, 2, 19), 6900.03),
-    ],
-    "D21EMA": [
-        (date(2025, 1, 2), 6256.09),
-        (date(2025, 2, 3), 6267.64),
-        (date(2025, 3, 3), 6243.87),
-        (date(2025, 4, 1), 5913.75),
-        (date(2025, 5, 1), 5681.88),
-        (date(2025, 6, 2), 5999.68),
-        (date(2025, 7, 1), 6227.60),
-        (date(2025, 8, 4), 6444.17),
-        (date(2025, 9, 2), 6555.86),
-        (date(2025, 10, 1), 6729.28),
-        (date(2025, 11, 3), 6860.11),
-        (date(2025, 12, 1), 6832.22),
-        (date(2026, 1, 2), 6906.49),
-        (date(2026, 2, 2), 6962.51),
-        (date(2026, 2, 19), 6919.31),
-    ],
-    "D50SMA": [
-        (date(2025, 1, 2), 6233.95),
-        (date(2025, 2, 3), 6245.13),
-        (date(2025, 3, 3), 6252.26),
-        (date(2025, 4, 1), 6034.16),
-        (date(2025, 5, 1), 5787.99),
-        (date(2025, 6, 2), 5924.29),
-        (date(2025, 7, 1), 6103.00),
-        (date(2025, 8, 4), 6315.45),
-        (date(2025, 9, 2), 6457.92),
-        (date(2025, 10, 1), 6618.67),
-        (date(2025, 11, 3), 6757.50),
-        (date(2025, 12, 1), 6794.55),
-        (date(2026, 1, 2), 6863.46),
-        (date(2026, 2, 2), 6922.30),
-        (date(2026, 2, 19), 6914.94),
-    ],
-    "D200SMA": [
-        (date(2025, 1, 2), 5942.73),
-        (date(2025, 2, 3), 5999.77),
-        (date(2025, 3, 3), 6046.19),
-        (date(2025, 4, 1), 6014.71),
-        (date(2025, 5, 1), 5931.64),
-        (date(2025, 6, 2), 5948.05),
-        (date(2025, 7, 1), 6000.64),
-        (date(2025, 8, 4), 6091.36),
-        (date(2025, 9, 2), 6180.36),
-        (date(2025, 10, 1), 6284.66),
-        (date(2025, 11, 3), 6395.10),
-        (date(2025, 12, 1), 6473.10),
-        (date(2026, 1, 2), 6556.78),
-        (date(2026, 2, 2), 6631.62),
-        (date(2026, 2, 19), 6665.01),
     ],
 }
 

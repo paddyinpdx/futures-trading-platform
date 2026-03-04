@@ -366,9 +366,9 @@ class TestAlertsHealthAPI:
     async def test_get_alerts_health_auto_calculated_sources(self, client):
         """GET /alerts/check-qual-data includes auto_calculated for computed sources.
 
-        MA and 2DVW are fully computed (no DB-sourced levels), so they should have
-        auto_calculated lists and no expected/count. RVW is mixed — it has both
-        DB-sourced (m, q, y) and auto-calculated (rvw_d, rvw_dalt, rvw_w) levels.
+        MA is mixed — D8EMA is auto-calculated, D21EMA/D50SMA/D200SMA are DB-sourced.
+        2DVW is fully computed. RVW is mixed — it has both DB-sourced (m, q, y) and
+        auto-calculated (rvw_d, rvw_dalt, rvw_w) levels.
         """
         response = await client.get("alerts/check-qual-data")
 
@@ -376,12 +376,10 @@ class TestAlertsHealthAPI:
         data = response.json()
         levels = data["levels"]
 
-        # MA should be fully auto-calculated
+        # MA is mixed: D8EMA auto-calculated, D21EMA/D50SMA/D200SMA DB-sourced
         assert "MA" in levels
         ma = levels["MA"]
-        assert ma["status"] == "ok"
         assert "auto_calculated" in ma
-        assert len(ma["auto_calculated"]) > 0
         assert "D8EMA" in ma["auto_calculated"]
 
         # 2DVW should be fully auto-calculated

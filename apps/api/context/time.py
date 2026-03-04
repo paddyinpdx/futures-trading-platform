@@ -916,9 +916,6 @@ class TimeContext:
 DAILY_MA_DEFINITIONS: list[tuple[str, int, str, str]] = [
     # (name, period, indicator_type, display_name)
     ("D8EMA", 8, "EMA", "Daily 8 EMA"),
-    ("D21EMA", 21, "EMA", "Daily 21 EMA"),
-    ("D50SMA", 50, "SMA", "Daily 50 SMA"),
-    ("D200SMA", 200, "SMA", "Daily 200 SMA"),
 ]
 
 # Intraday MAs: computed from tick data via get_computed_ema/get_computed_sma
