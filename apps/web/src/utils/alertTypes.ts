@@ -12,11 +12,7 @@ interface AlertTypeInfo {
 export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   REV: { textColor: 'text-violet-500', icon: '🔃', label: 'REV' },
   REVM: { textColor: 'text-fuchsia-500', icon: '🔃', label: 'REVM' },
-  MAC: { textColor: 'text-amber-500', icon: '⚡', label: 'MAC' },
-  ORB: { textColor: 'text-cyan-500', icon: '💥', label: 'ORB' },
-  HLS: { textColor: 'text-sky-500', icon: '📍', label: 'HLS' },
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
-  FVGMO: { textColor: 'text-orange-500', icon: '🔶', label: 'FVGMO' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }

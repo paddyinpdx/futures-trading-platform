@@ -309,6 +309,8 @@ def compute_source_breakdown(trades: list[TradeRowWithContext]) -> dict[str, int
     breakdown: dict[str, int] = {}
     for trade in trades:
         source = trade.get("alert_source") or "Manual"
+        if source in _REMOVED_SOURCES:
+            continue
         breakdown[source] = breakdown.get(source, 0) + 1
     return breakdown
 
@@ -367,6 +369,8 @@ def compute_source_performance(
 
     for trade in trades:
         source = trade.get("alert_source") or "Manual"
+        if source in _REMOVED_SOURCES:
+            continue
         if source not in accum:
             accum[source] = {
                 "count": 0,
@@ -545,6 +549,9 @@ def compute_full_trade_stats(
     }
 
 
+_REMOVED_SOURCES = {"MAC", "FVGMO", "ORB", "HLS"}
+
+
 def compute_disqual_breakdown(
     qual_entries: list[tuple[str, str | None, str]],
 ) -> DisqualBreakdownDict:
@@ -562,6 +569,8 @@ def compute_disqual_breakdown(
     per_day: dict[str, int] = {}
 
     for source, skip_reason, date_str in qual_entries:
+        if source in _REMOVED_SOURCES:
+            continue
         by_source[source] = by_source.get(source, 0) + 1
         reason = skip_reason or "unknown"
         by_reason[reason] = by_reason.get(reason, 0) + 1

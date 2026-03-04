@@ -15,6 +15,7 @@ function pivotByReason(
         .replace(/_/g, ' ')
         .replace(/\b\w/g, c => c.toUpperCase())
         .replace(/Max Trades (\d+) Reached/, 'Max Trades of $1 Reached')
+        .replace(/\bRth\b/g, 'RTH')
       if (!map[label]) map[label] = { total: 0, bySrc: {} }
       map[label].total += count
       map[label].bySrc[source] = (map[label].bySrc[source] ?? 0) + count
