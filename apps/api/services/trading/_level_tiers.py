@@ -21,6 +21,8 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import TypedDict
 
+from utils.instruments import get_contract_multiplier
+
 from constants.levels import (
     ALL_TIERED_LEVELS,
     RTH_SESSION_LEVELS,
@@ -75,6 +77,28 @@ DEFAULT_ESTABLISHED_LOOKBACK_BARS: int = 6  # 30 min of 5-min bars
 
 # Default minimum distance (pts) beyond level to count as "established"
 DEFAULT_ESTABLISHED_DISTANCE: float = 10.0  # MES; MNQ uses multiplier (25 pts)
+
+# =============================================================================
+# Instrument-aware distance scaling
+# =============================================================================
+
+# MES is the baseline instrument — all distance constants are in MES points.
+_MES_MULTIPLIER = 5  # $/point for MES
+
+
+def distance_multiplier_for_ticker(ticker: str) -> float:
+    """Return the multiplier to scale MES-baseline distances for a given ticker.
+
+    MES ($5/pt) → 1.0, MNQ ($2/pt) → 2.5.  Derived from contract multipliers
+    so new instruments are handled automatically.
+    """
+    if not ticker:
+        return 1.0
+    mult = get_contract_multiplier(ticker)
+    if mult <= 0 or mult == _MES_MULTIPLIER:
+        return 1.0
+    return _MES_MULTIPLIER / mult
+
 
 # =============================================================================
 # Candidate: (name, price, tier, distance_from_reference)
@@ -174,11 +198,15 @@ def calculate_zone_health(
     zone_bottom: float,
     zone_created_at: datetime,
     bar_closes: list[tuple[datetime, float]],
+    ticker: str = "",
 ) -> tuple[float, int]:
     """Calculate zone health ratio (0.0-1.0) based on 5m bar damage.
 
     Starting HP is proportional to zone depth. Each 5m bar close inside
     the zone deals damage proportional to penetration depth from nearest edge.
+
+    The depth baseline is scaled for the instrument (MNQ zones are naturally
+    wider in points than MES zones).
 
     Returns (health_ratio, damage_bar_count).
     """
@@ -186,7 +214,8 @@ def calculate_zone_health(
     if zone_depth <= 0:
         return 1.0, 0
 
-    starting_hp = min((zone_depth / ZONE_HEALTH_DEPTH_BASELINE) * 100, 200)
+    baseline = ZONE_HEALTH_DEPTH_BASELINE * distance_multiplier_for_ticker(ticker)
+    starting_hp = min((zone_depth / baseline) * 100, 200)
     hp = starting_hp
     damage_bars = 0
 

@@ -15,6 +15,7 @@ from ._level_tiers import (
     FVG_LEVEL_PREFIX,
     TIER_OVERRIDE_DISTANCE,
     build_opposing_candidates,
+    distance_multiplier_for_ticker,
     inject_fvg_boundaries,
     promote_clusters,
 )
@@ -68,8 +69,9 @@ def resolve_key_level_target(
 
     # Tier override: if a higher-tier level is within TIER_OVERRIDE_DISTANCE
     # of the nearest, prefer the higher-tier one
+    tier_override_dist = TIER_OVERRIDE_DISTANCE * distance_multiplier_for_ticker(ticker)
     for candidate in candidates[1:]:
-        if candidate[3] - nearest[3] > TIER_OVERRIDE_DISTANCE:
+        if candidate[3] - nearest[3] > tier_override_dist:
             break  # Too far from nearest — stop checking
         if candidate[2] < best[2]:
             # Higher tier (lower number = higher priority)

@@ -33,11 +33,9 @@ from ._level_tiers import (
     DEFAULT_ESTABLISHED_DISTANCE,
     CongestionBlockingLevel,
     check_congestion,
+    distance_multiplier_for_ticker,
     resample_to_5m_closes,
 )
-
-# MNQ point values are ~2.5x MES for equivalent distance
-_MNQ_DISTANCE_MULTIPLIER = 2.5
 
 
 def _format_time_pt(dt: datetime) -> str:
@@ -325,8 +323,7 @@ class TradeAlertQualifier:
                 bar_closes = resample_to_5m_closes(price_series, up_to=alert_time)
 
             # Resolve distance parameters with ticker-based defaults
-            is_mnq = level_ticker == "MNQ"
-            mnq_mult = _MNQ_DISTANCE_MULTIPLIER if is_mnq else 1.0
+            mnq_mult = distance_multiplier_for_ticker(level_ticker)
             cong_dist_raw = cast(Optional[float], congestion_cfg.get("congestion_distance"))
             clust_dist_raw = cast(Optional[float], congestion_cfg.get("cluster_distance"))
             cong_dist = (

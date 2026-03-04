@@ -14,7 +14,9 @@ from domain.types import LevelLookupDict
 from services.trading._key_level_tp import resolve_key_level_target
 from services.trading._level_tiers import (
     build_opposing_candidates,
+    calculate_zone_health,
     check_congestion,
+    distance_multiplier_for_ticker,
     find_clusters,
     get_tier,
     inject_fvg_boundaries,
@@ -32,6 +34,16 @@ def _make_level(price: float, name: str = "", dt: datetime | None = None) -> Lev
         display_name=name or "Test Level",
         created_at=dt or datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc),
         ticker="MES",
+    )
+
+
+def _make_mnq_level(price: float, name: str = "", dt: datetime | None = None) -> LevelLookupDict:
+    """Helper to build an MNQ LevelLookupDict."""
+    return LevelLookupDict(
+        price=price,
+        display_name=name or "Test Level",
+        created_at=dt or datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc),
+        ticker="MNQ",
     )
 
 
@@ -2740,3 +2752,115 @@ class TestCongestionWithAbsorption:
         assert reason is not None
         assert "clustered" in reason["reason"]
         assert "on_high" not in reason["reason"]
+
+
+# =============================================================================
+# MNQ instrument scaling
+# =============================================================================
+
+
+class TestDistanceMultiplier:
+    """Tests for distance_multiplier_for_ticker."""
+
+    def test_mes_returns_1(self):
+        assert distance_multiplier_for_ticker("MES") == 1.0
+
+    def test_mnq_returns_2_5(self):
+        assert distance_multiplier_for_ticker("MNQ") == 2.5
+
+    def test_empty_returns_1(self):
+        assert distance_multiplier_for_ticker("") == 1.0
+
+
+class TestMnqTierOverride:
+    """Tier override distance scales for MNQ (12.5 pts vs MES 5 pts)."""
+
+    def test_mnq_tier_override_within_12_5_pts(self):
+        """MNQ Tier 1 within 12.5 pts of nearest should override."""
+        levels = {
+            "prior_rth_high": _make_mnq_level(22048.0),  # Tier 2, nearest
+            "D8EMA": _make_mnq_level(22060.0),  # Tier 1, 12 pts from nearest (< 12.5)
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=22030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+            ticker="MNQ",
+        )
+        assert result is not None
+        assert result["level_name"] == "D8EMA"
+        assert result["tier"] == 1
+
+    def test_mnq_tier_override_beyond_12_5_pts_no_override(self):
+        """MNQ Tier 1 beyond 12.5 pts of nearest should NOT override."""
+        levels = {
+            "prior_rth_high": _make_mnq_level(22048.0),  # Tier 2, nearest
+            "D8EMA": _make_mnq_level(22062.0),  # Tier 1, 14 pts from nearest (> 12.5)
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=22030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+            ticker="MNQ",
+        )
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"
+        assert result["tier"] == 2
+
+    def test_mes_tier_override_at_same_distance_no_override(self):
+        """Same 12-pt gap on MES should NOT override (only 5 pts allowed)."""
+        levels = {
+            "prior_rth_high": _make_level(6048.0),  # Tier 2, nearest
+            "D8EMA": _make_level(6060.0),  # Tier 1, 12 pts from nearest (> 5)
+        }
+        result = resolve_key_level_target(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            quantity=1,
+            current_date=TODAY,
+            ticker="MES",
+        )
+        assert result is not None
+        assert result["level_name"] == "prior_rth_high"
+        assert result["tier"] == 2
+
+
+class TestMnqZoneHealth:
+    """Zone health baseline scales for MNQ (12.5 pts vs MES 5 pts)."""
+
+    def test_mnq_same_depth_more_resilient(self):
+        """A 10-pt zone on MNQ should be more fragile than on MES.
+
+        MES baseline=5 → 10/5=200 HP. MNQ baseline=12.5 → 10/12.5=80 HP.
+        Same damage bar → MNQ loses more health percentage.
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6005.0),
+        ]
+        mes_health, _ = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        mnq_health, _ = calculate_zone_health(
+            6010.0, 6000.0, zone_created, bar_closes, ticker="MNQ"
+        )
+        # MNQ has less starting HP for same depth → lower health after same damage
+        assert mnq_health < mes_health
+
+    def test_mnq_wider_zone_matches_mes_narrow(self):
+        """A 12.5-pt MNQ zone should have same starting HP as 5-pt MES zone.
+
+        Both are 1x their baseline → 100 starting HP.
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # No damage bars → both should be 1.0 health
+        mes_health, _ = calculate_zone_health(6005.0, 6000.0, zone_created, [])
+        mnq_health, _ = calculate_zone_health(22012.5, 22000.0, zone_created, [], ticker="MNQ")
+        assert mes_health == 1.0
+        assert mnq_health == 1.0

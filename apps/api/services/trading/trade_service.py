@@ -2183,7 +2183,7 @@ class TradeService:
                         zb = float(zone.get("bottom", zone.get("bottom_price", 0)))
                         zc = zone.get("created_at", zone.get("timestamp"))
                         if zt > 0 and zb > 0 and zc:
-                            health, _ = calculate_zone_health(zt, zb, zc, bar_closes)
+                            health, _ = calculate_zone_health(zt, zb, zc, bar_closes, ticker=ticker)
                             zone["health"] = health
 
                 min_distance = float(tp_settings.get("min_level_distance_points", 20.0))
