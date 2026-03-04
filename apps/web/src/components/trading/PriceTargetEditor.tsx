@@ -162,12 +162,19 @@ export function PriceTargetEditor({
     }
   }
 
-  // Show all nearby levels within range — validatePrice() guards against invalid selections
+  // Show nearby levels filtered by direction: stops show only wrong-side levels, targets show only profit-side
   // Use openPrice (snapshotted at dialog open) for filtering so levels don't shift as price ticks
   const getRelevantLevels = () => {
     return levels.filter(l => {
       const distance = Math.abs(l.price - openPrice)
-      return distance <= 75
+      if (distance > 75) return false
+      // Filter by directional validity
+      if (mode === 'stop') {
+        // Stops: longs need below price, shorts need above price
+        return direction === 'long' ? l.price < openPrice : l.price > openPrice
+      }
+      // Targets: longs need above price, shorts need below price
+      return direction === 'long' ? l.price > openPrice : l.price < openPrice
     }).sort((a, b) => b.price - a.price)
   }
 
@@ -175,7 +182,15 @@ export function PriceTargetEditor({
     return zones.filter(z => {
       const midpoint = (z.top + z.bottom) / 2
       const distance = Math.abs(midpoint - openPrice)
-      return distance <= 75
+      if (distance > 75) return false
+      // Filter by directional validity using the relevant edge price
+      const relevantPrice = Math.abs(z.top - openPrice) < Math.abs(z.bottom - openPrice)
+        ? z.top
+        : z.bottom
+      if (mode === 'stop') {
+        return direction === 'long' ? relevantPrice < openPrice : relevantPrice > openPrice
+      }
+      return direction === 'long' ? relevantPrice > openPrice : relevantPrice < openPrice
     }).sort((a, b) => b.top - a.top)
   }
 

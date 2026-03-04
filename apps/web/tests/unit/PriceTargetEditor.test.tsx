@@ -76,94 +76,113 @@ function renderEditor(overrides: Partial<Parameters<typeof PriceTargetEditor>[0]
 // --- Tests ------------------------------------------------------------------
 
 describe('PriceTargetEditor level filtering', () => {
-  it('shows all levels within 75 pts regardless of direction (long)', async () => {
+  it('target mode shows only profit-side levels for long', async () => {
     installHandlers()
-    renderEditor({ direction: 'long' })
+    renderEditor({ direction: 'long', initialMode: 'target' })
 
-    // 4 levels are within 75 pts: prior_rth_high (+40), D8EMA (+25),
-    // prior_rth_low (-30), rvw_d (-10). D200EMA (-100) is outside range.
+    // Long target: only levels above price (Prior RTH High +40, D 8 EMA +25)
     await waitFor(() => {
       expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
       expect(screen.getByText('D 8 EMA')).toBeInTheDocument()
+    })
+
+    // Levels below price should be filtered out
+    expect(screen.queryByText('Prior RTH Low')).not.toBeInTheDocument()
+    expect(screen.queryByText('Daily VWAP')).not.toBeInTheDocument()
+    expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
+    expect(screen.getByText('Levels (2)')).toBeInTheDocument()
+  })
+
+  it('target mode shows only profit-side levels for short', async () => {
+    installHandlers()
+    renderEditor({ direction: 'short', initialMode: 'target' })
+
+    // Short target: only levels below price (Prior RTH Low -30, Daily VWAP -10)
+    await waitFor(() => {
       expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
       expect(screen.getByText('Daily VWAP')).toBeInTheDocument()
     })
 
+    // Levels above price should be filtered out
+    expect(screen.queryByText('Prior RTH High')).not.toBeInTheDocument()
+    expect(screen.queryByText('D 8 EMA')).not.toBeInTheDocument()
+    // D 200 EMA is below price but outside 75pt range
+    expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
+    expect(screen.getByText('Levels (2)')).toBeInTheDocument()
+  })
+
+  it('stop mode shows only stop-side levels for long', async () => {
+    installHandlers()
+    renderEditor({ direction: 'long', initialMode: 'stop' })
+
+    // Long stop: only levels below price (Prior RTH Low -30, Daily VWAP -10)
+    await waitFor(() => {
+      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
+      expect(screen.getByText('Daily VWAP')).toBeInTheDocument()
+    })
+
+    expect(screen.queryByText('Prior RTH High')).not.toBeInTheDocument()
+    expect(screen.queryByText('D 8 EMA')).not.toBeInTheDocument()
     expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
   })
 
-  it('shows all levels within 75 pts regardless of direction (short)', async () => {
+  it('stop mode shows only stop-side levels for short', async () => {
     installHandlers()
-    renderEditor({ direction: 'short' })
+    renderEditor({ direction: 'short', initialMode: 'stop' })
 
-    // Same 4 levels visible — direction does NOT filter the list
+    // Short stop: only levels above price (Prior RTH High +40, D 8 EMA +25)
     await waitFor(() => {
       expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
       expect(screen.getByText('D 8 EMA')).toBeInTheDocument()
-      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
-      expect(screen.getByText('Daily VWAP')).toBeInTheDocument()
     })
 
+    expect(screen.queryByText('Prior RTH Low')).not.toBeInTheDocument()
+    expect(screen.queryByText('Daily VWAP')).not.toBeInTheDocument()
     expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
   })
 
   it('excludes levels beyond 75 pts from open price', async () => {
     installHandlers()
-    renderEditor()
+    renderEditor({ direction: 'long', initialMode: 'target' })
 
-    // Wait for levels to load, then check the out-of-range level is absent
     await waitFor(() => {
       expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
     })
 
+    // D 200 EMA is 100 pts away — excluded by distance
     expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
-    // Header should say 4 levels, not 5
-    expect(screen.getByText('Levels (4)')).toBeInTheDocument()
   })
 })
 
 describe('PriceTargetEditor price validation', () => {
-  it('blocks selecting a level below price for long target', async () => {
+  it('validates custom price entry for long target', async () => {
     installHandlers()
 
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
 
-    renderEditor({ direction: 'long', currentPrice: OPEN_PRICE })
+    renderEditor({ direction: 'long', initialMode: 'target', currentPrice: OPEN_PRICE })
 
-    // Wait for levels to load
-    await waitFor(() => {
-      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
-    })
-
-    // Click a level below current price — should trigger validation alert
-    const levelButton = screen.getByText('Prior RTH Low').closest('button')!
-    levelButton.click()
-
-    expect(alertSpy).toHaveBeenCalledWith(
-      expect.stringContaining('Target must be above current price'),
-    )
-
-    alertSpy.mockRestore()
-  })
-
-  it('blocks selecting a level above price for short target', async () => {
-    installHandlers()
-
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
-
-    renderEditor({ direction: 'short', currentPrice: OPEN_PRICE })
-
-    // Wait for levels to load
     await waitFor(() => {
       expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
     })
 
-    // Click a level above current price — should trigger validation alert
-    const levelButton = screen.getByText('Prior RTH High').closest('button')!
-    levelButton.click()
+    // Enter a custom price below current — should trigger validation
+    const input = screen.getByRole('spinbutton')
+    const useButton = screen.getByText('Use')
+
+    await input.focus()
+    await (input as HTMLInputElement).setAttribute('value', '5950')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+
+    // Simulate typing by firing change
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '5950')
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+
+    useButton.click()
 
     expect(alertSpy).toHaveBeenCalledWith(
-      expect.stringContaining('Target must be below current price'),
+      expect.stringContaining('Target must be above current price'),
     )
 
     alertSpy.mockRestore()
