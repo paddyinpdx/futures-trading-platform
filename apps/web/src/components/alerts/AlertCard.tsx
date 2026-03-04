@@ -518,14 +518,12 @@ export function AlertCard({ alert }: AlertCardProps) {
                     const opposingAvg = bearsBlocking ? cf.bear_avg : cf.bull_avg
                     const tradeAvg = bearsBlocking ? cf.bull_avg : cf.bear_avg
                     const ratioPct = tradeAvg > 0.001 ? Math.round(opposingAvg / tradeAvg * 100) : 0
-                    const thresholdPct = Math.round(cf.threshold * 100)
                     return (
                       <span className='text-xs whitespace-nowrap'>
-                        <span className='text-white'>Opposing Conviction</span>
+                        <span className='text-white'>Opposing Conviction:</span>
                         <span className='text-red-400'>
                           {opposingLabel} {ratioPct}% of {tradeLabel}
                         </span>
-                        <span className='text-zinc-400'>(need &lt;{thresholdPct}%)</span>
                       </span>
                     )
                   }
@@ -536,7 +534,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                     const changeStr = change >= 0 ? `+${change}%` : `${change}%`
                     return (
                       <span className='text-xs whitespace-nowrap'>
-                        <span className='text-white'>Opposing Conviction</span>
+                        <span className='text-white'>Opposing Conviction:</span>
                         <span className='text-white'>{opposingLabel}</span>
                         <span className={blockerRatio >= 1 ? 'text-green-400' : 'text-red-400'}>
                           {changeStr}
