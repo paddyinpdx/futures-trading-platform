@@ -691,10 +691,11 @@ export function TradingProfiles() {
                         <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
                           <p className='font-medium mb-1'>Opposing Conviction Gate</p>
                           <p>
-                            Blocks trades when the opposing side's conviction (candle body sizes) is
-                            not weakening. For bullish trades, bears must be weakening. For bearish
-                            trades, bulls must be weakening. Computed from 5-min candle body SMA
-                            ratios.
+                            Blocks REV/REVM trades when the opposing side's candle bodies are too
+                            strong relative to the trade direction. Compares the ratio of opposing
+                            vs. trade-direction body sizes using 5-min candle SMAs. A ratio below
+                            the threshold means the trade direction is dominating and the trade is
+                            allowed.
                           </p>
                         </TooltipContent>
                       </Tooltip>

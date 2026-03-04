@@ -1,6 +1,6 @@
 import type { Alert } from '@/api/types'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
+import { cn, LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { useState } from 'react'
 import { QualificationTable } from './QualificationTable'
@@ -9,41 +9,173 @@ interface AlertCardProps {
   alert: Alert
 }
 
-const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'MAC', 'ORB', 'HLS', 'FVGREV', 'FVGMO'])
+const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'FVGREV'])
+
+function formatLevelName(name: string): string {
+  if (LEVEL_DISPLAY_NAMES[name]) return LEVEL_DISPLAY_NAMES[name]
+  // FVG boundaries: "fvg_bearish_top_6850.25" → "FVG Bear Top"
+  const fvgMatch = name.match(/^fvg_(bullish|bearish)_(top|bottom)_/)
+  if (fvgMatch) {
+    const dir = fvgMatch[1] === 'bullish' ? 'Bull' : 'Bear'
+    const edge = fvgMatch[2] === 'top' ? 'Top' : 'Bottom'
+    return `FVG ${dir} ${edge}`
+  }
+  return name
+}
+
+interface CongestionLevel {
+  name: string
+  price: number
+  tier: number
+  distance: number
+  created_at: string | null
+}
+
+function CongestionTooltip(
+  { levels, onClick, hasQualTrace }: {
+    levels: CongestionLevel[]
+    onClick: () => void
+    hasQualTrace: boolean
+  },
+) {
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            onClick={onClick}
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            ⊘ Blocked
+          </button>
+        </TooltipTrigger>
+        <TooltipContent
+          side='bottom'
+          align='start'
+          className='p-3 bg-blue-600 text-white border-blue-700'
+        >
+          <ul className='text-xs space-y-0.5'>
+            {levels.map((level, i) => (
+              <li key={i}>
+                {formatLevelName(level.name)} @ ${level.price.toFixed(2)}{' '}
+                ({level.distance.toFixed(1)} pts away)
+                {level.created_at
+                  && ` — ${
+                    new Date(level.created_at).toLocaleTimeString('en-US', {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                  }`}
+              </li>
+            ))}
+          </ul>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+interface OpposingConvictionDetails {
+  bull_ratio: number | null
+  bear_ratio: number | null
+  bull_avg: number | null
+  bear_avg: number | null
+  threshold: number
+  mode: string
+}
+
+function OpposingConvictionTooltip(
+  { skipReason, details, onClick, hasQualTrace }: {
+    skipReason: string
+    details: OpposingConvictionDetails
+    onClick: () => void
+    hasQualTrace: boolean
+  },
+) {
+  const bearsBlocking = skipReason.includes('bears')
+  const thresholdPct = Math.round(details.threshold * 100)
+
+  let tooltipText: string
+  if (details.mode === 'ratio' && details.bull_avg != null && details.bear_avg != null) {
+    const tradeAvg = bearsBlocking ? details.bull_avg : details.bear_avg
+    const ratioPct = tradeAvg > 0.001
+      ? Math.round((bearsBlocking ? details.bear_avg! : details.bull_avg!) / tradeAvg * 100)
+      : 0
+    tooltipText =
+      `Opposing side's candle body strength is ${ratioPct}% of the trade direction's. Must be below ${thresholdPct}% to allow the trade.`
+  } else {
+    tooltipText =
+      `Opposing conviction must weaken below the configured threshold to allow the trade.`
+  }
+
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            onClick={onClick}
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            ⊘ Blocked
+          </button>
+        </TooltipTrigger>
+        <TooltipContent
+          side='bottom'
+          align='start'
+          className='p-3 bg-blue-600 text-white border-blue-700'
+        >
+          <p className='text-xs'>
+            {tooltipText}
+          </p>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
 
 function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'outside_market_hours') {
-    return { text: 'outside market hours', color: 'text-amber-400' }
+    return { text: 'Outside Market Hours', color: 'text-amber-400' }
   }
   if (reason.startsWith('outside_allowed_window')) {
-    return { text: 'outside allowed window', color: 'text-amber-400' }
+    return { text: 'Outside Allowed Window', color: 'text-amber-400' }
   }
   if (reason === 'past_last_entry_time_during_rth') {
-    return { text: 'past last entry time', color: 'text-amber-400' }
+    return { text: 'Past Last Entry Time', color: 'text-amber-400' }
   }
   if (reason.startsWith('opposing_conviction')) {
-    return { text: 'opposing conviction', color: 'text-orange-400' }
+    return { text: 'Opposing Conviction', color: 'text-orange-400' }
   }
   if (reason.includes('congestion')) {
-    return { text: 'level congestion', color: 'text-yellow-400' }
+    return { text: 'Level Congestion', color: 'text-yellow-400' }
   }
   if (reason.includes('ticker') && reason.includes('not_allowed')) {
-    return { text: 'ticker not allowed', color: 'text-slate-400' }
+    return { text: 'Ticker Not Allowed', color: 'text-slate-400' }
   }
   if (reason.includes('ticker_mismatch') || reason.includes('alert_ticker')) {
-    return { text: 'ticker mismatch', color: 'text-slate-400' }
+    return { text: 'Ticker Mismatch', color: 'text-slate-400' }
   }
   if (reason.startsWith('max_trades')) {
-    return { text: 'max trades reached', color: 'text-violet-400' }
+    return { text: 'Max Trades Reached', color: 'text-violet-400' }
   }
   if (reason === 'rev_as_exit') {
-    return { text: 'rev as exit', color: 'text-cyan-400' }
+    return { text: 'REV as Exit', color: 'text-cyan-400' }
   }
   if (reason.startsWith('alert_type_disabled')) {
-    return { text: 'alert type disabled', color: 'text-slate-400' }
+    return { text: 'Alert Type Disabled', color: 'text-slate-400' }
   }
   if (reason === 'no_price_available') {
-    return { text: 'no price available', color: 'text-zinc-400' }
+    return { text: 'No Price Available', color: 'text-zinc-400' }
   }
   if (reason.startsWith('no_') || reason.startsWith('trade_open')) {
     return { text: reason.replace(/_/g, ' '), color: 'text-zinc-400' }
@@ -327,19 +459,37 @@ export function AlertCard({ alert }: AlertCardProps) {
           return (
             <div className='flex items-center gap-2 shrink-0'>
               {qualificationDetails?.action === 'skip'
-                ? (
-                  <button
-                    onClick={() => hasQualTrace && setShowQualification(true)}
-                    className={cn(
-                      'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
-                      hasQualTrace
-                        ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
-                        : 'cursor-default',
-                    )}
-                  >
-                    ⊘ Blocked
-                  </button>
-                )
+                ? qualificationDetails?.congestion_levels
+                  ? (
+                    <CongestionTooltip
+                      levels={qualificationDetails.congestion_levels as CongestionLevel[]}
+                      onClick={() => hasQualTrace && setShowQualification(true)}
+                      hasQualTrace={hasQualTrace}
+                    />
+                  )
+                  : qualificationDetails?.opposing_conviction_details
+                  ? (
+                    <OpposingConvictionTooltip
+                      skipReason={alert.trade_skip_reason}
+                      details={qualificationDetails
+                        .opposing_conviction_details as OpposingConvictionDetails}
+                      onClick={() => hasQualTrace && setShowQualification(true)}
+                      hasQualTrace={hasQualTrace}
+                    />
+                  )
+                  : (
+                    <button
+                      onClick={() => hasQualTrace && setShowQualification(true)}
+                      className={cn(
+                        'px-2.5 py-1 rounded-full bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30 text-xs font-bold whitespace-nowrap',
+                        hasQualTrace
+                          ? 'cursor-pointer hover:bg-red-500/30 transition-colors'
+                          : 'cursor-default',
+                      )}
+                    >
+                      ⊘ Blocked
+                    </button>
+                  )
                 : (
                   <span className='px-2.5 py-1 rounded-full bg-zinc-500/20 text-zinc-400 border border-zinc-500/30 text-xs font-bold whitespace-nowrap'>
                     ⊘ Ignored
@@ -347,74 +497,81 @@ export function AlertCard({ alert }: AlertCardProps) {
                 )}
               {qualificationDetails?.congestion_levels
                 ? (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span
-                          className={cn(
-                            'text-xs whitespace-nowrap cursor-help',
-                            reasonDisplay.color,
-                          )}
-                        >
-                          {reasonDisplay.text}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent
-                        side='bottom'
-                        className='bg-zinc-700 text-white border-zinc-600'
-                      >
-                        <ul className='text-xs space-y-0.5'>
-                          {(qualificationDetails.congestion_levels as Array<
-                            { name: string; price: number; created_at: string | null }
-                          >).map((
-                            level: { name: string; price: number; created_at: string | null },
-                            i: number,
-                          ) => (
-                            <li key={i}>
-                              {level.name} @ ${level.price.toFixed(2)}
-                              {level.created_at
-                                && ` (${
-                                  new Date(level.created_at).toLocaleTimeString('en-US', {
-                                    hour: 'numeric',
-                                    minute: '2-digit',
-                                  })
-                                })`}
-                            </li>
-                          ))}
-                        </ul>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                  <span className='text-xs whitespace-nowrap'>
+                    <span className='text-blue-400'>{reasonDisplay.text}:</span>{' '}
+                    <span className={reasonDisplay.color}>
+                      {(qualificationDetails.congestion_levels as CongestionLevel[])
+                        .map((l: CongestionLevel) => formatLevelName(l.name))
+                        .join(', ')}
+                    </span>
+                  </span>
                 )
                 : qualificationDetails?.opposing_conviction_details
                 ? (() => {
-                  const cf = qualificationDetails.opposing_conviction_details as {
-                    bull_ratio: number | null
-                    bear_ratio: number | null
-                    candle_time: string
-                  }
-                  const candleTime = cf.candle_time
-                    ? new Date(cf.candle_time).toLocaleTimeString('en-US', {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                    })
-                    : null
-                  return (
-                    <>
-                      <span className={cn('text-xs whitespace-nowrap', reasonDisplay.color)}>
-                        {reasonDisplay.text}
-                      </span>
-                      <span className='text-xs whitespace-nowrap text-zinc-400'>
-                        {cf.bear_ratio != null && `bear ${Math.round(cf.bear_ratio * 100)}%`}
-                        {cf.bear_ratio != null && cf.bull_ratio != null && ' · '}
-                        {cf.bull_ratio != null && `bull ${Math.round(cf.bull_ratio * 100)}%`}
-                      </span>
-                      {candleTime && (
-                        <span className='text-xs whitespace-nowrap text-zinc-500'>
-                          @ {candleTime}
+                  const cf = qualificationDetails
+                    .opposing_conviction_details as OpposingConvictionDetails
+                  const bearsBlocking = alert.trade_skip_reason.includes('bears')
+                  const opposingLabel = bearsBlocking ? 'Bears' : 'Bulls'
+                  const tradeLabel = bearsBlocking ? 'Bulls' : 'Bears'
+
+                  if (cf.mode === 'ratio' && cf.bull_avg != null && cf.bear_avg != null) {
+                    const opposingAvg = bearsBlocking ? cf.bear_avg : cf.bull_avg
+                    const tradeAvg = bearsBlocking ? cf.bull_avg : cf.bear_avg
+                    const ratioPct = tradeAvg > 0.001 ? Math.round(opposingAvg / tradeAvg * 100) : 0
+                    const thresholdPct = Math.round(cf.threshold * 100)
+                    return (
+                      <span className='text-xs whitespace-nowrap'>
+                        <span className='text-white'>Opposing Conviction</span>
+                        <span className='text-red-400'>
+                          {opposingLabel} {ratioPct}% of {tradeLabel}
                         </span>
-                      )}
-                    </>
+                        <span className='text-zinc-400'>(need &lt;{thresholdPct}%)</span>
+                      </span>
+                    )
+                  }
+                  // Fading mode fallback
+                  const blockerRatio = bearsBlocking ? cf.bear_ratio : cf.bull_ratio
+                  if (blockerRatio != null) {
+                    const change = Math.round((blockerRatio - 1) * 100)
+                    const changeStr = change >= 0 ? `+${change}%` : `${change}%`
+                    return (
+                      <span className='text-xs whitespace-nowrap'>
+                        <span className='text-white'>Opposing Conviction</span>
+                        <span className='text-white'>{opposingLabel}</span>
+                        <span className={blockerRatio >= 1 ? 'text-green-400' : 'text-red-400'}>
+                          {changeStr}
+                        </span>
+                      </span>
+                    )
+                  }
+                  return null
+                })()
+                : alert.trade_skip_reason?.includes('congestion')
+                ? (() => {
+                  // Fallback: parse level info from skip_reason string
+                  // e.g. "level_congestion:prior_rth_low is 7.2 pts above"
+                  const detail = alert.trade_skip_reason.replace('level_congestion:', '')
+                  const nameMatch = detail.match(/^(\S+)\s+is\s+/)
+                  const levelName = nameMatch ? formatLevelName(nameMatch[1]) : null
+                  return (
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className='text-xs whitespace-nowrap cursor-help'>
+                            <span className='text-blue-400'>{reasonDisplay.text}:</span>{' '}
+                            <span className={reasonDisplay.color}>
+                              {levelName || detail}
+                            </span>
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent
+                          side='bottom'
+                          className='bg-zinc-700 text-white border-zinc-600'
+                        >
+                          <p className='text-xs'>{detail}</p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
                   )
                 })()
                 : (
