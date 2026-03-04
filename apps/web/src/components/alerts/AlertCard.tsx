@@ -520,7 +520,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                     const ratioPct = tradeAvg > 0.001 ? Math.round(opposingAvg / tradeAvg * 100) : 0
                     return (
                       <span className='text-xs whitespace-nowrap'>
-                        <span className='text-white'>Opposing Conviction:</span>
+                        <span className='text-white'>Opposing Conviction:</span>{' '}
                         <span className='text-red-400'>
                           {opposingLabel} {ratioPct}% of {tradeLabel}
                         </span>
@@ -534,7 +534,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                     const changeStr = change >= 0 ? `+${change}%` : `${change}%`
                     return (
                       <span className='text-xs whitespace-nowrap'>
-                        <span className='text-white'>Opposing Conviction:</span>
+                        <span className='text-white'>Opposing Conviction:</span>{' '}
                         <span className='text-white'>{opposingLabel}</span>
                         <span className={blockerRatio >= 1 ? 'text-green-400' : 'text-red-400'}>
                           {changeStr}
