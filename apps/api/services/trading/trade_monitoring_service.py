@@ -157,7 +157,7 @@ class TradeMonitoringService:
         1. EOD close (1 minute before market close)
         2. Key Level TP (partial close at structural level)
         3. Remainder TP (close remaining at fixed points)
-        4. Scale-out exits (HLS strategy only)
+        4. Scale-out targets (manual price targets set via UI)
         5. Stop loss
         6. Tighter stop trigger (move stop, no exit)
         7. EMA loss exit
@@ -381,16 +381,59 @@ class TradeMonitoringService:
                             direction=direction,
                         )
                         if tp_result.triggered:
+                            raw_rem_qty = remainder.get("quantity")
+                            actual_qty = (
+                                min(int(raw_rem_qty), remaining_qty)
+                                if isinstance(raw_rem_qty, (int, float))
+                                else remaining_qty
+                            )
                             result.scale_out_exits.append(
                                 ScaleOutExitDecision(
                                     trade_id=trade["id"],
                                     trade=trade,
-                                    quantity=remaining_qty,
+                                    quantity=actual_qty,
                                     exit_price=current_price,
                                     exit_reason="remainder_tp",
                                 )
                             )
-                            remaining_qty = 0
+                            remaining_qty -= actual_qty
+
+            # =================================================================
+            # SCALE-OUT TARGETS (manual price targets set via UI)
+            # =================================================================
+            if exit_settings_dict and remaining_qty > 0:
+                scale_out = exit_settings_dict.get("scale_out")
+                if scale_out and isinstance(scale_out, dict):
+                    targets = scale_out.get("targets")
+                    if targets and isinstance(targets, list):
+                        for target in targets:
+                            if not isinstance(target, dict) or remaining_qty <= 0:
+                                continue
+                            target_points = target.get("points")
+                            target_qty = target.get("quantity", 1)
+                            if not isinstance(target_points, (int, float)):
+                                continue
+                            tp_result = check_take_profit(
+                                take_profit_points=float(target_points),
+                                current_price=current_price,
+                                entry_price=entry_price,
+                                direction=direction,
+                            )
+                            if tp_result.triggered:
+                                actual_qty = min(
+                                    int(target_qty) if isinstance(target_qty, (int, float)) else 1,
+                                    remaining_qty,
+                                )
+                                result.scale_out_exits.append(
+                                    ScaleOutExitDecision(
+                                        trade_id=trade["id"],
+                                        trade=trade,
+                                        quantity=actual_qty,
+                                        exit_price=current_price,
+                                        exit_reason="scale_out_tp",
+                                    )
+                                )
+                                remaining_qty -= actual_qty
 
             # =================================================================
             # CONDITION-BASED EXITS

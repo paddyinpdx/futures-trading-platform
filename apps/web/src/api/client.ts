@@ -315,6 +315,17 @@ class KeryxAPI {
     }
   }
 
+  async updateScaleOutTargets(
+    tradeId: string,
+    targets: { points: number; quantity: number }[],
+  ): Promise<void> {
+    await this.request(`/trades/${tradeId}/price-profit-target`, {
+      method: 'PATCH',
+      body: JSON.stringify({ scale_out_targets: targets }),
+    }, true)
+    toast.success(`${targets.length} take profit target${targets.length !== 1 ? 's' : ''} set`)
+  }
+
   async updateExitConditions(tradeId: string, conditions: string[]): Promise<void> {
     await this.request(`/trades/${tradeId}/exit-conditions`, {
       method: 'PATCH',

@@ -445,42 +445,36 @@ export function TradingProfiles() {
               {/* Position Settings */}
               <Section title='Position'>
                 <div className='flex items-end gap-3'>
-                  <div className='flex flex-col'>
-                    <Label path='position.ticker'>Ticker</Label>
-                    <select
-                      value={currentTicker}
-                      onChange={(e) => {
-                        const ticker = e.target.value
-                        updateSettings({
-                          position: {
-                            ticker,
-                            quantity: editedSettings.position?.quantity || 1,
-                          },
-                        })
-                      }}
-                      className='w-24 px-2 py-1 border rounded-md bg-background text-sm'
-                    >
-                      {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </div>
-                  <span className='text-2xl text-muted-foreground self-center mt-5'>×</span>
-                  <div className='flex flex-col'>
-                    <Label path='position.quantity'>Qty</Label>
-                    <input
-                      type='number'
-                      value={editedSettings.position?.quantity || 1}
-                      onChange={(e) =>
-                        updateSettings({
-                          position: {
-                            ticker: currentTicker,
-                            quantity: parseInt(e.target.value) || 1,
-                          },
-                        })}
-                      className='w-16 px-2 py-1 border rounded-md bg-background text-sm'
-                      min={1}
-                      max={100}
-                    />
-                  </div>
+                  <select
+                    value={currentTicker}
+                    onChange={(e) => {
+                      const ticker = e.target.value
+                      updateSettings({
+                        position: {
+                          ticker,
+                          quantity: editedSettings.position?.quantity || 1,
+                        },
+                      })
+                    }}
+                    className='w-24 px-2 py-1 border rounded-md bg-background text-sm'
+                  >
+                    {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <span className='text-2xl text-muted-foreground self-center'>×</span>
+                  <input
+                    type='number'
+                    value={editedSettings.position?.quantity || 1}
+                    onChange={(e) =>
+                      updateSettings({
+                        position: {
+                          ticker: currentTicker,
+                          quantity: parseInt(e.target.value) || 1,
+                        },
+                      })}
+                    className='w-8 px-1 py-1 border rounded-md bg-background text-sm text-center'
+                    min={1}
+                    max={100}
+                  />
                   <div className='flex items-center gap-2'>
                     <Label path='management.max_open_trades'>Max Open Positions:</Label>
                     <input
@@ -488,7 +482,7 @@ export function TradingProfiles() {
                       value={editedSettings.management.max_open_trades || 3}
                       onChange={(e) =>
                         updateManagement({ max_open_trades: parseInt(e.target.value) || 3 })}
-                      className='w-16 px-2 py-1 border rounded-md bg-background text-sm'
+                      className='w-8 px-1 py-1 border rounded-md bg-background text-sm text-center'
                       min={1}
                       max={10}
                     />
@@ -504,7 +498,7 @@ export function TradingProfiles() {
                           daily_loss_limit: val === '' ? null : parseFloat(val) || null,
                         })
                       }}
-                      className='w-20 px-2 py-1 border rounded-md bg-background text-sm'
+                      className='w-14 px-1 py-1 border rounded-md bg-background text-sm text-center'
                       min={0}
                       step={50}
                       placeholder='Off'
@@ -524,7 +518,7 @@ export function TradingProfiles() {
                           last_entry_time_during_rth: val === '' ? null : val,
                         })
                       }}
-                      className='w-28 px-2 py-1 border rounded-md bg-background text-sm'
+                      className='w-20 px-1 py-1 border rounded-md bg-background text-sm'
                     />
                   </div>
                 </div>
@@ -1175,8 +1169,12 @@ export function TradingProfiles() {
                             type='checkbox'
                             checked={editedSettings.management.exit_settings.take_profit.remainder
                               ?.enabled ?? false}
+                            disabled={!editedSettings.management.exit_settings.take_profit.key_level
+                              ?.enabled}
                             onChange={(e) => {
                               const tp = editedSettings.management.exit_settings!.take_profit!
+                              const posQty = editedSettings.position?.quantity || 1
+                              const klQty = tp.key_level?.enabled ? (tp.key_level.quantity ?? 1) : 0
                               updateManagement({
                                 exit_settings: {
                                   ...editedSettings.management.exit_settings,
@@ -1185,6 +1183,8 @@ export function TradingProfiles() {
                                     remainder: {
                                       enabled: e.target.checked,
                                       points: tp.remainder?.points ?? 40,
+                                      quantity: tp.remainder?.quantity
+                                        ?? Math.max(1, posQty - klQty),
                                     },
                                   },
                                 },
@@ -1196,8 +1196,43 @@ export function TradingProfiles() {
                             ? (
                               <>
                                 <Label path='management.exit_settings.take_profit.remainder'>
-                                  Sell remainder at
+                                  Sell
                                 </Label>
+                                <input
+                                  type='number'
+                                  min='1'
+                                  step='1'
+                                  value={editedSettings.management.exit_settings.take_profit
+                                    .remainder?.quantity
+                                    ?? Math.max(
+                                      1,
+                                      (editedSettings.position?.quantity || 1)
+                                        - (editedSettings.management.exit_settings.take_profit
+                                            .key_level?.enabled
+                                          ? (editedSettings.management.exit_settings.take_profit
+                                            .key_level.quantity ?? 1)
+                                          : 0),
+                                    )}
+                                  onChange={(e) => {
+                                    const qty = Math.max(1, parseInt(e.target.value) || 1)
+                                    const tp = editedSettings.management.exit_settings!.take_profit!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        take_profit: {
+                                          ...tp,
+                                          remainder: {
+                                            ...tp.remainder!,
+                                            enabled: true,
+                                            quantity: qty,
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>more at</span>
                                 <input
                                   type='number'
                                   min='1'
@@ -1213,6 +1248,7 @@ export function TradingProfiles() {
                                         take_profit: {
                                           ...tp,
                                           remainder: {
+                                            ...tp.remainder!,
                                             enabled: true,
                                             points: pts,
                                           },
@@ -1234,6 +1270,25 @@ export function TradingProfiles() {
                               </Label>
                             )}
                         </div>
+
+                        {/* Runner note */}
+                        {(() => {
+                          const tp = editedSettings.management.exit_settings.take_profit
+                          const posQty = editedSettings.position?.quantity || 1
+                          const klQty = tp.key_level?.enabled ? (tp.key_level.quantity ?? 1) : 0
+                          const remQty = tp.remainder?.enabled
+                            ? (tp.remainder.quantity ?? Math.max(1, posQty - klQty))
+                            : 0
+                          const runners = posQty - klQty - remQty
+                          if (runners > 0) {
+                            return (
+                              <div className='text-xs text-yellow-500 ml-6'>
+                                This may leave {runners} runner{runners !== 1 ? 's' : ''}
+                              </div>
+                            )
+                          }
+                          return null
+                        })()}
 
                         {/* Tighter Stop */}
                         <div className='flex items-center gap-2'>
@@ -1327,18 +1382,19 @@ export function TradingProfiles() {
                             )}
                         </div>
 
-                        {/* Validation: key_level.quantity must be < position.quantity when remainder enabled */}
+                        {/* Validation: combined KL + remainder quantity must not exceed position size */}
                         {(() => {
                           const tp = editedSettings.management.exit_settings.take_profit
                           const posQty = editedSettings.position?.quantity || 1
-                          if (
-                            tp.key_level?.enabled && tp.remainder?.enabled
-                            && (tp.key_level.quantity ?? 1) >= posQty
-                          ) {
+                          const klQty = tp.key_level?.enabled ? (tp.key_level.quantity ?? 1) : 0
+                          const remQty = tp.remainder?.enabled
+                            ? (tp.remainder.quantity ?? Math.max(1, posQty - klQty))
+                            : 0
+                          if (klQty + remQty > posQty) {
                             return (
                               <div className='text-xs text-red-500 font-medium'>
-                                Key level quantity must be less than position size (
-                                {tp.key_level.quantity} {'>='} {posQty})
+                                Key level ({klQty}) + remainder ({remQty}) exceeds position size (
+                                {posQty})
                               </div>
                             )
                           }

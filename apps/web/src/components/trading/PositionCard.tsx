@@ -621,6 +621,9 @@ export function PositionCard({
                 initialMode={priceEditorMode}
                 emaLevel={position.ema_level}
                 emaExitEnabled={position.ema_exit_enabled}
+                entryPrice={position.entry_price}
+                remainingQuantity={position.remaining_quantity ?? position.quantity}
+                initialQuantity={position.initial_quantity ?? position.quantity}
                 onUpdate={() => onClose?.()}
               />
             </>

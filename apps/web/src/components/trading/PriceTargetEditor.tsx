@@ -42,6 +42,9 @@ interface PriceTargetEditorProps {
   initialMode?: 'target' | 'stop'
   emaLevel?: number | null
   emaExitEnabled?: boolean
+  entryPrice?: number
+  remainingQuantity?: number
+  initialQuantity?: number
   onUpdate: () => void
 }
 
@@ -56,6 +59,9 @@ export function PriceTargetEditor({
   initialMode = 'target',
   emaLevel,
   emaExitEnabled = false,
+  entryPrice,
+  remainingQuantity,
+  initialQuantity,
   onUpdate,
 }: PriceTargetEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
@@ -72,6 +78,13 @@ export function PriceTargetEditor({
   const levelsScrollRef = useRef<HTMLDivElement>(null)
   const [levelsCanScroll, setLevelsCanScroll] = useState(false)
 
+  // Take profit quantity state (target mode only)
+  const posQty = remainingQuantity ?? initialQuantity ?? 1
+  const [firstQty, setFirstQty] = useState(posQty)
+  const [remainderEnabled, setRemainderEnabled] = useState(false)
+  const [remainderQty, setRemainderQty] = useState(1)
+  const [remainderPts, setRemainderPts] = useState(40)
+
   const checkLevelsScroll = useCallback(() => {
     const el = levelsScrollRef.current
     if (!el) return
@@ -87,6 +100,12 @@ export function PriceTargetEditor({
       setSelectedValue(null)
       setCustomPrice('')
       setEmaEnabled(emaExitEnabled)
+      // Reset TP quantity state
+      const qty = remainingQuantity ?? initialQuantity ?? 1
+      setFirstQty(qty)
+      setRemainderEnabled(false)
+      setRemainderQty(1)
+      setRemainderPts(40)
     }
   }, [isOpen, initialMode, emaExitEnabled]) // eslint-disable-line react-hooks/exhaustive-deps -- loadData is stable (no reactive deps)
 
@@ -211,7 +230,16 @@ export function PriceTargetEditor({
       }
 
       if (mode === 'target') {
-        await api.updatePriceProfitTarget(tradeId, price)
+        // Build scale_out_targets array
+        const entry = entryPrice ?? openPrice
+        const firstPoints = direction === 'long' ? price - entry : entry - price
+        const targets: { points: number; quantity: number }[] = [
+          { points: firstPoints, quantity: firstQty },
+        ]
+        if (remainderEnabled && remainderQty > 0) {
+          targets.push({ points: remainderPts, quantity: remainderQty })
+        }
+        await api.updateScaleOutTargets(tradeId, targets)
       } else {
         await api.updatePriceStopLoss(tradeId, price)
       }
@@ -432,6 +460,92 @@ export function PriceTargetEditor({
                 </div>
               )}
           </div>
+
+          {/* Take Profit Quantities (target mode only, when position has multiple contracts) */}
+          {mode === 'target' && posQty > 1 && selectedValue !== null && (
+            <div className='border rounded-lg p-4 bg-card space-y-3'>
+              <label className='text-sm font-semibold block'>Take Profit Configuration</label>
+              {/* First target line */}
+              <div className='flex items-center gap-2 text-sm'>
+                <span className='text-muted-foreground'>Sell</span>
+                <input
+                  type='number'
+                  min='1'
+                  max={posQty}
+                  step='1'
+                  value={firstQty}
+                  onChange={(e) =>
+                    setFirstQty(Math.max(1, Math.min(posQty, parseInt(e.target.value) || 1)))}
+                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                />
+                <span className='text-muted-foreground'>at ${selectedValue.toFixed(2)}</span>
+              </div>
+              {/* Remainder line */}
+              <div className='flex items-center gap-2 text-sm'>
+                <input
+                  type='checkbox'
+                  checked={remainderEnabled}
+                  onChange={(e) => {
+                    setRemainderEnabled(e.target.checked)
+                    if (e.target.checked) {
+                      setRemainderQty(Math.max(1, posQty - firstQty))
+                    }
+                  }}
+                  className='h-4 w-4'
+                />
+                {remainderEnabled
+                  ? (
+                    <>
+                      <span className='text-muted-foreground'>Sell</span>
+                      <input
+                        type='number'
+                        min='1'
+                        max={posQty - firstQty}
+                        step='1'
+                        value={remainderQty}
+                        onChange={(e) =>
+                          setRemainderQty(Math.max(1, parseInt(e.target.value) || 1))}
+                        className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                      />
+                      <span className='text-muted-foreground'>more at</span>
+                      <input
+                        type='number'
+                        min='1'
+                        step='1'
+                        value={remainderPts}
+                        onChange={(e) =>
+                          setRemainderPts(Math.max(1, parseFloat(e.target.value) || 40))}
+                        className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                      />
+                      <span className='text-muted-foreground'>pts from open</span>
+                    </>
+                  )
+                  : (
+                    <span className='text-muted-foreground/50'>
+                      Sell more at fixed points from open
+                    </span>
+                  )}
+              </div>
+              {/* Runner note */}
+              {remainderEnabled && (() => {
+                const runners = posQty - firstQty - remainderQty
+                if (runners > 0) {
+                  return (
+                    <div className='text-xs text-muted-foreground ml-6'>
+                      This may leave {runners} runner{runners !== 1 ? 's' : ''}
+                    </div>
+                  )
+                }
+                return null
+              })()}
+              {/* Validation */}
+              {remainderEnabled && firstQty + remainderQty > posQty && (
+                <div className='text-xs text-red-500 font-medium'>
+                  Total quantity ({firstQty + remainderQty}) exceeds remaining contracts ({posQty})
+                </div>
+              )}
+            </div>
+          )}
 
           {/* EMA Exit Condition (stop mode only) */}
           {mode === 'stop' && emaLevel != null && (

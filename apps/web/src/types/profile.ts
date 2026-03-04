@@ -27,6 +27,7 @@ export interface KeyLevelSettings {
 export interface RemainderSettings {
   enabled: boolean
   points: number // Close remaining at X pts from open
+  quantity?: number // Contracts to close. Omit = all remaining
 }
 
 export interface TighterStopSettings {

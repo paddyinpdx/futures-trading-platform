@@ -224,10 +224,13 @@ class KeyLevelSettings(BaseModel):
 
 
 class RemainderSettings(BaseModel):
-    """Remainder take profit — close all remaining contracts at fixed points from entry."""
+    """Remainder take profit — close contracts at fixed points from entry."""
 
     enabled: bool = False
     points: float = Field(40.0, ge=1, description="Close remaining at X pts from open")
+    quantity: Optional[int] = Field(
+        None, ge=1, description="Contracts to close. None = all remaining"
+    )
 
 
 class TighterStopSettings(BaseModel):
