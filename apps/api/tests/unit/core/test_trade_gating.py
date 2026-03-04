@@ -61,7 +61,7 @@ class TestGatingContextPassthrough:
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time)
+        result = qualifier.process(alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time)
 
         assert result.action == "trade"
 
@@ -72,7 +72,9 @@ class TestGatingContextPassthrough:
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         ctx = _make_gating_context()
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -88,7 +90,9 @@ class TestStage8MarketHours:
         alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
         ctx = _make_gating_context(current_time=saturday)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=saturday, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=saturday, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "outside_market_hours"
@@ -101,7 +105,9 @@ class TestStage8MarketHours:
         alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
         ctx = _make_gating_context(current_time=tuesday)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=tuesday, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=tuesday, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -113,7 +119,9 @@ class TestStage8MarketHours:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(current_time=early_morning)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=early_morning, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=early_morning, gating_context=ctx
+        )
 
         assert result.action == "skip"
 
@@ -126,7 +134,9 @@ class TestStage8MarketHours:
             current_time=afternoon, allow_opening_trades_during_extended_hours=True
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=afternoon, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=afternoon, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -140,7 +150,9 @@ class TestStage8MarketHours:
             current_time=early, allow_opening_trades_during_extended_hours=True
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=early, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=early, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -153,7 +165,9 @@ class TestStage8MarketHours:
             current_time=pre_dawn, allow_opening_trades_during_extended_hours=True
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=pre_dawn, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=pre_dawn, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -166,7 +180,9 @@ class TestStage8MarketHours:
             current_time=maintenance, allow_opening_trades_during_extended_hours=True
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=maintenance, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=maintenance, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "outside_market_hours"
@@ -180,7 +196,9 @@ class TestStage8MarketHours:
             current_time=saturday, allow_opening_trades_during_extended_hours=True
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=saturday, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=saturday, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "outside_market_hours"
@@ -194,7 +212,9 @@ class TestStage8MarketHours:
             current_time=early, allow_opening_trades_during_extended_hours=True
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=early, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=early, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "outside_market_hours"
@@ -206,7 +226,9 @@ class TestStage8MarketHours:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(current_time=tuesday)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=tuesday, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=tuesday, gating_context=ctx
+        )
 
         assert result.qualification_trace is not None
         steps_by_check = {s["check"]: s for s in result.qualification_trace["steps"]}
@@ -227,7 +249,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(390, 540)],  # 06:30-09:00 in minutes
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -242,7 +266,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(390, 540)],  # 06:30-09:00 in minutes
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "outside_allowed_window:10:00"
@@ -257,7 +283,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[],
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -275,7 +303,9 @@ class TestStage8bAllowedWindows:
             ],
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -290,7 +320,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(390, 540)],  # 06:30-09:00
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -305,7 +337,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(390, 540)],  # 06:30-09:00
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -321,7 +355,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(900, 390)],  # 15:00-06:30 (wraps past midnight)
         )
 
-        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 7000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -336,7 +372,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(900, 390)],  # 15:00-06:30
         )
 
-        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 7000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -351,7 +389,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(900, 390)],  # 15:00-06:30
         )
 
-        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 7000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -365,7 +405,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(900, 390)],  # 15:00-06:30
         )
 
-        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 7000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -379,7 +421,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(900, 390)],  # 15:00-06:30
         )
 
-        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 7000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "outside_allowed_window:10:00"
@@ -395,7 +439,9 @@ class TestStage8bAllowedWindows:
             allowed_windows=[(900, 390)],  # 15:00-06:30
         )
 
-        result = qualifier.process(alert, {}, 7000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 7000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -410,7 +456,9 @@ class TestStage9AllowedTickers:
         alert = {"direction": "bullish", "ticker": "MNQ", "source": "REV"}
         ctx = _make_gating_context(allowed_tickers=["MES", "SPX"])
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "ticker_MNQ_not_allowed"
@@ -422,7 +470,9 @@ class TestStage9AllowedTickers:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(allowed_tickers=["MES", "SPX"])
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -433,7 +483,9 @@ class TestStage9AllowedTickers:
         alert = {"direction": "bullish", "ticker": "MNQ", "source": "REV"}
         ctx = _make_gating_context(allowed_tickers=[])
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -448,7 +500,9 @@ class TestStage10MaxOpenTrades:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=3, max_open_trades=3)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "max_trades_3_reached"
@@ -460,7 +514,9 @@ class TestStage10MaxOpenTrades:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=2, max_open_trades=3)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -471,7 +527,9 @@ class TestStage10MaxOpenTrades:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=0, max_open_trades=3)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -482,7 +540,9 @@ class TestStage10MaxOpenTrades:
         alert = {"direction": "bearish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=3)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -493,7 +553,9 @@ class TestStage10MaxOpenTrades:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=0)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "max_trades_3_reached"
@@ -505,7 +567,9 @@ class TestStage10MaxOpenTrades:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=1)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -516,7 +580,9 @@ class TestStage10MaxOpenTrades:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(open_trade_count=4, max_open_trades=3, opposing_trade_count=1)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "max_trades_3_reached"
@@ -533,7 +599,9 @@ class TestStage12LastEntryTime:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "past_last_entry_time_during_rth"
@@ -546,7 +614,9 @@ class TestStage12LastEntryTime:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -557,7 +627,9 @@ class TestStage12LastEntryTime:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth=None)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -569,7 +641,9 @@ class TestStage12LastEntryTime:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "skip"
         assert result.skip_reason == "past_last_entry_time_during_rth"
@@ -586,7 +660,9 @@ class TestStage12LastEntryTime:
             allow_opening_trades_during_extended_hours=True,
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.action == "trade"
 
@@ -607,7 +683,9 @@ class TestGatingOrder:
             max_open_trades=3,
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=saturday, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=saturday, gating_context=ctx
+        )
 
         # Should fail on market hours first
         assert result.skip_reason == "outside_market_hours"
@@ -623,7 +701,9 @@ class TestGatingOrder:
             last_entry_time_during_rth="12:50",
         )
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         # Should fail on allowed tickers (skip), not last_entry_time
         assert result.action == "skip"
@@ -640,7 +720,9 @@ class TestGatingTraceOutput:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context()
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.qualification_trace is not None
         steps_by_check = {s["check"]: s for s in result.qualification_trace["steps"]}
@@ -658,7 +740,9 @@ class TestGatingTraceOutput:
         alert = {"direction": "bullish", "ticker": "SPX", "source": "REV"}
         ctx = _make_gating_context(current_time=saturday)
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=saturday, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=saturday, gating_context=ctx
+        )
 
         assert result.qualification_trace is not None
         market_hours_step = next(
@@ -674,7 +758,9 @@ class TestGatingTraceOutput:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         ctx = _make_gating_context(current_time=alert_time, last_entry_time_during_rth="12:50")
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=alert_time, gating_context=ctx)
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
 
         assert result.qualification_trace is not None
         assert result.qualification_trace["result"]["action"] == "disqualified"

@@ -46,8 +46,9 @@ export function Alerts() {
     return `${year}-${month}-${day}T${hours}:${minutes}`
   }
 
-  // Manual alert form state
-  const [manualTicker, setManualTicker] = useState('MES!')
+  const { activeProfileTicker } = useSystemStore()
+  // Manual alert form state — default ticker to active profile (with TradingView ! suffix)
+  const [manualTicker, setManualTicker] = useState(() => `${activeProfileTicker || 'MES'}!`)
   const [manualDirection, setManualDirection] = useState<'bullish' | 'bearish'>('bullish')
   const [manualPattern, setManualPattern] = useState('')
   const [manualConfidence, setManualConfidence] = useState(70)

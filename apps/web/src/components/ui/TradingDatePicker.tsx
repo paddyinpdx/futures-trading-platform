@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './popover'
 interface TradingDatePickerProps {
   value: string // YYYY-MM-DD format
   onChange: (date: string) => void
-  ticker?: string // Ticker for market closure checks (defaults to MES)
+  ticker?: string // Ticker for CME holiday checks (MES/MNQ share same holidays)
   maxDate?: Date
   minDate?: Date
   className?: string

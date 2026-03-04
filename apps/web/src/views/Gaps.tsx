@@ -38,9 +38,17 @@ export function Gaps() {
 
     const fetchGaps = async () => {
       try {
-        const response = await api.getGapHistory('SPX', gapDaysBack)
+        const tickers = ['MES', 'MNQ']
+        const results = await Promise.all(
+          tickers.map(t => api.getGapHistory(t, gapDaysBack)),
+        )
         if (!cancelled) {
-          setGaps(response.items)
+          const allGaps = results.flatMap(r => r.items)
+          // Sort by date descending
+          allGaps.sort((a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+          )
+          setGaps(allGaps)
           setLoading(false)
         }
       } catch (error) {
@@ -120,7 +128,7 @@ export function Gaps() {
       <Card>
         <CardContent className='pt-6'>
           <h3 className='text-lg font-semibold mb-4 flex items-center gap-2'>
-            <span>SPX Gaps</span>
+            <span>Unfilled Gaps</span>
             <span className='text-sm font-normal text-muted-foreground'>
               ({unfilledGaps.length} unfilled)
             </span>

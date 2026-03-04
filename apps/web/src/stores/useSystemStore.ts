@@ -53,6 +53,7 @@ interface SystemStore {
   activeTab: TabType
   gaps: Gap[]
   activeProfileName: string | null
+  activeProfileTicker: string | null
   hasRestrictions: boolean
   globalDate: string // YYYY-MM-DD format, used by tabs that show historical data
 
@@ -80,7 +81,7 @@ interface SystemStore {
   setAudioEnabled: (enabled: boolean) => void
   setActiveTab: (tab: TabType) => void
   setGaps: (gaps: Gap[]) => void
-  setActiveProfile: (name: string | null, hasRestrictions: boolean) => void
+  setActiveProfile: (name: string | null, hasRestrictions: boolean, ticker?: string | null) => void
   setGlobalDate: (date: string) => void
   resetGlobalDate: () => void
   isGlobalDateToday: () => boolean
@@ -110,6 +111,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   activeTab: 'dashboard',
   gaps: [],
   activeProfileName: null,
+  activeProfileTicker: null,
   hasRestrictions: false,
   globalDate: getTodayDate(),
 
@@ -192,8 +194,8 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     set({ gaps })
   },
 
-  setActiveProfile: (name, hasRestrictions) => {
-    set({ activeProfileName: name, hasRestrictions })
+  setActiveProfile: (name, hasRestrictions, ticker) => {
+    set({ activeProfileName: name, activeProfileTicker: ticker ?? null, hasRestrictions })
   },
 
   setGlobalDate: (date) => {
@@ -209,9 +211,10 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   // Market status actions - SINGLE SOURCE OF TRUTH
-  fetchMarketStatus: async (ticker = 'MES') => {
+  fetchMarketStatus: async (ticker?: string) => {
     try {
-      const status = await api.getMarketStatus(ticker)
+      const effectiveTicker = ticker || get().activeProfileTicker || 'MES'
+      const status = await api.getMarketStatus(effectiveTicker)
       set({ marketStatus: status })
     } catch (error) {
       console.error('Failed to fetch market status:', error)

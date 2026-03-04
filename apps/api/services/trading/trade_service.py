@@ -1825,6 +1825,7 @@ class TradeService:
             alert=alert_dict,
             levels=levels,
             current_price=current_price,
+            level_ticker=alert.ticker,
             fvg_zones=zones,
             market_conditions=market_conditions,
         )

@@ -52,7 +52,8 @@ export function MainView() {
   useEffect(() => {
     api.getActiveProfile().then((profile) => {
       const restrictions = profile.settings?.management?.restrictions || []
-      setActiveProfile(profile.name, restrictions.length > 0)
+      const ticker = profile.settings?.position?.ticker ?? null
+      setActiveProfile(profile.name, restrictions.length > 0, ticker)
     }).catch((err) => {
       console.error('Failed to fetch active profile:', err)
       setActiveProfile(null, false)

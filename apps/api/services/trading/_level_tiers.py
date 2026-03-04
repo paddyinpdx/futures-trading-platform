@@ -272,7 +272,7 @@ def build_opposing_candidates(
     direction: str,
     reference_price: float,
     current_date: date,
-    ticker: str = "MES",
+    ticker: str = "",
 ) -> list[Candidate]:
     """Build sorted list of eligible opposing levels with tier classification.
 
@@ -423,7 +423,7 @@ def check_congestion(
     reference_price: float,
     current_date: date,
     zones: Sequence[ZoneLikeDict] | None = None,
-    ticker: str = "MES",
+    ticker: str = "",
     bar_closes: list[tuple[datetime, float]] | None = None,
     absorption_crosses: int = 0,
 ) -> CongestionResult | None:

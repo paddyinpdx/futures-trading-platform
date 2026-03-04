@@ -28,7 +28,7 @@ def resolve_key_level_target(
     quantity: int,
     current_date: date,
     zones: Sequence[ZoneLikeDict] | None = None,
-    ticker: str = "MES",
+    ticker: str = "",
 ) -> ResolvedKeyLevelTargetDict | None:
     """
     Find the best key level ahead of the trade and return a resolved target.
@@ -41,7 +41,7 @@ def resolve_key_level_target(
         quantity: Exact contracts to close at the key level
         current_date: Current trading date (for MPL freshness check)
         zones: Optional list of active FVG zones (boundaries added as Tier 2)
-        ticker: Ticker for holiday-aware freshness check (default MES)
+        ticker: Ticker for holiday-aware freshness check
 
     Returns:
         ResolvedKeyLevelTargetDict if a target was found, None otherwise.

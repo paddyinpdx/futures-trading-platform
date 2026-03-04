@@ -49,6 +49,7 @@ def _qualify(
         cast(ParsedTradeAlertDict, alert),
         levels or {},
         price,
+        level_ticker="MES",
         fvg_zones=fvg_zones,
         market_conditions=cast(MarketConditionsDict, market_conditions)
         if market_conditions

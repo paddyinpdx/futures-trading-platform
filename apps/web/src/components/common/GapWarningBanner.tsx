@@ -3,7 +3,7 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { AlertTriangle } from 'lucide-react'
 
 export function GapWarningBanner() {
-  const { gaps, isMarketOpen } = useSystemStore()
+  const { gaps, isMarketOpen, activeProfileTicker } = useSystemStore()
   const marketOpen = isMarketOpen()
 
   // Check if gap is from today (ET timezone)
@@ -17,9 +17,11 @@ export function GapWarningBanner() {
     return gapDateET === todayET
   }
 
-  // Show MES gap from today during market hours
+  // Show gap for active profile ticker from today during market hours
   const todayGaps = gaps.filter(gap => isGapFromToday(gap.created_at))
-  const activeGap = todayGaps.find(gap => gap.ticker === 'MES') || null
+  const activeGap = activeProfileTicker
+    ? todayGaps.find(gap => gap.ticker === activeProfileTicker) || null
+    : null
 
   if (!activeGap || !marketOpen) return null
 

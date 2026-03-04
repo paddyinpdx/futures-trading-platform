@@ -41,14 +41,16 @@ interface Account {
 }
 
 export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
-  const { tickerPrices } = useSystemStore()
+  const { tickerPrices, activeProfileTicker } = useSystemStore()
   const [direction, setDirection] = useState<'long' | 'short'>('long')
   const [limitPrice, setLimitPrice] = useState<string>('')
   const [submitting, setSubmitting] = useState(false)
   const [showConfirmation, setShowConfirmation] = useState(false)
 
-  // Ticker and account
-  const [ticker, setTicker] = useState<SupportedTicker>('MES')
+  // Ticker and account — default to active profile ticker
+  const [ticker, setTicker] = useState<SupportedTicker>(
+    (activeProfileTicker as SupportedTicker) || 'MES',
+  )
   const [account, setAccount] = useState<string>('')
   const [accounts, setAccounts] = useState<Account[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(false)
@@ -80,6 +82,13 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
     fetchAccounts()
   }, [open])
+
+  // Sync ticker with active profile when dialog opens (not editing)
+  useEffect(() => {
+    if (open && !editingOrder && activeProfileTicker) {
+      setTicker(activeProfileTicker as SupportedTicker)
+    }
+  }, [open, editingOrder, activeProfileTicker])
 
   // Pre-populate form when editing a pending order
   useEffect(() => {

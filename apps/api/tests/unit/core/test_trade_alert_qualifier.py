@@ -112,7 +112,9 @@ class TestQualificationGates:
         qualifier = self._make_qualifier({})
         alert = {"direction": "bullish"}
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=self._make_alert_time()
+        )
 
         assert result.action == "trade"
 
@@ -131,6 +133,7 @@ class TestQualificationGates:
             alert,
             levels,
             6000.0,
+            level_ticker="MES",
             alert_time=self._make_alert_time(),
         )
 
@@ -150,6 +153,7 @@ class TestQualificationGates:
             alert,
             levels,
             6000.0,
+            level_ticker="MES",
             alert_time=self._make_alert_time(),
         )
 
@@ -168,6 +172,7 @@ class TestQualificationGates:
             alert,
             levels,
             6000.0,
+            level_ticker="MES",
             alert_time=self._make_alert_time(),
         )
 
@@ -190,7 +195,9 @@ class TestBasicQualification:
         """Basic bullish trade with no gates should result in action='trade'."""
         alert = {"direction": "bullish"}
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=self._make_alert_time()
+        )
 
         assert result.action == "trade"
 
@@ -198,7 +205,9 @@ class TestBasicQualification:
         """Basic bearish trade with no gates should result in action='trade'."""
         alert = {"direction": "bearish"}
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=self._make_alert_time()
+        )
 
         assert result.action == "trade"
 
@@ -206,7 +215,9 @@ class TestBasicQualification:
         """Qualification trace should be built with alert, steps, and result."""
         alert = {"direction": "bullish"}
 
-        result = qualifier.process(alert, sample_levels, 6000.0, alert_time=self._make_alert_time())
+        result = qualifier.process(
+            alert, sample_levels, 6000.0, level_ticker="MES", alert_time=self._make_alert_time()
+        )
 
         assert result.qualification_trace is not None
         assert "alert" in result.qualification_trace
@@ -217,7 +228,9 @@ class TestBasicQualification:
         """Should handle empty levels dict gracefully."""
         alert = {"direction": "bullish"}
 
-        result = qualifier.process(alert, {}, 6000.0, alert_time=self._make_alert_time())
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=self._make_alert_time()
+        )
 
         assert result.action == "trade"
         assert result.nearest_support is None
@@ -228,7 +241,7 @@ class TestBasicQualification:
         alert = {"direction": "bullish"}
 
         # This should not raise - will use datetime.now()
-        result = qualifier.process(alert, sample_levels, 6000.0)
+        result = qualifier.process(alert, sample_levels, 6000.0, level_ticker="MES")
 
         assert result.action in ["trade", "skip"]
 

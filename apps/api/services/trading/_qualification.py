@@ -123,10 +123,10 @@ class TradeAlertQualifier:
         alert: ParsedTradeAlertDict,
         levels: LevelsDict,
         current_price: float,
+        level_ticker: str,
         fvg_zones: Optional[list[FVGZoneDict]] = None,
         override_config: Optional[QualificationConfigDict] = None,
         market_conditions: Optional[MarketConditionsDict] = None,
-        level_ticker: Optional[str] = None,
         get_price_func: Optional[Callable[[str], Optional[float]]] = None,
         alert_time: Optional[datetime] = None,
         gating_context: Optional[TradeGatingContext] = None,
@@ -222,7 +222,7 @@ class TradeAlertQualifier:
         levels: LevelsDict,
         market_conditions: Optional[MarketConditionsDict],
         fvg_zones: Optional[list[FVGZoneDict]],
-        level_ticker: Optional[str],
+        level_ticker: str,
         trace: QualificationTrace,
     ) -> None:
         """Log data availability as the first step in the trace."""
@@ -248,7 +248,7 @@ class TradeAlertQualifier:
             trace.add_step(
                 "Data Requirements",
                 f"⚠️ Missing: {', '.join(missing)}",
-                against=f"{level_ticker or 'Unknown'}:data",
+                against=f"{level_ticker}:data",
             )
         else:
             available = []
@@ -261,7 +261,7 @@ class TradeAlertQualifier:
             trace.add_step(
                 "Data Requirements",
                 f"✓ {', '.join(available) if available else 'minimal'}",
-                against=f"{level_ticker or 'Unknown'}:{','.join(available)}",
+                against=f"{level_ticker}:{','.join(available)}",
             )
 
     def _apply_qualification_gates(
@@ -273,7 +273,7 @@ class TradeAlertQualifier:
         fvg_zones: Optional[list[FVGZoneDict]],
         levels: LevelsDict,
         level_price: float,
-        level_ticker: Optional[str],
+        level_ticker: str,
         trace: QualificationTrace,
         nearest_support: Optional[NearestLevelDict],
         nearest_resistance: Optional[NearestLevelDict],
@@ -300,7 +300,7 @@ class TradeAlertQualifier:
                 qualification_trace=trace.build("disqualified"),
             )
 
-        conditions_ticker = level_ticker or "Unknown"
+        conditions_ticker = level_ticker
         conditions_reported_at: Optional[datetime] = None  # CF is computed, no stored timestamp
 
         # --- Level Congestion (tier-aware) ---
@@ -319,7 +319,7 @@ class TradeAlertQualifier:
                 direction=direction,
                 reference_price=level_price,
                 current_date=congestion_date,
-                ticker=level_ticker or "MES",
+                ticker=level_ticker,
                 bar_closes=bar_closes,
                 absorption_crosses=absorption_crosses,
             )
@@ -329,7 +329,7 @@ class TradeAlertQualifier:
                 trace.add_blocker(
                     "Level Congestion Gate",
                     congestion_reason,
-                    against=f"{level_ticker or 'Unknown'}:levels",
+                    against=f"{level_ticker}:levels",
                 )
                 blocked = _make_blocked(f"level_congestion:{congestion_reason}")
                 blocked.congestion_levels = congestion_result["blocking_levels"]
@@ -338,7 +338,7 @@ class TradeAlertQualifier:
                 trace.add_step(
                     "Level Congestion Gate",
                     "Pass (no significant opposing structure within range)",
-                    against=f"{level_ticker or 'Unknown'}:levels",
+                    against=f"{level_ticker}:levels",
                 )
 
         # --- Opposing Conviction (REV/REVM only) ---

@@ -901,7 +901,7 @@ def _extract_from_exit_settings(
     exit_settings: ExitSettings,
     requirements: dict[tuple[DataType, str, str | None], DataRequirement],
     source_prefix: str,
-    default_ticker: str = "MES",
+    default_ticker: str,
 ) -> None:
     """
     Extract requirements from an ExitSettings object.

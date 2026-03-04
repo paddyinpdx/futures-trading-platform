@@ -99,7 +99,8 @@ export function TradingProfiles() {
     try {
       const profile = await api.activateTradingProfile(name)
       const restrictions = profile.settings?.management?.restrictions || []
-      setActiveProfile(profile.name, restrictions.length > 0)
+      const ticker = profile.settings?.position?.ticker ?? null
+      setActiveProfile(profile.name, restrictions.length > 0, ticker)
       await fetchProfiles()
     } catch (error) {
       console.error('Failed to activate profile:', error)
@@ -145,7 +146,8 @@ export function TradingProfiles() {
       })
       if (updated.is_active) {
         const restrictions = updated.settings?.management?.restrictions || []
-        setActiveProfile(updated.name, restrictions.length > 0)
+        const ticker = updated.settings?.position?.ticker ?? null
+        setActiveProfile(updated.name, restrictions.length > 0, ticker)
       }
       setHasChanges(false)
       await fetchProfiles()
@@ -253,7 +255,7 @@ export function TradingProfiles() {
     )
   }
 
-  const currentTicker = editedSettings.position?.ticker || 'MES'
+  const currentTicker = editedSettings.position?.ticker ?? 'MES' // Profiles always have a ticker; fallback is for new profiles only
 
   // Helper to get alert type enabled state (handles both old bool and new object format)
   const getAlertTypeEnabled = (alertType: string): boolean => {

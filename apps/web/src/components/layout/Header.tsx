@@ -33,6 +33,7 @@ export function Header() {
     tickerPrices,
     globalDate,
     isHistoricalMode,
+    activeProfileTicker,
   } = useSystemStore()
   const isHistorical = isHistoricalMode()
   // Track trade lifecycle changes to refresh IBKR P&L
@@ -47,9 +48,9 @@ export function Header() {
   // Fetch IBKR FIFO P&L — always from broker/daily-pnl endpoint
   // Re-fetches when trades open/close (position counts change)
   useEffect(() => {
+    if (!activeProfileTicker) return
     const dateParam = globalDate || getTodayDate()
-    // TODO: Use active profile ticker instead of hardcoded MES
-    api.getBrokerDailyPnl(dateParam, 'MES')
+    api.getBrokerDailyPnl(dateParam, activeProfileTicker)
       .then(data => {
         setIbkrPnl(data.net_pnl)
         setIbkrPoints(data.points)
@@ -60,7 +61,7 @@ export function Header() {
         setIbkrPoints(null)
         setUnlinkedFillCount(0)
       })
-  }, [globalDate, closedCount, openCount])
+  }, [globalDate, closedCount, openCount, activeProfileTicker])
 
   const pnlLabel = isHistorical && globalDate
     ? `REALIZED P&L for ${formatDate(globalDate)}`
@@ -164,7 +165,7 @@ export function Header() {
         isOpen={showFills}
         onClose={() => setShowFills(false)}
         date={dateParam}
-        ticker='MES'
+        ticker={activeProfileTicker!}
       />
     </header>
   )
