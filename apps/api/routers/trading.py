@@ -740,6 +740,20 @@ async def get_closed_trades(
             position.update(transform_target_fields(trade))
             partial_exits = exits_by_trade.get(trade["id"], [])
             position.update(transform_scale_out_fields(trade, partial_exits))
+            # Add P&L fields so PositionCard can render without crashing
+            peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)
+            dd_pts = float(trade.get("max_drawdown_pts", 0) or 0)
+            ticker = trade.get("ticker", "")
+            multiplier = get_contract_multiplier(ticker) if ticker else 1
+            rem = trade.get("remaining_quantity")
+            remaining_qty = rem if rem is not None else trade.get("quantity", 1)
+            position["peak_pnl_pts"] = round(peak_pts, 2)
+            position["peak_pnl_dollars"] = round(peak_pts * multiplier * remaining_qty, 2)
+            position["max_drawdown_pts"] = round(dd_pts, 2)
+            position["max_drawdown_dollars"] = round(dd_pts * multiplier * remaining_qty, 2)
+            position["points"] = None
+            position["pnl_pct"] = None
+            position["pnl_dollars"] = None
             stuck_closing.append(position)
 
     return ClosedTradesResponse(

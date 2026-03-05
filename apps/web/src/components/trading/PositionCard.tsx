@@ -270,14 +270,14 @@ export function PositionCard({
               <span className='text-muted-foreground'>Peak:</span>
               <span className='font-medium text-green-500'>
                 {/* Show points */}
-                {`${position.peak_pnl_pts.toFixed(1)} pts`}
+                {`${(position.peak_pnl_pts ?? 0).toFixed(1)} pts`}
               </span>
             </div>
             <div className='flex items-center gap-1'>
               <span className='text-muted-foreground'>Drawdown:</span>
               <span className='font-medium text-red-500'>
                 {/* Show points */}
-                {`${position.max_drawdown_pts.toFixed(1)} pts`}
+                {`${(position.max_drawdown_pts ?? 0).toFixed(1)} pts`}
               </span>
             </div>
           </div>
