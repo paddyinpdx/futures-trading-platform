@@ -10,6 +10,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { AlertTriangle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 // Shared stats interface - same data for today and historical
@@ -45,6 +46,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     openPositions,
     closedPositions,
     carriedOverPositions: storeCarriedOver,
+    stuckClosing,
     pendingOrders,
     summary,
     loading,
@@ -489,7 +491,28 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {displayedClosedPositions.length > 0
         ? (
           <div>
-            <h2 className='text-2xl font-bold mb-4'>Closed Positions</h2>
+            <div className='flex items-center gap-2 mb-4'>
+              <h2 className='text-2xl font-bold'>Closed Positions</h2>
+              {isToday && stuckClosing.length > 0 && (
+                <span
+                  className='text-amber-400'
+                  title={`${stuckClosing.length} trade(s) stuck in CLOSING status`}
+                >
+                  <AlertTriangle className='h-5 w-5' />
+                </span>
+              )}
+            </div>
+            {isToday && stuckClosing.length > 0 && (
+              <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-4'>
+                {stuckClosing.map((position) => (
+                  <PositionCard
+                    key={position.id}
+                    position={position}
+                    onClose={fetchAll}
+                  />
+                ))}
+              </div>
+            )}
             <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
               {displayedClosedPositions.map((position) => {
                 const openedDate = new Date(position.opened_at).toLocaleDateString('en-CA')
@@ -502,6 +525,29 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                   />
                 )
               })}
+            </div>
+          </div>
+        )
+        : isToday && stuckClosing.length > 0
+        ? (
+          <div>
+            <div className='flex items-center gap-2 mb-4'>
+              <h2 className='text-2xl font-bold'>Closed Positions</h2>
+              <span
+                className='text-amber-400'
+                title={`${stuckClosing.length} trade(s) stuck in CLOSING status`}
+              >
+                <AlertTriangle className='h-5 w-5' />
+              </span>
+            </div>
+            <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
+              {stuckClosing.map((position) => (
+                <PositionCard
+                  key={position.id}
+                  position={position}
+                  onClose={fetchAll}
+                />
+              ))}
             </div>
           </div>
         )

@@ -830,6 +830,10 @@ class ClosedTradesResponse(BaseModel):
         default_factory=list,
         description="Trades that were open during this date (includes carried-in from prior days)",
     )
+    stuck_closing: list["OpenPosition"] = Field(
+        default_factory=list,
+        description="Trades stuck in 'closing' status for >1 minute (likely failed finalization)",
+    )
 
     class Config:
         json_schema_extra = {

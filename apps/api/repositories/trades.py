@@ -405,6 +405,23 @@ class TradeRepository(BaseRepository):
             date_field=date_field,
         )
 
+    async def get_stuck_closing_trades(
+        self,
+        older_than_seconds: int = 60,
+    ) -> List[TradeRowWithContext]:
+        """Get non-backtest trades stuck in 'closing' status for longer than threshold."""
+        query = f"""
+            {self._TRADE_SELECT}
+            WHERE t.status = 'closing'
+              AND t.backtest_run_id IS NULL
+              AND t.closing_initiated_at < NOW() - make_interval(secs => $1)
+            ORDER BY t.closing_initiated_at ASC
+        """
+        return cast(
+            List[TradeRowWithContext],
+            await self.fetch(query, float(older_than_seconds)),
+        )
+
     async def get_trade_by_id(self, trade_id: UUID) -> Optional[TradeRow]:
         """
         Get a trade by ID.

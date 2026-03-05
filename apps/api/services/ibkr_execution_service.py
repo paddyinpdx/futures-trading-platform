@@ -205,7 +205,8 @@ class IBKRExecutionService:
 
             if status == "closing":
                 # Trade awaiting fill confirmation — check if fully filled
-                remaining = trade.get("remaining_quantity") or trade.get("quantity", 1)
+                raw_remaining = trade.get("remaining_quantity")
+                remaining = raw_remaining if raw_remaining is not None else trade.get("quantity", 1)
                 if cum_qty >= remaining and self._finalize_callback:
                     finalize_price = avg_price if avg_price > 0 else fill_price
                     log_info(

@@ -731,11 +731,23 @@ async def get_closed_trades(
 
         open_positions.append(position)
 
+    # Stuck closing trades (only for today, non-backtest)
+    stuck_closing = []
+    if exclude_backtest:
+        stuck_closing_raw = await repos.trades.get_stuck_closing_trades(older_than_seconds=60)
+        for trade in stuck_closing_raw:
+            position = transform_base_trade_fields(trade)
+            position.update(transform_target_fields(trade))
+            partial_exits = exits_by_trade.get(trade["id"], [])
+            position.update(transform_scale_out_fields(trade, partial_exits))
+            stuck_closing.append(position)
+
     return ClosedTradesResponse(
         trades=trades,
         count=len(trades),
         carried_over=carried_over,
         open_positions=open_positions,
+        stuck_closing=stuck_closing,
     )
 
 

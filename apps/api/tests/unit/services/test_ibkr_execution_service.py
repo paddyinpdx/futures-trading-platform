@@ -261,6 +261,50 @@ class TestReconcileExitFillClosing:
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
 
     @pytest.mark.asyncio
+    async def test_zero_remaining_quantity_calls_finalize(self, service):
+        """remaining_quantity=0 (all contracts scaled out) + cum_qty=0 → finalize fires.
+
+        Bug regression: Python's `0 or quantity` evaluates to `quantity` (falsy 0),
+        so the old code `remaining or quantity` would use quantity instead of 0,
+        making `cum_qty >= remaining` fail. The fix uses `is not None` check.
+        """
+        trade_id = uuid4()
+        trade = make_trade_row(
+            trade_id=trade_id,
+            status="closing",
+            stop_order_id="101",
+            remaining_quantity=0,
+            quantity=3,
+        )
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        finalize = AsyncMock()
+        service.set_finalize_callback(finalize)
+
+        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=0.0, avg_price=6035.25)
+
+        finalize.assert_called_once_with(trade_id, 6035.25)
+
+    @pytest.mark.asyncio
+    async def test_none_remaining_quantity_falls_back_to_quantity(self, service):
+        """remaining_quantity=None → falls back to quantity field."""
+        trade_id = uuid4()
+        trade = make_trade_row(
+            trade_id=trade_id,
+            status="closing",
+            stop_order_id="101",
+            remaining_quantity=None,
+            quantity=2,
+        )
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        finalize = AsyncMock()
+        service.set_finalize_callback(finalize)
+
+        # cum_qty=2 >= quantity=2 → finalize
+        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=2.0, avg_price=6035.50)
+
+        finalize.assert_called_once_with(trade_id, 6035.50)
+
+    @pytest.mark.asyncio
     async def test_closing_exit_order_fill_finalizes(self, service):
         """Exit order (not stop) on closing trade → also triggers finalize."""
         trade_id = uuid4()

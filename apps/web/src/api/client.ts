@@ -146,7 +146,14 @@ class KeryxAPI {
     date?: string,
     excludeBacktest?: boolean,
     backtestRunId?: string,
-  ): Promise<{ trades: Position[]; carried_over: Position[]; open_positions: Position[] }> {
+  ): Promise<
+    {
+      trades: Position[]
+      carried_over: Position[]
+      open_positions: Position[]
+      stuck_closing: Position[]
+    }
+  > {
     const params = new URLSearchParams()
     if (date) params.append('date', date)
     if (excludeBacktest) params.append('exclude_backtest', 'true')
@@ -157,11 +164,13 @@ class KeryxAPI {
       trades: Position[]
       carried_over?: Position[]
       open_positions?: Position[]
+      stuck_closing?: Position[]
     }>(path)
     return {
       trades: response.trades,
       carried_over: response.carried_over ?? [],
       open_positions: response.open_positions ?? [],
+      stuck_closing: response.stuck_closing ?? [],
     }
   }
 

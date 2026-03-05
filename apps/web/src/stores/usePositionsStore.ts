@@ -42,6 +42,7 @@ interface PositionsStore {
   openPositions: Position[]
   closedPositions: Position[]
   carriedOverPositions: Position[]
+  stuckClosing: Position[]
   pendingOrders: PendingOrder[]
   summary: PositionsPnL | null
   loading: boolean
@@ -70,6 +71,7 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
   openPositions: [],
   closedPositions: [],
   carriedOverPositions: [],
+  stuckClosing: [],
   pendingOrders: [],
   summary: null,
   loading: false,
@@ -105,11 +107,15 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
   fetchClosedPositions: async () => {
     try {
       const { excludeBacktest } = get()
-      const { trades, carried_over } = await api.getClosedPositions(
+      const { trades, carried_over, stuck_closing } = await api.getClosedPositions(
         undefined,
         excludeBacktest || undefined,
       )
-      set({ closedPositions: trades, carriedOverPositions: carried_over })
+      set({
+        closedPositions: trades,
+        carriedOverPositions: carried_over,
+        stuckClosing: stuck_closing,
+      })
     } catch (error) {
       set({ error: (error as Error).message })
     }
@@ -158,6 +164,7 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
         openPositions: openPositionsData.positions,
         closedPositions: closedPositionsData.trades,
         carriedOverPositions: closedPositionsData.carried_over,
+        stuckClosing: closedPositionsData.stuck_closing,
         pendingOrders: pendingOrdersData.pending_trades,
         summary: {
           open_count: statsData.open_count,
