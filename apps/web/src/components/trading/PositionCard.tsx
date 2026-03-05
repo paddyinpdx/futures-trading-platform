@@ -297,6 +297,9 @@ export function PositionCard({
                         <div className='flex items-center gap-2'>
                           <span className='text-muted-foreground'>{exit.quantity}×</span>
                           <span>${formatPrice(exit.exit_price)}</span>
+                          {exit.exit_reason?.startsWith('key_level_tp:') && (
+                            <span className='text-muted-foreground'>fill for</span>
+                          )}
                           <span className={getExitReasonColor(exit.exit_reason)}>
                             {formatExitReason(exit.exit_reason)}
                           </span>
@@ -369,6 +372,9 @@ export function PositionCard({
                     <div className='flex items-center gap-2'>
                       <span className='text-muted-foreground'>{exit.quantity}×</span>
                       <span>${formatPrice(exit.exit_price)}</span>
+                      {exit.exit_reason?.startsWith('key_level_tp:') && (
+                        <span className='text-muted-foreground'>fill for</span>
+                      )}
                       <span className={getExitReasonColor(exit.exit_reason)}>
                         {formatExitReason(exit.exit_reason)}
                       </span>

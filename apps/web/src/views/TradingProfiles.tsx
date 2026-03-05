@@ -471,7 +471,7 @@ export function TradingProfiles() {
                           quantity: parseInt(e.target.value) || 1,
                         },
                       })}
-                    className='w-8 px-1 py-1 border rounded-md bg-background text-sm text-center'
+                    className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
                     min={1}
                     max={100}
                   />
@@ -482,7 +482,7 @@ export function TradingProfiles() {
                       value={editedSettings.management.max_open_trades || 3}
                       onChange={(e) =>
                         updateManagement({ max_open_trades: parseInt(e.target.value) || 3 })}
-                      className='w-8 px-1 py-1 border rounded-md bg-background text-sm text-center'
+                      className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
                       min={1}
                       max={10}
                     />
@@ -498,7 +498,7 @@ export function TradingProfiles() {
                           daily_loss_limit: val === '' ? null : parseFloat(val) || null,
                         })
                       }}
-                      className='w-14 px-1 py-1 border rounded-md bg-background text-sm text-center'
+                      className='w-28 px-1 py-1 border rounded-md bg-background text-sm text-center'
                       min={0}
                       step={50}
                       placeholder='Off'

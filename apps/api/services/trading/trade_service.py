@@ -1613,6 +1613,40 @@ class TradeService:
                                     trade["id"], int(stop_oid), new_stop
                                 )
 
+                    # Recalculate KL TP target_points based on corrected entry
+                    if updated_trade:
+                        exit_raw = updated_trade.get("exit_settings")
+                        if isinstance(exit_raw, str):
+                            exit_raw = json.loads(exit_raw)
+                        exit_settings = (
+                            cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
+                        )
+                        if exit_settings:
+                            tp = exit_settings.get("take_profit")
+                            if isinstance(tp, dict):
+                                kl_raw = tp.get("key_level")
+                                if isinstance(kl_raw, dict) and "level_price" in kl_raw:
+                                    kl = cast(ResolvedKeyLevelTargetDict, kl_raw)
+                                    target_price = float(kl["target_price"])
+                                    direction = trade["direction"]
+                                    is_long = direction in ("long", "bullish")
+                                    new_target_pts = (
+                                        (target_price - new_price)
+                                        if is_long
+                                        else (new_price - target_price)
+                                    )
+                                    if new_target_pts > 0:
+                                        kl["target_points"] = round(new_target_pts, 2)
+                                        await self.trade_repo.update_exit_conditions(
+                                            trade["id"], {"take_profit": tp}
+                                        )
+                                        await logger.log(
+                                            trade["id"],
+                                            f"KL TP recalculated: {kl.get('level_name')} "
+                                            f"target_points → {new_target_pts:.1f} pts "
+                                            f"(entry corrected to ${new_price:.2f})",
+                                        )
+
                     # NOTE: Do NOT append to `updated` here. This trade is still open —
                     # only its entry price was corrected. Callers treat `updated` as
                     # closed trades (TTS, WebSocket), so adding open trades here
