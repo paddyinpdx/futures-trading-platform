@@ -484,7 +484,7 @@ export function TradingProfiles() {
                         updateManagement({ max_open_trades: parseInt(e.target.value) || 3 })}
                       className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
                       min={1}
-                      max={10}
+                      max={20}
                     />
                   </div>
                   <div className='flex items-center gap-2'>

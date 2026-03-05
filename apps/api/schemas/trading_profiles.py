@@ -403,7 +403,7 @@ class ManagementSettings(BaseModel):
 
     # Other settings
     max_open_trades: int = Field(
-        ..., ge=1, le=10, description="Maximum concurrent open trades - REQUIRED"
+        ..., ge=1, le=20, description="Maximum concurrent open trades - REQUIRED"
     )
     last_entry_time_during_rth: Optional[str] = Field(
         default="12:50",
