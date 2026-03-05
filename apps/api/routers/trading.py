@@ -377,7 +377,7 @@ async def get_trade_stats(
     # Equity curve: prefer backtest tick-by-tick, fall back to trade-level steps
     equity_curve: list[list[float]] = []
     date_key = target_date.isoformat()
-    if latest_run:
+    if latest_run and ctx.backtest_run_id is not None:
         em = latest_run.get("equity_metrics")
         if isinstance(em, dict):
             day_data = em.get(date_key)

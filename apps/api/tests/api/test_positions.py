@@ -577,6 +577,79 @@ class TestExcludeBacktestParameter:
             "backtest_run_id should always be returned when a backtest exists"
         )
 
+    @pytest.mark.asyncio
+    async def test_stats_exclude_backtest_no_backtest_equity_curve(self, client, db_pool):
+        """GET /trades/stats?exclude_backtest=true must not leak backtest equity curve or drawdown."""
+        import json
+        import pytz
+
+        pt = pytz.timezone("America/Los_Angeles")
+        today = datetime.now(pt).strftime("%Y-%m-%d")
+
+        # Store equity metrics on the backtest run with a drawdown curve
+        equity_metrics = {
+            today: {
+                "curve": [[1000000, 0], [1000001, -50], [1000002, -200], [1000003, -100]],
+            }
+        }
+        await db_pool.execute(
+            "UPDATE backtest_runs SET equity_metrics = $1::jsonb WHERE id = $2::uuid",
+            json.dumps(equity_metrics),
+            self.run_id,
+        )
+
+        # In Actual mode: equity curve and drawdown should NOT come from backtest
+        response = await client.get("trades/stats", params={"exclude_backtest": "true"})
+        assert response.status_code == 200
+        data = response.json()
+
+        # The backtest run had a $-200 drawdown, but Actual mode should not show it
+        assert data["max_drawdown"] == 0 or data["max_drawdown"] is None, (
+            f"Actual mode leaked backtest drawdown: {data['max_drawdown']}"
+        )
+
+        # Equity curve should be trade-level (from the 1 non-backtest trade), not the backtest curve
+        if data["equity_curve"]:
+            # Backtest curve had 4 points at timestamps 1000000-1000003;
+            # trade-level curve would have different timestamps
+            bt_timestamps = {1000000, 1000001, 1000002, 1000003}
+            actual_timestamps = {p[0] for p in data["equity_curve"]}
+            assert not actual_timestamps.intersection(bt_timestamps), (
+                "Actual mode equity curve contains backtest timestamps"
+            )
+
+    @pytest.mark.asyncio
+    async def test_stats_backtest_mode_uses_backtest_equity_curve(self, client, db_pool):
+        """GET /trades/stats (backtest mode) should use the backtest equity curve."""
+        import json
+        import pytz
+
+        pt = pytz.timezone("America/Los_Angeles")
+        today = datetime.now(pt).strftime("%Y-%m-%d")
+
+        equity_metrics = {
+            today: {
+                "curve": [[1000000, 0], [1000001, -50], [1000002, -200], [1000003, -100]],
+            }
+        }
+        await db_pool.execute(
+            "UPDATE backtest_runs SET equity_metrics = $1::jsonb WHERE id = $2::uuid",
+            json.dumps(equity_metrics),
+            self.run_id,
+        )
+
+        # In Backtest mode: equity curve should come from backtest run
+        response = await client.get("trades/stats")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert len(data["equity_curve"]) == 4, (
+            f"Expected 4 backtest equity curve points, got {len(data['equity_curve'])}"
+        )
+        assert data["max_drawdown"] < 0, (
+            f"Backtest mode should show negative drawdown, got {data['max_drawdown']}"
+        )
+
 
 class TestAlertStatsInStats:
     """Tests verifying alert stats (alerts_total/traded/skipped) in /trades/stats response."""
