@@ -745,7 +745,8 @@ export function TradingProfiles() {
                             strong relative to the trade direction. Compares the ratio of opposing
                             vs. trade-direction body sizes using 5-min candle SMAs. A ratio below
                             the threshold means the trade direction is dominating and the trade is
-                            allowed.
+                            allowed. Threshold is set automatically per ticker based on backtesting:
+                            0.5 for MNQ, 0.7 for MES.
                           </p>
                         </TooltipContent>
                       </Tooltip>

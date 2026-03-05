@@ -380,7 +380,9 @@ class TradeAlertQualifier:
         )
         if conviction_cfg.get("enabled", False):
             mode = conviction_cfg.get("mode", "ratio")
-            threshold = conviction_cfg.get("threshold", 0.5)
+            # Ticker-dependent thresholds (from MNQ vs MES backtest study)
+            _oc_threshold_by_ticker = {"MNQ": 0.5, "MES": 0.7}
+            threshold = _oc_threshold_by_ticker.get(level_ticker, 0.5)
 
             if alert_source not in ("REV", "REVM"):
                 trace.add_step(

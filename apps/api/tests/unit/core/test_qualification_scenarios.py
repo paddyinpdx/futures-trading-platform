@@ -739,34 +739,37 @@ class TestOpposingConvictionRatioMode:
         )
         assert result.action == "trade"
 
-    def test_ratio_mode_custom_threshold(self):
-        """threshold=0.3 (tighter) blocks more."""
+    def test_ticker_dependent_threshold(self):
+        """Threshold is determined by ticker, not config (MNQ=0.5, MES=0.7)."""
         q = _make_qualifier(
             {"opposing_conviction": {"enabled": True, "mode": "ratio", "threshold": 0.3}}
         )
-        # Ratio = 1.0/4.0 = 0.25 < 0.3 → allowed
-        result = _qualify(
+        # MES uses 0.7 threshold (config threshold=0.3 is ignored)
+        # Ratio = 3.0/5.0 = 0.6 < 0.7 → allowed on MES
+        result_mes = _qualify(
             q,
             direction="bullish",
             alert_source="REV",
+            level_ticker="MES",
             market_conditions={
-                "bull_conviction_avg": 4.0,
-                "bear_conviction_avg": 1.0,
+                "bull_conviction_avg": 5.0,
+                "bear_conviction_avg": 3.0,
             },
         )
-        assert result.action == "trade"
+        assert result_mes.action == "trade"
 
-        # Ratio = 1.5/4.0 = 0.375 >= 0.3 → blocked
-        result2 = _qualify(
+        # MNQ uses 0.5 threshold — same ratio 0.6 >= 0.5 → blocked on MNQ
+        result_mnq = _qualify(
             q,
             direction="bullish",
             alert_source="REV",
+            level_ticker="MNQ",
             market_conditions={
-                "bull_conviction_avg": 4.0,
-                "bear_conviction_avg": 1.5,
+                "bull_conviction_avg": 5.0,
+                "bear_conviction_avg": 3.0,
             },
         )
-        assert result2.action == "skip"
+        assert result_mnq.action == "skip"
 
     def test_ratio_mode_skip_non_rev(self):
         """FVGREV source → gate skipped."""
