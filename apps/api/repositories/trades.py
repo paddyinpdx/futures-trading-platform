@@ -929,7 +929,10 @@ class TradeRepository(BaseRepository):
         """
         Update a trade's stop_loss_points in exit_settings JSONB.
 
-        Also resets tighter_stop_triggered since the stop was manually moved.
+        Does NOT reset tighter_stop_triggered — if tighter stop already fired
+        and the trade is still in profit past the trigger threshold, resetting
+        would cause tighter stop to immediately re-trigger and overwrite the
+        manual stop on the next price tick.
 
         Args:
             trade_id: The trade UUID
@@ -944,8 +947,7 @@ class TradeRepository(BaseRepository):
                 COALESCE(exit_settings, '{}'),
                 '{stop_loss_points}',
                 to_jsonb($1::numeric)
-            ),
-            tighter_stop_triggered = false
+            )
             WHERE id = $2
             RETURNING *
         """

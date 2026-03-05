@@ -359,6 +359,69 @@ class TestTighterStopAndEmaInteraction:
 
 
 # =============================================================================
+# Test: Manual Stop Edit Does NOT Re-trigger Tighter Stop
+# =============================================================================
+
+_TIGHTER_STOP_SETTINGS = json.dumps(
+    {
+        "stop_loss_points": 5.0,  # Manually edited stop
+        "take_profit": {
+            "tighter_stop": {
+                "enabled": True,
+                "trigger_points": 10.0,
+                "stop_points": 3.0,
+            },
+        },
+    }
+)
+
+
+class TestManualStopPreservation:
+    """
+    Regression test: manual stop edit must not be overwritten by tighter stop.
+
+    Before the fix, update_trade_stop_loss_points() reset tighter_stop_triggered
+    to false. On the next price tick, check_tighter_stop() would see
+    already_triggered=false, and if the trade was still in profit past the
+    trigger threshold, it would immediately re-trigger and overwrite the manual
+    stop with the profile's configured tighter_stop.stop_points value.
+    """
+
+    @pytest.mark.asyncio
+    async def test_manual_stop_not_overwritten_by_tighter_stop(self, db):
+        """After manual stop edit, tighter stop should NOT re-trigger."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        # Long at 6000, tighter stop already fired (moved stop to 3 pts).
+        # User manually edits stop to 5 pts. tighter_stop_triggered stays True.
+        trade_id = await insert_test_trade(
+            db,
+            entry_price=6000.0,
+            direction="long",
+            exit_settings=_TIGHTER_STOP_SETTINGS,
+        )
+        # Simulate: tighter stop already fired, then user manually edited stop
+        await db.execute(
+            "UPDATE trades SET tighter_stop_triggered = TRUE WHERE id = $1::uuid",
+            trade_id,
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
+
+        # Price at 6015 = 15 pts profit, well above trigger_points=10
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6015.0,
+            time_context=tc,
+        )
+
+        # Tighter stop must NOT re-trigger — it already fired
+        assert len(result.tighter_stop_triggers) == 0
+        assert len(result.exits) == 0
+
+
+# =============================================================================
 # Test: SHORT Direction EMA Exit
 # =============================================================================
 

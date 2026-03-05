@@ -1371,7 +1371,7 @@ class TestUpdateTradeStopLossPoints:
 
     @pytest.mark.asyncio
     async def test_updates_stop_loss_points(self, db_with_trades):
-        """Should update stop_loss_points in exit_settings JSONB and reset tighter_stop."""
+        """Should update stop_loss_points in exit_settings JSONB."""
         repo = TradeRepository(db_with_trades)
 
         row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
@@ -1379,14 +1379,44 @@ class TestUpdateTradeStopLossPoints:
         updated = await repo.update_trade_stop_loss_points(row["id"], 15.0)
 
         assert updated is not None
-        # Verify exit_settings JSONB was updated
         import json
 
         exit_settings = updated["exit_settings"]
         if isinstance(exit_settings, str):
             exit_settings = json.loads(exit_settings)
         assert exit_settings["stop_loss_points"] == 15.0
-        assert updated["tighter_stop_triggered"] is False
+
+    @pytest.mark.asyncio
+    async def test_preserves_tighter_stop_triggered(self, db_with_trades):
+        """Manual stop edit must NOT reset tighter_stop_triggered.
+
+        If tighter stop already fired and the trade is still in profit past
+        the trigger threshold, resetting the flag would cause the monitoring
+        loop to immediately re-trigger and overwrite the manual stop.
+        """
+        import json
+
+        repo = TradeRepository(db_with_trades)
+
+        row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
+
+        # Simulate tighter stop having already fired
+        await db_with_trades.execute(
+            "UPDATE trades SET tighter_stop_triggered = TRUE, "
+            "exit_settings = $1::jsonb WHERE id = $2",
+            json.dumps({"stop_loss_points": 3.0}),
+            row["id"],
+        )
+
+        # Manual stop edit — should NOT reset tighter_stop_triggered
+        updated = await repo.update_trade_stop_loss_points(row["id"], 8.0)
+
+        assert updated is not None
+        assert updated["tighter_stop_triggered"] is True
+        exit_settings = updated["exit_settings"]
+        if isinstance(exit_settings, str):
+            exit_settings = json.loads(exit_settings)
+        assert exit_settings["stop_loss_points"] == 8.0
 
 
 class TestGetTradeByAlertId:
