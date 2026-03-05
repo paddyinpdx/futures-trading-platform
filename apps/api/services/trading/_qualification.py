@@ -212,17 +212,12 @@ class TradeAlertQualifier:
             if op_result is not None:
                 return op_result
 
-        # Include opposing conviction details on qualifying results too (for UI diagnostics)
-        oc_details = (
-            market_conditions.get("opposing_conviction_details") if market_conditions else None
-        )
         return TradeAlertQualificationResult(
             action="trade",
             tags=tags,
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
             qualification_trace=trace.build("qualified"),
-            opposing_conviction_details=oc_details,
         )
 
     def _trace_data_completeness(

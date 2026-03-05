@@ -628,8 +628,8 @@ class TestMultipleGatesScenarios:
         assert "opposing_conviction_details" in d
         assert d["opposing_conviction_details"]["bear_fading"] is False
 
-    def test_opposing_conviction_details_on_qualified_result(self):
-        """Qualifying result also includes opposing_conviction_details when available."""
+    def test_opposing_conviction_details_not_on_qualified_result(self):
+        """Qualifying result must NOT include opposing_conviction_details (only blocked results do)."""
         q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "fading"}})
         result = _qualify(
             q,
@@ -649,7 +649,7 @@ class TestMultipleGatesScenarios:
         )
         assert result.action == "trade"
         d = result.to_dict()
-        assert "opposing_conviction_details" in d
+        assert "opposing_conviction_details" not in d
 
 
 class TestOpposingConvictionRatioMode:

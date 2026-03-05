@@ -18,15 +18,19 @@ use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv
     tooltip="Enable to generate downloadable CSV from Pine Logs")
 
 // Detection Parameters
+// NQ/MNQ moves ~2.5x more points than ES/MES, so point-based thresholds scale accordingly.
+isNQ = str.contains(syminfo.ticker, "NQ")
+pointScale = isNQ ? 2.5 : 1.0
+
 group_detect = "Detection"
 minBars = input.int(4, "Min Bars for Consolidation", group=group_detect, minval=2,
     tooltip="Minimum number of 1H bars that must trade within the range to qualify as consolidation")
-maxRange = input.float(40.0, "Max Range (pts)", group=group_detect, minval=1.0,
-    tooltip="Maximum high-to-low range in points for a cluster of bars to be considered consolidation")
-breakoutBuffer = input.float(2.0, "Breakout Buffer (pts)", group=group_detect, minval=0.0,
-    tooltip="Close must exceed the consolidation boundary by this many points to confirm breakout")
-dedupTolerance = input.float(5.0, "Dedup Tolerance (pts)", group=group_detect, minval=0.0,
-    tooltip="Ignore new zone if a same-type zone already exists within this distance")
+maxRange = input.float(40.0, "Max Range (MES base, pts)", group=group_detect, minval=1.0,
+    tooltip="Maximum high-to-low range in points for a cluster of bars to be considered consolidation. Auto-scaled 2.5x for NQ/MNQ.") * pointScale
+breakoutBuffer = input.float(2.0, "Breakout Buffer (MES base, pts)", group=group_detect, minval=0.0,
+    tooltip="Close must exceed the consolidation boundary by this many points to confirm breakout. Auto-scaled 2.5x for NQ/MNQ.") * pointScale
+dedupTolerance = input.float(5.0, "Dedup Tolerance (MES base, pts)", group=group_detect, minval=0.0,
+    tooltip="Ignore new zone if a same-type zone already exists within this distance. Auto-scaled 2.5x for NQ/MNQ.") * pointScale
 
 // Display
 group_display = "Display"
