@@ -257,7 +257,8 @@ class AlertRepository(BaseRepository):
         """
         query = """
             SELECT a.id, a.ticker, a.direction, a.price,
-                   a.source, a.tv_alert_message, a.created_at as timestamp
+                   a.source, a.tv_alert_message, a.created_at as timestamp,
+                   a.metadata
             FROM trade_alerts a
             WHERE DATE(a.created_at AT TIME ZONE $1) = $2
               AND a.direction IS NOT NULL

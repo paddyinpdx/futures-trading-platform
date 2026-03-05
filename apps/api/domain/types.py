@@ -605,6 +605,7 @@ class TradeAlertForBacktest(TypedDict, total=False):
     source: str
     tv_alert_message: str
     timestamp: datetime  # Aliased from created_at
+    metadata: dict[str, object] | None
 
 
 class LevelAlertRow(TypedDict, total=False):

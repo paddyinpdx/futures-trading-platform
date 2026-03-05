@@ -456,6 +456,10 @@ async def _run_backtest_impl(
     enable_backtest_trade_cache()
     enable_qual_batch_mode()
 
+    from services.trading.trade_logger import enable_batch_mode
+
+    enable_batch_mode()
+
     date_range_str = (
         f"{run_config.date_start} to {run_config.date_end}"
         if run_config.date_start != run_config.date_end
@@ -724,10 +728,21 @@ async def _run_backtest_impl(
         qual_count = 0
         if get_qual_batch_size() > 0:
             qual_count = await flush_qual_batch(db_pool)
-        if trade_count or qual_count:
-            log_info(f"Flushed {trade_count} trades, {qual_count} qualifications")
+
+        # Flush trade logs AFTER trades (foreign key dependency)
+        from services.trading.trade_logger import disable_batch_mode, flush_batch, get_batch_size
+
+        log_count = 0
+        if get_batch_size() > 0:
+            log_count = await flush_batch(db_pool)
+
+        if trade_count or qual_count or log_count:
+            log_info(
+                f"Flushed {trade_count} trades, {qual_count} qualifications, {log_count} trade logs"
+            )
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
+        disable_batch_mode()
         event_bus.set_backtest_mode(False)
         from context.time import clear_warmup_cache
 
@@ -1051,10 +1066,7 @@ async def _run_single_day_impl(
             if has_open_carryover:
                 has_processed_alerts = True
 
-    # Skip trade logging entirely during backtest (no formatting, no accumulation, no DB writes)
-    from services.trading.trade_logger import enable_skip_mode
-
-    enable_skip_mode()
+    # Batch trade logging is enabled/disabled in _run_backtest_impl (caller)
 
     # Equity curve tracking — cached between snapshots, recomputed only on cache changes
     _eq_last_gen = -1  # Force first computation
@@ -1334,12 +1346,9 @@ async def _run_single_day_impl(
 
     finally:
         # =======================================================================
-        # CLEANUP: Disable skip mode
-        # Qual batch flush is deferred to the background flush in _run_backtest_impl
+        # CLEANUP: Flush and disable batch mode for trade logs
         # =======================================================================
-        from services.trading.trade_logger import disable_skip_mode
-
-        disable_skip_mode()
+        pass  # Trade log batch cleanup handled in _run_backtest_impl
 
     # =======================================================================
     # HANDLE CANCELLATION
