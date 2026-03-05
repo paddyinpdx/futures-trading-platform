@@ -813,6 +813,9 @@ class TradeService:
         if quantity > 0:
             exit_sequence = await self.trade_repo.get_next_exit_sequence(trade_id)
             context_time = simulation_timestamp or datetime.now(pytz.UTC)
+            # Use the last exit order ID from the trade (set by _cancel_broker_orders_for_trade)
+            exit_order_ids = trade.get("exit_order_ids") or []
+            final_exit_oid = exit_order_ids[-1] if exit_order_ids else None
             exit_data = PartialExitInput(
                 trade_id=trade_id,
                 exit_sequence=exit_sequence,
@@ -821,6 +824,7 @@ class TradeService:
                 exit_reason=reason,
                 pnl_points=raw_pnl,
                 closed_at=context_time,
+                exit_order_id=final_exit_oid,
             )
             await self.trade_repo.create_partial_exit(exit_data)
 
@@ -1182,6 +1186,10 @@ class TradeService:
                 )
                 if so_exit_oid is not None:
                     await self.trade_repo.append_exit_order_id(so_trade_id, str(so_exit_oid))
+                    # Link order to exit row for fill reconciliation
+                    exit_rec = partial_result.get("exit_record")
+                    if exit_rec:
+                        await self.trade_repo.set_exit_order_id(exit_rec["id"], str(so_exit_oid))
                     await so_logger.log_broker_exit_order(
                         so_trade_id,
                         so_exit_action,

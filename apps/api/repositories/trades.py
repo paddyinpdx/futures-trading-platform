@@ -267,6 +267,7 @@ class PartialExitInput:
     exit_reason: str
     pnl_points: float
     closed_at: datetime
+    exit_order_id: Optional[str] = None
 
 
 def _normalize_direction(direction: str) -> str:
@@ -1155,6 +1156,121 @@ class TradeRepository(BaseRepository):
 
         return cast(Decimal, old_price)
 
+    async def reconcile_exit_by_order_id(
+        self,
+        trade_id: UUID,
+        order_id: str,
+        new_exit_price: float,
+    ) -> Optional[Decimal]:
+        """
+        Reconcile a trade_exits row matching a specific exit_order_id.
+
+        Falls back to latest row if no row matches the order_id (pre-migration exits).
+
+        Args:
+            trade_id: The trade UUID
+            order_id: IBKR order ID string
+            new_exit_price: Actual VWAP fill price from IBKR
+
+        Returns:
+            The old exit price (for slippage logging), or None if no exit found
+        """
+        trade = await self.fetchrow(
+            "SELECT direction, entry_price FROM trades WHERE id = $1",
+            trade_id,
+        )
+        if not trade:
+            return None
+
+        direction = trade["direction"]
+        entry_price = float(trade["entry_price"])
+
+        if direction in ("long", "bullish"):
+            new_pnl_points = new_exit_price - entry_price
+        else:
+            new_pnl_points = entry_price - new_exit_price
+
+        # Try matching by exit_order_id first
+        old_row = await self.fetchrow(
+            "SELECT id, exit_price FROM trade_exits WHERE trade_id = $1 AND exit_order_id = $2",
+            trade_id,
+            order_id,
+        )
+        if not old_row:
+            # Fallback: latest exit row (for pre-migration exits without order_id)
+            old_row = await self.fetchrow(
+                "SELECT id, exit_price FROM trade_exits "
+                "WHERE trade_id = $1 ORDER BY exit_sequence DESC LIMIT 1",
+                trade_id,
+            )
+        if not old_row:
+            return None
+
+        old_price = old_row["exit_price"]
+        await self.execute(
+            "UPDATE trade_exits SET exit_price = $1, pnl_points = $2 WHERE id = $3",
+            Decimal(str(new_exit_price)),
+            Decimal(str(round(new_pnl_points, 2))),
+            old_row["id"],
+        )
+        return cast(Decimal, old_price)
+
+    async def recalculate_trade_pnl(self, trade_id: UUID) -> Optional[TradeRow]:
+        """
+        Recalculate trades.pnl_points and exit_price from all trade_exits rows.
+
+        Called after exit fill reconciliation to ensure the aggregate trade P&L
+        matches the sum of all individual exit legs.
+
+        Returns:
+            Updated trade row, or None if not found
+        """
+        from utils.instruments import get_contract_multiplier
+
+        trade = await self.fetchrow(
+            "SELECT id, ticker, initial_quantity, status FROM trades WHERE id = $1",
+            trade_id,
+        )
+        if not trade:
+            return None
+
+        multiplier = get_contract_multiplier(trade["ticker"])
+        initial_qty = int(trade["initial_quantity"])
+
+        # Weighted average exit price across all exits
+        avg_exit = await self.fetchval(
+            "SELECT SUM(exit_price * quantity) / NULLIF(SUM(quantity), 0) "
+            "FROM trade_exits WHERE trade_id = $1",
+            trade_id,
+        )
+
+        # Total pnl_dollars from all exits
+        total_pnl_dollars = await self.fetchval(
+            "SELECT COALESCE(SUM(pnl_points * $2 * quantity), 0) "
+            "FROM trade_exits WHERE trade_id = $1",
+            trade_id,
+            multiplier,
+        )
+
+        divisor = multiplier * initial_qty
+        pnl_points_value = float(total_pnl_dollars) / divisor if divisor else 0.0
+
+        row = await self.fetchrow(
+            "UPDATE trades SET exit_price = $1, pnl_points = $2 WHERE id = $3 RETURNING *",
+            Decimal(str(round(float(avg_exit), 2))) if avg_exit else None,
+            Decimal(str(round(pnl_points_value, 2))),
+            trade_id,
+        )
+        return cast(TradeRow, row) if row else None
+
+    async def set_exit_order_id(self, exit_id: UUID, order_id: str) -> None:
+        """Set the IBKR exit_order_id on a trade_exits row."""
+        await self.execute(
+            "UPDATE trade_exits SET exit_order_id = $2 WHERE id = $1",
+            exit_id,
+            order_id,
+        )
+
     # =========================================================================
     # Trade Monitoring Updates (moved from TradeManager)
     # =========================================================================
@@ -1917,6 +2033,7 @@ class TradeRepository(BaseRepository):
                     "pnl_points": Decimal(str(exit_data.pnl_points)),
                     "closed_at": exit_data.closed_at,
                     "created_at": exit_data.closed_at,  # Use exit time as creation time
+                    "exit_order_id": exit_data.exit_order_id,
                 },
             )
             trade_id_str = str(exit_data.trade_id)
@@ -1930,8 +2047,8 @@ class TradeRepository(BaseRepository):
         query = """
             INSERT INTO trade_exits (
                 trade_id, exit_sequence, quantity, exit_price,
-                exit_reason, pnl_points, closed_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                exit_reason, pnl_points, closed_at, exit_order_id
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             RETURNING *
         """
         row = await self.fetchrow(
@@ -1943,6 +2060,7 @@ class TradeRepository(BaseRepository):
             exit_data.exit_reason,
             Decimal(str(exit_data.pnl_points)),
             exit_data.closed_at,
+            exit_data.exit_order_id,
         )
         assert row is not None, "INSERT RETURNING always returns a row"
         return cast(TradeExitRow, dict(row))

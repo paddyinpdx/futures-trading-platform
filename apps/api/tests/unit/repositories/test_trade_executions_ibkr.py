@@ -1011,3 +1011,583 @@ class TestLinkOrphanedFills:
             trade_id, [], datetime(2026, 2, 10, 15, 0, 0, tzinfo=timezone.utc)
         )
         assert linked == 0
+
+
+# =============================================================================
+# Tests: get_order_vwap
+# =============================================================================
+
+
+class TestGetOrderVwap:
+    """Tests for TradeExecutionIBKRRepository.get_order_vwap()."""
+
+    @pytest.mark.asyncio
+    async def test_single_fill_returns_price_as_vwap(self, db):
+        """Single fill → VWAP equals fill price."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                order_id=251,
+                price=24920.75,
+                quantity=2.0,
+                executed_at=datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_order_vwap(251)
+        assert result is not None
+        assert result["vwap"] == pytest.approx(24920.75)
+        assert result["total_qty"] == pytest.approx(2.0)
+
+    @pytest.mark.asyncio
+    async def test_multiple_fills_computes_correct_vwap(self, db):
+        """Multiple partial fills → VWAP is quantity-weighted average."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+
+        # Recreate the exact MNQ scenario: order 251 filled as 2+6+1
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="fill-251-a",
+                order_id=251,
+                price=24920.75,
+                quantity=2.0,
+                executed_at=datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="fill-251-b",
+                order_id=251,
+                price=24896.00,
+                quantity=6.0,
+                executed_at=datetime(2026, 3, 5, 19, 25, 9, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="fill-251-c",
+                order_id=251,
+                price=24896.00,
+                quantity=1.0,
+                executed_at=datetime(2026, 3, 5, 19, 25, 14, tzinfo=timezone.utc),
+            )
+        )
+
+        result = await repo.get_order_vwap(251)
+        assert result is not None
+        assert result["total_qty"] == pytest.approx(9.0)
+        # VWAP = (2*24920.75 + 6*24896 + 1*24896) / 9 = 224417.50 / 9 ≈ 24935.28
+        # Actually: (49841.50 + 149376.00 + 24896.00) / 9 = 224113.50 / 9 = 24901.50
+        expected_vwap = (2 * 24920.75 + 6 * 24896.00 + 1 * 24896.00) / 9
+        assert result["vwap"] == pytest.approx(expected_vwap, abs=0.01)
+
+    @pytest.mark.asyncio
+    async def test_no_fills_returns_none(self, db):
+        """No fills for order → returns None."""
+        repo = TradeExecutionIBKRRepository(db)
+        result = await repo.get_order_vwap(99999)
+        assert result is None
+
+
+# =============================================================================
+# Tests: reconcile_exit_by_order_id
+# =============================================================================
+
+
+class TestReconcileExitByOrderId:
+    """Tests for TradeRepository.reconcile_exit_by_order_id()."""
+
+    @pytest.mark.asyncio
+    async def test_matches_exit_row_by_order_id(self, db):
+        """Exit row with matching exit_order_id is updated."""
+        trade_id_str = await insert_test_trade(
+            db,
+            status="open",
+            entry_price=24870.0,
+            direction="long",
+            quantity=12,
+            remaining_quantity=3,
+            initial_quantity=12,
+        )
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        # Insert two exit rows with different order IDs
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at, exit_order_id)
+            VALUES ($1, 1, 9, 24972.75, 'remainder_tp', 102.75, $2, '251')
+            """,
+            trade_uuid,
+            datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
+        )
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at, exit_order_id)
+            VALUES ($1, 2, 3, 24970.50, 'remainder_tp', 100.50, $2, '252')
+            """,
+            trade_uuid,
+            datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        old_price = await repo.reconcile_exit_by_order_id(trade_uuid, "251", 24901.50)
+
+        assert old_price is not None
+        assert float(old_price) == 24972.75
+
+        # Verify only the order-251 row was updated
+        row_251 = await db.fetchrow(
+            "SELECT exit_price, pnl_points FROM trade_exits WHERE trade_id = $1 AND exit_order_id = '251'",
+            trade_uuid,
+        )
+        assert row_251["exit_price"] == Decimal("24901.50")
+        assert row_251["pnl_points"] == Decimal("31.50")  # 24901.50 - 24870.0
+
+        # Order-252 row unchanged
+        row_252 = await db.fetchrow(
+            "SELECT exit_price FROM trade_exits WHERE trade_id = $1 AND exit_order_id = '252'",
+            trade_uuid,
+        )
+        assert row_252["exit_price"] == Decimal("24970.50")
+
+    @pytest.mark.asyncio
+    async def test_falls_back_to_latest_row_without_order_id(self, db):
+        """Pre-migration exit rows (no exit_order_id) → falls back to latest row."""
+        trade_id_str = await insert_test_trade(
+            db,
+            status="closed",
+            entry_price=6000.0,
+            direction="long",
+            pnl_points=10.0,
+            closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        # Exit row without exit_order_id (pre-migration)
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at)
+            VALUES ($1, 1, 1, 6010.00, 'stop_loss', 10.0, $2)
+            """,
+            trade_uuid,
+            datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        old_price = await repo.reconcile_exit_by_order_id(trade_uuid, "101", 6012.50)
+
+        assert old_price is not None
+        assert float(old_price) == 6010.00
+
+        row = await db.fetchrow(
+            "SELECT exit_price, pnl_points FROM trade_exits WHERE trade_id = $1",
+            trade_uuid,
+        )
+        assert row["exit_price"] == Decimal("6012.50")
+        assert row["pnl_points"] == Decimal("12.50")
+
+    @pytest.mark.asyncio
+    async def test_short_direction_calculates_correctly(self, db):
+        """Short trade reconciliation computes pnl as entry - exit."""
+        trade_id_str = await insert_test_trade(
+            db,
+            status="closed",
+            entry_price=6000.0,
+            direction="short",
+            pnl_points=10.0,
+            closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at, exit_order_id)
+            VALUES ($1, 1, 1, 5990.00, 'stop_loss', 10.0, $2, '101')
+            """,
+            trade_uuid,
+            datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        old_price = await repo.reconcile_exit_by_order_id(trade_uuid, "101", 5985.00)
+
+        assert old_price is not None
+        row = await db.fetchrow(
+            "SELECT exit_price, pnl_points FROM trade_exits WHERE trade_id = $1",
+            trade_uuid,
+        )
+        assert row["exit_price"] == Decimal("5985.00")
+        assert row["pnl_points"] == Decimal("15.00")  # 6000 - 5985
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_nonexistent_trade(self, db):
+        """Nonexistent trade → returns None."""
+        repo = TradeRepository(db)
+        result = await repo.reconcile_exit_by_order_id(uuid4(), "101", 6010.50)
+        assert result is None
+
+
+# =============================================================================
+# Tests: recalculate_trade_pnl
+# =============================================================================
+
+
+class TestRecalculateTradePnl:
+    """Tests for TradeRepository.recalculate_trade_pnl()."""
+
+    @pytest.mark.asyncio
+    async def test_aggregates_multiple_exit_rows(self, db):
+        """Recalculates weighted pnl_points from all trade_exits rows."""
+        trade_id_str = await insert_test_trade(
+            db,
+            status="closed",
+            entry_price=24870.0,
+            direction="long",
+            quantity=12,
+            initial_quantity=12,
+            remaining_quantity=0,
+            pnl_points=63.31,  # Stale value
+            closed_at=datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
+        )
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        # Exit 1: 9 contracts at corrected VWAP
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at, exit_order_id)
+            VALUES ($1, 1, 9, 24901.50, 'remainder_tp', 31.50, $2, '251')
+            """,
+            trade_uuid,
+            datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
+        )
+        # Exit 2: 3 contracts at corrected price
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at, exit_order_id)
+            VALUES ($1, 2, 3, 24896.00, 'remainder_tp', 26.00, $2, '252')
+            """,
+            trade_uuid,
+            datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        result = await repo.recalculate_trade_pnl(trade_uuid)
+
+        assert result is not None
+        # Expected pnl_dollars = (31.50 * 2 * 9) + (26.00 * 2 * 3) = 567 + 156 = 723
+        # Expected pnl_points = 723 / (2 * 12) = 30.125
+        # MES multiplier = 5, MNQ multiplier = 2. Our test trade is MES (default).
+        # Actually MES multiplier is 5: pnl_dollars = (31.50*5*9) + (26.00*5*3) = 1417.5 + 390 = 1807.5
+        # pnl_points = 1807.5 / (5 * 12) = 30.125
+        assert float(result["pnl_points"]) == pytest.approx(30.13, abs=0.01)
+
+        # Verify exit_price is weighted average
+        # (24901.50*9 + 24896.00*3) / 12 = (224113.50 + 74688.00) / 12 ≈ 24900.12
+        assert float(result["exit_price"]) == pytest.approx(24900.12, abs=0.02)
+
+    @pytest.mark.asyncio
+    async def test_single_exit_row(self, db):
+        """Single exit row → pnl equals that row's pnl."""
+        trade_id_str = await insert_test_trade(
+            db,
+            status="closed",
+            entry_price=6000.0,
+            direction="long",
+            pnl_points=10.0,
+            closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at)
+            VALUES ($1, 1, 1, 6015.00, 'stop_loss', 15.0, $2)
+            """,
+            trade_uuid,
+            datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        result = await repo.recalculate_trade_pnl(trade_uuid)
+
+        assert result is not None
+        assert float(result["pnl_points"]) == pytest.approx(15.0)
+        assert float(result["exit_price"]) == pytest.approx(6015.0)
+
+    @pytest.mark.asyncio
+    async def test_returns_none_for_nonexistent_trade(self, db):
+        """Nonexistent trade → returns None."""
+        repo = TradeRepository(db)
+        result = await repo.recalculate_trade_pnl(uuid4())
+        assert result is None
+
+
+# =============================================================================
+# Tests: set_exit_order_id
+# =============================================================================
+
+
+class TestSetExitOrderId:
+    """Tests for TradeRepository.set_exit_order_id()."""
+
+    @pytest.mark.asyncio
+    async def test_sets_order_id_on_exit_row(self, db):
+        """Sets exit_order_id on a trade_exits row."""
+        trade_id_str = await insert_test_trade(db, status="open")
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        exit_id = uuid4()
+        await db.execute(
+            """
+            INSERT INTO trade_exits (id, trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at)
+            VALUES ($1, $2, 1, 3, 6010.00, 'key_level_tp', 10.0, $3)
+            """,
+            exit_id,
+            trade_uuid,
+            datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+
+        repo = TradeRepository(db)
+        await repo.set_exit_order_id(exit_id, "251")
+
+        row = await db.fetchrow(
+            "SELECT exit_order_id FROM trade_exits WHERE id = $1",
+            exit_id,
+        )
+        assert row["exit_order_id"] == "251"
+
+
+# =============================================================================
+# Tests: create_partial_exit with exit_order_id
+# =============================================================================
+
+
+class TestCreatePartialExitWithOrderId:
+    """Tests that create_partial_exit stores exit_order_id."""
+
+    @pytest.mark.asyncio
+    async def test_stores_exit_order_id(self, db):
+        """create_partial_exit with exit_order_id stores it in DB."""
+        from repositories.trades import PartialExitInput
+
+        trade_id_str = await insert_test_trade(db, status="open", quantity=5, remaining_quantity=5)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        repo = TradeRepository(db)
+        exit_data = PartialExitInput(
+            trade_id=trade_uuid,
+            exit_sequence=1,
+            quantity=3,
+            exit_price=6010.0,
+            exit_reason="remainder_tp",
+            pnl_points=10.0,
+            closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+            exit_order_id="251",
+        )
+        result = await repo.create_partial_exit(exit_data)
+
+        assert result["exit_order_id"] == "251"
+
+        row = await db.fetchrow(
+            "SELECT exit_order_id FROM trade_exits WHERE trade_id = $1",
+            trade_uuid,
+        )
+        assert row["exit_order_id"] == "251"
+
+    @pytest.mark.asyncio
+    async def test_stores_null_when_no_order_id(self, db):
+        """create_partial_exit without exit_order_id stores NULL."""
+        from repositories.trades import PartialExitInput
+
+        trade_id_str = await insert_test_trade(db, status="open", quantity=5, remaining_quantity=5)
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        repo = TradeRepository(db)
+        exit_data = PartialExitInput(
+            trade_id=trade_uuid,
+            exit_sequence=1,
+            quantity=3,
+            exit_price=6010.0,
+            exit_reason="remainder_tp",
+            pnl_points=10.0,
+            closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
+        )
+        result = await repo.create_partial_exit(exit_data)
+
+        row = await db.fetchrow(
+            "SELECT exit_order_id FROM trade_exits WHERE id = $1",
+            result["id"],
+        )
+        assert row["exit_order_id"] is None
+
+
+# =============================================================================
+# Tests: Full multi-fill reconciliation scenario (the original bug)
+# =============================================================================
+
+
+class TestMultiFillReconciliationScenario:
+    """
+    End-to-end test recreating the trade 91669499 bug.
+
+    12 contracts, 2 exit orders:
+    - Order 251 (9 contracts): filled as 2@24920.75 + 6@24896 + 1@24896
+    - Order 252 (3 contracts): filled as 3@24896
+
+    Verifies that each exit row gets the correct VWAP and aggregate P&L is correct.
+    """
+
+    @pytest.mark.asyncio
+    async def test_two_exit_orders_with_partial_fills(self, db):
+        """Each exit order's fills produce correct VWAP per exit row."""
+        exec_repo = TradeExecutionIBKRRepository(db)
+        trade_repo = TradeRepository(db)
+
+        trade_id_str = await insert_test_trade(
+            db,
+            ticker="MNQ",
+            status="closed",
+            entry_price=24869.88,
+            direction="long",
+            quantity=12,
+            initial_quantity=12,
+            remaining_quantity=0,
+            pnl_points=63.31,  # Stale — will be corrected
+            closed_at=datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
+        )
+        trade_uuid = (await db.fetchrow("SELECT id FROM trades WHERE id = $1::uuid", trade_id_str))[
+            "id"
+        ]
+
+        # Exit row 1: 9 contracts via order 251 (initially at TP target price)
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at, exit_order_id)
+            VALUES ($1, 1, 9, 24972.75, 'remainder_tp', 102.87, $2, '251')
+            """,
+            trade_uuid,
+            datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
+        )
+        # Exit row 2: 3 contracts via order 252 (initially at TP target price)
+        await db.execute(
+            """
+            INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                                     pnl_points, closed_at, exit_order_id)
+            VALUES ($1, 2, 3, 24970.50, 'remainder_tp', 100.62, $2, '252')
+            """,
+            trade_uuid,
+            datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
+        )
+
+        # Store IBKR fills for order 251: 2@24920.75, 6@24896, 1@24896
+        for exec_id, price, qty in [
+            ("fill-251-a", 24920.75, 2.0),
+            ("fill-251-b", 24896.00, 6.0),
+            ("fill-251-c", 24896.00, 1.0),
+        ]:
+            await exec_repo.upsert(
+                _make_execution_data(
+                    trade_id=trade_uuid,
+                    exec_id=exec_id,
+                    order_id=251,
+                    ticker="MNQ",
+                    side="SLD",
+                    price=price,
+                    quantity=qty,
+                    executed_at=datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
+                )
+            )
+
+        # Store IBKR fills for order 252: 3@24896
+        await exec_repo.upsert(
+            _make_execution_data(
+                trade_id=trade_uuid,
+                exec_id="fill-252-a",
+                order_id=252,
+                ticker="MNQ",
+                side="SLD",
+                price=24896.00,
+                quantity=3.0,
+                executed_at=datetime(2026, 3, 5, 19, 25, 19, tzinfo=timezone.utc),
+            )
+        )
+
+        # Step 1: Compute VWAPs
+        vwap_251 = await exec_repo.get_order_vwap(251)
+        vwap_252 = await exec_repo.get_order_vwap(252)
+
+        assert vwap_251 is not None
+        expected_vwap_251 = (2 * 24920.75 + 6 * 24896.00 + 1 * 24896.00) / 9
+        assert vwap_251["vwap"] == pytest.approx(expected_vwap_251, abs=0.01)
+        assert vwap_252 is not None
+        assert vwap_252["vwap"] == pytest.approx(24896.00)
+
+        # Step 2: Reconcile each exit row
+        old_251 = await trade_repo.reconcile_exit_by_order_id(trade_uuid, "251", vwap_251["vwap"])
+        old_252 = await trade_repo.reconcile_exit_by_order_id(trade_uuid, "252", vwap_252["vwap"])
+
+        assert float(old_251) == pytest.approx(24972.75)
+        assert float(old_252) == pytest.approx(24970.50)
+
+        # Step 3: Recalculate aggregate P&L
+        result = await trade_repo.recalculate_trade_pnl(trade_uuid)
+
+        assert result is not None
+
+        # Verify exit rows are correct
+        rows = await db.fetch(
+            "SELECT exit_sequence, exit_price, pnl_points, quantity FROM trade_exits "
+            "WHERE trade_id = $1 ORDER BY exit_sequence",
+            trade_uuid,
+        )
+        assert len(rows) == 2
+
+        # Exit 1: 9 contracts at VWAP ≈ 24901.50
+        assert float(rows[0]["exit_price"]) == pytest.approx(expected_vwap_251, abs=0.01)
+        assert float(rows[0]["pnl_points"]) == pytest.approx(expected_vwap_251 - 24869.88, abs=0.01)
+
+        # Exit 2: 3 contracts at 24896.00
+        assert float(rows[1]["exit_price"]) == pytest.approx(24896.00)
+        assert float(rows[1]["pnl_points"]) == pytest.approx(24896.00 - 24869.88, abs=0.01)
+
+        # Verify aggregate P&L on trades row
+        # MNQ multiplier = 2
+        # Total pnl_dollars = (31.62 * 2 * 9) + (26.12 * 2 * 3) = 569.16 + 156.72 = 725.88
+        # pnl_points = 725.88 / (2 * 12) = 30.245
+        pnl_251 = expected_vwap_251 - 24869.88
+        pnl_252 = 24896.00 - 24869.88
+        expected_total_pnl_dollars = (pnl_251 * 2 * 9) + (pnl_252 * 2 * 3)
+        expected_pnl_points = expected_total_pnl_dollars / (2 * 12)
+        assert float(result["pnl_points"]) == pytest.approx(expected_pnl_points, abs=0.01)

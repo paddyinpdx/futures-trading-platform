@@ -4,17 +4,16 @@ Unit tests for IBKRExecutionService._reconcile_exit_fill().
 Tests that stop, exit, and entry order fills are correctly handled:
 
 Closed trades (slippage reconciliation):
-- Stop fills → reconcile_exit_price (captures slippage)
-- Exit fills → reconcile_exit_price
+- Stop fills → reconcile_exit_by_order_id + recalculate_trade_pnl
+- Exit fills → reconcile_exit_by_order_id + recalculate_trade_pnl
 - Entry fills → skip
 - Unknown orders → skip
-- Uses avg_price when available, falls back to fill_price
+- Uses VWAP from all stored fills (via get_order_vwap)
 
 Closing trades (fill-driven finalization):
-- Full fill (cumQty >= remaining) → finalize_callback called
+- Full fill (cumQty >= remaining) → finalize_callback called with VWAP
 - Partial fill → no finalize, logs progress
 - No finalize_callback set → no crash
-- Uses avg_price when available, falls back to fill_price
 
 Open trades — stop fills (race condition safety net):
 - Stop fills on open trades → finalize when fully filled
@@ -44,8 +43,13 @@ def service(mock_db):
     svc = IBKRExecutionService(mock_db)
     svc._trade_repo = MagicMock()
     svc._trade_repo.get_trade_by_id = AsyncMock()
+    svc._trade_repo.reconcile_exit_by_order_id = AsyncMock()
+    svc._trade_repo.recalculate_trade_pnl = AsyncMock()
+    # Keep old methods as mocks for assert_not_called checks
     svc._trade_repo.reconcile_exit_price = AsyncMock()
     svc._trade_repo.reconcile_latest_partial_exit = AsyncMock()
+    svc._exec_repo = MagicMock()
+    svc._exec_repo.get_order_vwap = AsyncMock(return_value=None)
     return svc
 
 
@@ -75,7 +79,7 @@ def make_trade_row(
 
 
 # =============================================================================
-# Closed trades — slippage reconciliation (existing behavior)
+# Closed trades — slippage reconciliation
 # =============================================================================
 
 
@@ -84,55 +88,89 @@ class TestReconcileExitFillClosed:
 
     @pytest.mark.asyncio
     async def test_reconciles_stop_order_fill(self, service):
-        """Stop order fill on closed trade → reconcile_exit_price called."""
+        """Stop order fill on closed trade → reconcile_exit_by_order_id + recalculate_trade_pnl."""
         trade_id = uuid4()
         trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
         updated = {**trade, "exit_price": 6054.00, "pnl_points": -4.0}
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(return_value=updated)
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
 
         await service._reconcile_exit_fill(trade_id, 101, 6054.00)
 
-        service._trade_repo.reconcile_exit_price.assert_called_once_with(trade_id, 6054.00)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "101", 6054.00
+        )
+        service._trade_repo.recalculate_trade_pnl.assert_called_once_with(trade_id)
 
     @pytest.mark.asyncio
     async def test_reconciles_exit_order_fill(self, service):
-        """Exit order fill on closed trade → reconcile_exit_price called."""
+        """Exit order fill on closed trade → reconcile via order_id."""
         trade_id = uuid4()
         trade = make_trade_row(trade_id=trade_id, status="closed", exit_order_ids=["200"])
         updated = {**trade, "exit_price": 6055.00, "pnl_points": 5.0}
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(return_value=updated)
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
 
         await service._reconcile_exit_fill(trade_id, 200, 6055.00)
 
-        service._trade_repo.reconcile_exit_price.assert_called_once_with(trade_id, 6055.00)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "200", 6055.00
+        )
 
     @pytest.mark.asyncio
-    async def test_closed_uses_avg_price_when_available(self, service):
-        """Closed trade with avg_price > 0 → reconcile uses avg_price."""
+    async def test_closed_uses_vwap_from_stored_fills(self, service):
+        """Closed trade with multiple fills → uses VWAP from get_order_vwap."""
         trade_id = uuid4()
         trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
-        updated = {**trade, "exit_price": 6035.25, "pnl_points": -14.75}
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(return_value=updated)
+        # VWAP computed from all stored fills differs from this fill's avg_price
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.25, "total_qty": 3.0}
+        )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
+
+        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6034.00)
+
+        # Should use VWAP (6035.25) not avg_price (6034.00) or fill_price (6035.00)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "101", 6035.25
+        )
+
+    @pytest.mark.asyncio
+    async def test_closed_falls_back_when_no_vwap(self, service):
+        """No stored fills → falls back to avg_price, then fill_price."""
+        trade_id = uuid4()
+        trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
 
-        service._trade_repo.reconcile_exit_price.assert_called_once_with(trade_id, 6035.25)
+        # Fallback to avg_price
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "101", 6035.25
+        )
 
     @pytest.mark.asyncio
     async def test_closed_falls_back_to_fill_price_when_avg_zero(self, service):
-        """Closed trade with avg_price=0 → reconcile uses fill_price."""
+        """No VWAP and avg_price=0 → uses fill_price."""
         trade_id = uuid4()
         trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
-        updated = {**trade, "exit_price": 6035.00, "pnl_points": -15.0}
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(return_value=updated)
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=0.0)
 
-        service._trade_repo.reconcile_exit_price.assert_called_once_with(trade_id, 6035.00)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "101", 6035.00
+        )
 
     @pytest.mark.asyncio
     async def test_skips_entry_order_fill(self, service):
@@ -143,7 +181,7 @@ class TestReconcileExitFillClosed:
 
         await service._reconcile_exit_fill(trade_id, 100, 6050.00)
 
-        service._trade_repo.reconcile_exit_price.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_skips_unknown_order(self, service):
@@ -160,7 +198,7 @@ class TestReconcileExitFillClosed:
 
         await service._reconcile_exit_fill(trade_id, 999, 6050.00)
 
-        service._trade_repo.reconcile_exit_price.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
 
 # =============================================================================
@@ -172,8 +210,8 @@ class TestReconcileExitFillClosing:
     """Tests for _reconcile_exit_fill() with status='closing' (fill confirmation)."""
 
     @pytest.mark.asyncio
-    async def test_full_fill_calls_finalize(self, service):
-        """Closing trade + cumQty >= remaining → finalize_callback called with avg_price."""
+    async def test_full_fill_calls_finalize_with_vwap(self, service):
+        """Closing trade + cumQty >= remaining → finalize_callback called with VWAP."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -182,6 +220,9 @@ class TestReconcileExitFillClosing:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.25, "total_qty": 1.0}
+        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -190,8 +231,8 @@ class TestReconcileExitFillClosing:
         finalize.assert_called_once_with(trade_id, 6035.25)
 
     @pytest.mark.asyncio
-    async def test_full_fill_uses_fill_price_when_avg_price_zero(self, service):
-        """avg_price=0 (not available) → falls back to fill_price."""
+    async def test_full_fill_uses_fill_price_when_no_vwap(self, service):
+        """No VWAP and avg_price=0 → falls back to fill_price."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -200,6 +241,7 @@ class TestReconcileExitFillClosing:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -224,11 +266,10 @@ class TestReconcileExitFillClosing:
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
 
         finalize.assert_not_called()
-        service._trade_repo.reconcile_exit_price.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_full_fill_multi_contract(self, service):
-        """Multi-contract trade: cumQty reaches remaining_quantity → finalize."""
+        """Multi-contract trade: cumQty reaches remaining_quantity → finalize with VWAP."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -237,6 +278,9 @@ class TestReconcileExitFillClosing:
             remaining_quantity=3,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.50, "total_qty": 3.0}
+        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -277,6 +321,9 @@ class TestReconcileExitFillClosing:
             quantity=3,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.25, "total_qty": 0.0}
+        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -296,6 +343,9 @@ class TestReconcileExitFillClosing:
             quantity=2,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.50, "total_qty": 2.0}
+        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -315,6 +365,9 @@ class TestReconcileExitFillClosing:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6060.00, "total_qty": 1.0}
+        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -333,28 +386,32 @@ class TestReconcileOpenStop:
 
     @pytest.mark.asyncio
     async def test_stop_fill_finalizes(self, service):
-        """Open trade with stop fill → finalize called with avg_price."""
+        """Open trade with stop fill → finalize called with VWAP."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.25, "total_qty": 1.0}
+        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
 
         finalize.assert_called_once_with(trade_id, 6035.25)
-        service._trade_repo.reconcile_exit_price.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_stop_fill_uses_fill_price_when_avg_zero(self, service):
-        """avg_price=0 → falls back to fill_price for stop finalization."""
+    async def test_stop_fill_uses_fill_price_when_no_vwap(self, service):
+        """No VWAP and avg_price=0 → falls back to fill_price for stop finalization."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -385,6 +442,9 @@ class TestReconcileOpenStop:
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=3
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.50, "total_qty": 3.0}
+        )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -406,7 +466,7 @@ class TestReconcileOpenStop:
 
 
 # =============================================================================
-# Open trades — scale-out exit fills (core bug fix)
+# Open trades — scale-out exit fills
 # =============================================================================
 
 
@@ -415,7 +475,7 @@ class TestReconcileOpenScaleOut:
 
     @pytest.mark.asyncio
     async def test_scale_out_fill_does_not_finalize(self, service):
-        """Exit order fill on open trade → reconcile, never finalize."""
+        """Exit order fill on open trade → reconcile via order_id, never finalize."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -424,8 +484,9 @@ class TestReconcileOpenScaleOut:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 2.0}
         )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
@@ -433,7 +494,10 @@ class TestReconcileOpenScaleOut:
         await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=2.0, avg_price=6764.25)
 
         finalize.assert_not_called()
-        service._trade_repo.reconcile_latest_partial_exit.assert_called_once_with(trade_id, 6764.25)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "200", 6764.25
+        )
+        service._trade_repo.recalculate_trade_pnl.assert_called_once_with(trade_id)
 
     @pytest.mark.asyncio
     async def test_cum_qty_exceeds_remaining_does_not_finalize(self, service):
@@ -446,8 +510,9 @@ class TestReconcileOpenScaleOut:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 5.0}
         )
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
@@ -457,8 +522,8 @@ class TestReconcileOpenScaleOut:
         finalize.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_reconciles_with_avg_price(self, service):
-        """Scale-out fill uses avg_price for reconciliation."""
+    async def test_reconciles_with_vwap(self, service):
+        """Scale-out fill uses VWAP from all stored fills for reconciliation."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -467,19 +532,24 @@ class TestReconcileOpenScaleOut:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
+        # VWAP differs from individual fill avg_price
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.50, "total_qty": 3.0}
         )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
         await service._reconcile_exit_fill(trade_id, 200, 6764.00, cum_qty=2.0, avg_price=6764.25)
 
-        service._trade_repo.reconcile_latest_partial_exit.assert_called_once_with(trade_id, 6764.25)
+        # Should use VWAP (6764.50) not avg_price (6764.25)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "200", 6764.50
+        )
 
     @pytest.mark.asyncio
-    async def test_reconciles_with_fill_price_when_avg_zero(self, service):
-        """avg_price=0 → reconcile uses fill_price."""
+    async def test_reconciles_with_fill_price_when_no_vwap(self, service):
+        """No VWAP and avg_price=0 → reconcile uses fill_price."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -488,15 +558,16 @@ class TestReconcileOpenScaleOut:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
-        )
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
         await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=2.0, avg_price=0.0)
 
-        service._trade_repo.reconcile_latest_partial_exit.assert_called_once_with(trade_id, 6764.25)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "200", 6764.25
+        )
 
     @pytest.mark.asyncio
     async def test_after_prior_scale_out(self, service):
@@ -509,16 +580,19 @@ class TestReconcileOpenScaleOut:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6770.00")
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6770.50, "total_qty": 1.0}
         )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6770.00"))
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
         await service._reconcile_exit_fill(trade_id, 201, 6770.50, cum_qty=1.0, avg_price=6770.50)
 
         finalize.assert_not_called()
-        service._trade_repo.reconcile_latest_partial_exit.assert_called_once_with(trade_id, 6770.50)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "201", 6770.50
+        )
 
     @pytest.mark.asyncio
     async def test_first_of_multiple_exit_orders(self, service):
@@ -531,9 +605,10 @@ class TestReconcileOpenScaleOut:
             remaining_quantity=2,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 2.0}
         )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
@@ -543,7 +618,7 @@ class TestReconcileOpenScaleOut:
 
     @pytest.mark.asyncio
     async def test_reconcile_exception_does_not_crash(self, service):
-        """Exception in _reconcile_scale_out_fill → caught, no crash."""
+        """Exception in _reconcile_exit_order → caught, no crash."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -552,7 +627,10 @@ class TestReconcileOpenScaleOut:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 2.0}
+        )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(
             side_effect=Exception("DB error")
         )
         finalize = AsyncMock()
@@ -588,14 +666,15 @@ class TestReconcileScaleOutSequence:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 2.0}
         )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
 
         await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=2.0, avg_price=6764.25)
 
         finalize.assert_not_called()
-        service._trade_repo.reconcile_latest_partial_exit.assert_called_once()
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once()
 
         # Step 2: Trade enters closing, stop fills
         trade_closing = make_trade_row(
@@ -606,6 +685,9 @@ class TestReconcileScaleOutSequence:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_closing)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6740.50, "total_qty": 1.0}
+        )
 
         await service._reconcile_exit_fill(trade_id, 101, 6740.00, cum_qty=1.0, avg_price=6740.50)
 
@@ -627,9 +709,10 @@ class TestReconcileScaleOutSequence:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_open)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 2.0}
         )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
 
         await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=2.0, avg_price=6764.25)
         finalize.assert_not_called()
@@ -643,6 +726,9 @@ class TestReconcileScaleOutSequence:
             remaining_quantity=1,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_closing)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6780.00, "total_qty": 1.0}
+        )
 
         await service._reconcile_exit_fill(trade_id, 201, 6780.00, cum_qty=1.0, avg_price=6780.00)
 
@@ -665,9 +751,10 @@ class TestReconcileScaleOutSequence:
             quantity=3,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_3_remaining)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6764.00")
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 1.0}
         )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
 
         await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=1.0, avg_price=6764.25)
         finalize.assert_not_called()
@@ -682,9 +769,10 @@ class TestReconcileScaleOutSequence:
             quantity=3,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_2_remaining)
-        service._trade_repo.reconcile_latest_partial_exit = AsyncMock(
-            return_value=Decimal("6770.00")
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6770.50, "total_qty": 1.0}
         )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6770.00"))
 
         await service._reconcile_exit_fill(trade_id, 201, 6770.50, cum_qty=1.0, avg_price=6770.50)
         finalize.assert_not_called()
@@ -699,6 +787,9 @@ class TestReconcileScaleOutSequence:
             quantity=3,
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade_closing)
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6740.00, "total_qty": 1.0}
+        )
 
         await service._reconcile_exit_fill(trade_id, 101, 6740.00, cum_qty=1.0, avg_price=6740.00)
 
@@ -721,7 +812,7 @@ class TestReconcileExitFillEdgeCases:
 
         await service._reconcile_exit_fill(trade_id, 101, 6050.00)
 
-        service._trade_repo.reconcile_exit_price.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_exception_does_not_propagate(self, service):
@@ -729,7 +820,9 @@ class TestReconcileExitFillEdgeCases:
         trade_id = uuid4()
         trade = make_trade_row(trade_id=trade_id, status="closed", stop_order_id="101")
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(side_effect=Exception("DB error"))
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(
+            side_effect=Exception("DB error")
+        )
 
         # Should not raise
         await service._reconcile_exit_fill(trade_id, 101, 6054.00)
@@ -746,8 +839,7 @@ class TestReconcileExitFillEdgeCases:
         await service._reconcile_exit_fill(trade_id, 100, 6050.00)
 
         finalize.assert_not_called()
-        service._trade_repo.reconcile_exit_price.assert_not_called()
-        service._trade_repo.reconcile_latest_partial_exit.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_unknown_order_skip_on_open_trade(self, service):
@@ -767,8 +859,7 @@ class TestReconcileExitFillEdgeCases:
         await service._reconcile_exit_fill(trade_id, 999, 6050.00)
 
         finalize.assert_not_called()
-        service._trade_repo.reconcile_exit_price.assert_not_called()
-        service._trade_repo.reconcile_latest_partial_exit.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_pending_trade_ignored(self, service):
@@ -782,5 +873,4 @@ class TestReconcileExitFillEdgeCases:
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
 
         finalize.assert_not_called()
-        service._trade_repo.reconcile_exit_price.assert_not_called()
-        service._trade_repo.reconcile_latest_partial_exit.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()

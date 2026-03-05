@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict jHyNwDJyrdEODVlRXVjAewfGJ1DhcUbQ9aJ0HiHKHPLr3OSoPYulscjsJBBdEmd
+\restrict lMeHFpJnesx2C00s9m8vOMOJ0NEY3QxWMBU38JmhRjk3k7yXIihkvmrPoWyL0Ky
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -584,7 +584,8 @@ CREATE TABLE public.trade_exits (
     exit_reason text NOT NULL,
     pnl_points numeric(10,2) NOT NULL,
     closed_at timestamp with time zone NOT NULL,
-    created_at timestamp with time zone DEFAULT now()
+    created_at timestamp with time zone DEFAULT now(),
+    exit_order_id text
 );
 
 
@@ -1466,6 +1467,13 @@ CREATE INDEX idx_trade_exec_ibkr_trade_id ON public.trade_executions_ibkr USING 
 
 
 --
+-- Name: idx_trade_exits_exit_order_id; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_exits_exit_order_id ON public.trade_exits USING btree (exit_order_id) WHERE (exit_order_id IS NOT NULL);
+
+
+--
 -- Name: idx_trade_exits_trade_id; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1622,5 +1630,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict jHyNwDJyrdEODVlRXVjAewfGJ1DhcUbQ9aJ0HiHKHPLr3OSoPYulscjsJBBdEmd
+\unrestrict lMeHFpJnesx2C00s9m8vOMOJ0NEY3QxWMBU38JmhRjk3k7yXIihkvmrPoWyL0Ky
 

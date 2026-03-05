@@ -323,9 +323,8 @@ class TestExitReconciliationLogs:
 
         trade_id = uuid4()
         old_exit_price = Decimal("6050.00")
-        old_pnl = Decimal("10.0")
-        fill_price = 6054.00
         new_pnl = Decimal("6.0")
+        fill_price = 6054.00
 
         trade = {
             "id": trade_id,
@@ -334,7 +333,7 @@ class TestExitReconciliationLogs:
             "stop_order_id": "101",
             "exit_order_ids": [],
             "exit_price": old_exit_price,
-            "pnl_points": old_pnl,
+            "pnl_points": Decimal("10.0"),
         }
         updated = {
             **trade,
@@ -344,7 +343,10 @@ class TestExitReconciliationLogs:
 
         service._trade_repo = MagicMock()
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(return_value=updated)
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=old_exit_price)
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
+        service._exec_repo = MagicMock()
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 
         mock_logger = _make_mock_logger()
 
@@ -354,7 +356,9 @@ class TestExitReconciliationLogs:
         ):
             await service._reconcile_exit_fill(trade_id, 101, fill_price)
 
-        service._trade_repo.reconcile_exit_price.assert_called_once_with(trade_id, fill_price)
+        service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
+            trade_id, "101", fill_price
+        )
 
         # Verify EXIT RECONCILED log
         mock_logger.log.assert_called_once()
@@ -365,7 +369,6 @@ class TestExitReconciliationLogs:
         assert "$6054.00" in msg
         assert "$6050.00" in msg
         assert "slippage" in msg
-        assert "P&L corrected" in msg
 
     @pytest.mark.asyncio
     async def test_reconcile_exit_order_fill_with_slippage(self):
@@ -391,7 +394,10 @@ class TestExitReconciliationLogs:
 
         service._trade_repo = MagicMock()
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(return_value=updated)
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6060.00"))
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=updated)
+        service._exec_repo = MagicMock()
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 
         mock_logger = _make_mock_logger()
 
@@ -423,11 +429,14 @@ class TestExitReconciliationLogs:
             "exit_price": Decimal("6050.00"),
             "pnl_points": Decimal("10.0"),
         }
-        updated = {**trade}
 
         service._trade_repo = MagicMock()
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
-        service._trade_repo.reconcile_exit_price = AsyncMock(return_value=updated)
+        # Return same price → no slippage
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6050.00"))
+        service._trade_repo.recalculate_trade_pnl = AsyncMock(return_value=trade)
+        service._exec_repo = MagicMock()
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 
         mock_logger = _make_mock_logger()
 
@@ -459,6 +468,8 @@ class TestExitReconciliationLogs:
 
         service._trade_repo = MagicMock()
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+        service._exec_repo = MagicMock()
+        service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
 
         mock_logger = _make_mock_logger()
 
@@ -470,4 +481,4 @@ class TestExitReconciliationLogs:
 
         # Entry fills are skipped entirely
         mock_logger.log.assert_not_called()
-        service._trade_repo.reconcile_exit_price.assert_not_called()
+        service._trade_repo.reconcile_exit_by_order_id.assert_not_called()

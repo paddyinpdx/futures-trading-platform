@@ -183,6 +183,23 @@ class TradeExecutionIBKRRepository(BaseRepository):
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
+    async def get_order_vwap(self, order_id: int) -> Optional[dict[str, float]]:
+        """
+        Compute VWAP and total quantity from all fills for an IBKR order.
+
+        Returns:
+            Dict with 'vwap' and 'total_qty', or None if no fills found.
+        """
+        row = await self.fetchrow(
+            "SELECT SUM(price * quantity) / NULLIF(SUM(quantity), 0) AS vwap, "
+            "SUM(quantity) AS total_qty "
+            "FROM trade_executions_ibkr WHERE order_id = $1",
+            order_id,
+        )
+        if row and row["total_qty"] and row["total_qty"] > 0:
+            return {"vwap": float(row["vwap"]), "total_qty": float(row["total_qty"])}
+        return None
+
     async def get_daily_pnl(self, target_date: date, ticker: str) -> BrokerDailyPnlResult:
         """Sum realized_pnl and commission for a date (in PT) and ticker."""
         row = await self.fetchrow(

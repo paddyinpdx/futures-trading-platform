@@ -179,7 +179,8 @@ class IBKRExecutionService:
 
         For trades in 'closing' state: checks if order is fully filled using
         IBKR cumQty, then calls finalize_close with the VWAP exit price.
-        For already-closed trades: reconciles slippage as before.
+        For open/closed trades: computes VWAP from all stored fills for this
+        order and reconciles the matching trade_exits row.
 
         Entry price reconciliation is handled by check_live_orders().
         """
@@ -201,6 +202,11 @@ class IBKRExecutionService:
             if not (is_stop or is_exit):
                 return
 
+            # Compute VWAP from ALL stored fills for this order (handles partial fills)
+            vwap = await self._compute_order_vwap(order_id)
+            if vwap is None:
+                vwap = avg_price if avg_price > 0 else fill_price
+
             status = trade.get("status")
 
             if status == "closing":
@@ -208,12 +214,11 @@ class IBKRExecutionService:
                 raw_remaining = trade.get("remaining_quantity")
                 remaining = raw_remaining if raw_remaining is not None else trade.get("quantity", 1)
                 if cum_qty >= remaining and self._finalize_callback:
-                    finalize_price = avg_price if avg_price > 0 else fill_price
                     log_info(
                         f"Exit fill complete for closing trade {trade_id}: "
-                        f"cumQty={cum_qty}/{remaining}, avgPrice={finalize_price:.2f}"
+                        f"cumQty={cum_qty}/{remaining}, vwap={vwap:.2f}"
                     )
-                    await self._finalize_callback(trade_id, finalize_price)
+                    await self._finalize_callback(trade_id, vwap)
                 else:
                     log_info(
                         f"Partial exit fill for closing trade {trade_id}: "
@@ -225,68 +230,61 @@ class IBKRExecutionService:
                     # Race condition: stop filled before set_closing() ran
                     remaining = trade.get("remaining_quantity") or trade.get("quantity", 1)
                     if cum_qty >= remaining and self._finalize_callback:
-                        finalize_price = avg_price if avg_price > 0 else fill_price
                         log_info(
                             f"Stop fill on open trade {trade_id} (race): "
-                            f"cumQty={cum_qty}/{remaining}, avgPrice={finalize_price:.2f}"
+                            f"cumQty={cum_qty}/{remaining}, vwap={vwap:.2f}"
                         )
-                        await self._finalize_callback(trade_id, finalize_price)
+                        await self._finalize_callback(trade_id, vwap)
                 elif is_exit:
-                    # Scale-out fill — partial_close_trade() already recorded the exit.
-                    # Reconcile fill price on the existing partial exit record.
-                    reconcile_price = avg_price if avg_price > 0 else fill_price
-                    log_info(
-                        f"Scale-out fill for open trade {trade_id}: "
-                        f"price={reconcile_price:.2f} (orderId={order_id})"
-                    )
-                    await self._reconcile_scale_out_fill(trade_id, order_id_str, reconcile_price)
+                    # Scale-out fill — reconcile using order VWAP
+                    await self._reconcile_exit_order(trade_id, order_id_str, vwap, "scale-out")
 
             elif status == "closed":
-                # Already closed — existing slippage reconciliation behavior
-                reconcile_price = avg_price if avg_price > 0 else fill_price
-                updated = await self._trade_repo.reconcile_exit_price(trade_id, reconcile_price)
-                if updated:
-                    old_price = trade.get("exit_price")
-                    old_pnl = trade.get("pnl_points")
-                    new_pnl = updated.get("pnl_points")
-                    fill_type = "stop" if is_stop else "exit"
-                    log_info(
-                        f"Reconciled {fill_type} for trade {trade_id}: "
-                        f"price {old_price} → {reconcile_price}, "
-                        f"pnl_points {old_pnl} → {new_pnl} (orderId={order_id})"
-                    )
-                    # Log slippage to trade_logs for UI visibility
-                    if old_price is not None and float(old_price) != reconcile_price:
-                        slippage = reconcile_price - float(old_price)
-                        logger = TradeLogger(Repositories(self._db))
-                        await logger.log(
-                            trade_id,
-                            f"EXIT RECONCILED: {fill_type} fill ${reconcile_price:.2f} "
-                            f"vs expected ${float(old_price):.2f} "
-                            f"({slippage:+.2f} pts slippage), "
-                            f"P&L corrected {old_pnl} → {new_pnl} pts",
-                        )
+                # Already closed — reconcile specific exit row using order VWAP
+                fill_type = "stop" if is_stop else "exit"
+                await self._reconcile_exit_order(trade_id, order_id_str, vwap, fill_type)
 
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")
 
-    async def _reconcile_scale_out_fill(
-        self, trade_id: UUID, order_id: str, fill_price: float
+    async def _compute_order_vwap(self, order_id: int) -> Optional[float]:
+        """Compute VWAP from all stored fills for an IBKR order."""
+        result = await self._exec_repo.get_order_vwap(order_id)
+        if result:
+            return result["vwap"]
+        return None
+
+    async def _reconcile_exit_order(
+        self, trade_id: UUID, order_id: str, vwap: float, fill_type: str
     ) -> None:
-        """Reconcile a scale-out fill price on the latest partial exit row."""
+        """
+        Reconcile a trade_exits row with the VWAP from its IBKR order fills.
+
+        Matches the exit row by exit_order_id (or falls back to latest row
+        for pre-migration exits). Then recalculates aggregate trade P&L.
+        """
         try:
-            old_price = await self._trade_repo.reconcile_latest_partial_exit(trade_id, fill_price)
-            if old_price is not None and float(old_price) != fill_price:
-                slippage = fill_price - float(old_price)
+            old_price = await self._trade_repo.reconcile_exit_by_order_id(trade_id, order_id, vwap)
+            # Recalculate aggregate trade pnl from all exit rows
+            updated = await self._trade_repo.recalculate_trade_pnl(trade_id)
+
+            if old_price is not None and float(old_price) != vwap:
+                slippage = vwap - float(old_price)
+                new_pnl = updated.get("pnl_points") if updated else "?"
                 logger = TradeLogger(Repositories(self._db))
                 await logger.log(
                     trade_id,
-                    f"SCALE-OUT RECONCILED: fill ${fill_price:.2f} "
+                    f"EXIT RECONCILED: {fill_type} fill ${vwap:.2f} "
                     f"vs expected ${float(old_price):.2f} "
-                    f"({slippage:+.2f} pts slippage, orderId={order_id})",
+                    f"({slippage:+.2f} pts slippage, orderId={order_id}), "
+                    f"P&L → {new_pnl} pts",
+                )
+                log_info(
+                    f"Reconciled {fill_type} for trade {trade_id}: "
+                    f"price {old_price} → {vwap}, pnl → {new_pnl} (orderId={order_id})"
                 )
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
-            log_error(f"Failed to reconcile scale-out fill for trade {trade_id}: {e}")
+            log_error(f"Failed to reconcile {fill_type} fill for trade {trade_id}: {e}")
 
     # Empty ticker means "sync all" — intentional for IBKR session-level sync
     async def sync_executions(self, ticker: str = "") -> int:
