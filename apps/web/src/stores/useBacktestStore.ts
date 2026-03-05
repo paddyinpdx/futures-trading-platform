@@ -92,7 +92,7 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
     const { runs, selectedProfile } = get()
     if (runs.length >= 4) return
     const slot: RunSlot = {
-      label: `Variation ${runs.length}`,
+      label: `v${runs.length}`,
       profileName: selectedProfile,
       settingsOverride: {},
       overrideText: '',

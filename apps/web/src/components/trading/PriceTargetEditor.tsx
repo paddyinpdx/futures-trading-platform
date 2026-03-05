@@ -3,6 +3,7 @@ import type { Level } from '@/api/types'
 import type { Zone } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useSystemStore } from '@/stores/useSystemStore'
 import { AlertTriangle, Check, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -33,7 +34,7 @@ function isLevelStale(level: { name: string; timestamp: string }): boolean {
 interface PriceTargetEditorProps {
   isOpen: boolean
   onClose: () => void
-  tradeId: string
+  tradeId?: string
   ticker: string
   currentPrice: number
   direction: 'long' | 'short'
@@ -45,7 +46,13 @@ interface PriceTargetEditorProps {
   entryPrice?: number
   remainingQuantity?: number
   initialQuantity?: number
-  onUpdate: () => void
+  onUpdate?: () => void
+  /** When provided, returns the exit config instead of calling trade APIs */
+  onSelect?: (
+    config: { targets?: { points: number; quantity: number }[]; stopPrice?: number } | null,
+  ) => void
+  /** Pre-populate target editor with existing scale-out targets */
+  initialTargets?: { points: number; quantity: number }[]
 }
 
 export function PriceTargetEditor({
@@ -63,6 +70,8 @@ export function PriceTargetEditor({
   remainingQuantity,
   initialQuantity,
   onUpdate,
+  onSelect,
+  initialTargets,
 }: PriceTargetEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
   const [selectedValue, setSelectedValue] = useState<number | null>(null)
@@ -94,18 +103,40 @@ export function PriceTargetEditor({
   // Load levels and zones — snapshot price at open time so levels don't shift
   useEffect(() => {
     if (isOpen) {
-      setOpenPrice(currentPrice)
+      const storePrice = useSystemStore.getState().tickerPrices[ticker]?.current
+      const effectivePrice = currentPrice || storePrice || 0
+      setOpenPrice(effectivePrice)
+      setLivePrice(effectivePrice)
       setMode(initialMode)
       loadData()
       setSelectedValue(null)
       setCustomPrice('')
       setEmaEnabled(emaExitEnabled)
-      // Reset TP quantity state
+      // Reset TP quantity state — pre-populate from initialTargets if provided
       const qty = remainingQuantity ?? initialQuantity ?? 1
-      setFirstQty(qty)
-      setRemainderEnabled(false)
-      setRemainderQty(1)
-      setRemainderPts(40)
+      if (initialTargets && initialTargets.length > 0) {
+        setFirstQty(initialTargets[0].quantity)
+        if (initialTargets.length > 1) {
+          setRemainderEnabled(true)
+          setRemainderQty(initialTargets[1].quantity)
+          setRemainderPts(initialTargets[1].points)
+        } else {
+          setRemainderEnabled(false)
+          setRemainderQty(1)
+          setRemainderPts(40)
+        }
+        // Pre-select the price from the first target
+        const entry = entryPrice ?? effectivePrice
+        const targetPrice = direction === 'long'
+          ? entry + initialTargets[0].points
+          : entry - initialTargets[0].points
+        setSelectedValue(targetPrice)
+      } else {
+        setFirstQty(qty)
+        setRemainderEnabled(false)
+        setRemainderQty(1)
+        setRemainderPts(40)
+      }
     }
   }, [isOpen, initialMode, emaExitEnabled]) // eslint-disable-line react-hooks/exhaustive-deps -- loadData is stable (no reactive deps)
 
@@ -124,6 +155,27 @@ export function PriceTargetEditor({
   // Poll for live price updates
   useEffect(() => {
     if (!isOpen) return
+
+    // No trade — use system store ticker prices, with API fallback
+    if (!tradeId) {
+      const update = async () => {
+        const storePrice = useSystemStore.getState().tickerPrices[ticker]?.current
+        if (storePrice) {
+          setLivePrice(storePrice)
+        } else {
+          // Fallback: fetch from API if store has no price
+          try {
+            const data = await api.getTickerPrice(ticker)
+            if (data.price) setLivePrice(data.price)
+          } catch {
+            // Will retry on next interval
+          }
+        }
+      }
+      update()
+      const interval = setInterval(update, 3000)
+      return () => clearInterval(interval)
+    }
 
     const fetchLivePrice = async () => {
       try {
@@ -144,17 +196,24 @@ export function PriceTargetEditor({
     const interval = setInterval(fetchLivePrice, 5000)
 
     return () => clearInterval(interval)
-  }, [isOpen, tradeId])
+  }, [isOpen, tradeId, ticker])
 
   const loadData = async () => {
     setLoading(true)
     try {
-      const [levelsData, zonesData] = await Promise.all([
+      // If no price available, fetch directly from API
+      const needsPrice = !openPrice && !useSystemStore.getState().tickerPrices[ticker]?.current
+      const [levelsData, zonesData, priceData] = await Promise.all([
         api.getLevels(ticker),
         api.getZones(ticker),
+        needsPrice ? api.getTickerPrice(ticker).catch(() => null) : null,
       ])
       setLevels(levelsData)
       setZones(zonesData)
+      if (priceData?.price) {
+        setOpenPrice(priceData.price)
+        setLivePrice(priceData.price)
+      }
     } catch (error) {
       console.error('Failed to load levels and zones:', error)
     } finally {
@@ -164,10 +223,15 @@ export function PriceTargetEditor({
 
   // Show nearby levels filtered by direction: stops show only wrong-side levels, targets show only profit-side
   // Use openPrice (snapshotted at dialog open) for filtering so levels don't shift as price ticks
+  const maxDistance = openPrice > 0 ? Math.round(openPrice * 0.01) : 9999
+
   const getRelevantLevels = () => {
+    // Exclude intraday moving averages (e.g. 5m8EMA, 1m50SMA, 15m150SMA) — only show daily+ MAs
+    const INTRADAY_MA_PATTERN = /^\d+m\d+/i
     return levels.filter(l => {
+      if (INTRADAY_MA_PATTERN.test(l.name)) return false
       const distance = Math.abs(l.price - openPrice)
-      if (distance > 75) return false
+      if (distance > maxDistance) return false
       // Filter by directional validity
       if (mode === 'stop') {
         // Stops: longs need below price, shorts need above price
@@ -182,7 +246,7 @@ export function PriceTargetEditor({
     return zones.filter(z => {
       const midpoint = (z.top + z.bottom) / 2
       const distance = Math.abs(midpoint - openPrice)
-      if (distance > 75) return false
+      if (distance > maxDistance) return false
       // Filter by directional validity using the relevant edge price
       const relevantPrice = Math.abs(z.top - openPrice) < Math.abs(z.bottom - openPrice)
         ? z.top
@@ -222,9 +286,9 @@ export function PriceTargetEditor({
     setTogglingEma(true)
     try {
       const newEnabled = !emaEnabled
-      await api.updateExitConditions(tradeId, newEnabled ? ['ema_exit'] : [])
+      await api.updateExitConditions(tradeId!, newEnabled ? ['ema_exit'] : [])
       setEmaEnabled(newEnabled)
-      onUpdate()
+      onUpdate?.()
     } catch (error) {
       console.error('Failed to toggle EMA exit:', error)
     } finally {
@@ -244,6 +308,25 @@ export function PriceTargetEditor({
         return
       }
 
+      // Selection mode: return structured config without calling trade APIs
+      if (onSelect) {
+        if (mode === 'target') {
+          const entry = entryPrice ?? openPrice
+          const firstPoints = direction === 'long' ? price - entry : entry - price
+          const targets: { points: number; quantity: number }[] = [
+            { points: firstPoints, quantity: firstQty },
+          ]
+          if (remainderEnabled && remainderQty > 0) {
+            targets.push({ points: remainderPts, quantity: remainderQty })
+          }
+          onSelect({ targets })
+        } else {
+          onSelect({ stopPrice: price })
+        }
+        onClose()
+        return
+      }
+
       if (mode === 'target') {
         // Build scale_out_targets array
         const entry = entryPrice ?? openPrice
@@ -254,11 +337,11 @@ export function PriceTargetEditor({
         if (remainderEnabled && remainderQty > 0) {
           targets.push({ points: remainderPts, quantity: remainderQty })
         }
-        await api.updateScaleOutTargets(tradeId, targets)
+        await api.updateScaleOutTargets(tradeId!, targets)
       } else {
-        await api.updatePriceStopLoss(tradeId, price)
+        await api.updatePriceStopLoss(tradeId!, price)
       }
-      onUpdate()
+      onUpdate?.()
       onClose()
     } catch (error) {
       console.error('Failed to update:', error)
@@ -270,8 +353,13 @@ export function PriceTargetEditor({
   const handleRemoveTarget = async () => {
     setSaving(true)
     try {
-      await api.updatePriceProfitTarget(tradeId, null)
-      onUpdate()
+      if (onSelect) {
+        onSelect(null) // Signal removal
+        onClose()
+        return
+      }
+      await api.updatePriceProfitTarget(tradeId!, null)
+      onUpdate?.()
       onClose()
     } catch (error) {
       console.error('Failed to remove target:', error)
@@ -297,10 +385,15 @@ export function PriceTargetEditor({
       <DialogContent className='max-w-3xl max-h-[85vh] overflow-hidden flex flex-col'>
         <DialogHeader>
           <DialogTitle className='text-xl'>
-            {mode === 'target' ? 'Set Profit Target' : 'Set Stop Loss or Exit Condition'}
+            {mode === 'target'
+              ? `Set Profit Target for ${direction === 'long' ? 'Long' : 'Short'} ${ticker}`
+              : `Set Stop Loss for ${direction === 'long' ? 'Long' : 'Short'} ${ticker}`}
           </DialogTitle>
           <div className='text-sm text-muted-foreground mt-2'>
-            Current Price: <span className='font-semibold'>${livePrice.toFixed(2)}</span>
+            Current Price:{' '}
+            <span className='font-semibold'>
+              {livePrice > 0 ? `$${livePrice.toFixed(2)}` : '—'}
+            </span>
           </div>
         </DialogHeader>
 
@@ -312,100 +405,37 @@ export function PriceTargetEditor({
           )}
 
           {/* Levels Section */}
-          {relevantLevels.length > 0 && (
-            <div>
-              <h3 className='text-sm font-semibold mb-3'>Levels ({relevantLevels.length})</h3>
-              <div className='relative'>
-                <div
-                  ref={levelsScrollRef}
-                  onScroll={checkLevelsScroll}
-                  className='space-y-2 max-h-[470px] overflow-y-auto'
-                >
-                  {relevantLevels.map((level) => {
-                    const isSelected = selectedValue === level.price
-                    const distance = level.price - livePrice
-                    const stale = level.timestamp ? isLevelStale(level) : false
-                    return (
-                      <button
-                        key={`${level.name}:${level.price}`}
-                        onClick={() => {
-                          const validationError = validatePrice(level.price)
-                          if (validationError) {
-                            alert(validationError)
-                            return
-                          }
-                          setSelectedValue(level.price)
-                        }}
-                        className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
-                          isSelected
-                            ? 'border-primary bg-primary/5'
-                            : 'border-border hover:bg-muted/50'
-                        }`}
-                      >
-                        <div className='flex items-center gap-3'>
-                          {isSelected && <Check size={18} className='text-primary' />}
-                          <div className='text-left'>
-                            <div className='font-medium'>{level.display_name || level.name}</div>
-                            <div
-                              className={`text-xs flex items-center gap-1 ${
-                                stale ? 'text-yellow-500' : 'text-muted-foreground'
-                              }`}
-                            >
-                              {stale && <AlertTriangle size={12} />}
-                              {level.timestamp
-                                ? new Date(level.timestamp).toLocaleDateString('en-US', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                })
-                                : level.source}
-                            </div>
-                          </div>
-                        </div>
-                        <div className='text-right'>
-                          <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
-                          <div
-                            className={`text-xs ${
-                              distance > 0 ? 'text-green-600' : 'text-red-600'
-                            }`}
-                          >
-                            {distance > 0 ? '+' : ''}
-                            {distance.toFixed(1)} pts
-                          </div>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-                {levelsCanScroll && (
-                  <div className='absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-card to-transparent pointer-events-none' />
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Zones Section */}
-          {relevantZones.length > 0 && (
-            <div>
-              <h3 className='text-sm font-semibold mb-3'>Zones ({relevantZones.length})</h3>
-              <div className='space-y-2'>
-                {relevantZones.map((zone) => {
-                  // Use the zone edge nearest to current price
-                  const relevantPrice =
-                    Math.abs(zone.top - openPrice) < Math.abs(zone.bottom - openPrice)
-                      ? zone.top
-                      : zone.bottom
-                  const isSelected = selectedValue === relevantPrice
-                  const distance = relevantPrice - livePrice
+          <div>
+            <h3 className='text-sm font-semibold mb-3'>
+              Levels ({relevantLevels.length}){' '}
+              <span className='text-xs text-muted-foreground font-normal'>
+                within {maxDistance}{' '}
+                points{livePrice > 0 ? ` (~${(maxDistance / livePrice * 100).toFixed(1)}%)` : ''}
+              </span>
+            </h3>
+            {relevantLevels.length === 0 && (
+              <div className='text-sm text-muted-foreground py-2'>No nearby levels</div>
+            )}
+            <div className='relative'>
+              <div
+                ref={levelsScrollRef}
+                onScroll={checkLevelsScroll}
+                className='space-y-2 max-h-[470px] overflow-y-auto'
+              >
+                {relevantLevels.map((level) => {
+                  const isSelected = selectedValue === level.price
+                  const distance = level.price - livePrice
+                  const stale = level.timestamp ? isLevelStale(level) : false
                   return (
                     <button
-                      key={`${zone.zone_type}:${zone.top}:${zone.bottom}`}
+                      key={`${level.name}:${level.price}`}
                       onClick={() => {
-                        const validationError = validatePrice(relevantPrice)
+                        const validationError = validatePrice(level.price)
                         if (validationError) {
                           alert(validationError)
                           return
                         }
-                        setSelectedValue(relevantPrice)
+                        setSelectedValue(level.price)
                       }}
                       className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
                         isSelected
@@ -416,35 +446,104 @@ export function PriceTargetEditor({
                       <div className='flex items-center gap-3'>
                         {isSelected && <Check size={18} className='text-primary' />}
                         <div className='text-left'>
-                          <div className='font-medium capitalize'>{zone.direction} Zone</div>
-                          <div className='text-xs text-muted-foreground'>
-                            ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
-                            {zone.timestamp && (
-                              <>
-                                &middot; {new Date(zone.timestamp).toLocaleDateString('en-US', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                })}
-                              </>
-                            )}
+                          <div className='font-medium'>{level.display_name || level.name}</div>
+                          <div
+                            className={`text-xs flex items-center gap-1 ${
+                              stale ? 'text-yellow-500' : 'text-muted-foreground'
+                            }`}
+                          >
+                            {stale && <AlertTriangle size={12} />}
+                            {level.timestamp
+                              ? new Date(level.timestamp).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                              })
+                              : level.source}
                           </div>
                         </div>
                       </div>
                       <div className='text-right'>
-                        <div className='font-semibold text-lg'>${relevantPrice.toFixed(2)}</div>
-                        <div
-                          className={`text-xs ${distance > 0 ? 'text-green-600' : 'text-red-600'}`}
-                        >
-                          {distance > 0 ? '+' : ''}
-                          {distance.toFixed(1)} pts
+                        <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
+                        <div className='text-xs text-green-600'>
+                          {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
                         </div>
                       </div>
                     </button>
                   )
                 })}
               </div>
+              {levelsCanScroll && (
+                <div className='absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-card to-transparent pointer-events-none' />
+              )}
             </div>
-          )}
+          </div>
+
+          {/* Zones Section */}
+          <div>
+            <h3 className='text-sm font-semibold mb-3'>
+              Zones ({relevantZones.length}){' '}
+              <span className='text-xs text-muted-foreground font-normal'>
+                within {maxDistance}{' '}
+                points{livePrice > 0 ? ` (~${(maxDistance / livePrice * 100).toFixed(1)}%)` : ''}
+              </span>
+            </h3>
+            <div className='space-y-2'>
+              {relevantZones.map((zone) => {
+                // Use the zone edge nearest to current price
+                const relevantPrice =
+                  Math.abs(zone.top - openPrice) < Math.abs(zone.bottom - openPrice)
+                    ? zone.top
+                    : zone.bottom
+                const isSelected = selectedValue === relevantPrice
+                const distance = relevantPrice - livePrice
+                return (
+                  <button
+                    key={`${zone.zone_type}:${zone.top}:${zone.bottom}`}
+                    onClick={() => {
+                      const validationError = validatePrice(relevantPrice)
+                      if (validationError) {
+                        alert(validationError)
+                        return
+                      }
+                      setSelectedValue(relevantPrice)
+                    }}
+                    className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
+                      isSelected
+                        ? 'border-primary bg-primary/5'
+                        : 'border-border hover:bg-muted/50'
+                    }`}
+                  >
+                    <div className='flex items-center gap-3'>
+                      {isSelected && <Check size={18} className='text-primary' />}
+                      <div className='text-left'>
+                        <div className='font-medium capitalize'>{zone.direction} Zone</div>
+                        <div className='text-xs text-muted-foreground'>
+                          ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
+                          {zone.timestamp && (
+                            <>
+                              &middot; {new Date(zone.timestamp).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                              })}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className='text-right'>
+                      <div className='font-semibold text-lg'>${relevantPrice.toFixed(2)}</div>
+                      <div className='text-xs text-green-600'>
+                        {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+            {relevantZones.length === 0 && (
+              <div className='text-sm text-muted-foreground py-2'>No nearby zones</div>
+            )}
+          </div>
 
           {/* Custom Price Entry */}
           <div className='border rounded-lg p-4 bg-card'>
@@ -522,7 +621,7 @@ export function PriceTargetEditor({
                           setRemainderQty(Math.max(1, parseInt(e.target.value) || 1))}
                         className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
                       />
-                      <span className='text-muted-foreground'>more at</span>
+                      <span className='text-muted-foreground'>more at an additional</span>
                       <input
                         type='number'
                         min='1'
@@ -532,12 +631,12 @@ export function PriceTargetEditor({
                           setRemainderPts(Math.max(1, parseFloat(e.target.value) || 40))}
                         className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
                       />
-                      <span className='text-muted-foreground'>pts from open</span>
+                      <span className='text-muted-foreground'>pts</span>
                     </>
                   )
                   : (
                     <span className='text-muted-foreground/50'>
-                      Sell more at fixed points from open
+                      Sell more at an additional fixed points
                     </span>
                   )}
               </div>
@@ -590,12 +689,6 @@ export function PriceTargetEditor({
                   </div>
                 </div>
               </label>
-            </div>
-          )}
-
-          {!loading && relevantLevels.length === 0 && relevantZones.length === 0 && (
-            <div className='text-center text-muted-foreground py-8'>
-              No relevant levels or zones available. Use custom price entry below.
             </div>
           )}
         </div>

@@ -282,7 +282,6 @@ class ManualTradeOpenedResponse(BaseModel):
     direction: str
     entry_price: float
     ticker: str
-    price_profit_target: Optional[float] = None
     price_stop_loss: Optional[float] = None
 
     class Config:

@@ -20,9 +20,10 @@ interface BacktestRunPanelProps {
   onDaySelect: (day: string) => void
   onNavigateToDay: (date: string) => void
   onExport: (runId: string) => void
+  ticker?: string
 }
 
-export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateToDay, onExport }: BacktestRunPanelProps) {
+export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateToDay, onExport, ticker }: BacktestRunPanelProps) {
   // Source filter state for cross-filtering Time of Day by source
   const [selectedSource, setSelectedSource] = useState<string | null>(null)
 
@@ -318,6 +319,7 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         alertTypeCounts={displayedStats.sourceBreakdown}
         exitBreakdown={displayedStats.exitBreakdown}
         disqualBreakdown={displayedStats.disqualBreakdown}
+        ticker={ticker}
       />
 
       {/* Source Performance + Time of Day */}

@@ -32,7 +32,7 @@ class TestManualTradeValidation:
                 "direction": "long",
                 "price": 6000.0,
                 "price_stop_loss": 5950.0,
-                "price_profit_target": 6050.0,
+                "scale_out_targets": [{"points": 50.0, "quantity": 1}],
             },
         )
         # Valid request passes validation (200), returns 400 if market closed,
@@ -68,65 +68,66 @@ class TestManualTradeValidation:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_long_profit_target_must_be_above_price(self, client):
-        """POST trades/manual - long price_profit_target must be above price"""
+    async def test_scale_out_targets_accepted(self, client):
+        """POST trades/manual - scale_out_targets passes validation"""
         response = await client.post(
             "trades/manual",
             json={
                 "ticker": "MES",
                 "direction": "long",
                 "price": 6000.0,
-                "price_profit_target": 5980.0,  # Below price (invalid for long)
+                "scale_out_targets": [
+                    {"points": 30.0, "quantity": 1},
+                    {"points": 50.0, "quantity": 1},
+                ],
             },
         )
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_short_profit_target_must_be_below_price(self, client):
-        """POST trades/manual - short price_profit_target must be below price"""
-        response = await client.post(
-            "trades/manual",
-            json={
-                "ticker": "MES",
-                "direction": "short",
-                "price": 6000.0,
-                "price_profit_target": 6020.0,  # Above price (invalid for short)
-            },
-        )
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
-    async def test_valid_long_with_price_targets(self, client):
-        """POST trades/manual - valid long with price targets"""
-        response = await client.post(
-            "trades/manual",
-            json={
-                "ticker": "MES",
-                "direction": "long",
-                "price": 6000.0,
-                "price_stop_loss": 5950.0,  # Below price
-                "price_profit_target": 6050.0,  # Above price
-            },
-        )
-        # Should pass validation (200), return 400 if market closed,
-        # or 503 if no price data in test env
+        # Should pass validation
         assert response.status_code in [200, 400, 503]
 
     @pytest.mark.asyncio
-    async def test_valid_short_with_price_targets(self, client):
-        """POST trades/manual - valid short with price targets"""
+    async def test_scale_out_targets_with_stop(self, client):
+        """POST trades/manual - scale_out_targets + stop loss passes validation"""
         response = await client.post(
             "trades/manual",
             json={
                 "ticker": "MES",
                 "direction": "short",
                 "price": 6000.0,
-                "price_stop_loss": 6050.0,  # Above price
-                "price_profit_target": 5950.0,  # Below price
+                "scale_out_targets": [{"points": 40.0, "quantity": 2}],
+                "price_stop_loss": 6050.0,
             },
         )
-        # Should pass validation (200), return 400 if market closed,
-        # or 503 if no price data in test env
+        assert response.status_code in [200, 400, 503]
+
+    @pytest.mark.asyncio
+    async def test_valid_long_with_exit_settings(self, client):
+        """POST trades/manual - valid long with scale-out targets and stop"""
+        response = await client.post(
+            "trades/manual",
+            json={
+                "ticker": "MES",
+                "direction": "long",
+                "price": 6000.0,
+                "price_stop_loss": 5950.0,
+                "scale_out_targets": [{"points": 50.0, "quantity": 1}],
+            },
+        )
+        assert response.status_code in [200, 400, 503]
+
+    @pytest.mark.asyncio
+    async def test_valid_short_with_exit_settings(self, client):
+        """POST trades/manual - valid short with scale-out targets and stop"""
+        response = await client.post(
+            "trades/manual",
+            json={
+                "ticker": "MES",
+                "direction": "short",
+                "price": 6000.0,
+                "price_stop_loss": 6050.0,
+                "scale_out_targets": [{"points": 50.0, "quantity": 1}],
+            },
+        )
         assert response.status_code in [200, 400, 503]
 
     @pytest.mark.asyncio

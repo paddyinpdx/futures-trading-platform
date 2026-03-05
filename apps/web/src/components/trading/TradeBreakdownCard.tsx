@@ -30,10 +30,11 @@ interface TradeBreakdownCardProps {
   alertTypeCounts?: Record<string, number>
   exitBreakdown?: Record<string, number>
   disqualBreakdown?: DisqualBreakdown
+  ticker?: string
 }
 
 export function TradeBreakdownCard(
-  { alertTypeCounts, exitBreakdown, disqualBreakdown }: TradeBreakdownCardProps,
+  { alertTypeCounts, exitBreakdown, disqualBreakdown, ticker }: TradeBreakdownCardProps,
 ) {
   const hasAlertTypes = alertTypeCounts && Object.keys(alertTypeCounts).length > 0
   const hasExitBreakdown = exitBreakdown && Object.keys(exitBreakdown).length > 0
@@ -46,7 +47,7 @@ export function TradeBreakdownCard(
       <CardContent className='py-4 space-y-3'>
         {hasAlertTypes && (
           <div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
-            <span className='font-semibold'>Trades</span>
+            <span className='font-semibold'>{ticker ? `${ticker} Trades` : 'Trades'}</span>
             {Object.entries(alertTypeCounts)
               .sort(([, a], [, b]) => b - a)
               .map(([source, count]) => {

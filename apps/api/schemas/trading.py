@@ -61,14 +61,16 @@ class ManualTradeRequest(BaseModel):
     """Request to open a manual trade.
 
     Direction uses long/short terminology matching trade storage.
-    Price targets are always resolved at entry time.
+    Exit settings use the same scale_out_targets format as the update endpoint.
     """
 
     ticker: str
     account: Optional[str] = None
     direction: Literal["long", "short"]
     price: float
-    price_profit_target: Optional[float] = None
+    scale_out_targets: Optional[list[ScaleOutTargetInput]] = Field(
+        default=None, description="Tiered take profit targets [{points, quantity}]"
+    )
     price_stop_loss: Optional[float] = None
 
     @field_validator("ticker")
@@ -83,7 +85,6 @@ class ManualTradeRequest(BaseModel):
     @model_validator(mode="after")
     def validate_price_levels(self) -> "ManualTradeRequest":
         """Validate price stop/profit levels based on direction."""
-        # Validate stop loss position relative to price
         if self.price_stop_loss:
             if self.direction == "long":
                 if self.price_stop_loss >= self.price:
@@ -91,15 +92,6 @@ class ManualTradeRequest(BaseModel):
             else:
                 if self.price_stop_loss <= self.price:
                     raise ValueError("For short, stop_loss must be above current price")
-
-        # Validate profit target position relative to price
-        if self.price_profit_target:
-            if self.direction == "long":
-                if self.price_profit_target <= self.price:
-                    raise ValueError("For long, profit_target must be above current price")
-            else:
-                if self.price_profit_target >= self.price:
-                    raise ValueError("For short, profit_target must be below current price")
 
         return self
 

@@ -45,6 +45,8 @@ from domain.types import (
     ResolvedKeyLevelTargetDict,
     PositionsPnlUpdateDict,
     QualificationConfigDict,
+    ScaleOutSettingsDict,
+    ScaleOutTargetDict,
     TakeProfitSettingsDict,
     TickerPriceInfoDict,
     TradeActionResultDict,
@@ -474,7 +476,7 @@ class TradeService:
         trade_alert_qualification_id: Optional[UUID] = None,
         account_name: Optional[str] = None,
         ticker: Optional[str] = None,
-        price_profit_target: Optional[float] = None,
+        scale_out_targets: Optional[list[ScaleOutTargetDict]] = None,
         price_stop_loss: Optional[float] = None,
         approval_required: bool = False,
         time_context: Optional[TimeContext] = None,
@@ -494,7 +496,8 @@ class TradeService:
             trade_alert_qualification_id: UUID of confidence record
             account_name: Account to use
             ticker: Ticker symbol
-            price_profit_target, price_stop_loss: Trade parameters
+            scale_out_targets: Tiered take profit targets [{points, quantity, manual}]
+            price_stop_loss: Absolute stop loss price
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
@@ -531,10 +534,12 @@ class TradeService:
 
         # Build exit_settings: use explicit params if provided, otherwise resolve from profile
         exit_settings: ExitSettingsDict = {}
-        if price_stop_loss is not None or price_profit_target is not None:
-            # Explicit params provided - convert absolute price to points from entry
+        if scale_out_targets is not None or price_stop_loss is not None:
+            # Explicit params provided
             if price_stop_loss is not None:
                 exit_settings["stop_loss_points"] = abs(limit_price - price_stop_loss)
+            if scale_out_targets is not None:
+                exit_settings["scale_out"] = ScaleOutSettingsDict(targets=scale_out_targets)
         else:
             # No explicit exit params - resolve from profile
             resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
@@ -602,7 +607,7 @@ class TradeService:
         direction: str,
         price: float,
         account_name: Optional[str] = None,
-        price_profit_target: Optional[float] = None,
+        scale_out_targets: Optional[list[ScaleOutTargetDict]] = None,
         price_stop_loss: Optional[float] = None,
     ) -> TradeRow:
         """
@@ -610,14 +615,14 @@ class TradeService:
 
         This is a simplified entry point for manually-opened trades that bypasses
         the alert qualification pipeline. Exit settings are built from explicit
-        price parameters rather than profile configuration.
+        parameters rather than profile configuration.
 
         Args:
             ticker: Ticker symbol (e.g., "MES", "SPX")
             direction: Trade direction ("long"/"bullish" or "short"/"bearish")
             price: Entry price (for reference, actual entry uses current market price)
             account_name: Account to use (default: active account)
-            price_profit_target: Explicit profit target price
+            scale_out_targets: Tiered take profit targets [{points, quantity, manual}]
             price_stop_loss: Explicit stop loss price
 
         Returns:
@@ -636,11 +641,13 @@ class TradeService:
             "price": Decimal(str(price)),
         }
 
-        # Build resolved exit_settings from explicit prices
+        # Build resolved exit_settings from explicit params
         exit_settings_dict: ExitSettingsDict = {}
 
         if price_stop_loss is not None:
             exit_settings_dict["stop_loss_points"] = abs(price - price_stop_loss)
+        if scale_out_targets is not None:
+            exit_settings_dict["scale_out"] = {"targets": scale_out_targets}
 
         # If no exit settings specified, use None to trigger profile-based lookup
         exit_settings_resolved: Optional[ExitSettingsDict] = (

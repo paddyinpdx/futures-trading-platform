@@ -465,6 +465,21 @@ async def get_trade_stats(
     )
 
 
+@router.get("/price/{ticker}", summary="Get Current Price for Ticker")
+async def get_current_price(
+    ticker: str,
+    db=Depends(get_db),
+    engine=Depends(get_trading_engine),
+) -> dict[str, object]:
+    """Return the current price for a ticker from IBKR or the prices table."""
+    price = (
+        await engine.price_provider.get_price(ticker) if engine.price_provider else None
+    ) or await get_ticker_price(db, ticker)
+    if price is None:
+        raise QuoteNotAvailableError(f"No price available for {ticker}")
+    return {"ticker": ticker, "price": price}
+
+
 @router.get("/open", response_model=OpenTradesResponse, summary="List Open Trades")
 async def get_open_trades(
     db=Depends(get_db),
@@ -1180,7 +1195,12 @@ async def open_manual_trade(
             trade_alert_qualification_id=trade_alert_qualification_id,
             account_name=body.account,
             ticker=body.ticker,
-            price_profit_target=body.price_profit_target,
+            scale_out_targets=[
+                {"points": t.points, "quantity": t.quantity, "manual": True}
+                for t in body.scale_out_targets
+            ]
+            if body.scale_out_targets
+            else None,
             price_stop_loss=body.price_stop_loss,
         )
 
@@ -1201,7 +1221,12 @@ async def open_manual_trade(
             direction=body.direction,
             price=body.price,
             account_name=body.account,
-            price_profit_target=body.price_profit_target,
+            scale_out_targets=[
+                {"points": t.points, "quantity": t.quantity, "manual": True}
+                for t in body.scale_out_targets
+            ]
+            if body.scale_out_targets
+            else None,
             price_stop_loss=body.price_stop_loss,
         )
     except ValueError as e:
@@ -1220,7 +1245,6 @@ async def open_manual_trade(
         direction=body.direction,
         entry_price=float(trade["entry_price"]),
         ticker=body.ticker,
-        price_profit_target=body.price_profit_target,
         price_stop_loss=body.price_stop_loss,
     )
 

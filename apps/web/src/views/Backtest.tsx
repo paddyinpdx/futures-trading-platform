@@ -119,26 +119,6 @@ function overrideToText(override: Record<string, unknown>): string {
   return lines.join('\n')
 }
 
-/**
- * Generate a label from a settings override object.
- * Extracts leaf key-value pairs and joins them.
- */
-function generateOverrideLabel(override: Record<string, unknown>): string {
-  if (!override || Object.keys(override).length === 0) return 'Base'
-  const leaves: string[] = []
-  const walk = (obj: Record<string, unknown>) => {
-    for (const [key, val] of Object.entries(obj)) {
-      if (val && typeof val === 'object' && !Array.isArray(val)) {
-        walk(val as Record<string, unknown>)
-      } else {
-        const displayVal = val === true ? 'on' : val === false ? 'off' : String(val)
-        leaves.push(`${key}: ${displayVal}`)
-      }
-    }
-  }
-  walk(override)
-  return leaves.join(', ') || 'Base'
-}
 
 /**
  * Parse dot-notation override text into a nested settings override object.
@@ -410,15 +390,14 @@ export function Backtest() {
         const groupRuns = groupResponse.runs
 
         // Build RunSlot[] from group runs
-        const slots: RunSlot[] = groupRuns.map((gr) => {
+        const slots: RunSlot[] = groupRuns.map((gr, i) => {
           let res: BacktestResult | null = null
           if (gr.summary) {
             res = buildResultFromSummary(gr, gr.summary)
           }
           const overrideInfo = gr.config_snapshot?.['_settings_override'] as Record<string, unknown> | undefined
-          const label = overrideInfo ? generateOverrideLabel(overrideInfo) : (gr.profile_name || 'Run')
           return {
-            label,
+            label: i === 0 ? 'Base' : `v${i}`,
             profileName: gr.profile_name || '',
             settingsOverride: overrideInfo || {},
             overrideText: overrideInfo ? overrideToText(overrideInfo) : '',
@@ -429,10 +408,6 @@ export function Backtest() {
             error: null,
           }
         })
-
-        if (slots.length > 0 && Object.keys(slots[0].settingsOverride).length === 0) {
-          slots[0].label = 'Base'
-        }
 
         store.setRuns(slots)
         store.setConfigSnapshot(groupRuns[0]?.config_snapshot ?? null)
@@ -618,22 +593,12 @@ export function Backtest() {
     store.setResultsTab('run-0')
     store.setSelectedDay('all')
 
-    // Parse overrides for all variation slots (each uses its own profile)
+    // Parse overrides for all variation slots (all use the base profile)
+    const baseProfileSettings = profiles.find(p => p.name === selectedProfile)?.settings ?? null
     const resolvedRuns = runs.map((slot, i) => {
       if (i === 0) return { ...slot, settingsOverride: {} }
-      const slotProfileSettings = profiles.find(p => p.name === slot.profileName)?.settings ?? null
-      const { override } = parseOverrideText(slot.overrideText, slotProfileSettings as Record<string, unknown> | null)
-      const overrideLabel = generateOverrideLabel(override)
-      const isDifferentProfile = slot.profileName !== selectedProfile
-      let label: string
-      if (isDifferentProfile && overrideLabel !== 'Base') {
-        label = `${slot.profileName}, ${overrideLabel}`
-      } else if (isDifferentProfile) {
-        label = slot.profileName
-      } else {
-        label = overrideLabel
-      }
-      return { ...slot, settingsOverride: override, label }
+      const { override } = parseOverrideText(slot.overrideText, baseProfileSettings as Record<string, unknown> | null)
+      return { ...slot, settingsOverride: override, label: `v${i}` }
     })
 
     // Update labels in store
@@ -656,7 +621,7 @@ export function Backtest() {
       try {
         const requestBody: BacktestRequest = {
           ...(isSingleDay ? { date: startDate } : { date_range: { start: startDate, end: endDate } }),
-          profile_name: i === 0 ? selectedProfile : slot.profileName,
+          profile_name: selectedProfile,
           settings_override: Object.keys(slot.settingsOverride).length > 0 ? slot.settingsOverride : undefined,
           group_id: groupId,
         }
@@ -811,7 +776,7 @@ export function Backtest() {
                       const alerts = getEnabledAlertTypes(run.config_snapshot)
                       const alertsLabel = alerts.length > 0 ? alerts.join('/') : ''
                       const idShort = run.id.slice(0, 8)
-                      const parts = [idShort, dateRange, ptsLabel, alertsLabel].filter(Boolean)
+                      const parts = [idShort, run.ticker, dateRange, ptsLabel, alertsLabel].filter(Boolean)
                       entries.push({
                         key: run.id,
                         startedAt: run.started_at,
@@ -836,9 +801,9 @@ export function Backtest() {
                       return typeof pts === 'number' ? pts : null
                     }).filter((p): p is number => p !== null)
                     const bestPts = points.length > 0 ? Math.max(...points) : null
-                    const ptsLabel = bestPts != null ? `best: ${bestPts >= 0 ? '+' : ''}${bestPts.toFixed(1)}pts` : ''
+                    const ptsLabel = bestPts != null ? `${bestPts >= 0 ? '+' : ''}${bestPts.toFixed(1)}pts` : ''
                     const idShort = representative.id.slice(0, 8)
-                    const parts = [`[${groupRuns.length} runs]`, idShort, dateRange, ptsLabel].filter(Boolean)
+                    const parts = [`[${groupRuns.length} runs]`, idShort, representative.ticker, dateRange, ptsLabel].filter(Boolean)
                     entries.push({
                       key: representative.id,
                       startedAt: group.startedAt,
@@ -977,26 +942,14 @@ export function Backtest() {
                 return (
                   <div key={variationIndex}>
                     <div className="flex items-start gap-2">
-                      <label className="text-xs text-muted-foreground shrink-0 mt-2.5">Profile</label>
-                      <Select
-                        value={slot.profileName}
-                        onChange={(e) => store.setRunSlot(variationIndex, { profileName: e.target.value })}
-                        disabled={loading}
-                        className="h-9 py-1 text-sm shrink-0 w-auto min-w-[140px]"
-                      >
-                        {profiles.map((profile) => (
-                          <option key={profile.name} value={profile.name}>
-                            {profile.name}
-                          </option>
-                        ))}
-                      </Select>
+                      <label className="text-xs text-muted-foreground shrink-0 mt-2.5">v{variationIndex}</label>
                       <textarea
                         value={slot.overrideText}
                         onChange={(e) => store.setRunSlot(variationIndex, { overrideText: e.target.value })}
                         disabled={loading}
                         placeholder="stop_loss_points: 3.0&#10;opposing_conviction: false"
                         rows={3}
-                        className={`flex-1 min-w-[350px] font-mono text-xs p-2 border rounded bg-background resize-y placeholder:text-muted-foreground/30 placeholder:italic ${
+                        className={`flex-1 min-w-[455px] font-mono text-xs p-2 border rounded bg-background resize-y placeholder:text-muted-foreground/30 placeholder:italic ${
                           parseError ? 'border-red-500' : 'border-border'
                         }`}
                       />
@@ -1010,9 +963,6 @@ export function Backtest() {
                       >
                         <X className="w-3.5 h-3.5" />
                       </Button>
-                      {slot.status === 'done' && (
-                        <span className="text-xs text-green-500 mt-2 shrink-0">Done</span>
-                      )}
                       {slot.status === 'running' && (
                         <Loader2 className="w-3 h-3 animate-spin text-blue-500 mt-2.5 shrink-0" />
                       )}
@@ -1067,19 +1017,22 @@ export function Backtest() {
                   <Database className="w-3.5 h-3.5 mr-1" />
                   Available Data
                 </TabsTrigger>
-                {runs.map((slot, i) => (
+                {runs.map((slot, i) => {
+                  const tabLabel = i === 0 ? 'Results: Base Profile' : `Results: v${i} Profile`
+                  return (
                   <TabsTrigger
                     key={`run-${i}`}
                     active={resultsTab === `run-${i}`}
                     onClick={() => store.setResultsTab(`run-${i}`)}
                   >
                     <BarChart3 className="w-3.5 h-3.5 mr-1" />
-                    {slot.label}
+                    {tabLabel}
                     {slot.status === 'running' && (
                       <Loader2 className="w-3 h-3 animate-spin ml-1" />
                     )}
                   </TabsTrigger>
-                ))}
+                  )
+                })}
                 {hasMultipleRuns && (
                   <TabsTrigger
                     active={resultsTab === 'compare'}
@@ -1094,7 +1047,7 @@ export function Backtest() {
                   onClick={() => store.setResultsTab('profile')}
                 >
                   <FileJson className="w-3.5 h-3.5 mr-1" />
-                  Profile Snapshot
+                  Base Profile Snapshot
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -1265,6 +1218,7 @@ export function Backtest() {
                   setActiveTab('dashboard')
                 }}
                 onExport={handleExport}
+                ticker={(configSnapshot?.position as Record<string, unknown>)?.ticker as string | undefined}
               />
             )
           })()}

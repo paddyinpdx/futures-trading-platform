@@ -219,10 +219,10 @@ class TestManualTradeLimitOrders:
     """Tests for manual trade limit order behavior."""
 
     @pytest.mark.asyncio
-    async def test_manual_trade_with_price_targets_validation(self, client):
-        """POST trades/manual - price level targets with valid params is accepted.
+    async def test_manual_trade_with_scale_out_targets_validation(self, client):
+        """POST trades/manual - scale-out targets with valid params is accepted.
 
-        This test verifies that valid price target params pass validation.
+        This test verifies that valid scale_out_targets pass validation.
         The actual trade creation may fail due to missing dependencies (broker,
         trading engine, etc.) in test environment - that's expected.
         """
@@ -232,7 +232,7 @@ class TestManualTradeLimitOrders:
                 "ticker": "MES",
                 "direction": "short",
                 "price": 6950.0,
-                "price_profit_target": 6920.0,
+                "scale_out_targets": [{"points": 30.0, "quantity": 1}],
                 "price_stop_loss": 6970.0,
             },
         )

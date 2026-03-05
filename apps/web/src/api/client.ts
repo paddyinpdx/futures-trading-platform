@@ -355,14 +355,16 @@ class KeryxAPI {
     }
   }
 
+  async getTickerPrice(ticker: string): Promise<{ ticker: string; price: number }> {
+    return this.request(`/trades/price/${ticker}`)
+  }
+
   async openManualTrade(params: {
     ticker: string
     account: string
     direction: string
     price: number
-    entry_price_mode?: string
-    target_mode?: string
-    price_profit_target?: number
+    scale_out_targets?: { points: number; quantity: number }[]
     price_stop_loss?: number
   }): Promise<Trade> {
     return this.request('/trades/manual', {
