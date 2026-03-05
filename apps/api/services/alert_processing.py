@@ -271,21 +271,6 @@ class TradeAlertProcessingService:
                 qualification_result=qualification_result,
             )
 
-        # Check allowed tickers
-        allowed = self.system_config.allowed_tickers
-        if allowed and ticker not in allowed:
-            skip_reason = f"ticker_{ticker}_not_allowed"
-            if trade_alert_qualification_id:
-                await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
-            return TradeAlertProcessingResult(
-                action="skip",
-                alert_id=alert_id,
-                trade_alert_qualification_id=trade_alert_qualification_id,
-                reason=skip_reason,
-                qualification_tags=qualification_tags,
-                qualification_result=qualification_result,
-            )
-
         # Check if qualifier says skip (e.g., gate blocked)
         if qualification_result and qualification_result.action == "skip":
             log_debug(f"Alert skipped: reason: {qualification_result.skip_reason}")

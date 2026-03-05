@@ -94,7 +94,6 @@ class TradeGatingContext:
     open_trade_count: int  # Count of currently open trades
     max_open_trades: int  # From profile.management.max_open_trades
     last_entry_time_during_rth: Optional[str]  # "HH:MM" from profile, None = skip check
-    allowed_tickers: list[str]  # From system config, empty = all allowed
     system_timezone: str  # For market hours check
     opposing_trade_count: int = 0  # Open trades in opposite direction to alert
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
@@ -620,18 +619,7 @@ class TradeAlertQualifier:
         else:
             trace.add_step("Allowed Windows", "N/A (no restrictions)")
 
-        # === Stage 9: Allowed tickers ===
-        if ctx.allowed_tickers and ticker not in ctx.allowed_tickers:
-            reason = f"ticker_{ticker}_not_allowed"
-            trace.add_blocker("Allowed Tickers", f"{ticker} not in allowed list")
-            return _make_result("skip", reason, "disqualified")
-
-        trace.add_step(
-            "Allowed Tickers",
-            "Pass" if ctx.allowed_tickers else "No restrictions",
-        )
-
-        # === Stage 10: Max open trades ===
+        # === Stage 9: Max open trades ===
         # Use same-direction count: opposing trades will be closed by direction_change
         # logic before the new trade opens, so they don't count against the limit.
         same_direction_count = ctx.open_trade_count - ctx.opposing_trade_count

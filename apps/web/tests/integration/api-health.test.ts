@@ -33,13 +33,8 @@ describe('API Health', () => {
     expect(data.database_connected).toBe(true)
   })
 
-  it('should return accounts list', async () => {
+  it('should not have accounts endpoint (removed)', async () => {
     const response = await fetch(`${TEST_API_BASE}/accounts`)
-    expect(response.ok).toBe(true)
-
-    const data = await response.json()
-    expect(data).toHaveProperty('accounts')
-    expect(Array.isArray(data.accounts)).toBe(true)
-    expect(data).toHaveProperty('active_account')
+    expect(response.status).toBe(404)
   })
 })

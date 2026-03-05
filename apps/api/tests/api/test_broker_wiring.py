@@ -13,16 +13,13 @@ from uuid import UUID
 import pytest
 import pytz
 
-from schemas.system_config import AccountConfig, SystemConfig
+from schemas.system_config import SystemConfig
 from services.trading.trade_service import TradeService
 
 
 def _broker_config() -> SystemConfig:
     """SystemConfig for broker tests."""
-    return SystemConfig(
-        accounts=[AccountConfig(name="Test", type="demo", enabled=True, default_ticker="MES")],
-        active_account="Test",
-    )
+    return SystemConfig()
 
 
 def _mock_ibkr() -> MagicMock:

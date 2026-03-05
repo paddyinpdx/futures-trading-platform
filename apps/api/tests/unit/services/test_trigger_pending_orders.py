@@ -18,15 +18,12 @@ from uuid import UUID
 
 import pytest
 
-from schemas.system_config import AccountConfig, SystemConfig
+from schemas.system_config import SystemConfig
 from services.trading.trade_logger import disable_skip_mode, enable_skip_mode
 from services.trading.trade_service import TradeService
 from tests.unit.conftest import insert_test_trade
 
-_CONFIG = SystemConfig(
-    accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES")],
-    active_account="Test",
-)
+_CONFIG = SystemConfig()
 
 
 @pytest.fixture(autouse=True)

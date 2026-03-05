@@ -1,73 +1,66 @@
 """
 Configuration Loader
 
-Loads SystemConfig from multiple sources:
-1. Constants (market hours, timezone)
-2. Database (runtime settings)
-3. Environment variables (KERYX_ACTIVE_ACCOUNT)
-4. YAML file (accounts, allowed_tickers)
-
-This eliminates the need to restart the API to change runtime settings.
+Loads SystemConfig from the database (system_settings table) + constants.
+FOMC dates are hardcoded as constants.
 """
 
-import os
 from datetime import date
-from typing import Optional, cast
+from typing import Optional
 
 import asyncpg
-import yaml
 
 from constants import MARKET_CLOSE, MARKET_OPEN, TIMEZONE_PT
 from domain.types import JsonValue
 from schemas.system_config import SystemConfig
-from utils.logger import log_debug, log_info, log_warning
+from utils.logger import log_debug, log_warning
 
-# Module-level cache for FOMC dates (loaded once)
-_fomc_dates: set[date] | None = None
+# FOMC meeting dates (2 days per meeting, 8 meetings per year)
+# Update annually. Used only for the is_fomc_day informational banner.
+FOMC_DATES_2026: frozenset[date] = frozenset(
+    {
+        date(2026, 1, 27),
+        date(2026, 1, 28),
+        date(2026, 3, 17),
+        date(2026, 3, 18),
+        date(2026, 4, 28),
+        date(2026, 4, 29),
+        date(2026, 6, 16),
+        date(2026, 6, 17),
+        date(2026, 7, 28),
+        date(2026, 7, 29),
+        date(2026, 9, 15),
+        date(2026, 9, 16),
+        date(2026, 10, 27),
+        date(2026, 10, 28),
+        date(2026, 12, 8),
+        date(2026, 12, 9),
+    }
+)
 
-# Config file search paths: Docker mount, relative CWD, file-relative (for tests)
-_CONFIG_PATHS = [
-    "/config/system.yml",
-    "./config/system.yml",
-    os.path.join(os.path.dirname(__file__), "../../../config/system.yml"),
-]
 
-
-def _load_yaml_config() -> dict[str, JsonValue]:
-    """Load YAML config file (accounts, allowed_tickers, etc.)."""
-    for path in _CONFIG_PATHS:
-        if os.path.exists(path):
-            with open(path) as f:
-                config: dict[str, JsonValue] = yaml.safe_load(f)
-                log_debug(f"Loaded YAML config from {path}")
-                return cast(dict[str, JsonValue], config.get("trading", {}))
-    return {}
+def load_fomc_dates() -> frozenset[date]:
+    """Return FOMC meeting dates. Hardcoded constant, update annually."""
+    return FOMC_DATES_2026
 
 
 async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemConfig:
     """
-    Load SystemConfig from env vars + database + constants + YAML.
+    Load SystemConfig from database + constants.
 
-    Priority (highest to lowest):
-    1. Environment variables (for deployment overrides)
-    2. Database settings (for runtime changes)
-    3. YAML file (for accounts, allowed_tickers)
-    4. Constants (for market hours)
+    Priority:
+    1. Database settings (runtime-configurable via system_settings table)
+    2. Constants (market hours, timezone — never change)
 
     Args:
-        db_pool: Optional database pool. If None, database settings are skipped.
-
-    Returns:
-        Fully populated SystemConfig instance
+        db_pool: Optional database pool. If None, returns defaults only.
     """
-    # Start with constants (market properties that never change)
     config: dict[str, JsonValue] = {
         "timezone": TIMEZONE_PT,
         "market_open": MARKET_OPEN,
         "market_close": MARKET_CLOSE,
     }
 
-    # Load database settings if available
     if db_pool:
         try:
             from repositories.system_settings import SystemSettingsRepository
@@ -75,87 +68,33 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
             settings_repo = SystemSettingsRepository(db_pool)
             db_settings = await settings_repo.get_all()
 
+            # Map DB settings to SystemConfig fields
+            for key in (
+                "enabled",
+                "live_trading",
+                "announce_trades",
+                "announce_report",
+                "require_approval_always",
+                "mock_rth_start_time",
+            ):
+                if key in db_settings:
+                    config[key] = db_settings[key]
+
             log_debug(f"Loaded {len(db_settings)} settings from database")
         except asyncpg.PostgresError as e:
             log_warning(f"Could not load database settings: {e}")
 
-    # Load YAML for accounts and user preferences
-    yaml_config = _load_yaml_config()
-    if yaml_config.get("accounts"):
-        config["accounts"] = yaml_config["accounts"]
-    if yaml_config.get("allowed_tickers"):
-        config["allowed_tickers"] = yaml_config["allowed_tickers"]
-    if yaml_config.get("active_account"):
-        config["active_account"] = yaml_config["active_account"]
-
-    # Environment variable overrides (highest priority)
-    env_active_account = os.getenv("KERYX_ACTIVE_ACCOUNT")
-    if env_active_account:
-        config["active_account"] = env_active_account
-        log_info(f"KERYX_ACTIVE_ACCOUNT override: {env_active_account}")
-
-    # Validate and return
     return SystemConfig.model_validate(config)
 
 
 def load_system_config_sync() -> SystemConfig:
     """
-    Synchronous version of load_system_config (for startup before DB is ready).
+    Synchronous version — returns defaults only (no DB access).
 
-    Only loads from env vars, constants, and YAML. Database settings are NOT loaded.
-    Use load_system_config() after database is available for full config.
-
-    Returns:
-        SystemConfig with constants, YAML, and env overrides (no database settings)
+    Use at startup before database is available.
     """
-    # Start with constants
-    config: dict[str, JsonValue] = {
-        "timezone": TIMEZONE_PT,
-        "market_open": MARKET_OPEN,
-        "market_close": MARKET_CLOSE,
-    }
-
-    # Load YAML for accounts and user preferences
-    yaml_config = _load_yaml_config()
-    if yaml_config.get("accounts"):
-        config["accounts"] = yaml_config["accounts"]
-    if yaml_config.get("allowed_tickers"):
-        config["allowed_tickers"] = yaml_config["allowed_tickers"]
-    if yaml_config.get("active_account"):
-        config["active_account"] = yaml_config["active_account"]
-
-    # Environment variable overrides
-    env_active_account = os.getenv("KERYX_ACTIVE_ACCOUNT")
-    if env_active_account:
-        config["active_account"] = env_active_account
-
-    return SystemConfig.model_validate(config)
-
-
-def load_fomc_dates() -> set[date]:
-    """Load FOMC meeting dates from system.yml.
-
-    Reads market_calendar.fomc_2026 from the YAML config.
-    Cached at module level (loaded once per process).
-
-    Returns:
-        Set of FOMC meeting dates.
-    """
-    global _fomc_dates  # noqa: PLW0603
-    if _fomc_dates is not None:
-        return _fomc_dates
-
-    fomc_dates: set[date] = set()
-
-    for path in _CONFIG_PATHS:
-        if os.path.exists(path):
-            with open(path) as f:
-                config = yaml.safe_load(f)
-            mc = config.get("market_calendar", {})
-            for d_str in mc.get("fomc_2026", []):
-                fomc_dates.add(date.fromisoformat(str(d_str)))
-            log_debug(f"Loaded {len(fomc_dates)} FOMC dates from {path}")
-            break
-
-    _fomc_dates = fomc_dates
-    return _fomc_dates
+    return SystemConfig(
+        timezone=TIMEZONE_PT,
+        market_open=MARKET_OPEN,
+        market_close=MARKET_CLOSE,
+    )

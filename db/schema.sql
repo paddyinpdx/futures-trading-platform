@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict zvEhsI7LpcOidLIimumjwWl1GB72qXE9TAggNbaZdK4ykUj5sV0mbdZatEdJhHl
+\restrict jHyNwDJyrdEODVlRXVjAewfGJ1DhcUbQ9aJ0HiHKHPLr3OSoPYulscjsJBBdEmd
 
--- Dumped from database version 16.12
--- Dumped by pg_dump version 16.12
+-- Dumped from database version 16.13
+-- Dumped by pg_dump version 16.13
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -671,7 +671,6 @@ CREATE TABLE public.trades (
     tags text DEFAULT ''::text,
     peak_pnl_pts numeric(10,2) DEFAULT 0,
     entry_order_id text,
-    live boolean DEFAULT false,
     price_source text DEFAULT 'live'::character varying,
     trading_account text NOT NULL,
     config_snapshot jsonb,
@@ -785,13 +784,6 @@ COMMENT ON COLUMN public.trades.peak_pnl_pts IS '[Performance] Highest P&L in po
 --
 
 COMMENT ON COLUMN public.trades.entry_order_id IS '[Entry] IBKR order ID for live entry orders';
-
-
---
--- Name: COLUMN trades.live; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.trades.live IS '[Execution] True if real orders placed, false if simulated';
 
 
 --
@@ -1595,14 +1587,6 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 
 --
--- Name: trade_alert_qualifications trade_alert_qualifications_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.trade_alert_qualifications
-    ADD CONSTRAINT trade_alert_qualifications_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
-
-
---
 -- Name: trade_executions_ibkr trade_executions_ibkr_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1627,14 +1611,6 @@ ALTER TABLE ONLY public.trade_logs
 
 
 --
--- Name: trades trades_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.trades
-    ADD CONSTRAINT trades_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
-
-
---
 -- Name: trades trades_qualification_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1646,5 +1622,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict zvEhsI7LpcOidLIimumjwWl1GB72qXE9TAggNbaZdK4ykUj5sV0mbdZatEdJhHl
+\unrestrict jHyNwDJyrdEODVlRXVjAewfGJ1DhcUbQ9aJ0HiHKHPLr3OSoPYulscjsJBBdEmd
 

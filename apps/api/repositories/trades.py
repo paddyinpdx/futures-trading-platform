@@ -128,7 +128,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
                     t.get("trade_alert_qualification_id"),
                     t.get("manual", False),
                     t.get("entry_order_id"),
-                    t.get("live", False),
                     t.get("tags", ""),
                     t.get("price_source", "live"),
                     _json.dumps(cs) if isinstance(cs, (dict, list)) else cs,
@@ -165,7 +164,6 @@ async def flush_backtest_trades(db_pool: object) -> int:
             "trade_alert_qualification_id",
             "manual",
             "entry_order_id",
-            "live",
             "tags",
             "price_source",
             "config_snapshot",
@@ -959,10 +957,9 @@ class TradeRepository(BaseRepository):
         trade_id: UUID,
         entry_order_id: Optional[str] = None,
         stop_order_id: Optional[str] = None,
-        live: Optional[bool] = None,
     ) -> Optional[TradeRow]:
         """
-        Update broker order IDs and live flag on a trade.
+        Update broker order IDs on a trade.
 
         Called after placing entry/stop orders on IBKR to track order IDs.
 
@@ -970,7 +967,6 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
             entry_order_id: IBKR order ID for entry market order
             stop_order_id: IBKR order ID for stop loss order
-            live: Whether trade has live broker orders
 
         Returns:
             Updated trade row, or None if not found
@@ -986,10 +982,6 @@ class TradeRepository(BaseRepository):
         if stop_order_id is not None:
             sets.append(f"stop_order_id = ${idx}")
             params.append(stop_order_id)
-            idx += 1
-        if live is not None:
-            sets.append(f"live = ${idx}")
-            params.append(live)
             idx += 1
 
         if not sets:
@@ -1170,7 +1162,6 @@ class TradeRepository(BaseRepository):
     async def get_open_trades_by_ticker(
         self,
         ticker: Optional[str] = None,
-        include_live: bool = True,
         backtest_run_id: Optional[UUID] = None,
         today_start: Optional[datetime] = None,
     ) -> List[TradeRowWithContext]:
@@ -1179,9 +1170,7 @@ class TradeRepository(BaseRepository):
 
         Args:
             ticker: Optional ticker filter
-            include_live: If True (default), returns all open trades.
-                          If False, excludes live trades (for price-based monitoring).
-            backtest_run_id: If None, returns only live trades (backtest_run_id IS NULL).
+            backtest_run_id: If None, returns only non-backtest trades (backtest_run_id IS NULL).
                              If set, returns only trades matching that backtest run.
             today_start: If provided, only returns trades opened on or after this time.
                         Used by dashboard to show only current day's trades.
@@ -1193,8 +1182,6 @@ class TradeRepository(BaseRepository):
             results = []
             for t in _bt_cache.values():
                 if t.get("status") != "open":
-                    continue
-                if not include_live and t.get("live"):
                     continue
                 if backtest_run_id is None and t.get("backtest_run_id") is not None:
                     # Live monitoring: exclude backtest trades
@@ -1223,9 +1210,6 @@ class TradeRepository(BaseRepository):
         """
         params: list[Union[str, datetime, UUID]] = []
         param_idx = 1
-
-        if not include_live:
-            base_query += " AND t.live = FALSE"
 
         if backtest_run_id is None:
             # Live monitoring: exclude backtest trades
@@ -1269,23 +1253,6 @@ class TradeRepository(BaseRepository):
         query = """
             SELECT * FROM trades
             WHERE status = 'pending' AND ticker = $1
-            ORDER BY opened_at ASC
-        """
-        return cast(List[TradeRow], await self.fetch(query, ticker))
-
-    async def get_live_trades_by_ticker(self, ticker: str) -> List[TradeRow]:
-        """
-        Get live trades for a specific ticker.
-
-        Args:
-            ticker: Ticker symbol
-
-        Returns:
-            List of live trade rows with order info
-        """
-        query = """
-            SELECT * FROM trades
-            WHERE live = TRUE AND status = 'open' AND ticker = $1
             ORDER BY opened_at ASC
         """
         return cast(List[TradeRow], await self.fetch(query, ticker))
@@ -1521,7 +1488,6 @@ class TradeRepository(BaseRepository):
                     "trade_alert_qualification_id": trade_data.get("trade_alert_qualification_id"),
                     "manual": trade_data.get("manual", False),
                     "entry_order_id": trade_data.get("entry_order_id"),
-                    "live": trade_data.get("live", False),
                     "tags": trade_data.get("tags", ""),
                     "price_source": trade_data.get("price_source", "live"),
                     "config_snapshot": trade_data.get("config_snapshot"),
@@ -1568,16 +1534,16 @@ class TradeRepository(BaseRepository):
                 ticker, trading_account, direction, entry_price, quantity,
                 initial_quantity, remaining_quantity,
                 trade_alert_qualification_id, manual,
-                entry_order_id, live, tags, price_source,
+                entry_order_id, tags, price_source,
                 config_snapshot, exit_settings, status, opened_at,
                 backtest_run_id, ema_at_open
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $5, $5,
                 $6, $7,
-                $8, $9, $10, $11,
-                $12, $13, 'open', COALESCE($14, NOW()),
-                $15, $16
+                $8, $9, $10,
+                $11, $12, 'open', COALESCE($13, NOW()),
+                $14, $15
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -1588,7 +1554,6 @@ class TradeRepository(BaseRepository):
             trade_data.get("trade_alert_qualification_id"),
             trade_data.get("manual", False),
             trade_data.get("entry_order_id"),
-            trade_data.get("live", False),
             trade_data.get("tags", ""),
             trade_data.get("price_source", "live"),
             trade_data.get("config_snapshot"),
@@ -1656,7 +1621,6 @@ class TradeRepository(BaseRepository):
                     "peak_pnl_pts": Decimal("0"),
                     "entry_order_id": None,
                     "stop_order_id": None,
-                    "live": False,
                     "tags": "",
                     "price_source": "live",
                     "config_snapshot": None,

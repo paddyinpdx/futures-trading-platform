@@ -229,8 +229,9 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
     if not ticker:
         raise ValueError(f"Trade {trade.get('id')} missing required 'ticker' field")
 
-    is_live = trade.get("live", False)
     backtest_run_id = trade.get("backtest_run_id")
+    trading_account = trade.get("trading_account", "")
+    is_live = trading_account == "Live"
     trade_mode = "live" if is_live else ("sim" if backtest_run_id else "paper")
 
     return {

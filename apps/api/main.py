@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse
 from websockets.asyncio.server import ServerConnection, serve as ws_serve
 
 from services.trading import TradeService
-from routers.accounts import router as accounts_router
 from routers.alerts import router as alerts_router
 from routers.alerts_backfill import router as alerts_backfill_router
 from routers.backtest import router as backtest_router
@@ -33,7 +32,7 @@ from schedulers import announcement_scheduler
 from services.price_service import get_price_service
 from schemas.webhook import TTSAnnounceRequest
 from services.broadcaster import add_websocket, remove_websocket
-from utils.config import load_config
+from config.loader import load_system_config
 from middleware.auth import require_auth, validate_ws_token
 from utils.exceptions import KeryxError
 from utils.logger import log_debug, log_error, log_info, log_warning
@@ -55,7 +54,7 @@ WS_PORT = 8001
 WS_HOST = "0.0.0.0"
 
 
-config = load_config()
+config: dict[str, Any] = {}  # Legacy — only used for broker config until IBKR setup is refactored
 
 
 def load_voice_config() -> dict[str, Any]:
@@ -122,16 +121,15 @@ async def get_db_pool():
                 ProfileValidationError,
                 set_profile_config_service,
             )
-            from utils.config_loader import load_system_config
 
-            # Load SystemConfig from env vars + database + constants + YAML
+            # Load SystemConfig from database + constants
             system_config = await load_system_config(db_pool)
 
-            # ProfileConfigService needs system config as dict (legacy interface)
-            # Convert typed SystemConfig back to dict for backward compatibility
-            profile_config_dict = {
+            # ProfileConfigService needs system config as dict
+            from domain.types import SystemConfigDict
+
+            profile_config_dict: SystemConfigDict = {
                 **system_config.model_dump(),
-                "trade_alert_qualification": config.get("trade_alert_qualification", {}),
             }
             profile_config_service = ProfileConfigService(db_pool, profile_config_dict)
             await profile_config_service.load_active_profile()
@@ -253,7 +251,6 @@ async def get_db_pool():
 
 # Define tags in alphabetical order for OpenAPI/Swagger UI
 openapi_tags = [
-    {"name": "Accounts"},
     {"name": "Alerts"},
     {"name": "Backtest"},
     {"name": "Broker"},
@@ -357,7 +354,6 @@ app.include_router(broker_router)
 app.include_router(levels_router)
 app.include_router(zones_router)
 app.include_router(gaps_router)
-app.include_router(accounts_router)
 app.include_router(health_router)
 app.include_router(backtest_router)
 app.include_router(alerts_backfill_router)

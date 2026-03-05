@@ -102,7 +102,7 @@ class TestManualTradeRequestSchema:
         with pytest.raises(ValidationError):
             ManualTradeRequest(ticker="MES", direction="long")
 
-    def test_account_optional(self):
-        """Account field is optional."""
-        req = ManualTradeRequest(ticker="MES", direction="long", price=6000.0, account="IBKR-Paper")
-        assert req.account == "IBKR-Paper"
+    def test_no_account_field(self):
+        """Account field was removed — not accepted."""
+        req = ManualTradeRequest(ticker="MES", direction="long", price=6000.0)
+        assert not hasattr(req, "account")

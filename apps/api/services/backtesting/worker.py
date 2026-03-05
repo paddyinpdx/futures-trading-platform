@@ -98,7 +98,7 @@ async def _async_worker(run_config_json: str) -> str:
         system_config = await load_system_config(pool)
 
         # 3. Create ProfileConfigService (global singleton in this process)
-        profile_config_dict = cast(SystemConfigDict, system_config.model_dump())
+        profile_config_dict: SystemConfigDict = cast(SystemConfigDict, system_config.model_dump())
         pcs = ProfileConfigService(pool, profile_config_dict)
         await pcs.load_active_profile()
         set_profile_config_service(pcs)

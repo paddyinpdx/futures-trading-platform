@@ -503,12 +503,12 @@ def get_market_status(ticker: str) -> MarketStatusResult:
         market_open_dt = now_et.replace(hour=9, minute=30, second=0, microsecond=0).isoformat()
         market_close_dt = now_et.replace(hour=16, minute=0, second=0, microsecond=0).isoformat()
 
-    from config.loader import load_fomc_dates
+    from config.loader import FOMC_DATES_2026
 
     return {
         "is_open": is_open,
         "is_trading_day": is_tday,
-        "is_fomc_day": today in load_fomc_dates(),
+        "is_fomc_day": today in FOMC_DATES_2026,
         "market_open": market_open_dt,
         "market_close": market_close_dt,
         "reason": reason,

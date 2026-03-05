@@ -65,7 +65,6 @@ class ManualTradeRequest(BaseModel):
     """
 
     ticker: str
-    account: Optional[str] = None
     direction: Literal["long", "short"]
     price: float
     scale_out_targets: Optional[list[ScaleOutTargetInput]] = Field(

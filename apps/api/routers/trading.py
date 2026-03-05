@@ -70,7 +70,7 @@ from utils.exceptions import (
     TradeNotFoundError,
     ValidationError,
 )
-from utils.logger import log_error, log_info
+from utils.logger import log_debug, log_error, log_info
 from services.prices import get_ticker_price
 from services.trading.trade_logger import TradeLogger
 from utils.transformers import transform_pending_trade
@@ -1131,39 +1131,29 @@ async def open_manual_trade(
             if mgmt:
                 allow_extended = mgmt.allow_opening_trades_during_extended_hours
         except Exception:  # noqa: BLE001 - graceful fallback
-            pass
+            log_debug("Failed to load extended hours setting, using default")
     if not is_market_open(body.ticker, allow_extended_hours=allow_extended):
         raise ValidationError(
             "Cannot open trades outside market hours",
             code="MARKET_CLOSED",
         )
 
-    # Validate account if specified
-    if body.account:
-        account = engine.trading_config.get_account(body.account)
-        if not account:
-            raise ValidationError(
-                f"Unknown account: {body.account}",
-                code="INVALID_ACCOUNT",
-                details={"account": body.account},
-            )
-        if not account.enabled:
-            raise ValidationError(
-                f"Account disabled: {body.account}",
-                code="ACCOUNT_DISABLED",
-                details={"account": body.account},
-            )
-
-    # Validate ticker (normalize to handle MES vs MES! variants)
-    allowed_tickers = engine.system_config.allowed_tickers
-    normalized_allowed = [normalize_ticker(t) for t in allowed_tickers]
-    normalized_ticker = normalize_ticker(body.ticker)
-    if normalized_ticker not in normalized_allowed:
-        raise ValidationError(
-            f"Ticker {body.ticker} not in allowed list",
-            code="INVALID_TICKER",
-            details={"ticker": body.ticker, "allowed": allowed_tickers},
-        )
+    # Validate ticker matches active profile's position ticker
+    if pcs:
+        try:
+            pos_settings = await pcs.get_position_settings()
+            if pos_settings and pos_settings.ticker:
+                profile_ticker = normalize_ticker(pos_settings.ticker)
+                if normalize_ticker(body.ticker) != profile_ticker:
+                    raise ValidationError(
+                        f"Ticker {body.ticker} does not match profile ticker {pos_settings.ticker}",
+                        code="INVALID_TICKER",
+                        details={"ticker": body.ticker, "profile_ticker": pos_settings.ticker},
+                    )
+        except ValidationError:
+            raise
+        except Exception:  # noqa: BLE001 - graceful fallback
+            log_debug("Failed to validate ticker against profile, allowing")
 
     # Manual trades don't create alert entries or confidence records
     alert_id = None
@@ -1193,7 +1183,6 @@ async def open_manual_trade(
             },
             limit_price=body.price,
             trade_alert_qualification_id=trade_alert_qualification_id,
-            account_name=body.account,
             ticker=body.ticker,
             scale_out_targets=[
                 {"points": t.points, "quantity": t.quantity, "manual": True}
@@ -1220,7 +1209,6 @@ async def open_manual_trade(
             ticker=body.ticker,
             direction=body.direction,
             price=body.price,
-            account_name=body.account,
             scale_out_targets=[
                 {"points": t.points, "quantity": t.quantity, "manual": True}
                 for t in body.scale_out_targets

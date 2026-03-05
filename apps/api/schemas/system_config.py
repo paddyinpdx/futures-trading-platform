@@ -1,84 +1,41 @@
 """
 System Configuration Schema
 
-Pydantic models for system.yml configuration.
-This is the SINGLE SOURCE OF TRUTH for all system settings.
-
-All defaults are defined here - no more scattered .get() defaults throughout the codebase.
+Pydantic model for system settings stored in the database (system_settings table).
 
 Usage:
     from schemas.system_config import SystemConfig
 
-    raw_config = yaml.safe_load(open("config/system.yml"))
-    system_config = SystemConfig.model_validate(raw_config.get("trading", {}))
-
-    # Typed access - IDE autocomplete works
-    tz = system_config.timezone  # "America/Los_Angeles"
+    system_config = await load_system_config(db_pool)
+    is_live = system_config.live_trading
 """
-
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from constants.market import TIMEZONE_PT
 
 
-class AccountConfig(BaseModel):
-    """Configuration for a trading account."""
-
-    name: str = Field(description="Display name for the account")
-    type: Literal["brokerage", "rothira", "demo"] = Field(
-        default="demo", description="Account type"
-    )
-    account_hash: str | None = Field(
-        default=None,
-        description="Broker account identifier (from env var). None means demo mode.",
-    )
-    default_ticker: str = Field(default="SPX", description="Default ticker for this account")
-    enabled: bool = Field(default=True, description="Whether account is active")
-
-    def is_demo(self) -> bool:
-        """Check if this is a demo account (no real orders)."""
-        return self.type == "demo" or self.account_hash is None
-
-    def can_place_orders(self) -> bool:
-        """Check if this account can place real broker orders."""
-        return not self.is_demo() and self.enabled
-
-
 class SystemConfig(BaseModel):
     """
-    System-wide configuration from system.yml trading section.
+    System-wide configuration.
 
-    This is the SINGLE SOURCE OF TRUTH for all system settings.
-    No more scattered .get() defaults throughout the codebase.
-
-    All fields have sensible defaults, so a minimal config works:
-        SystemConfig()  # Uses all defaults
+    Market timing fields are constants (never change for CME futures).
+    Runtime fields come from the system_settings database table.
     """
 
-    # Market timing (all in Pacific Time)
+    # Market timing constants (Pacific Time) — never change, included for convenience
     timezone: str = Field(default=TIMEZONE_PT, description="Timezone for market hours")
     market_open: str = Field(default="06:30", description="RTH open time (HH:MM)")
     market_close: str = Field(default="13:00", description="RTH close time (HH:MM)")
 
-    # Accounts
-    accounts: list[AccountConfig] = Field(
-        default_factory=list, description="Trading accounts configuration"
+    # Runtime settings from system_settings DB table
+    enabled: bool = Field(default=True, description="Whether the trading system is enabled")
+    live_trading: bool = Field(default=False, description="True = Live, False = Paper")
+    announce_trades: bool = Field(default=True, description="TTS announce trade events")
+    announce_report: bool = Field(default=True, description="TTS announce daily reports")
+    require_approval_always: bool = Field(
+        default=False, description="Require manual approval for all trades"
     )
-    active_account: str = Field(default="Demo", description="Active account name for auto-trading")
-
-    allowed_tickers: list[str] = Field(
-        default_factory=list, description="Tickers allowed for trading (empty = all allowed)"
+    mock_rth_start_time: str | None = Field(
+        default=None, description="Override RTH start for testing"
     )
-
-    def get_account(self, name: str) -> AccountConfig | None:
-        """Get account by name."""
-        for account in self.accounts:
-            if account.name == name:
-                return account
-        return None
-
-    def get_active_account(self) -> AccountConfig | None:
-        """Get the currently active account."""
-        return self.get_account(self.active_account)

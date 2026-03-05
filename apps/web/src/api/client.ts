@@ -361,7 +361,6 @@ class KeryxAPI {
 
   async openManualTrade(params: {
     ticker: string
-    account: string
     direction: string
     price: number
     scale_out_targets?: { points: number; quantity: number }[]
@@ -371,20 +370,6 @@ class KeryxAPI {
       method: 'POST',
       body: JSON.stringify(params),
     }, true)
-  }
-
-  async getAccounts(): Promise<{
-    accounts: Array<{
-      name: string
-      type: string
-      default_ticker: string
-      enabled: boolean
-      is_demo: boolean
-      can_place_orders: boolean
-    }>
-    active_account: string
-  }> {
-    return this.request('/accounts')
   }
 
   // Gaps

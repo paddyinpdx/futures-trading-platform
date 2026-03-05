@@ -4,7 +4,7 @@ Unit tests for TradeAlertProcessingService.
 Tests the alert processing and trade decision logic including:
 - Alert storage
 - Qualification pipeline execution
-- Execution decisions (trading enabled, market hours, allowed tickers)
+- Execution decisions (trading enabled, market hours)
 - Confidence thresholds
 - Max open trades limits
 - Last entry time checks
@@ -38,7 +38,6 @@ def base_config():
         timezone="America/Los_Angeles",
         market_open="06:30",
         market_close="13:00",
-        allowed_tickers=["SPX", "SPY"],
     )
 
 
@@ -404,101 +403,6 @@ class TestMarketHours:
                     p.start()
                 try:
                     result = await service.process_trade_alert(sample_alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.action == "ready_to_trade"
-
-
-# =============================================================================
-# Allowed Tickers Tests
-# =============================================================================
-
-
-class TestAllowedTickers:
-    """Tests for allowed tickers check."""
-
-    @pytest.mark.asyncio
-    async def test_skips_when_ticker_not_allowed(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        trading_time,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-        alert = {
-            "ticker": "AAPL",  # Not in allowed_tickers
-            "direction": "bullish",
-            "price": 150.0,
-        }
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.action == "skip"
-        assert "AAPL" in result.reason
-        assert "not_allowed" in result.reason
-
-    @pytest.mark.asyncio
-    async def test_allows_ticker_in_list(
-        self,
-        base_config,
-        qualification_config,
-        service_with_mocks,
-        sample_alert,
-        trading_time,
-        time_context,
-    ):
-        service = service_with_mocks(base_config, qualification_config)
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(sample_alert, time_context)
-                finally:
-                    patch.stopall()
-
-        assert result.action == "ready_to_trade"
-
-    @pytest.mark.asyncio
-    async def test_allows_all_when_list_empty(
-        self,
-        service_with_mocks,
-        trading_time,
-        time_context,
-    ):
-        # Create SystemConfig with empty allowed_tickers (allow all)
-        system_config = SystemConfig(
-            enabled=True,
-            timezone="America/Los_Angeles",
-            market_open="06:30",
-            market_close="13:00",
-            allowed_tickers=[],  # Empty = allow all
-        )
-        service = service_with_mocks(system_config)
-
-        alert = {
-            "ticker": "AAPL",
-            "direction": "bullish",
-            "price": 150.0,
-        }
-
-        with patch.object(service, "_now", return_value=trading_time):
-            with patch.object(service, "_current_time", return_value=time(10, 0)):
-                for p in create_patches(market_hours=True):
-                    p.start()
-                try:
-                    result = await service.process_trade_alert(alert, time_context)
                 finally:
                     patch.stopall()
 

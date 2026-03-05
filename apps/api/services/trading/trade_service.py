@@ -66,7 +66,7 @@ from schemas.trading_profiles import (
     ProfileSettings,
 )
 from services.profile_config import get_profile_config_service
-from utils.config import TradingConfig
+from utils.config import get_trading_account_label
 from utils.exceptions import AlertStopExceedsProfileError, CircuitBreakerBlockedError
 from utils.instruments import get_contract_multiplier
 from events import (
@@ -95,7 +95,6 @@ from .trade_monitoring_service import (
 # Type checking imports
 if TYPE_CHECKING:
     from brokers.ibkr.client import IBKRClient
-    from schemas.system_config import AccountConfig
 
 
 # Module-level set to prevent repeated alerts for trades stuck in closing state
@@ -151,9 +150,6 @@ class TradeService:
         self.trade_repo = TradeRepository(db_pool)
         self.alert_repo = AlertRepository(db_pool)
 
-        # Multi-account configuration (TradingConfig accepts SystemConfig)
-        self.trading_config = TradingConfig(system_config)
-
         # Price provider for alert qualification and exit checks
         self.price_provider = price_provider
 
@@ -179,10 +175,8 @@ class TradeService:
         self._monitoring = TradeMonitoringService(db_pool, system_config)
 
         ibkr_label = self._ibkr_mode.upper() if self._ibkr_mode else "NONE"
-        log_info(
-            f"TradeService initialized: ibkr={ibkr_label}, "
-            f"active={self.trading_config.active_account_name}"
-        )
+        mode = "LIVE" if system_config.live_trading else "PAPER"
+        log_info(f"TradeService initialized: ibkr={ibkr_label}, mode={mode}")
 
     # =========================================================================
     # PUBLIC API - Trade Lifecycle
@@ -512,20 +506,14 @@ class TradeService:
             else:
                 raise ValueError("position_config required when profile config service unavailable")
 
-        # Determine account
+        # Determine account label
         is_backtest = account_name == "Backtest"
+        if not is_backtest and account_name is None:
+            account_name = get_trading_account_label(
+                is_backtest=False, live_trading=self.system_config.live_trading
+            )
 
-        if is_backtest:
-            account = None
-        elif account_name is None:
-            account = self.trading_config.get_active_account()
-            account_name = account.name
-        else:
-            account = self.trading_config.get_account(account_name)
-            if not account:
-                raise ValueError(f"Unknown account: {account_name}")
-
-        ticker = self._resolve_ticker(ticker, position_config, account, alert)
+        ticker = ticker or position_config.ticker or alert.get("ticker") or "MES"
         trade_quantity = position_config.quantity
         direction = alert.get("direction") or "bullish"
 
@@ -606,7 +594,6 @@ class TradeService:
         ticker: str,
         direction: str,
         price: float,
-        account_name: Optional[str] = None,
         scale_out_targets: Optional[list[ScaleOutTargetDict]] = None,
         price_stop_loss: Optional[float] = None,
     ) -> TradeRow:
@@ -621,7 +608,6 @@ class TradeService:
             ticker: Ticker symbol (e.g., "MES", "SPX")
             direction: Trade direction ("long"/"bullish" or "short"/"bearish")
             price: Entry price (for reference, actual entry uses current market price)
-            account_name: Account to use (default: active account)
             scale_out_targets: Tiered take profit targets [{points, quantity, manual}]
             price_stop_loss: Explicit stop loss price
 
@@ -660,7 +646,6 @@ class TradeService:
             alert=alert,
             trade_alert_qualification_id=None,
             qualification_tags=["manual"],
-            account_name=account_name,
             ticker=ticker,
             exit_settings_config=exit_settings_resolved,
         )
@@ -2021,22 +2006,14 @@ class TradeService:
             else:
                 raise ValueError("position_config required when profile config service unavailable")
 
-        # Determine account
+        # Determine account label
         is_backtest = account_name == "Backtest"
+        if not is_backtest and account_name is None:
+            account_name = get_trading_account_label(
+                is_backtest=False, live_trading=self.system_config.live_trading
+            )
 
-        if is_backtest:
-            account = None
-        elif account_name is None:
-            account = self.trading_config.get_active_account()
-            account_name = account.name
-        else:
-            account = self.trading_config.get_account(account_name)
-            if not account:
-                raise ValueError(f"Unknown account: {account_name}")
-            if not account.enabled:
-                raise ValueError(f"Account disabled: {account_name}")
-
-        ticker = self._resolve_ticker(ticker, position_config, account, alert)
+        ticker = ticker or position_config.ticker or alert.get("ticker") or "MES"
         trade_quantity = position_config.quantity
 
         direction = alert.get("direction") or "bullish"
@@ -2312,7 +2289,6 @@ class TradeService:
             "quantity": trade_quantity,
             "trade_alert_qualification_id": trade_alert_qualification_id,
             "manual": is_manual,
-            "live": False,
             "tags": tags,
             "price_source": price_source,
             "config_snapshot": config_json,
@@ -2342,12 +2318,11 @@ class TradeService:
                 await self.trade_repo.cancel_trade(trade["id"], status="cancelled")
                 raise ValueError("Broker entry order failed — trade cancelled")
 
-            # Persist broker order IDs; live=True only for live IBKR mode
+            # Persist broker order IDs
             updated_trade = await self.trade_repo.update_broker_order_ids(
                 trade["id"],
                 entry_order_id=str(entry_oid),
                 stop_order_id=str(stop_oid) if stop_oid else None,
-                live=(self._ibkr_mode == "live"),
             )
             if updated_trade:
                 trade = updated_trade
@@ -2761,31 +2736,6 @@ class TradeService:
                 resolved["use_alert_stop"] = exit_settings["use_alert_stop"]
 
         return resolved if resolved else None
-
-    def _resolve_ticker(
-        self,
-        explicit_ticker: str | None,
-        position_config: PositionSettings,
-        account: Optional["AccountConfig"],
-        alert: ParsedTradeAlertDict,
-    ) -> str:
-        """
-        Resolve which ticker to use for a trade.
-
-        Priority order (profile is the authority):
-        1. Explicit ticker (passed directly)
-        2. Profile position setting
-        3. Account default ticker
-        4. Alert ticker (signal source)
-        5. Fallback to SPX
-        """
-        return (
-            explicit_ticker
-            or position_config.ticker
-            or (account.default_ticker if account else None)
-            or alert.get("ticker")
-            or "SPX"
-        )
 
     def _parse_time(self, time_str: str) -> time:
         """Parse HH:MM string to time object."""

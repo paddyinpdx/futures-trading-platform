@@ -418,7 +418,7 @@ def make_profile_config_service(settings: ProfileSettings | None = None) -> Magi
     if settings is None:
         settings = make_profile_settings()
     svc = MagicMock()
-    svc.system_config = {"timezone": TIMEZONE_PT, "allowed_tickers": ["MES"]}
+    svc.system_config = {"timezone": TIMEZONE_PT}
     svc.get_profile_settings = AsyncMock(return_value=settings)
     return svc
 

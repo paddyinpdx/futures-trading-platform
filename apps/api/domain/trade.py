@@ -53,7 +53,6 @@ class Trade:
 
     # Execution tracking
     entry_order_id: Optional[str] = None
-    live: bool = False
     price_source: str = "simulated"
     manual: bool = False
     limit_price: Optional[Decimal] = None
@@ -88,13 +87,8 @@ class Trade:
 
     @property
     def is_live(self) -> bool:
-        """Trade was executed with a real broker."""
-        return self.live
-
-    @property
-    def is_simulated(self) -> bool:
-        """Trade is simulated (not live)."""
-        return not self.live
+        """Trade was executed with a real broker (trading_account == 'Live')."""
+        return self.trading_account == "Live"
 
     @property
     def is_manual(self) -> bool:
@@ -244,7 +238,6 @@ class Trade:
             pnl_points=Decimal(str(data["pnl_points"])) if data.get("pnl_points") else None,
             # Execution tracking
             entry_order_id=data.get("entry_order_id"),
-            live=data.get("live", False),
             price_source=data.get("price_source", "simulated"),
             manual=data.get("manual", False),
             limit_price=Decimal(str(data["limit_price"])) if data.get("limit_price") else None,
@@ -288,7 +281,6 @@ class Trade:
             "exit_price": float(self.exit_price) if self.exit_price else None,
             "pnl_points": float(self.pnl_points) if self.pnl_points else None,
             # Execution tracking
-            "live": self.live,
             "manual": self.manual,
             "tags": self.tags,
         }

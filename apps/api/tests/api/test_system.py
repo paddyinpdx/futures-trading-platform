@@ -48,21 +48,6 @@ class TestSystemAPI:
         assert "tunnel" not in data
 
 
-class TestAccountsAPI:
-    """Tests for accounts endpoints."""
-
-    @pytest.mark.asyncio
-    async def test_get_accounts(self, client):
-        """GET accounts - list trading accounts"""
-        response = await client.get("accounts")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        assert "accounts" in data
-        assert isinstance(data["accounts"], list)
-
-
 class TestBacktestAPI:
     """Tests for backtest endpoints."""
 

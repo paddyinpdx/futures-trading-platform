@@ -25,12 +25,9 @@ from tests.unit.conftest import insert_backtest_run, insert_test_trade
 async def db_with_trades(db):
     """Database connection with sample trade data.
 
-    All trades in this fixture have live=TRUE because they simulate real
-    dashboard data (production trades). The dashboard queries now filter
-    by live=TRUE by default to exclude simulated/backtest trades.
     Exit settings stored in exit_settings JSONB column.
     """
-    # Insert sample open trades (live=TRUE for dashboard visibility)
+    # Insert sample open trades
     trade1_id = uuid4()
     trade2_id = uuid4()
     await db.execute(
@@ -38,11 +35,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, status, opened_at,
-            exit_settings, live
+            exit_settings
         )
         VALUES ($1, 'MES', 'Test', 'long',
                 5995.00, 'open', NOW(),
-                '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}', TRUE)
+                '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}')
     """,
         trade1_id,
     )
@@ -51,30 +48,30 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, status, opened_at,
-            exit_settings, live
+            exit_settings
         )
         VALUES ($1, 'MES', 'Test', 'short',
                 6055.00, 'open', NOW() - INTERVAL '1 hour',
-                '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}', TRUE)
+                '{"stop_loss_points": 30.0, "take_profit": {"remainder": {"enabled": true, "points": 50.0}}}')
     """,
         trade2_id,
     )
 
-    # Insert a pending trade (live=TRUE for dashboard visibility)
+    # Insert a pending trade
     pending_id = uuid4()
     await db.execute(
         """
         INSERT INTO trades (
             id, ticker, trading_account, direction,
-            entry_price, status, opened_at, limit_price, live
+            entry_price, status, opened_at, limit_price
         )
         VALUES ($1, 'MES', 'Test', 'long',
-                6008.00, 'pending', NOW(), 6008.00, TRUE)
+                6008.00, 'pending', NOW(), 6008.00)
     """,
         pending_id,
     )
 
-    # Insert closed trades (live=TRUE for dashboard visibility)
+    # Insert closed trades
     # Use explicit today timestamps to avoid midnight boundary issues
     today_start = datetime.now(pytz.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     closed1_id = uuid4()
@@ -84,11 +81,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
-            status, opened_at, closed_at, pnl_points, live
+            status, opened_at, closed_at, pnl_points
         )
         VALUES ($1, 'MES', 'Test', 'long',
                 5975.00, 6010.00,
-                'closed', $2, $3, 30.0, TRUE)
+                'closed', $2, $3, 30.0)
     """,
         closed1_id,
         today_start + timedelta(hours=8),  # opened at 8am UTC today
@@ -99,11 +96,11 @@ async def db_with_trades(db):
         INSERT INTO trades (
             id, ticker, trading_account, direction,
             entry_price, exit_price,
-            status, opened_at, closed_at, pnl_points, live
+            status, opened_at, closed_at, pnl_points
         )
         VALUES ($1, 'MES', 'Test', 'short',
                 6025.00, 6000.00,
-                'closed', $2, $3, -20.0, TRUE)
+                'closed', $2, $3, -20.0)
     """,
         closed2_id,
         today_start + timedelta(hours=9),  # opened at 9am UTC today
@@ -1508,25 +1505,6 @@ class TestGetOpenTradesByTicker:
             assert trade["ticker"] == "MES"
 
     @pytest.mark.asyncio
-    async def test_excludes_live_when_requested(self, db):
-        """Should exclude live trades when include_live=False."""
-        repo = TradeRepository(db)
-
-        # Insert one live and one simulated trade
-        await db.execute("""
-            INSERT INTO trades (ticker, trading_account, direction,
-                entry_price, status, live, opened_at)
-            VALUES
-                ('MES', 'Test', 'long', 5995.00, 'open', TRUE, NOW()),
-                ('MES', 'Test', 'long', 5995.00, 'open', FALSE, NOW())
-        """)
-
-        trades = await repo.get_open_trades_by_ticker(include_live=False)
-
-        for trade in trades:
-            assert trade["live"] is False
-
-    @pytest.mark.asyncio
     async def test_excludes_backtest_trades_when_no_run_id(self, db):
         """Default (backtest_run_id=None) should exclude backtest trades."""
         repo = TradeRepository(db)
@@ -1619,26 +1597,6 @@ class TestGetPendingTradesByTicker:
         trades = await repo.get_pending_trades_by_ticker("UNKNOWN")
 
         assert trades == []
-
-
-class TestGetLiveTradesByTicker:
-    """Tests for get_live_trades_by_ticker method."""
-
-    @pytest.mark.asyncio
-    async def test_returns_live_trades(self, db):
-        """Should return live trades for ticker."""
-        repo = TradeRepository(db)
-
-        await db.execute("""
-            INSERT INTO trades (ticker, trading_account, direction,
-                entry_price, status, live, opened_at)
-            VALUES ('MES', 'Test', 'long', 5995.00, 'open', TRUE, NOW())
-        """)
-
-        trades = await repo.get_live_trades_by_ticker("MES")
-
-        assert len(trades) == 1
-        assert trades[0]["live"] is True
 
 
 class TestUpdatePeakPnl:
@@ -1842,7 +1800,6 @@ class TestCreateTrade:
             "direction": "long",
             "entry_price": Decimal("6000.00"),
             "entry_order_id": "12345",
-            "live": True,
             "tags": "reversal,key-level",
             "price_source": "IBKR",
             "config_snapshot": '{"tighter_stop": true}',
@@ -1857,7 +1814,6 @@ class TestCreateTrade:
 
         assert trade is not None
         assert trade["trade_alert_qualification_id"] == confidence_id
-        assert trade["live"] is True
         assert trade["tags"] == "reversal,key-level"
         # Verify exit_settings JSONB
         import json

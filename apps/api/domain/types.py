@@ -986,26 +986,18 @@ class EventRow(TypedDict, total=False):
 
 
 class SystemConfigDict(TypedDict, total=False):
-    """System configuration dict used in two contexts:
+    """System configuration dict.
 
-    1. Top-level YAML config (load_config): has trading, logging keys
-    2. Flattened trading config (ProfileConfigService): has timezone, allowed_tickers, etc.
-       Built in main.py via SystemConfig.model_dump() + trade_alert_qualification.
+    Used by ProfileConfigService: has timezone, market hours, etc.
+    Built in main.py via SystemConfig.model_dump() + trade_alert_qualification.
     """
 
-    # Top-level YAML keys (used by load_config in utils/config.py)
-    trading: JsonValue  # Nested trading config block
-    logging: JsonValue  # Logging configuration
-
-    # Flattened trading config fields (from SystemConfig.model_dump())
+    # From SystemConfig.model_dump()
     timezone: str
     market_open: str
     market_close: str
-    accounts: list[JsonValue]  # list of AccountConfig dicts
-    active_account: str
-    allowed_tickers: list[str]
 
-    # Added from YAML config
+    # Added from profile config
     trade_alert_qualification: JsonValue
 
 

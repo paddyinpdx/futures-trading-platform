@@ -984,7 +984,6 @@ class AlertQualifierSubscriber:
             open_trade_count=open_trade_count,
             max_open_trades=settings.management.max_open_trades,
             last_entry_time_during_rth=last_entry_time_during_rth,
-            allowed_tickers=system_config.get("allowed_tickers", []),
             system_timezone=timezone,
             opposing_trade_count=opposing_trade_count,
             allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,

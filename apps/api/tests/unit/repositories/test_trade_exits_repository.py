@@ -40,8 +40,8 @@ async def sample_trade(db):
         INSERT INTO trades (
             id, ticker, direction, entry_price, trading_account, status,
             quantity, initial_quantity, remaining_quantity, tighter_stop_triggered,
-            live, manual, tags, opened_at
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            manual, tags, opened_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         """,
         trade_id,
         "MES",
@@ -53,8 +53,7 @@ async def sample_trade(db):
         10,  # initial_quantity
         10,  # remaining_quantity
         False,  # tighter_stop_triggered
-        False,
-        True,
+        True,  # manual
         "test",
         datetime.now(pytz.UTC),
     )

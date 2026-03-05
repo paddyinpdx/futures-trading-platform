@@ -4,7 +4,6 @@ Unit tests for trade gating stages (8-12) in the qualification pipeline.
 Tests cover:
 - Stage 8: Market hours check
 - Stage 8b: Allowed trading windows check
-- Stage 9: Allowed tickers check
 - Stage 10: Max open trades check
 - Stage 11: MAC price movement check
 - Stage 12: Last entry time (RTH only) check
@@ -45,7 +44,6 @@ def _make_gating_context(**overrides: Any) -> TradeGatingContext:
         "open_trade_count": 0,
         "max_open_trades": 3,
         "last_entry_time_during_rth": None,
-        "allowed_tickers": [],
         "system_timezone": TIMEZONE_PT,
     }
     defaults.update(overrides)
@@ -446,50 +444,6 @@ class TestStage8bAllowedWindows:
         assert result.action == "trade"
 
 
-class TestStage9AllowedTickers:
-    """Stage 9: Allowed tickers check."""
-
-    def test_ticker_not_in_allowed_list_skips(self, qualifier):
-        """Alert for ticker not in allowed list should be skipped."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "ticker": "MNQ", "source": "REV"}
-        ctx = _make_gating_context(allowed_tickers=["MES", "SPX"])
-
-        result = qualifier.process(
-            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
-        )
-
-        assert result.action == "skip"
-        assert result.skip_reason == "ticker_MNQ_not_allowed"
-
-    def test_ticker_in_allowed_list_passes(self, qualifier):
-        """Alert for ticker in allowed list should pass."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(allowed_tickers=["MES", "SPX"])
-
-        result = qualifier.process(
-            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
-        )
-
-        assert result.action == "trade"
-
-    def test_empty_allowed_list_allows_all(self, qualifier):
-        """Empty allowed tickers list means all tickers are allowed."""
-        pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "ticker": "MNQ", "source": "REV"}
-        ctx = _make_gating_context(allowed_tickers=[])
-
-        result = qualifier.process(
-            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
-        )
-
-        assert result.action == "trade"
-
-
 class TestStage10MaxOpenTrades:
     """Stage 10: Max open trades check."""
 
@@ -694,10 +648,11 @@ class TestGatingOrder:
         """Skip actions (Stages 8-11) should take priority over later stages (12)."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
-        alert = {"direction": "bullish", "ticker": "MNQ", "source": "REV"}
-        # Ticker not allowed AND last_entry_time_during_rth set
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        # Max trades reached AND last_entry_time_during_rth set
         ctx = _make_gating_context(
-            allowed_tickers=["MES"],
+            open_trade_count=3,
+            max_open_trades=3,
             last_entry_time_during_rth="12:50",
         )
 
@@ -705,9 +660,9 @@ class TestGatingOrder:
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
-        # Should fail on allowed tickers (skip), not last_entry_time
+        # Should fail on max trades (skip), not last_entry_time
         assert result.action == "skip"
-        assert result.skip_reason == "ticker_MNQ_not_allowed"
+        assert result.skip_reason == "max_trades_3_reached"
 
 
 class TestGatingTraceOutput:
@@ -727,7 +682,6 @@ class TestGatingTraceOutput:
         assert result.qualification_trace is not None
         steps_by_check = {s["check"]: s for s in result.qualification_trace["steps"]}
         assert steps_by_check["Market Hours"]["effect"] == "Open for MES"
-        assert steps_by_check["Allowed Tickers"]["effect"] == "No restrictions"
         assert (
             steps_by_check["Max Open Trades"]["effect"] == "Pass (0/3 same-direction, 0 opposing)"
         )

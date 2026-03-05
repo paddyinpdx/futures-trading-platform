@@ -10,12 +10,10 @@ Current routers:
 - levels: Key levels (static and dynamic price levels)
 - zones: FVG zones
 - gaps: Open and Gap data
-- accounts: Trading accounts
 - health: Status and health checks
 - backtest: Backtesting operations (includes data quality checks)
 """
 
-from .accounts import router as accounts_router
 from .alerts import router as alerts_router
 from .backtest import router as backtest_router
 from .gaps import router as gaps_router
@@ -32,7 +30,6 @@ __all__ = [
     "levels_router",
     "zones_router",
     "gaps_router",
-    "accounts_router",
     "health_router",
     "backtest_router",
 ]

@@ -36,7 +36,7 @@ def mock_repos():
 
     # Mock trades repository
     repos.trades = AsyncMock()
-    repos.trades.get_live_trades_by_ticker = AsyncMock(return_value=[])
+    repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[])
 
     # Mock prices repository
     repos.prices = AsyncMock()
@@ -63,12 +63,9 @@ def mock_price_provider():
 @pytest.fixture
 def mock_system_config():
     """Create mock system config."""
-    from schemas.system_config import AccountConfig, SystemConfig
+    from schemas.system_config import SystemConfig
 
-    return SystemConfig(
-        accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES")],
-        active_account="Test",
-    )
+    return SystemConfig()
 
 
 # =============================================================================

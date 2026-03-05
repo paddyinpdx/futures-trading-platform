@@ -213,7 +213,6 @@ class TestAlertSubscriberUsesPositionTicker:
             "timezone": TIMEZONE_PT,
             "market_open": "06:30",
             "market_close": "13:00",
-            "allowed_tickers": ["MES", "SPX"],
         }
 
         mock_price_provider = MagicMock()

@@ -20,7 +20,7 @@ import pytest
 
 from constants.market import PT_TZ
 from context import TimeContext
-from schemas.system_config import AccountConfig, SystemConfig
+from schemas.system_config import SystemConfig
 from services.ibkr_execution_service import IBKRExecutionService
 from services.trading.trade_logger import enable_skip_mode, disable_skip_mode
 from services.trading.trade_monitoring_service import TradeMonitoringService
@@ -29,10 +29,7 @@ from tests.unit.conftest import insert_test_trade
 
 PT = PT_TZ
 
-_CONFIG = SystemConfig(
-    accounts=[AccountConfig(name="Test", type="demo", default_ticker="MES")],
-    active_account="Test",
-)
+_CONFIG = SystemConfig()
 
 
 def _make_mock_logger():

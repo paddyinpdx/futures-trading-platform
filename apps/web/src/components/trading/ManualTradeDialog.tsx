@@ -43,8 +43,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   const [ticker, setTicker] = useState<SupportedTicker>(
     (activeProfileTicker as SupportedTicker) || 'MES',
   )
-  const [account, setAccount] = useState<string>('')
-
   // Exit settings
   const [scaleOutTargets, setScaleOutTargets] = useState<
     { points: number; quantity: number }[] | null
@@ -55,14 +53,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
   // Get current price for selected ticker
   const currentPrice = tickerPrices?.[ticker]?.current || null
-
-  // Fetch active account when dialog opens
-  useEffect(() => {
-    if (!open) return
-    api.getAccounts()
-      .then((data) => setAccount(data.active_account))
-      .catch(() => toast.error('Failed to load account'))
-  }, [open])
 
   // Sync ticker with active profile when dialog opens (not editing)
   useEffect(() => {
@@ -81,9 +71,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setLimitPrice(editingOrder.limit_price.toString())
       setStopLossPrice(editingOrder.price_stop_loss ?? null)
       setScaleOutTargets(null) // TODO: pre-populate from pending order if needed
-      if (editingOrder.trading_account) {
-        setAccount(editingOrder.trading_account)
-      }
     }
   }, [editingOrder, open])
 
@@ -98,13 +85,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       toast.error('Invalid limit price')
       return
     }
-
-    console.log('=== Trade Request Preview ===')
-    console.log('Ticker:', ticker)
-    console.log('Direction:', direction)
-    console.log('Limit Price:', price)
-    console.log('Account:', account)
-    console.log('================================')
 
     setShowConfirmation(true)
   }
@@ -139,7 +119,6 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
         // Create new trade
         await api.openManualTrade({
           ticker,
-          account,
           direction,
           price,
           scale_out_targets: scaleOutTargets ?? undefined,
