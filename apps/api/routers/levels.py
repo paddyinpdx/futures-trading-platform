@@ -2,7 +2,8 @@
 Levels Router
 
 Handles key levels queries (static and dynamic price levels).
-MA levels are computed from price data on-the-fly, not from DB.
+Intraday MA levels (D8EMA, 5m8EMA, etc.) are computed from price data on-the-fly.
+VWAPs are streamed from TradingView and stored in DB.
 """
 
 from datetime import date
@@ -44,11 +45,12 @@ async def get_current_levels(
     If date is provided, returns levels from that specific date.
     Otherwise returns the overall most recent levels.
 
-    MA levels are computed from price data on-the-fly (not from DB).
+    Intraday MA levels are computed from price data on-the-fly.
+    VWAPs come from DB (streamed from TradingView).
     """
     levels = await repos.levels.get_current_levels(ticker, target_date)
 
-    # Compute fresh MA + VWAP levels from price data
+    # Compute fresh MA levels from price data
     from context.time import compute_ma_levels_for_date
 
     effective_date = target_date or date.today()

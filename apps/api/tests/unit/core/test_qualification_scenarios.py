@@ -425,12 +425,12 @@ class TestLevelCongestionFreshnessScenarios:
         assert result.action == "skip"
         assert "level_congestion" in (result.skip_reason or "")
 
-    def test_stale_ema_not_counted(self):
-        """Stale D8EMA (yesterday) should not trigger congestion."""
+    def test_stale_rvw_w_not_counted_single(self):
+        """Stale rvw_w (yesterday) should not trigger congestion."""
         levels = {
-            "D8EMA": {
+            "rvw_w": {
                 "price": 6008.0,
-                "display_name": "D8EMA",
+                "display_name": "Weekly VWAP",
                 "created_at": PT.localize(datetime(2026, 1, 5, 10, 0)),
             },
         }
@@ -482,19 +482,19 @@ class TestLevelCongestionFreshnessScenarios:
         stale_dt = PT.localize(datetime(2026, 1, 5, 10, 0))
         fresh_dt = PT.localize(datetime(2026, 1, 6, 10, 0))
         levels = {
-            # Stale Tier 1 — would block if fresh, but should be skipped
-            "D8EMA": {"price": 6005.0, "display_name": "D8EMA", "created_at": stale_dt},
+            # Stale Tier 3 — would participate if fresh, but should be skipped
+            "rvw_w": {"price": 6005.0, "display_name": "Weekly VWAP", "created_at": stale_dt},
             # Fresh single Tier 3 — not enough for cluster
             "on_high": {"price": 6008.0, "display_name": "ON High", "created_at": fresh_dt},
         }
         result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
-        assert result.action == "trade"  # Stale D8EMA dropped, single Tier 3 doesn't block
+        assert result.action == "trade"  # Stale rvw_w dropped, single Tier 3 doesn't block
 
-    def test_all_non_rth_stale_levels_gate_passes(self):
-        """When every non-RTH level is stale, congestion gate passes."""
+    def test_all_non_prior_day_stale_levels_gate_passes(self):
+        """When every non-prior-day level is stale, congestion gate passes."""
         stale_dt = PT.localize(datetime(2026, 1, 5, 10, 0))
         levels = {
-            "D8EMA": {"price": 6005.0, "display_name": "D8EMA", "created_at": stale_dt},
+            "rvw_w": {"price": 6005.0, "display_name": "Weekly VWAP", "created_at": stale_dt},
             "rvw_d": {"price": 6003.0, "display_name": "Daily VWAP", "created_at": stale_dt},
         }
         result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
@@ -504,7 +504,7 @@ class TestLevelCongestionFreshnessScenarios:
         """RTH level from prev day is fresh — triggers congestion among stale non-RTH."""
         stale_dt = PT.localize(datetime(2026, 1, 5, 10, 0))
         levels = {
-            "D8EMA": {"price": 6005.0, "display_name": "D8EMA", "created_at": stale_dt},
+            "rvw_w": {"price": 6005.0, "display_name": "Weekly VWAP", "created_at": stale_dt},
             "prior_rth_high": {
                 "price": 6008.0,
                 "display_name": "Prior RTH High",

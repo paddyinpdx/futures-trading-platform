@@ -670,8 +670,7 @@ def _make_day_check(
 ) -> DayCheckResult:
     """Factory for building DayCheckResult with controlled inputs."""
     if levels is None:
-        # All-ok defaults matching LEVEL_SOURCES (DB-sourced only)
-        # MA and 2DVW are fully computed — added by serialize() automatically
+        # All-ok defaults matching LEVEL_SOURCES (all DB-sourced from TradingView)
         levels = {
             "KDL": LevelCheckResult(
                 source="KDL",
@@ -704,9 +703,23 @@ def _make_day_check(
             "RVW": LevelCheckResult(
                 source="RVW",
                 status="ok",
-                present=["rvw_m", "rvw_q", "rvw_y"],
+                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
                 missing=[],
-                expected=["rvw_m", "rvw_q", "rvw_y"],
+                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+            ),
+            "MA": LevelCheckResult(
+                source="MA",
+                status="ok",
+                present=["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
+                missing=[],
+                expected=["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
+            ),
+            "2DVW": LevelCheckResult(
+                source="2DVW",
+                status="ok",
+                present=["2dvw"],
+                missing=[],
+                expected=["2dvw"],
             ),
         }
     if conditions is None:
@@ -737,26 +750,27 @@ class TestDayCheckResultSerialize:
         assert isinstance(serialized["conditions"], dict)
         assert isinstance(serialized["zones"], dict)
 
-        # All 5 sources should be present (3 DB-sourced + 2 auto-calculated)
-        for source in ["KDL", "VPL", "MA", "RVW", "2DVW"]:
+        # All level sources should be present (all DB-sourced from TradingView)
+        for source in ["KDL", "VPL", "RVW", "MA", "2DVW"]:
             entry = serialized["levels"][source]
             assert entry["status"] == "ok"
             assert isinstance(entry["count"], int)
             assert isinstance(entry["expected"], list)
 
-        # MA and 2DVW are fully computed — auto_calculated key, expected=[]
-        ma_entry = serialized["levels"]["MA"]
-        assert ma_entry["expected"] == []
-        assert "auto_calculated" in ma_entry
-
-        dvw_entry = serialized["levels"]["2DVW"]
-        assert dvw_entry["expected"] == []
-        assert "auto_calculated" in dvw_entry
-
-        # RVW is mixed — has both DB-sourced expected and auto_calculated
+        # RVW includes D/DAlt/W/M/Q/Y (all from TradingView)
         rvw_entry = serialized["levels"]["RVW"]
-        assert rvw_entry["expected"] == ["rvw_m", "rvw_q", "rvw_y"]
-        assert "auto_calculated" in rvw_entry
+        assert set(rvw_entry["expected"]) == {
+            "rvw_d",
+            "rvw_dalt",
+            "rvw_w",
+            "rvw_m",
+            "rvw_q",
+            "rvw_y",
+        }
+
+        # MA is DB-sourced, not auto-calculated
+        ma_entry = serialized["levels"]["MA"]
+        assert "auto_calculated" not in ma_entry
 
     def test_serialize_with_missing_levels(self):
         """Missing levels -> 'missing' key present in level entry, count < expected."""
@@ -963,9 +977,9 @@ class TestDayCheckResultFormatLog:
         assert log.startswith("Context: ")
         assert "KDL ok (6/6)" in log
         assert "VPL ok (3/3)" in log
-        assert "RVW ok (3/3)" in log
-        assert "MA auto-calculated" in log
-        assert "2DVW auto-calculated" in log
+        assert "RVW ok (6/6)" in log
+        # MA and 2DVW are now DB-sourced from TradingView, not auto-calculated
+        assert "MA auto-calculated" not in log
         assert "missing:" not in log
 
     def test_format_log_with_missing(self):

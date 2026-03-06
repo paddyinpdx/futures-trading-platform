@@ -263,8 +263,23 @@ plot(price_yearly_vwap, "Yearly VWAP", color_poly_yearly_vwap, display = display
 
 // ALERTS
 // ============================================================================
-// KERYX ALERTS: M/Q/Y VWAP only, once per day (5m or daily chart)
+// KERYX ALERTS: D/DAlt/W every 5m bar, M/Q/Y once per day
 // ============================================================================
+is_confirmed_5m = barstate.isconfirmed and is_5m_timeframe
+
+// Dynamic VWAPs: stream every confirmed 5m bar
+if is_confirmed_5m
+    if not na(price_1d_vwap)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D", price_1d_vwap, "Daily VWAP")
+        alert("RVW|" + syminfo.ticker + "|D|" + str.tostring(price_1d_vwap), alert.freq_once_per_bar)
+    if not na(price_1d_alternate_vwap) and input_show_1d_alternate_vwap
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "DAlt", price_1d_alternate_vwap, "Daily Alt VWAP")
+        alert("RVW|" + syminfo.ticker + "|DAlt|" + str.tostring(price_1d_alternate_vwap), alert.freq_once_per_bar)
+    if not na(price_weekly_vwap)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
+        alert("RVW|" + syminfo.ticker + "|W|" + str.tostring(price_weekly_vwap), alert.freq_once_per_bar)
+
+// Anchored VWAPs: once per day (5m or daily chart)
 if (is_new_day_5m or is_daily_bar)
     if not na(price_monthly_vwap)
         utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")

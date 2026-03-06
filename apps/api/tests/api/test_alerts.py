@@ -363,12 +363,10 @@ class TestAlertsHealthAPI:
                 assert "count" in health or health.get("reason") is not None
 
     @pytest.mark.asyncio
-    async def test_get_alerts_health_auto_calculated_sources(self, client):
-        """GET /alerts/check-qual-data includes auto_calculated for computed sources.
+    async def test_get_alerts_health_all_levels_db_sourced(self, client):
+        """GET /alerts/check-qual-data shows all level sources as DB-sourced.
 
-        MA is mixed — D8EMA is auto-calculated, D21EMA/D50SMA/D200SMA are DB-sourced.
-        2DVW is fully computed. RVW is mixed — it has both DB-sourced (m, q, y) and
-        auto-calculated (rvw_d, rvw_dalt, rvw_w) levels.
+        All daily MAs and VWAPs are now streamed from TradingView — no auto_calculated.
         """
         response = await client.get("alerts/check-qual-data")
 
@@ -376,22 +374,17 @@ class TestAlertsHealthAPI:
         data = response.json()
         levels = data["levels"]
 
-        # MA is mixed: D8EMA auto-calculated, D21EMA/D50SMA/D200SMA DB-sourced
+        # MA is fully DB-sourced (D8EMA, D21EMA, D50SMA, D200SMA from TV)
         assert "MA" in levels
         ma = levels["MA"]
-        assert "auto_calculated" in ma
-        assert "D8EMA" in ma["auto_calculated"]
+        assert ma.get("auto_calculated") is None
 
-        # 2DVW should be fully auto-calculated
+        # 2DVW is DB-sourced (streamed from TV)
         assert "2DVW" in levels
         dvw = levels["2DVW"]
-        assert dvw["status"] == "ok"
-        assert "auto_calculated" in dvw
-        assert "2dvw" in dvw["auto_calculated"]
+        assert dvw.get("auto_calculated") is None
 
-        # RVW should have both expected (DB-sourced) and auto_calculated
+        # RVW is fully DB-sourced (D/DAlt/W streamed every 5m, M/Q/Y daily)
         assert "RVW" in levels
         rvw = levels["RVW"]
-        assert "auto_calculated" in rvw
-        assert "rvw_d" in rvw["auto_calculated"]
-        assert "rvw_w" in rvw["auto_calculated"]
+        assert rvw.get("auto_calculated") is None

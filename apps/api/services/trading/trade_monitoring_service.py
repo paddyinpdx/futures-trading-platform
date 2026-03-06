@@ -751,105 +751,15 @@ class TradeMonitoringService:
                 return value
             return None
 
-        # Live mode — query DB for TV-sourced value first
+        # Live mode — query DB for TV-sourced value
         level = await self.repos.levels.get_level_by_name(ticker, level_name)
         if level:
             value = float(level["price"])
             log_debug(f"VWAP check using DB {ticker} {level_name}: {value:.2f}")
             return value
 
-        # Live compute fallback from DB prices with volume
-        computed = await self._compute_vwap_from_db_prices(ticker, level_name)
-        if computed is not None:
-            log_debug(f"VWAP check using computed {ticker} {level_name}: {computed:.2f}")
-            return computed
-
         log_debug(f"No VWAP level found for {ticker} {level_name}")
         return None
-
-    async def _compute_vwap_from_db_prices(
-        self,
-        ticker: str,
-        level_name: str,
-    ) -> Optional[float]:
-        """
-        Compute VWAP from today's price+volume data in DB (live mode fallback).
-
-        Results are cached with a 5-second TTL since VWAP changes with every trade.
-        """
-        from datetime import timedelta
-
-        from context.time import _VWAP_LEVEL_MAP
-        from utils.indicators import compute_vwap, compute_vwap_2d, get_vwap_anchor_resets
-
-        # Check cache first (reuse _ema_cache with a string key)
-        cache_key = (ticker, level_name, 0)  # 0 as dummy period
-        now = datetime.now(self.tz)
-        cached = self._ema_cache.get(cache_key)
-        if cached is not None:
-            value, expiry = cached
-            if now < expiry:
-                return value
-
-        # Determine anchor type from level name
-        vwap_def = _VWAP_LEVEL_MAP.get(level_name)
-        if not vwap_def:
-            return None
-
-        anchor_type, band = vwap_def
-        today = now.date()
-
-        # Load today's prices with volume (and yesterday for 2DVW)
-        if anchor_type == "2d":
-            days_back = 2
-        elif anchor_type == "w":
-            days_back = 7
-        else:
-            days_back = 1
-        all_bars: list[tuple[datetime, float, int]] = []
-        for days_ago in range(days_back, -1, -1):
-            target_date = today - timedelta(days=days_ago)
-            price_rows = await self.repos.prices.get_prices_for_date(
-                ticker, target_date, timezone=str(self.tz)
-            )
-            for row in price_rows:
-                vol = row.get("volume")
-                if vol is not None and vol > 0:
-                    all_bars.append((row["timestamp"], row["price"], vol))
-
-        if not all_bars:
-            return None
-
-        if anchor_type == "2d":
-            # Rolling 2-session VWAP: use every session reset (dalt) + dedicated function
-            anchor_resets = get_vwap_anchor_resets(all_bars[0][0], all_bars[-1][0], "dalt")
-        else:
-            anchor_resets = get_vwap_anchor_resets(all_bars[0][0], all_bars[-1][0], anchor_type)
-
-        if band is None:
-            # Plain VWAP
-            if anchor_type == "2d":
-                vwap_series = compute_vwap_2d(all_bars, anchor_resets)
-            else:
-                vwap_series = compute_vwap(all_bars, anchor_resets)
-            if not vwap_series:
-                return None
-            result = vwap_series[-1][1]
-        else:
-            # Band
-            from utils.indicators import compute_vwap_bands
-
-            mult = float(band.lstrip("+-"))
-            is_upper = band.startswith("+")
-            bands_result = compute_vwap_bands(all_bars, anchor_resets, [mult])
-            if mult not in bands_result or not bands_result[mult]:
-                return None
-            last_entry = bands_result[mult][-1]
-            result = last_entry[1] if is_upper else last_entry[2]
-
-        # Cache with 5s TTL
-        self._ema_cache[cache_key] = (result, now + timedelta(seconds=5))
-        return result
 
     def _parse_time(self, time_str: str) -> time:
         """Parse time string (HH:MM) to time object."""

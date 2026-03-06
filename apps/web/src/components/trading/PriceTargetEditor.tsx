@@ -7,12 +7,20 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { AlertTriangle, Check, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-/** RTH session levels are stored day N but relevant for day N+1 */
-const RTH_SESSION_LEVELS = new Set([
+/** Prior-day levels: stored on day N but relevant for trading on day N+1.
+ *  Mirrors PRIOR_DAY_LEVELS in constants/levels.py. */
+const PRIOR_DAY_LEVELS = new Set([
   'prior_rth_high',
   'prior_rth_low',
   'settlement',
   'prior_halfback',
+  'poc',
+  'vah',
+  'val',
+  'D8EMA',
+  'D21EMA',
+  'D50SMA',
+  'D200SMA',
 ])
 
 function isLevelStale(level: { name: string; timestamp: string }): boolean {
@@ -23,8 +31,8 @@ function isLevelStale(level: { name: string; timestamp: string }): boolean {
   const todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate())
   const diffDays = Math.round((todayDay.getTime() - levelDay.getTime()) / 86_400_000)
 
-  if (RTH_SESSION_LEVELS.has(level.name)) {
-    // RTH session levels: allow today or up to 3 days ago (covers weekends)
+  if (PRIOR_DAY_LEVELS.has(level.name)) {
+    // Prior-day levels: allow today or up to 3 days ago (covers weekends)
     return diffDays > 3
   }
   // All other levels must be from today
@@ -252,6 +260,7 @@ export function PriceTargetEditor({
     const INTRADAY_MA_PATTERN = /^\d+m\d+/i
     const editPrices = initialTargetPrices.current
     return levels.filter(l => {
+      if (l.name === 'prior_rth_close') return false
       if (INTRADAY_MA_PATTERN.test(l.name)) return false
       // Always include levels matching existing targets being edited
       const rounded = Math.round(l.price * 100) / 100
@@ -484,6 +493,12 @@ export function PriceTargetEditor({
                                 month: 'short',
                                 day: 'numeric',
                               })
+                                + ' '
+                                + new Date(level.timestamp).toLocaleTimeString('en-US', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  hour12: false,
+                                })
                               : level.source}
                           </div>
                         </div>

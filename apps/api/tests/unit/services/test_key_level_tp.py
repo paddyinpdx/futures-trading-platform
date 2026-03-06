@@ -436,12 +436,12 @@ class TestLevelFreshness:
         assert result is not None
         assert result["level_name"] == "poc"
 
-    # --- Tier 1: Daily MAs ---
+    # --- Non-prior-day levels (stale if from yesterday) ---
 
-    def test_stale_d8ema_is_skipped(self):
-        """D8EMA from yesterday should be excluded."""
+    def test_stale_non_prior_day_level_is_skipped(self):
+        """rvw_w from yesterday should be excluded (not a prior-day level)."""
         levels = {
-            "D8EMA": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+            "rvw_w": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -678,7 +678,7 @@ class TestLevelFreshness:
     def test_stale_levels_skipped_fresh_ones_used(self):
         """Mix of stale and fresh: only fresh levels should be candidates."""
         levels = {
-            "D8EMA": _make_level(
+            "rvw_w": _make_level(
                 6040.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
             ),  # Stale
             "prior_rth_high": _make_level(
@@ -694,15 +694,15 @@ class TestLevelFreshness:
             current_date=TODAY,
         )
         assert result is not None
-        assert result["level_name"] == "prior_rth_high"  # D8EMA (stale) skipped
+        assert result["level_name"] == "prior_rth_high"  # rvw_w (stale) skipped
 
-    def test_all_non_rth_levels_stale_returns_none(self):
-        """When every non-RTH level is stale, no target can be resolved."""
+    def test_all_non_prior_day_levels_stale_returns_none(self):
+        """When every non-prior-day level is stale, no target can be resolved."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
-            "D8EMA": _make_level(6050.0, dt=stale_dt),
+            "rvw_w": _make_level(6050.0, dt=stale_dt),
             "rvw_d": _make_level(6070.0, dt=stale_dt),
-            "rvw_w": _make_level(6080.0, dt=stale_dt),
+            "on_high": _make_level(6080.0, dt=stale_dt),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -718,10 +718,10 @@ class TestLevelFreshness:
         """RTH levels from prev trading day stay fresh when other levels are stale."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
-            "D8EMA": _make_level(6050.0, dt=stale_dt),
+            "rvw_w": _make_level(6050.0, dt=stale_dt),
             "prior_rth_high": _make_level(6060.0, dt=stale_dt),
             "rvw_d": _make_level(6070.0, dt=stale_dt),
-            "poc": _make_level(6080.0, dt=stale_dt),
+            "on_high": _make_level(6080.0, dt=stale_dt),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -738,7 +738,7 @@ class TestLevelFreshness:
         """FVG boundary is used when all non-RTH regular levels are stale."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
-            "D8EMA": _make_level(6050.0, dt=stale_dt),
+            "rvw_w": _make_level(6050.0, dt=stale_dt),
             "on_high": _make_level(6060.0, dt=stale_dt),
         }
         zones = [_make_zone("supply", 6055.0, 6050.0, dt=stale_dt)]
@@ -1198,10 +1198,10 @@ class TestCongestion:
         assert reason is not None
         assert "poc" in reason["reason"]
 
-    def test_stale_ema_not_counted(self):
-        """Stale D8EMA (yesterday) should not trigger congestion."""
+    def test_stale_non_prior_day_not_counted(self):
+        """Stale rvw_w (yesterday, not a prior-day level) should not trigger congestion."""
         levels = {
-            "D8EMA": _make_level(6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+            "rvw_w": _make_level(6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
         reason = check_congestion(
             levels=levels,
@@ -1261,11 +1261,11 @@ class TestCongestion:
         assert "prior_rth_high" in reason["reason"]
 
     def test_mix_stale_fresh_only_fresh_evaluated(self):
-        """Stale Tier 1 + fresh single Tier 3 → no block (stale dropped, single T3 passes)."""
+        """Stale Tier 3 + fresh single Tier 3 → no block (stale dropped, single T3 passes)."""
         levels = {
-            "D8EMA": _make_level(
+            "rvw_w": _make_level(
                 6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
-            ),  # Stale T1
+            ),  # Stale T3
             "on_high": _make_level(6038.0),  # Fresh T3 (default date is today)
         }
         reason = check_congestion(
@@ -1274,15 +1274,15 @@ class TestCongestion:
             reference_price=6030.0,
             current_date=TODAY,
         )
-        assert reason is None  # D8EMA dropped, single T3 doesn't block
+        assert reason is None  # rvw_w dropped, single T3 doesn't block
 
-    def test_all_non_rth_stale_returns_none(self):
-        """When every non-RTH level is stale, congestion returns None."""
+    def test_all_non_prior_day_stale_returns_none(self):
+        """When every non-prior-day level is stale, congestion returns None."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
-            "D8EMA": _make_level(6035.0, dt=stale_dt),
+            "rvw_w": _make_level(6035.0, dt=stale_dt),
             "rvw_d": _make_level(6040.0, dt=stale_dt),
-            "poc": _make_level(6042.0, dt=stale_dt),
+            "on_high": _make_level(6042.0, dt=stale_dt),
         }
         reason = check_congestion(
             levels=levels,
@@ -1296,10 +1296,10 @@ class TestCongestion:
         """RTH level from prev day is fresh, triggers congestion among stale non-RTH."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
-            "D8EMA": _make_level(6035.0, dt=stale_dt),
+            "rvw_w": _make_level(6035.0, dt=stale_dt),
             "prior_rth_high": _make_level(6038.0, dt=stale_dt),
             "rvw_d": _make_level(6040.0, dt=stale_dt),
-            "poc": _make_level(6042.0, dt=stale_dt),
+            "on_high": _make_level(6042.0, dt=stale_dt),
         }
         reason = check_congestion(
             levels=levels,
@@ -1314,7 +1314,7 @@ class TestCongestion:
         """FVG boundary (exempt from freshness) should still block even when all regular levels stale."""
         stale_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         levels = {
-            "D8EMA": _make_level(6035.0, dt=stale_dt),  # Stale, dropped
+            "rvw_w": _make_level(6035.0, dt=stale_dt),  # Stale, dropped
         }
         zones = [_make_zone("supply", 6040.0, 6035.0, dt=stale_dt)]  # FVG boundary 5 pts above
         reason = check_congestion(
@@ -1615,10 +1615,10 @@ class TestBuildOpposingCandidates:
         assert len(candidates) == 1
         assert candidates[0][0] == "poc"
 
-    def test_stale_ema_excluded(self):
-        """Stale D8EMA (yesterday) should be excluded from candidates."""
+    def test_stale_non_prior_day_excluded(self):
+        """Stale rvw_w (yesterday, not a prior-day level) should be excluded from candidates."""
         levels = {
-            "D8EMA": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+            "rvw_w": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 0
@@ -1663,9 +1663,9 @@ class TestBuildOpposingCandidates:
         stale = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         fresh = datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)
         levels = {
-            "D8EMA": _make_level(6040.0, dt=stale),  # Tier 1, stale
+            "rvw_w": _make_level(6040.0, dt=stale),  # Tier 3, stale
             "prior_rth_high": _make_level(6050.0, dt=fresh),  # Tier 2, fresh
-            "rvw_d": _make_level(6060.0, dt=stale),  # Tier 4, stale
+            "rvw_d": _make_level(6060.0, dt=stale),  # Tier 3, stale
             "on_high": _make_level(6070.0, dt=fresh),  # Tier 3, fresh
         }
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
@@ -2234,10 +2234,10 @@ class TestIsLevelFreshForDate:
         created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         assert not is_level_fresh_for_date("rvw_w", created, date(2026, 2, 18), "MES")
 
-    def test_d8ema_from_yesterday_stale(self):
-        """D8EMA from yesterday → stale (no day-shift)."""
+    def test_d8ema_from_yesterday_fresh(self):
+        """D8EMA from yesterday → fresh (prior-day level with day-shift)."""
         created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
-        assert not is_level_fresh_for_date("D8EMA", created, date(2026, 2, 18), "MES")
+        assert is_level_fresh_for_date("D8EMA", created, date(2026, 2, 18), "MES")
 
     def test_rvw_d_from_yesterday_stale(self):
         """rvw_d from yesterday → stale (no day-shift)."""

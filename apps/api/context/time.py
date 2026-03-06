@@ -115,22 +115,6 @@ def get_cache_stats() -> CacheStatsDict:
     )
 
 
-# Mapping from VWAP level name → (anchor_type, band_or_None)
-# Used by TimeContext.get_level() and TradeMonitoringService._compute_vwap_from_db_prices()
-_VWAP_LEVEL_MAP: dict[str, tuple[str, Optional[str]]] = {
-    "rvw_d": ("d", None),
-    "rvw_dalt": ("dalt", None),
-    "rvw_w": ("w", None),
-    "2dvw": ("2d", None),
-    "rvw_dp1": ("d", "+1"),
-    "rvw_dp2": ("d", "+2"),
-    "rvw_dp3": ("d", "+3"),
-    "rvw_dm1": ("d", "-1"),
-    "rvw_dm2": ("d", "-2"),
-    "rvw_dm3": ("d", "-3"),
-}
-
-
 @dataclass(kw_only=True)
 class TimeContext:
     """
@@ -292,15 +276,6 @@ class TimeContext:
             if idx >= 0:
                 return self._levels_by_name[name][idx][1]
 
-        # Fall back to computed VWAP if this is a VWAP level name
-        vwap_def = _VWAP_LEVEL_MAP.get(name)
-        if vwap_def and self.price_volumes:
-            anchor_type, band = vwap_def
-            if band is None:
-                return self.get_computed_vwap(ticker, anchor_type)
-            else:
-                return self.get_computed_vwap_band(ticker, anchor_type, band)
-
         return None
 
     def get_level_at(self, ts: datetime, ticker: str, name: str) -> Optional[float]:
@@ -358,24 +333,6 @@ class TimeContext:
                     created_at=ts,
                     ticker=ticker,
                 )
-
-        # Inject computed VWAP levels (tiered levels used by KL TP resolution)
-        _VWAP_LEVEL_DEFS: list[tuple[str, str, str]] = [
-            ("rvw_d", "d", "Daily VWAP"),
-            ("rvw_dalt", "dalt", "Daily Alt VWAP"),
-            ("rvw_w", "w", "Weekly VWAP"),
-            ("2dvw", "2d", "2-Day VWAP"),
-        ]
-        if self.price_volumes:
-            for level_name, anchor_type, display_name in _VWAP_LEVEL_DEFS:
-                vwap_val = self.get_computed_vwap(ticker, anchor_type)
-                if vwap_val is not None:
-                    result[level_name] = LevelLookupDict(
-                        price=vwap_val,
-                        display_name=display_name,
-                        created_at=self.current_time,
-                        ticker=ticker,
-                    )
 
         return result
 
@@ -664,71 +621,6 @@ class TimeContext:
             return None
         return series[idx][1]
 
-    def get_computed_vwap(self, ticker: str, anchor_type: str) -> Optional[float]:
-        """
-        Compute VWAP from pre-loaded price+volume data and return value at current_time.
-
-        Lazily computes and caches the full VWAP series. Subsequent lookups
-        are a simple bisect-based search in the cached series.
-
-        Args:
-            ticker: Ticker symbol (must match context ticker)
-            anchor_type: "d" (daily), "dalt" (daily alt), "w" (weekly), "2d" (2-day)
-
-        Returns:
-            VWAP value at current_time, or None if insufficient data
-        """
-        if ticker != self.ticker:
-            return None
-
-        if not self.current_time or not self.prices or not self.price_volumes:
-            return None
-
-        from utils.indicators import compute_vwap, compute_vwap_2d, get_vwap_anchor_resets
-
-        cache_key = f"vwap_{anchor_type}"
-
-        if cache_key not in self._computed_emas:
-            # For 2DVW, include warmup prices (previous session)
-            if anchor_type in ("2d", "w") and self.warmup_prices and self.warmup_price_volumes:
-                all_prices = self.warmup_prices + self.prices
-                all_volumes = self.warmup_price_volumes + self.price_volumes
-            else:
-                all_prices = self.prices
-                all_volumes = self.price_volumes
-
-            # Build (timestamp, price, volume) bars
-            bars: list[tuple[datetime, float, int]] = []
-            for i, (ts, price) in enumerate(all_prices):
-                vol = all_volumes[i] if i < len(all_volumes) else None
-                if vol is not None and vol > 0:
-                    bars.append((ts, price, vol))
-
-            if not bars:
-                return None
-
-            if anchor_type == "2d":
-                # Rolling 2-session VWAP: use every session reset (dalt) + dedicated function
-                session_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], "dalt")
-                vwap_series = compute_vwap_2d(bars, session_resets)
-            else:
-                anchor_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], anchor_type)
-                vwap_series = compute_vwap(bars, anchor_resets)
-
-            ts_list: list[datetime] = [ts for ts, _ in vwap_series]
-            self._computed_emas[cache_key] = vwap_series
-            self._computed_emas_ts[cache_key] = ts_list
-
-        series = self._computed_emas[cache_key]
-        if not series:
-            return None
-
-        ts_list = self._computed_emas_ts[cache_key]
-        idx = bisect_right(ts_list, self.current_time) - 1
-        if idx < 0:
-            return None
-        return series[idx][1]
-
     def get_computed_conviction_fading(self, ticker: str) -> tuple[Optional[bool], Optional[bool]]:
         """
         Compute conviction fading from pre-loaded price data at current_time.
@@ -836,87 +728,14 @@ class TimeContext:
 
         return detail_list[idx]
 
-    def get_computed_vwap_band(self, ticker: str, anchor_type: str, band: str) -> Optional[float]:
-        """
-        Get VWAP std dev band value at current_time.
-
-        Args:
-            ticker: Ticker symbol
-            anchor_type: "d" (daily), "dalt" (daily alt). "2d" not supported
-                        (TV doesn't provide 2DVW bands; would need compute_vwap_2d_bands).
-            band: Band identifier: "+1", "+2", "+3", "-1", "-2", "-3"
-
-        Returns:
-            Band value at current_time, or None if insufficient data
-        """
-        if ticker != self.ticker:
-            return None
-
-        if not self.current_time or not self.prices or not self.price_volumes:
-            return None
-
-        # Parse band: "+1" → multiplier=1.0, upper; "-2" → multiplier=2.0, lower
-        try:
-            mult = float(band.lstrip("+-"))
-        except ValueError:
-            return None
-        is_upper = band.startswith("+")
-
-        from utils.indicators import compute_vwap_bands, get_vwap_anchor_resets
-
-        # Cache key per (anchor_type, multiplier, direction)
-        direction = "p" if is_upper else "m"
-        cache_key = f"vwap_{anchor_type}_{direction}{int(mult)}"
-
-        if cache_key not in self._computed_emas:
-            all_prices = self.prices
-            all_volumes = self.price_volumes
-
-            bars: list[tuple[datetime, float, int]] = []
-            for i, (ts, price) in enumerate(all_prices):
-                vol = all_volumes[i] if i < len(all_volumes) else None
-                if vol is not None and vol > 0:
-                    bars.append((ts, price, vol))
-
-            if not bars:
-                return None
-
-            anchor_resets = get_vwap_anchor_resets(bars[0][0], bars[-1][0], anchor_type)
-            bands = compute_vwap_bands(bars, anchor_resets, [mult])
-
-            if mult not in bands:
-                return None
-
-            band_data = bands[mult]
-            # band_data is [(timestamp, upper, lower)]
-            series: list[tuple[datetime, float]] = [
-                (ts, upper if is_upper else lower) for ts, upper, lower in band_data
-            ]
-            ts_list: list[datetime] = [ts for ts, _ in series]
-
-            self._computed_emas[cache_key] = series
-            self._computed_emas_ts[cache_key] = ts_list
-
-        series = self._computed_emas[cache_key]
-        if not series:
-            return None
-
-        ts_list = self._computed_emas_ts[cache_key]
-        idx = bisect_right(ts_list, self.current_time) - 1
-        if idx < 0:
-            return None
-        return series[idx][1]
-
 
 # =============================================================================
 # MA Level Definitions — computed from price data, not DB
 # =============================================================================
 
 # Daily MAs: computed from daily_closes, injected into levels at session start
-DAILY_MA_DEFINITIONS: list[tuple[str, int, str, str]] = [
-    # (name, period, indicator_type, display_name)
-    ("D8EMA", 8, "EMA", "Daily 8 EMA"),
-]
+# All daily MAs (D8EMA, D21EMA, D50SMA, D200SMA) are now DB-sourced from TradingView.
+DAILY_MA_DEFINITIONS: list[tuple[str, int, str, str]] = []
 
 # Intraday MAs: computed from tick data via get_computed_ema/get_computed_sma
 # These don't need injection into levels (used only by _get_ema_level for exit checks)
@@ -1123,12 +942,6 @@ async def load_time_context(
             levels.extend(daily_ma_levels)
             # Re-sort by timestamp to maintain chronological order
             levels.sort(key=lambda l: l["timestamp"])
-
-    # Remove DB-sourced VWAP levels — computed VWAP values replace stale TV snapshots.
-    # Weekly/monthly/quarterly/yearly VWAPs stay from TV (not computed locally).
-    from constants.levels import COMPUTED_VWAP_LEVELS
-
-    levels = [l for l in levels if l["name"] not in COMPUTED_VWAP_LEVELS]
 
     # Load zones — include zones from prior days that are still active
     # (matches live behavior: all non-invalidated zones are visible)
@@ -1416,9 +1229,6 @@ async def compute_ma_levels_for_date(
         build_candles_from_ticks,
         compute_ema,
         compute_sma,
-        compute_vwap,
-        compute_vwap_2d,
-        get_vwap_anchor_resets,
         parse_timeframe_minutes,
     )
 
@@ -1448,7 +1258,7 @@ async def compute_ma_levels_for_date(
     day_start, day_end = date_to_utc_range(target_date, tz)
     day_prices_raw = await db_pool.fetch(
         """
-        SELECT price, created_at as timestamp, volume
+        SELECT price, created_at as timestamp
         FROM prices
         WHERE ticker = $1
           AND created_at >= $2 AND created_at < $3
@@ -1460,7 +1270,6 @@ async def compute_ma_levels_for_date(
         day_end,
     )
     day_prices = [(row["timestamp"], float(row["price"])) for row in day_prices_raw]
-    day_volumes: list[Optional[int]] = [row["volume"] for row in day_prices_raw]
     all_prices = warmup_prices + day_prices if warmup_prices else day_prices
 
     if all_prices:
@@ -1496,48 +1305,7 @@ async def compute_ma_levels_for_date(
                     }
                 )
 
-    # Compute VWAPs from price+volume data
-    # Build bars: combine warmup + day prices with volumes, filtering volume > 0
-    warmup_vols = _warmup_vols if _warmup_vols else []
-    all_bars: list[tuple[datetime, float, int]] = []
-    for i, (ts, price) in enumerate(warmup_prices if warmup_prices else []):
-        raw_vol = warmup_vols[i] if i < len(warmup_vols) else None
-        if raw_vol is not None and raw_vol > 0:
-            all_bars.append((ts, price, raw_vol))
-    for i, (ts, price) in enumerate(day_prices):
-        raw_vol = day_volumes[i] if i < len(day_volumes) else None
-        if raw_vol is not None and raw_vol > 0:
-            all_bars.append((ts, price, raw_vol))
-
-    if all_bars:
-        _VWAP_DEFS: list[tuple[str, str, str, str]] = [
-            ("rvw_d", "d", "Daily VWAP", "RVW"),
-            ("rvw_dalt", "dalt", "Daily Alt VWAP", "RVW"),
-            ("rvw_w", "w", "Weekly VWAP", "RVW"),
-            ("2dvw", "2d", "2-Day VWAP", "2DVW"),
-        ]
-        bar_start = all_bars[0][0]
-        bar_end = all_bars[-1][0]
-
-        for vwap_name, anchor_type, vwap_display, source in _VWAP_DEFS:
-            if anchor_type == "2d":
-                # 2DVW uses session resets (dalt anchors) and compute_vwap_2d
-                session_resets = get_vwap_anchor_resets(bar_start, bar_end, "dalt")
-                vwap_series = compute_vwap_2d(all_bars, session_resets)
-            else:
-                anchor_resets = get_vwap_anchor_resets(bar_start, bar_end, anchor_type)
-                vwap_series = compute_vwap(all_bars, anchor_resets)
-
-            if vwap_series:
-                last_ts, last_val = vwap_series[-1]
-                results.append(
-                    {
-                        "name": vwap_name,
-                        "display_name": vwap_display,
-                        "price": round(last_val, 2),
-                        "source": source,
-                        "timestamp": last_ts,
-                    }
-                )
+    # VWAPs (rvw_d, rvw_dalt, rvw_w, 2dvw) are now streamed from TradingView
+    # every 5m bar and stored in the levels table. No local computation needed.
 
     return results

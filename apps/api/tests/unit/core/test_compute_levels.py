@@ -78,44 +78,28 @@ class TestComputeMaLevelsForDate:
         assert "5m8EMA" in names, f"5m8EMA missing from computed levels: {names}"
 
     @pytest.mark.asyncio
-    async def test_returns_vwaps_when_volume_present(self, db):
-        """VWAPs should compute when price data includes volume > 0."""
+    async def test_vwaps_not_computed(self, db):
+        """VWAPs are DB-sourced from TradingView, not computed locally."""
         await _insert_prices(db, with_volume=True)
-
-        results = await compute_ma_levels_for_date(db, "MES", TEST_DATE)
-
-        names = {r["name"] for r in results}
-        # Daily VWAP should always compute when volume data exists
-        assert "rvw_d" in names, f"Daily VWAP (rvw_d) missing from: {names}"
-
-    @pytest.mark.asyncio
-    async def test_no_vwaps_without_volume(self, db):
-        """VWAPs should NOT appear when prices have no volume data."""
-        await _insert_prices(db, with_volume=False)
 
         results = await compute_ma_levels_for_date(db, "MES", TEST_DATE)
 
         vwap_names = {"rvw_d", "rvw_dalt", "rvw_w", "2dvw"}
         computed_names = {r["name"] for r in results}
         computed_vwaps = vwap_names & computed_names
-        assert len(computed_vwaps) == 0, f"VWAPs computed without volume data: {computed_vwaps}"
+        assert len(computed_vwaps) == 0, f"VWAPs should not be computed: {computed_vwaps}"
 
     @pytest.mark.asyncio
-    async def test_vwap_levels_have_correct_source(self, db):
-        """VWAP levels should have source 'RVW' or '2DVW'."""
-        await _insert_prices(db, with_volume=True)
+    async def test_daily_mas_not_computed(self, db):
+        """Daily MAs (D8EMA, D21EMA, etc.) are DB-sourced from TradingView, not computed."""
+        await _insert_prices(db, with_volume=False)
 
         results = await compute_ma_levels_for_date(db, "MES", TEST_DATE)
 
-        for level in results:
-            if level["name"] in {"rvw_d", "rvw_dalt", "rvw_w"}:
-                assert level["source"] == "RVW", (
-                    f"{level['name']} has source {level['source']}, expected 'RVW'"
-                )
-            elif level["name"] == "2dvw":
-                assert level["source"] == "2DVW", (
-                    f"2dvw has source {level['source']}, expected '2DVW'"
-                )
+        daily_ma_names = {"D8EMA", "D21EMA", "D50SMA", "D200SMA"}
+        computed_names = {r["name"] for r in results}
+        computed_daily = daily_ma_names & computed_names
+        assert len(computed_daily) == 0, f"Daily MAs should not be computed: {computed_daily}"
 
     @pytest.mark.asyncio
     async def test_ma_levels_have_correct_source(self, db):
