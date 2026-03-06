@@ -267,8 +267,8 @@ class TestFVGREVStopLossDerivation:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None, "FVGREV trade must have exit_settings"
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(7.0), (
-                f"Expected 7.0 (|6912-6905|), got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6905.0), (
+                f"Expected 6905.0 (6912-7), got {exit_settings['stop_loss']['price']}"
             )
 
         finally:
@@ -328,9 +328,9 @@ class TestFVGREVStopLossDerivation:
                 "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(15.0), (
-                f"Extreme (7) <= profile (15), expected profile stop 15.0, "
-                f"got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6897.0), (
+                f"Extreme (7) <= profile (15), expected stop price 6897.0 (6912-15), "
+                f"got {exit_settings['stop_loss']['price']}"
             )
 
         finally:
@@ -363,9 +363,9 @@ class TestFVGREVStopLossDerivation:
                 "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(20.0), (
-                f"Extreme (20) == profile (20), expected 20.0, "
-                f"got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6892.0), (
+                f"Extreme (20) == profile (20), expected stop price 6892.0 (6912-20), "
+                f"got {exit_settings['stop_loss']['price']}"
             )
 
         finally:
@@ -397,8 +397,8 @@ class TestFVGREVStopLossDerivation:
                 "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(7.0), (
-                f"Expected 7.0 (|6088-6095|), got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6095.0), (
+                f"Expected 6095.0 (6088+7), got {exit_settings['stop_loss']['price']}"
             )
 
         finally:
@@ -515,7 +515,7 @@ class TestFVGREVStopLossDerivation:
                     status, opened_at, trade_alert_qualification_id,
                     exit_settings
                 ) VALUES ($1, 'MES', 'long', $2, 'Backtest', 'open', NOW(), $3,
-                          '{"stop_loss": {"initial": 5}}')
+                          '{"stop_loss": {"price": 6895}}')
                 """,
                 existing_trade_id,
                 Decimal("6900.0"),
@@ -599,9 +599,9 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(10.0), (
-                f"Extreme (5) <= profile (10), expected profile stop 10.0, "
-                f"got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6040.0), (
+                f"Extreme (5) <= profile (10), expected stop price 6040.0 (6050-10), "
+                f"got {exit_settings['stop_loss']['price']}"
             )
 
         finally:
@@ -668,8 +668,8 @@ class TestRevAlertStop:
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
             # Profile stop (10) should NOT be tightened because use_alert_stop is not set
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(10.0), (
-                f"Expected profile stop 10.0 (use_alert_stop not set), got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6040.0), (
+                f"Expected stop price 6040.0 (6050-10, use_alert_stop not set), got {exit_settings['stop_loss']['price']}"
             )
 
         finally:
@@ -704,8 +704,8 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(7.0), (
-                f"No profile stop, expected extreme (7.0), got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6043.0), (
+                f"No profile stop, expected stop price 6043.0 (6050-7), got {exit_settings['stop_loss']['price']}"
             )
 
         finally:
@@ -740,9 +740,9 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss"]["initial"] == pytest.approx(10.0), (
-                f"Bearish extreme (6) <= profile (10), expected profile 10.0, "
-                f"got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(6090.0), (
+                f"Bearish extreme (6) <= profile (10), expected stop price 6090.0 (6080+10), "
+                f"got {exit_settings['stop_loss']['price']}"
             )
 
         finally:

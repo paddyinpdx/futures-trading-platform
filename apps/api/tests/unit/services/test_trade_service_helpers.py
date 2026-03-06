@@ -324,7 +324,7 @@ class TestPartialCloseTrade:
 
         exit_settings = json.dumps(
             {
-                "stop_loss": {"initial": 20.0},
+                "stop_loss": {"price": 6930.0},
                 "targets": [
                     {
                         "points": 20.0,
@@ -368,7 +368,7 @@ class TestPartialCloseTrade:
         targets = es.get("targets", [])
         assert targets[0]["status"] == "filled", "D50EMA target should be marked filled"
         assert targets[1]["status"] == "pending", "remainder should still be pending"
-        assert es.get("stop_loss", {}).get("initial") == 20.0
+        assert es.get("stop_loss", {}).get("price") == 6930.0
 
     @pytest.mark.asyncio
     async def test_non_tp_exit_preserves_targets(self, db):
@@ -377,7 +377,7 @@ class TestPartialCloseTrade:
 
         exit_settings = json.dumps(
             {
-                "stop_loss": {"initial": 20.0},
+                "stop_loss": {"price": 6930.0},
                 "targets": [
                     {
                         "points": 20.0,

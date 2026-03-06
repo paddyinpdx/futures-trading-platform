@@ -13,6 +13,7 @@ Uses real database (db_pool fixture), real TradeService.
 Only mock: price_provider, ProfileConfigService.
 """
 
+import json
 from datetime import datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -123,7 +124,15 @@ async def _insert_trade_with_source(
         opened_at,
         backtest_run_id,
         qual_id,
-        '{"stop_loss": {"initial": 10}}',
+        json.dumps(
+            {
+                "stop_loss": {
+                    "price": entry_price + 10
+                    if direction in ("short", "bearish")
+                    else entry_price - 10
+                }
+            }
+        ),
     )
     return trade_id, alert_id, qual_id
 

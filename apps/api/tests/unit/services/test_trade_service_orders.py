@@ -492,13 +492,12 @@ class TestCheckAndApplyExitsBrokerIntegration:
         )
         mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
 
-        # Trigger tighter stop at 5 points from entry
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0)]
+        # Trigger tighter stop — absolute stop price (entry 6050 - 5 pts = 6045)
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 6045.0)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await service.check_and_apply_exits(ticker="MES", current_price=6055.0)
 
-        # Should modify stop to entry - 5 = 6045.0
         mock_ibkr.modify_stop_order.assert_called_once_with(200, 6045.0)
 
     @pytest.mark.asyncio
@@ -515,12 +514,12 @@ class TestCheckAndApplyExitsBrokerIntegration:
         )
         mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
 
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 3.0)]
+        # Short: stop = entry + 3 pts = 6053.0
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 6053.0)]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await service.check_and_apply_exits(ticker="MES", current_price=6045.0)
 
-        # Short: stop = entry + stop_points = 6053.0
         mock_ibkr.modify_stop_order.assert_called_once_with(201, 6053.0)
 
     @pytest.mark.asyncio
@@ -529,7 +528,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
     ):
         """Paper mode → no broker modification."""
         trade_id = uuid4()
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0)]
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 6045.0)]
         paper_service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await paper_service.check_and_apply_exits(ticker="MES", current_price=6055.0)
@@ -585,28 +584,29 @@ class TestCheckLiveOrders:
 
     @pytest.mark.asyncio
     async def test_fill_correction_modifies_stop(self, service, mock_repos, mock_ibkr):
-        """Fill price correction → recalculates and modifies broker stop."""
+        """Fill price correction → shifts stop by same delta as entry correction."""
         trade = make_trade(
             entry_order_id="500",
             stop_order_id="501",
             entry_price=6050.0,
-            exit_settings={"stop_loss": {"initial": 10.0}},
+            exit_settings={"stop_loss": {"price": 6040.0}},
         )
         updated_trade = make_trade(
             entry_order_id="500",
             stop_order_id="501",
             entry_price=6050.50,
-            exit_settings={"stop_loss": {"initial": 10.0}},
+            exit_settings={"stop_loss": {"price": 6040.0}},
         )
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
         mock_repos.trades.update_entry_price = AsyncMock(return_value=updated_trade)
+        mock_repos.trades.update_trade_stop_price = AsyncMock(return_value=None)
         mock_ibkr.get_order_status = AsyncMock(
             return_value={"status": "Filled", "avgFillPrice": 6050.50, "filled": 1, "remaining": 0}
         )
 
         await service.check_live_orders("MES")
 
-        # Stop should be recalculated: 6050.50 - 10 = 6040.50
+        # Stop shifted by +0.50 (same delta as entry): 6040.0 + 0.50 = 6040.50
         mock_ibkr.modify_stop_order.assert_called_once_with(501, 6040.50)
 
     @pytest.mark.asyncio

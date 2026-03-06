@@ -87,6 +87,64 @@ class TestTradeModificationSequence:
             assert response.json()["new_value"] == price
 
 
+class TestStopLossPrice:
+    """Tests for stop loss price storage and display.
+
+    The stop loss endpoint stores an absolute price in exit_settings
+    so the exact user-entered price is preserved for display and monitoring.
+    """
+
+    @pytest.mark.asyncio
+    async def test_stop_stores_price(self, client, test_trade):
+        """Setting stop should store price in exit_settings JSONB."""
+        # Test trade: entry=5995.0, direction=long
+        stop_price = 5970.0
+        response = await client.patch(
+            f"trades/{test_trade}/price-stop-loss",
+            json={"price_stop_loss": stop_price},
+        )
+        assert response.status_code == 200
+        assert response.json()["new_value"] == stop_price
+
+        # Verify the position shows the exact stop price
+        positions = await client.get("trades/open")
+        assert positions.status_code == 200
+        trade = next(t for t in positions.json()["trades"] if t["id"] == test_trade)
+        assert trade["price_stop_loss"] == stop_price
+
+    @pytest.mark.asyncio
+    async def test_stop_displayed_matches_user_input(self, client, test_trade):
+        """The displayed stop must match exactly what the user entered."""
+        # Set stop at 5980.25 (valid MES tick)
+        stop_price = 5980.25
+        await client.patch(
+            f"trades/{test_trade}/price-stop-loss",
+            json={"price_stop_loss": stop_price},
+        )
+
+        positions = await client.get("trades/open")
+        trade = next(t for t in positions.json()["trades"] if t["id"] == test_trade)
+        assert trade["price_stop_loss"] == stop_price
+
+    @pytest.mark.asyncio
+    async def test_stop_previous_value(self, client, test_trade):
+        """Second stop update should report previous value from price."""
+        # Set first stop
+        await client.patch(
+            f"trades/{test_trade}/price-stop-loss",
+            json={"price_stop_loss": 5970.0},
+        )
+
+        # Set second stop — previous should be the first stop's exact price
+        response = await client.patch(
+            f"trades/{test_trade}/price-stop-loss",
+            json={"price_stop_loss": 5960.0},
+        )
+        data = response.json()
+        assert data["previous"] == 5970.0
+        assert data["new_value"] == 5960.0
+
+
 class TestAlertToTradeFlow:
     """Tests for alert creation and trading flow."""
 

@@ -921,11 +921,11 @@ class TradeRepository(BaseRepository):
         row = await self.fetchrow(query, json.dumps(targets), trade_id)
         return cast(TradeRow, row) if row else None
 
-    async def update_trade_stop_loss_points(
-        self, trade_id: UUID, stop_loss_points: float
+    async def update_trade_stop_price(
+        self, trade_id: UUID, stop_price: float
     ) -> Optional[TradeRow]:
         """
-        Update a trade's stop_loss.initial in exit_settings JSONB.
+        Update a trade's stop_loss.price in exit_settings JSONB.
 
         Does NOT reset tighter_stop_triggered — if tighter stop already fired
         and the trade is still in profit past the trigger threshold, resetting
@@ -934,7 +934,7 @@ class TradeRepository(BaseRepository):
 
         Args:
             trade_id: The trade UUID
-            stop_loss_points: Points against entry (always positive)
+            stop_price: Absolute stop loss price
 
         Returns:
             Updated trade row
@@ -947,13 +947,13 @@ class TradeRepository(BaseRepository):
                     '{stop_loss}',
                     COALESCE(exit_settings->'stop_loss', '{}')
                 ),
-                '{stop_loss,initial}',
+                '{stop_loss,price}',
                 to_jsonb($1::numeric)
             )
             WHERE id = $2
             RETURNING *
         """
-        row = await self.fetchrow(query, stop_loss_points, trade_id)
+        row = await self.fetchrow(query, stop_price, trade_id)
         return cast(TradeRow, row) if row else None
 
     async def update_broker_order_ids(
@@ -1436,18 +1436,16 @@ class TradeRepository(BaseRepository):
             "UPDATE trades SET max_drawdown_pts = $1 WHERE id = $2", max_drawdown_pts, trade_id
         )
 
-    async def activate_tighter_stop(self, trade_id: UUID, stop_points: float) -> None:
+    async def activate_tighter_stop(self, trade_id: UUID, stop_price: float) -> None:
         """
         Activate tighter stop — sets tighter_stop_triggered = TRUE and updates
-        stop_loss.initial to the specified value in exit_settings JSONB.
-
-        stop_points=0 is equivalent to old breakeven behavior (stop at entry).
+        stop_loss.price to the specified absolute price in exit_settings JSONB.
 
         In backtest mode, only updates cache (final state written at trade close).
 
         Args:
             trade_id: The trade UUID
-            stop_points: Points against entry for the new stop (0 = entry)
+            stop_price: Absolute stop price
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
@@ -1457,9 +1455,9 @@ class TradeRepository(BaseRepository):
                 if isinstance(exit_settings, dict):
                     sl = exit_settings.get("stop_loss")
                     if isinstance(sl, dict):
-                        sl["initial"] = stop_points
+                        sl["price"] = stop_price
                     else:
-                        exit_settings["stop_loss"] = {"initial": stop_points}
+                        exit_settings["stop_loss"] = {"price": stop_price}
             return
 
         await self.execute(
@@ -1472,13 +1470,13 @@ class TradeRepository(BaseRepository):
                         '{stop_loss}',
                         COALESCE(exit_settings->'stop_loss', '{}')
                     ),
-                    '{stop_loss,initial}',
-                    $2::jsonb
+                    '{stop_loss,price}',
+                    to_jsonb($2::numeric)
                 )
             WHERE id = $1
             """,
             trade_id,
-            str(stop_points),
+            stop_price,
         )
 
     async def start_ema_reclaim_window(self, trade_id: UUID, start_time: datetime) -> None:
@@ -1981,7 +1979,7 @@ class TradeRepository(BaseRepository):
 
         # exit_settings JSONB path mappings
         exit_settings_paths = {
-            "price_stop_loss": "{stop_loss,static_price}",
+            "price_stop_loss": "{stop_loss,price}",
             "price_profit_target": "{take_profit,static_price}",
         }
 

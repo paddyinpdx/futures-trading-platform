@@ -162,7 +162,7 @@ class TestTighterStopCacheMutation:
 
     @pytest.mark.asyncio
     async def test_tighter_stop_updates_cached_exit_settings(self, db):
-        """activate_tighter_stop sets stop_loss.initial and tighter_stop_triggered=True in cache."""
+        """activate_tighter_stop sets stop_loss.price and tighter_stop_triggered=True in cache."""
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -176,7 +176,7 @@ class TestTighterStopCacheMutation:
             }
         )
 
-        await repo.activate_tighter_stop(trade["id"], 3.0)
+        await repo.activate_tighter_stop(trade["id"], 5997.0)
 
         # Read from cache
         cached = await repo.get_trade_by_id(trade["id"])
@@ -185,7 +185,7 @@ class TestTighterStopCacheMutation:
 
         exit_settings = cached["exit_settings"]
         assert isinstance(exit_settings, dict)
-        assert exit_settings["stop_loss"]["initial"] == 3.0
+        assert exit_settings["stop_loss"]["price"] == 5997.0
 
     @pytest.mark.asyncio
     async def test_tighter_stop_cache_only_in_backtest(self, db):
@@ -206,14 +206,14 @@ class TestTighterStopCacheMutation:
         # Flush the trade to DB so we can compare cache vs DB after tighter stop
         await flush_backtest_trades(db)
 
-        await repo.activate_tighter_stop(trade["id"], 3.0)
+        await repo.activate_tighter_stop(trade["id"], 5997.0)
 
         # Cache should be updated
         cached = await repo.get_trade_by_id(trade["id"])
         assert cached["tighter_stop_triggered"] is True
         exit_settings = cached["exit_settings"]
         assert isinstance(exit_settings, dict)
-        assert exit_settings["stop_loss"]["initial"] == 3.0
+        assert exit_settings["stop_loss"]["price"] == 5997.0
 
         # DB should NOT be updated (tighter stop is cache-only)
         disable_backtest_trade_cache()
@@ -237,7 +237,7 @@ class TestTighterStopCacheMutation:
             }
         )
 
-        await repo.activate_tighter_stop(trade["id"], 3.0)
+        await repo.activate_tighter_stop(trade["id"], 5997.0)
 
         from_db = await repo.get_trade_by_id(trade["id"])
         assert from_db is not None
@@ -246,7 +246,7 @@ class TestTighterStopCacheMutation:
         db_exit_settings = from_db["exit_settings"]
         if isinstance(db_exit_settings, str):
             db_exit_settings = json.loads(db_exit_settings)
-        assert db_exit_settings["stop_loss"]["initial"] == 3.0
+        assert db_exit_settings["stop_loss"]["price"] == 5997.0
 
 
 class TestHasOpenOrPendingTrades:

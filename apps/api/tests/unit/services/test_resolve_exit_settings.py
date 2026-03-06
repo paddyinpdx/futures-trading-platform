@@ -5,7 +5,9 @@ These functions convert profile exit settings to resolved static prices:
 - _resolve_exit_settings: Fetches profile by name and resolves exit conditions
 - _resolve_exit_settings_from_config: Takes exit settings dict and resolves conditions
 
-The stop_loss.initial field is always positive (points against the trade).
+The stop_loss.initial (points) is resolved to stop_loss.price (absolute price) at resolution time:
+- Long/bullish: price = entry_price - initial
+- Short/bearish: price = entry_price + initial
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -62,8 +64,8 @@ class TestResolveExitSettingsFromConfig:
 
         assert result is not None
         assert "stop_loss" in result
-        # stop_loss.initial is always positive (points against trade)
-        assert result["stop_loss"]["initial"] == 10.0
+        # bullish: price = entry_price - initial = 100.0 - 10.0 = 90.0
+        assert result["stop_loss"]["price"] == 90.0
 
     def test_typed_exit_settings_stop_loss_bearish(self, resolver):
         """Test typed ExitSettings with stop loss for bearish trade."""
@@ -75,8 +77,8 @@ class TestResolveExitSettingsFromConfig:
 
         assert result is not None
         assert "stop_loss" in result
-        # stop_loss.initial is passed through as-is, direction handling is in check_stop_loss()
-        assert result["stop_loss"]["initial"] == 10.0
+        # bearish: price = entry_price + initial = 100.0 + 10.0 = 110.0
+        assert result["stop_loss"]["price"] == 110.0
 
     def test_typed_exit_settings_with_take_profit(self, resolver):
         """Test typed ExitSettings with take_profit settings (passed through)."""
@@ -164,7 +166,8 @@ class TestResolveExitSettingsFromConfig:
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert result is not None
-        assert result["stop_loss"]["initial"] == 10.0
+        # bullish: price = 100.0 - 10.0 = 90.0
+        assert result["stop_loss"]["price"] == 90.0
 
     def test_dict_with_take_profit(self, resolver):
         """Test raw dict with take_profit (passed through as-is)."""
@@ -271,7 +274,8 @@ class TestResolveExitSettings:
         )
 
         assert result is not None
-        assert result["stop_loss"]["initial"] == 10.0
+        # bullish: price = 100.0 - 10.0 = 90.0
+        assert result["stop_loss"]["price"] == 90.0
         mock_repos.trading_profiles.get_by_name.assert_called_once_with("test-profile")
 
     @pytest.mark.asyncio
@@ -303,7 +307,8 @@ class TestResolveExitSettings:
             profile_name=None,
         )
 
-        assert result["stop_loss"]["initial"] == 15.0
+        # bullish: price = 100.0 - 15.0 = 85.0
+        assert result["stop_loss"]["price"] == 85.0
         mock_repos.trading_profiles.get_system_default.assert_called_once()
 
     @pytest.mark.asyncio
@@ -369,8 +374,8 @@ class TestResolveExitSettings:
             profile_name="test-profile",
         )
 
-        # stop_loss.initial is passed through; direction handling is in check_stop_loss()
-        assert result["stop_loss"]["initial"] == 10.0
+        # bearish: price = entry_price + initial = 100.0 + 10.0 = 110.0
+        assert result["stop_loss"]["price"] == 110.0
 
     @pytest.mark.asyncio
     async def test_profile_with_all_exit_types(self, mock_trade_service, mock_repos):

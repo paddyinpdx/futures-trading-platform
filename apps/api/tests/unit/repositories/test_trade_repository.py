@@ -1376,17 +1376,17 @@ class TestUpdateTradeTargets:
         assert exit_settings["targets"] == targets
 
 
-class TestUpdateTradeStopLossPoints:
-    """Tests for update_trade_stop_loss method."""
+class TestUpdateTradeStopPrice:
+    """Tests for update_trade_stop_price method."""
 
     @pytest.mark.asyncio
-    async def test_updates_stop_loss_points(self, db_with_trades):
-        """Should update stop_loss.initial in exit_settings JSONB."""
+    async def test_updates_stop_price(self, db_with_trades):
+        """Should update stop_loss.price in exit_settings JSONB."""
         repo = TradeRepository(db_with_trades)
 
         row = await db_with_trades.fetchrow("SELECT id FROM trades WHERE status = 'open' LIMIT 1")
 
-        updated = await repo.update_trade_stop_loss_points(row["id"], 15.0)
+        updated = await repo.update_trade_stop_price(row["id"], 5980.0)
 
         assert updated is not None
         import json
@@ -1394,7 +1394,7 @@ class TestUpdateTradeStopLossPoints:
         exit_settings = updated["exit_settings"]
         if isinstance(exit_settings, str):
             exit_settings = json.loads(exit_settings)
-        assert exit_settings["stop_loss"]["initial"] == 15.0
+        assert exit_settings["stop_loss"]["price"] == 5980.0
 
     @pytest.mark.asyncio
     async def test_preserves_tighter_stop_triggered(self, db_with_trades):
@@ -1414,19 +1414,19 @@ class TestUpdateTradeStopLossPoints:
         await db_with_trades.execute(
             "UPDATE trades SET tighter_stop_triggered = TRUE, "
             "exit_settings = $1::jsonb WHERE id = $2",
-            json.dumps({"stop_loss": {"initial": 3.0}}),
+            json.dumps({"stop_loss": {"price": 5997.0}}),
             row["id"],
         )
 
         # Manual stop edit — should NOT reset tighter_stop_triggered
-        updated = await repo.update_trade_stop_loss_points(row["id"], 8.0)
+        updated = await repo.update_trade_stop_price(row["id"], 5992.0)
 
         assert updated is not None
         assert updated["tighter_stop_triggered"] is True
         exit_settings = updated["exit_settings"]
         if isinstance(exit_settings, str):
             exit_settings = json.loads(exit_settings)
-        assert exit_settings["stop_loss"]["initial"] == 8.0
+        assert exit_settings["stop_loss"]["price"] == 5992.0
 
 
 class TestGetTradeByAlertId:
@@ -1652,8 +1652,8 @@ class TestActivateTighterStop:
     """Tests for activate_tighter_stop method."""
 
     @pytest.mark.asyncio
-    async def test_sets_tighter_stop_triggered_and_stop_points(self, db_with_trades):
-        """Should set tighter_stop_triggered=TRUE and update stop_loss.initial."""
+    async def test_sets_tighter_stop_triggered_and_stop_price(self, db_with_trades):
+        """Should set tighter_stop_triggered=TRUE and update stop_loss.price."""
         import json
 
         repo = TradeRepository(db_with_trades)
@@ -1667,7 +1667,7 @@ class TestActivateTighterStop:
             row["id"],
         )
 
-        await repo.activate_tighter_stop(row["id"], 3.0)
+        await repo.activate_tighter_stop(row["id"], 5997.0)
 
         updated = await db_with_trades.fetchrow(
             "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
@@ -1678,11 +1678,11 @@ class TestActivateTighterStop:
             if isinstance(updated["exit_settings"], str)
             else updated["exit_settings"]
         )
-        assert exit_settings["stop_loss"]["initial"] == 3.0
+        assert exit_settings["stop_loss"]["price"] == 5997.0
 
     @pytest.mark.asyncio
-    async def test_zero_stop_points_acts_as_breakeven(self, db_with_trades):
-        """stop_points=0 is equivalent to old breakeven behavior (stop at entry)."""
+    async def test_stop_price_at_entry_acts_as_breakeven(self, db_with_trades):
+        """stop_price equal to entry price is equivalent to old breakeven behavior."""
         import json
 
         repo = TradeRepository(db_with_trades)
@@ -1695,7 +1695,7 @@ class TestActivateTighterStop:
             row["id"],
         )
 
-        await repo.activate_tighter_stop(row["id"], 0)
+        await repo.activate_tighter_stop(row["id"], 6000.0)
 
         updated = await db_with_trades.fetchrow(
             "SELECT tighter_stop_triggered, exit_settings FROM trades WHERE id = $1", row["id"]
@@ -1706,7 +1706,7 @@ class TestActivateTighterStop:
             if isinstance(updated["exit_settings"], str)
             else updated["exit_settings"]
         )
-        assert exit_settings["stop_loss"]["initial"] == 0
+        assert exit_settings["stop_loss"]["price"] == 6000.0
 
 
 class TestDeletePendingTrade:

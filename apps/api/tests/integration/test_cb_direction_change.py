@@ -116,7 +116,7 @@ async def _insert_trade(
         closed_at,
         opened_at,
         backtest_run_id,
-        '{"stop_loss": {"static_price": 5900}}',
+        '{"stop_loss": {"price": 5900}}',
     )
     return trade_id
 

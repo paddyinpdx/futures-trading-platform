@@ -6658,7 +6658,19 @@
               }
             ],
             "title": "Initial",
-            "description": "Stop loss in points against the trade. Always positive. e.g., 10 = exit if price moves 10 points against your position. Direction handling is automatic."
+            "description": "Stop loss in points against the trade (profile config template). Resolved to absolute `price` at trade creation time."
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price",
+            "description": "Absolute stop loss price. Set at trade creation (resolved from initial + entry_price) or by manual edit."
           },
           "tighter": {
             "anyOf": [
@@ -6674,7 +6686,7 @@
         },
         "type": "object",
         "title": "StopLossSettings",
-        "description": "Stop loss configuration \u2014 initial stop and optional tighter stop."
+        "description": "Stop loss configuration.\n\nProfile level: `initial` (points template) + optional `tighter`.\nTrade level: `price` (resolved absolute) + optional `tighter`."
       },
       "TTSAnnounceRequest": {
         "properties": {

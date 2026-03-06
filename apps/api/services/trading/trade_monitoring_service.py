@@ -362,21 +362,24 @@ class TradeMonitoringService:
                     context_time = current_timestamp
                     trade_logger = TradeLogger(self.repos)
 
-                    # Check stop_loss
-                    stop_loss_pts = (
-                        exit_settings.stop_loss.initial if exit_settings.stop_loss else None
-                    )
-                    if stop_loss_pts is not None:
+                    # Check stop_loss — read absolute price, fall back to
+                    # computing from initial for old trades
+                    stop_price: float | None = None
+                    if exit_settings.stop_loss:
+                        if exit_settings.stop_loss.price is not None:
+                            stop_price = exit_settings.stop_loss.price
+                        elif exit_settings.stop_loss.initial is not None:
+                            pts = exit_settings.stop_loss.initial
+                            is_long = direction in ("long", "bullish")
+                            stop_price = entry_price - pts if is_long else entry_price + pts
+                    if stop_price is not None:
                         stop_result = check_stop_loss(
-                            stop_loss_points=stop_loss_pts,
+                            stop_price=stop_price,
                             current_price=current_price,
-                            entry_price=entry_price,
                             direction=direction,
                         )
                         if stop_result.triggered:
                             stop_exit_price = stop_result.exit_price or current_price
-                            # When tighter stop was triggered, stop_loss.initial was reduced.
-                            # Use "tighter_stop" reason for frontend styling.
                             exit_reason = "tighter_stop" if tighter_stop_triggered else "stop_loss"
                             await trade_logger.log_exit_triggered(
                                 trade_id=trade["id"],
@@ -407,12 +410,17 @@ class TradeMonitoringService:
                                 already_triggered=tighter_stop_triggered,
                             )
                             if ts_result.triggered:
-                                result.tighter_stop_triggers.append(
-                                    (trade["id"], ts_result.stop_points)
+                                # Compute absolute stop price from tighter stop points
+                                is_long = direction in ("long", "bullish")
+                                new_stop_price = (
+                                    entry_price - ts.stop_points
+                                    if is_long
+                                    else entry_price + ts.stop_points
                                 )
+                                result.tighter_stop_triggers.append((trade["id"], new_stop_price))
                                 log_info(
                                     f"Tighter stop triggered: up {ts.trigger_points} pts, "
-                                    f"stop moved to {ts.stop_points} pts against entry"
+                                    f"stop moved to ${new_stop_price:.2f}"
                                 )
                                 await trade_logger.log_tighter_stop_triggered(
                                     trade_id=trade["id"],

@@ -265,14 +265,22 @@ class TighterStopSettings(BaseModel):
 
 
 class StopLossSettings(BaseModel):
-    """Stop loss configuration — initial stop and optional tighter stop."""
+    """Stop loss configuration.
+
+    Profile level: `initial` (points template) + optional `tighter`.
+    Trade level: `price` (resolved absolute) + optional `tighter`.
+    """
 
     initial: Optional[float] = Field(
         None,
         ge=0,
-        description="Stop loss in points against the trade. Always positive. "
-        "e.g., 10 = exit if price moves 10 points against your position. "
-        "Direction handling is automatic.",
+        description="Stop loss in points against the trade (profile config template). "
+        "Resolved to absolute `price` at trade creation time.",
+    )
+    price: Optional[float] = Field(
+        None,
+        description="Absolute stop loss price. Set at trade creation (resolved from "
+        "initial + entry_price) or by manual edit.",
     )
     tighter: Optional[TighterStopSettings] = Field(
         None, description="Move stop closer when profit threshold reached"

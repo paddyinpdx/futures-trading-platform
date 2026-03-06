@@ -100,6 +100,9 @@ async def _insert_trade_with_source(
         alert_id,
     )
 
+    resolved_direction = "short" if direction in ("short", "bearish") else "long"
+    stop_price = entry_price + 10 if resolved_direction == "short" else entry_price - 10
+
     await db_pool.execute(
         """
         INSERT INTO trades (
@@ -109,12 +112,12 @@ async def _insert_trade_with_source(
         ) VALUES ($1, 'MES', $2, $3, 'Backtest', 'open', $4, $5, $6, $7)
         """,
         trade_id,
-        "short" if direction in ("short", "bearish") else "long",
+        resolved_direction,
         Decimal(str(entry_price)),
         opened_at,
         backtest_run_id,
         qual_id,
-        '{"stop_loss": {"initial": 10}}',
+        f'{{"stop_loss": {{"price": {stop_price}}}}}',
     )
     return trade_id, alert_id, qual_id
 

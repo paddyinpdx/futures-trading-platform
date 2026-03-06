@@ -1,7 +1,7 @@
 """
 Unit tests for exit rules.
 
-Tests the simplified stop loss checking (float-based points from entry).
+Tests stop loss checking with absolute stop price.
 
 Note: These tests require pydantic to be installed. They will be skipped
 if pydantic is not available (e.g., when running from outside docker).
@@ -20,7 +20,7 @@ from services.trading._exit_rules import (
 
 
 # =============================================================================
-# Tests for check_stop_loss with float-based points
+# Tests for check_stop_loss with absolute stop price
 # =============================================================================
 
 
@@ -29,34 +29,28 @@ class TestCheckStopLossLong:
 
     def test_long_stop_loss_triggered(self):
         """Long stop loss triggers when price falls below stop level."""
-        # Entry at 6000, stop at 10 pts against = 5990, current price at 5985 (below stop)
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=5990.0,
             current_price=5985.0,
-            entry_price=6000.0,
             direction="long",
         )
         assert result.triggered is True
-        assert result.exit_price == 5990.0  # Exit at stop level, not current price
+        assert result.exit_price == 5990.0
 
     def test_long_stop_loss_not_triggered(self):
         """Long stop loss should NOT trigger when price is above stop level."""
-        # Entry at 6000, stop at 10 pts against = 5990, current price at 5995 (above stop)
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=5990.0,
             current_price=5995.0,
-            entry_price=6000.0,
             direction="long",
         )
         assert result.triggered is False
 
     def test_long_stop_loss_at_exact_level(self):
         """Long stop loss triggers at exact stop level."""
-        # Entry at 6000, stop at 10 pts against = 5990, current price exactly at 5990
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=5990.0,
             current_price=5990.0,
-            entry_price=6000.0,
             direction="long",
         )
         assert result.triggered is True
@@ -65,9 +59,8 @@ class TestCheckStopLossLong:
     def test_bullish_direction_same_as_long(self):
         """'bullish' direction should work same as 'long'."""
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=5990.0,
             current_price=5985.0,
-            entry_price=6000.0,
             direction="bullish",
         )
         assert result.triggered is True
@@ -79,35 +72,28 @@ class TestCheckStopLossShort:
 
     def test_short_stop_loss_triggered(self):
         """Short stop loss triggers when price rises above stop level."""
-        # Entry at 6000, stop at 10 pts against = 6010 for short
-        # Current price at 6015 (above stop)
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=6010.0,
             current_price=6015.0,
-            entry_price=6000.0,
             direction="short",
         )
         assert result.triggered is True
-        assert result.exit_price == 6010.0  # Exit at stop level, not current price
+        assert result.exit_price == 6010.0
 
     def test_short_stop_loss_not_triggered(self):
         """Short stop loss should NOT trigger when price is below stop level."""
-        # Entry at 6000, stop at 6010 (for short), current price at 6005 (below stop)
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=6010.0,
             current_price=6005.0,
-            entry_price=6000.0,
             direction="short",
         )
         assert result.triggered is False
 
     def test_short_stop_loss_at_exact_level(self):
         """Short stop loss triggers at exact stop level."""
-        # Entry at 6000, stop at 6010 (for short), current price exactly at 6010
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=6010.0,
             current_price=6010.0,
-            entry_price=6000.0,
             direction="short",
         )
         assert result.triggered is True
@@ -116,9 +102,8 @@ class TestCheckStopLossShort:
     def test_bearish_direction_same_as_short(self):
         """'bearish' direction should work same as 'short'."""
         result = check_stop_loss(
-            stop_loss_points=10.0,
+            stop_price=6010.0,
             current_price=6015.0,
-            entry_price=6000.0,
             direction="bearish",
         )
         assert result.triggered is True
@@ -129,11 +114,10 @@ class TestCheckStopLossNone:
     """Test stop loss with None value."""
 
     def test_none_stop_loss_returns_not_triggered(self):
-        """None stop_loss_points should return triggered=False."""
+        """None stop_price should return triggered=False."""
         result = check_stop_loss(
-            stop_loss_points=None,
+            stop_price=None,
             current_price=5985.0,
-            entry_price=6000.0,
             direction="long",
         )
         assert result.triggered is False

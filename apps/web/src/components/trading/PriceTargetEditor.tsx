@@ -74,6 +74,7 @@ export function PriceTargetEditor({
   currentPrice,
   direction,
   currentTarget,
+  currentStop,
   initialMode = 'target',
   emaLevel,
   emaExitEnabled = false,
@@ -121,9 +122,15 @@ export function PriceTargetEditor({
       setLivePrice(effectivePrice)
       setMode(initialMode)
       loadData()
-      setSelectedValue(null)
-      setCustomPrice('')
       setEmaEnabled(emaExitEnabled)
+      // Pre-populate stop value when editing an existing stop
+      if (initialMode === 'stop' && currentStop) {
+        setSelectedValue(currentStop)
+        setCustomPrice(String(currentStop))
+      } else {
+        setSelectedValue(null)
+        setCustomPrice('')
+      }
       // Reset TP quantity state — pre-populate from initialTargets if provided
       const qty = remainingQuantity ?? initialQuantity ?? 1
       if (initialTargets && initialTargets.length > 0) {
@@ -137,12 +144,14 @@ export function PriceTargetEditor({
           setRemainderQty(1)
           setRemainderPts(40)
         }
-        // Pre-select the price from the first target
-        const entry = entryPrice ?? effectivePrice
-        const targetPrice = direction === 'long'
-          ? entry + initialTargets[0].points
-          : entry - initialTargets[0].points
-        setSelectedValue(targetPrice)
+        // Pre-select the price from the first target (only in target mode)
+        if (initialMode === 'target') {
+          const entry = entryPrice ?? effectivePrice
+          const targetPrice = direction === 'long'
+            ? entry + initialTargets[0].points
+            : entry - initialTargets[0].points
+          setSelectedValue(targetPrice)
+        }
       } else {
         setFirstQty(qty)
         setRemainderEnabled(false)

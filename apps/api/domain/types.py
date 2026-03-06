@@ -1143,9 +1143,14 @@ class ResolvedKeyLevelTargetDict(TypedDict, total=False):
 
 
 class StopLossSettingsDict(TypedDict, total=False):
-    """Stop loss configuration — initial stop and optional tighter stop."""
+    """Stop loss configuration.
 
-    initial: Optional[float]
+    Profile level: `initial` (points template) + optional `tighter`.
+    Trade level: `price` (resolved absolute) + optional `tighter`.
+    """
+
+    initial: Optional[float]  # Points against entry (profile config template)
+    price: Optional[float]  # Absolute stop price (resolved at trade creation)
     tighter: Optional[TighterStopSettingsDict]
 
 

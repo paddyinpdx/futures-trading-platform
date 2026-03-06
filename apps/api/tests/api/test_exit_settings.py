@@ -8,8 +8,9 @@ NOTE: This file uses the shared `client` fixture from conftest.py which:
 - Can be overridden via KERYX_API_URL environment variable
 - Is automatically wrapped in an async context
 
-The stop_loss.initial field is always positive (points against the trade).
-Example: stop_loss.initial=10.0 means stop loss is 10 points against the trade direction.
+Profile configs use stop_loss.initial (points against the trade, always positive).
+At trade creation time, initial is resolved to stop_loss.price (absolute price).
+These tests verify profile-level settings, which still use stop_loss.initial.
 """
 
 from typing import Any, Optional

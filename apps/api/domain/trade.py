@@ -171,7 +171,7 @@ class Trade:
 
         Args:
             exit_settings: Parsed exit_settings dict
-            path: Path like "stop_loss.static_price"
+            path: Path like "stop_loss.price"
 
         Returns:
             The price as Decimal, or None if not found
@@ -226,7 +226,7 @@ class Trade:
             price_profit_target=cls._extract_exit_setting(
                 exit_settings, "take_profit.static_price"
             ),
-            price_stop_loss=cls._extract_exit_setting(exit_settings, "stop_loss.static_price"),
+            price_stop_loss=cls._extract_exit_setting(exit_settings, "stop_loss.price"),
             # Trade state
             status=data.get("status", "open"),
             tighter_stop_triggered=data.get("tighter_stop_triggered", False),

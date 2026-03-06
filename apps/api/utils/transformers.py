@@ -312,23 +312,28 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 exit_settings = None
 
         if exit_settings and isinstance(exit_settings, dict):
-            # Extract stop_loss.initial
+            # Extract stop loss — prefer price (resolved absolute) over
+            # computing from initial (fallback for old trades)
             sl_dict = cast("StopLossSettingsDict | None", exit_settings.get("stop_loss"))
-            stop_loss_pts = (
-                safe_float(sl_dict.get("initial")) if isinstance(sl_dict, dict) else None
-            )
-            if stop_loss_pts is not None:
-                entry_price = safe_float(trade.get("entry_price"))
-                direction = trade.get("direction", "long")
-                if entry_price:
-                    is_long = direction in ("long", "bullish")
-                    raw_stop = (
-                        entry_price - stop_loss_pts if is_long else entry_price + stop_loss_pts
-                    )
-                    # Round to tick size for futures (avoids invalid decimals)
-                    ticker = str(trade.get("ticker", ""))
-                    tick = get_tick_size(ticker)
-                    price_stop_loss = round_to_tick(raw_stop, tick) if tick else raw_stop
+            if isinstance(sl_dict, dict):
+                resolved_price = safe_float(sl_dict.get("price"))
+                if resolved_price is not None:
+                    price_stop_loss = resolved_price
+                else:
+                    stop_loss_pts = safe_float(sl_dict.get("initial"))
+                    if stop_loss_pts is not None:
+                        entry_price = safe_float(trade.get("entry_price"))
+                        direction = trade.get("direction", "long")
+                        if entry_price:
+                            is_long = direction in ("long", "bullish")
+                            raw_stop = (
+                                entry_price - stop_loss_pts
+                                if is_long
+                                else entry_price + stop_loss_pts
+                            )
+                            ticker = str(trade.get("ticker", ""))
+                            tick = get_tick_size(ticker)
+                            price_stop_loss = round_to_tick(raw_stop, tick) if tick else raw_stop
 
             entry_price = safe_float(trade.get("entry_price"))
             direction = trade.get("direction", "long")

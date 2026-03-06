@@ -2,9 +2,8 @@
 Integration tests for exit_settings propagation.
 
 Tests the complete flow from profile configuration to trade exit_settings:
-- Profile with stop_loss.initial (float, always positive) → trade creation → verify exit_settings in DB
+- Profile with stop_loss.initial (points) → resolved to stop_loss.price (absolute) at trade creation
 - Profile with all exit types → verify all propagate correctly
-- Legacy format compatibility
 
 Following CLAUDE-testing.md guidelines:
 - Uses real database (db_pool fixture)
@@ -25,25 +24,24 @@ from schemas.trading_profiles import ExitSettings
 from services.trading.trade_service import TradeService
 
 
-class TestStopLossSimplification:
+class TestStopLossPriceResolution:
     """
-    Test that stop_loss.initial (float) works correctly end-to-end.
+    Test that stop_loss.initial (points) is resolved to stop_loss.price (absolute)
+    at trade creation time.
 
-    The stop_loss.initial field represents points against the trade (always positive).
-
-    stop_loss.initial is always positive (points against the trade).
-    E.g., stop_loss.initial=10.0 means stop at 10 points against entry.
+    Profile config has initial (points template).
+    Trade exit_settings has price (resolved absolute price).
     """
 
     @pytest.mark.asyncio
-    async def test_profile_with_float_stop_loss_creates_valid_trade(self, db_pool, system_config):
+    async def test_profile_with_stop_loss_resolves_to_price(self, db_pool, system_config):
         """
-        Profile with stop_loss.initial (float) should create trade with correct exit_settings.
+        Profile with stop_loss.initial should resolve to stop_loss.price on the trade.
 
         Flow:
         1. Create profile with stop_loss.initial: 10.0
-        2. Create trade using that profile
-        3. Verify trade's exit_settings.stop_loss.initial == 10.0 in database
+        2. Resolve exit settings for entry=6050, direction=bullish
+        3. Verify stop_loss.price == 6040.0 (6050 - 10)
         """
         profile_name = f"test_simple_stop_{uuid4().hex[:8]}"
         trade_id = uuid4()
@@ -108,11 +106,11 @@ class TestStopLossSimplification:
                 direction="bullish",
             )
 
-            # 4. Verify resolved settings
+            # 4. Verify resolved settings — initial resolved to absolute price
             assert resolved is not None, "Should resolve exit settings"
             assert "stop_loss" in resolved, "Should have stop_loss"
-            assert resolved["stop_loss"]["initial"] == 10.0, (
-                f"stop_loss.initial should be 10.0, got {resolved['stop_loss']['initial']}"
+            assert resolved["stop_loss"]["price"] == 6040.0, (
+                f"stop_loss.price should be 6040.0 (6050 - 10), got {resolved['stop_loss'].get('price')}"
             )
 
             # 5. Create trade with resolved exit_settings
@@ -148,8 +146,8 @@ class TestStopLossSimplification:
             if isinstance(exit_settings, str):
                 exit_settings = json.loads(exit_settings)
 
-            assert exit_settings["stop_loss"]["initial"] == 10.0, (
-                f"DB exit_settings.stop_loss.initial should be 10.0, got {exit_settings['stop_loss']['initial']}"
+            assert exit_settings["stop_loss"]["price"] == 6040.0, (
+                f"DB exit_settings.stop_loss.price should be 6040.0, got {exit_settings['stop_loss'].get('price')}"
             )
 
         finally:
@@ -162,13 +160,9 @@ class TestStopLossSimplification:
             await db_pool.execute("DELETE FROM trading_profiles WHERE name = $1", profile_name)
 
     @pytest.mark.asyncio
-    async def test_stop_loss_direction_handling_long(self, db_pool, system_config):
+    async def test_stop_loss_resolves_for_long(self, db_pool, system_config):
         """
-        Stop loss direction handling for LONG trades.
-
-        stop_loss.initial: 10.0 for a LONG trade means:
-        - Stop is 10 points BELOW entry
-        - If entry is 6050, stop triggers at 6040
+        Long trade: stop_loss.initial=10 with entry=6050 → price=6040 (below entry).
         """
         repos = Repositories(db_pool)
         service = TradeService(db_pool, system_config)
@@ -177,20 +171,15 @@ class TestStopLossSimplification:
         resolved = service._resolve_exit_settings_from_config(
             exit_settings={"stop_loss": {"initial": 10.0}},
             entry_price=6050.0,
-            direction="long",  # or "bullish"
+            direction="long",
         )
 
-        # stop_loss.initial is passed through; direction handling is in check_stop_loss()
-        assert resolved["stop_loss"]["initial"] == 10.0
+        assert resolved["stop_loss"]["price"] == 6040.0
 
     @pytest.mark.asyncio
-    async def test_stop_loss_direction_handling_short(self, db_pool, system_config):
+    async def test_stop_loss_resolves_for_short(self, db_pool, system_config):
         """
-        Stop loss direction handling for SHORT trades.
-
-        stop_loss.initial: 10.0 for a SHORT trade means:
-        - Stop is 10 points ABOVE entry
-        - If entry is 6050, stop triggers at 6060
+        Short trade: stop_loss.initial=10 with entry=6050 → price=6060 (above entry).
         """
         repos = Repositories(db_pool)
         service = TradeService(db_pool, system_config)
@@ -199,11 +188,10 @@ class TestStopLossSimplification:
         resolved = service._resolve_exit_settings_from_config(
             exit_settings={"stop_loss": {"initial": 10.0}},
             entry_price=6050.0,
-            direction="short",  # or "bearish"
+            direction="short",
         )
 
-        # stop_loss.initial is passed through; direction handling is in check_stop_loss()
-        assert resolved["stop_loss"]["initial"] == 10.0
+        assert resolved["stop_loss"]["price"] == 6060.0
 
 
 class TestAllExitTypesPropagate:
@@ -313,7 +301,8 @@ class TestAllExitTypesPropagate:
             assert "take_profit" in resolved, "take_profit missing"
             assert "ema_exit" in resolved, "ema_exit missing"
             # 5. Verify actual values (not just existence)
-            assert resolved["stop_loss"]["initial"] == 10.0
+            # initial=10 resolved to price=6040 for bullish entry at 6050
+            assert resolved["stop_loss"]["price"] == 6040.0
             assert resolved["take_profit"]["min_level_distance_points"] == 20.0
             assert resolved["take_profit"]["remainder"]["points"] == 15.0
             assert resolved["stop_loss"]["tighter"]["trigger_points"] == 10.0
@@ -351,7 +340,7 @@ class TestAllExitTypesPropagate:
                 db_exit_settings = json.loads(db_exit_settings)
 
             # Verify ALL types persisted correctly
-            assert db_exit_settings["stop_loss"]["initial"] == 10.0
+            assert db_exit_settings["stop_loss"]["price"] == 6040.0
             assert db_exit_settings["take_profit"]["min_level_distance_points"] == 20.0
             assert db_exit_settings["take_profit"]["remainder"]["points"] == 15.0
             assert db_exit_settings["stop_loss"]["tighter"]["trigger_points"] == 10.0

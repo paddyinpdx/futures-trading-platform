@@ -950,23 +950,9 @@ async def update_trade_price_stop_loss(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
-    entry_price = float(trade["entry_price"])
     new_price = float(body.price_stop_loss)
-    direction = trade["direction"]
 
-    # Validate stop is on correct side of entry price
-    if direction in ("long", "bullish") and new_price >= entry_price:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Stop must be below entry price (${entry_price:.2f}) for long trades",
-        )
-    if direction in ("short", "bearish") and new_price <= entry_price:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Stop must be above entry price (${entry_price:.2f}) for short trades",
-        )
-
-    # Compute old stop price from stop_loss.initial
+    # Read current stop price for logging the previous value
     raw_exit = trade.get("exit_settings")
     if isinstance(raw_exit, str):
         import json
@@ -977,19 +963,10 @@ async def update_trade_price_stop_loss(
     else:
         exit_settings_dict = {}
     sl_dict: StopLossSettingsDict | None = exit_settings_dict.get("stop_loss")
-    old_stop_points = sl_dict.get("initial") if isinstance(sl_dict, dict) else None
-    if old_stop_points is not None and isinstance(old_stop_points, (int, float)):
-        if trade["direction"] == "long":
-            old_value: Optional[float] = entry_price - old_stop_points
-        else:
-            old_value = entry_price + old_stop_points
-    else:
-        old_value = None
+    old_price = sl_dict.get("price") if isinstance(sl_dict, dict) else None
+    old_value: Optional[float] = float(old_price) if isinstance(old_price, (int, float)) else None
 
-    # Convert absolute price to points against entry
-    new_stop_points = abs(entry_price - new_price)
-
-    updated = await repos.trades.update_trade_stop_loss_points(trade_uuid, new_stop_points)
+    updated = await repos.trades.update_trade_stop_price(trade_uuid, new_price)
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)

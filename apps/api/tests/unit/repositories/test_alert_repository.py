@@ -838,7 +838,7 @@ class TestTradeApprovalRequired:
                               trade_alert_qualification_id,
                               approval_required, trading_account, exit_settings)
             VALUES ($1, 'SPX', 'long', 'pending', 6000.00, $2, TRUE, 'test',
-                   '{"stop_loss": {"static_price": 5970}, "take_profit": {"static_price": 6050}}')
+                   '{"stop_loss": {"price": 5970}, "take_profit": {"static_price": 6050}}')
         """,
             trade_id,
             conf_id,
@@ -887,7 +887,7 @@ class TestTradeApprovalRequired:
                               trade_alert_qualification_id,
                               approval_required, trading_account, exit_settings)
             VALUES ($1, 'SPX', 'long', 'pending', 6000.00, $2, FALSE, 'test',
-                   '{"stop_loss": {"static_price": 5970}, "take_profit": {"static_price": 6050}}')
+                   '{"stop_loss": {"price": 5970}, "take_profit": {"static_price": 6050}}')
         """,
             trade_id,
             conf_id,
@@ -971,7 +971,7 @@ class TestTradeApprovalRequired:
                               trade_alert_qualification_id,
                               approval_required, trading_account, exit_settings)
             VALUES ($1, 'SPX', 'long', 'open', 6000.00, $2, TRUE, 'test',
-                   '{"stop_loss": {"static_price": 5970}, "take_profit": {"static_price": 6050}}')
+                   '{"stop_loss": {"price": 5970}, "take_profit": {"static_price": 6050}}')
         """,
             trade_id,
             conf_id,

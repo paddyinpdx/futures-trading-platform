@@ -77,47 +77,27 @@ class EMAExitResult:
 
 
 def check_stop_loss(
-    stop_loss_points: Optional[float],
+    stop_price: Optional[float],
     current_price: float,
-    entry_price: float,
     direction: str,
 ) -> StopTargetResult:
     """
     Check if stop loss is hit.
 
     Args:
-        stop_loss_points: Points against trade (always positive, e.g., 10 = stop 10 pts against)
+        stop_price: Absolute stop loss price (resolved at trade creation or manual edit)
         current_price: Current price
-        entry_price: Trade entry price
         direction: "long"/"bullish" or "short"/"bearish"
 
     Returns:
         StopTargetResult with triggered=True and exit_price=stop_level if hit,
         otherwise triggered=False
-
-    Convention: stop_loss_points is always positive, always means "points against the trade".
-    Direction handling is automatic (code calculates correct stop price for longs/shorts).
     """
-    if stop_loss_points is None:
-        log_debug("check_stop_loss: stop_loss_points is None")
+    if stop_price is None:
         return StopTargetResult(triggered=False)
 
-    # Calculate stop price based on direction
-    # stop_loss_points is always positive, representing distance against the trade
-    # For longs: stop is BELOW entry (entry - points)
-    # For shorts: stop is ABOVE entry (entry + points)
     is_long = direction in ("long", "bullish")
 
-    if is_long:
-        # Long: price going DOWN is loss
-        stop_price = entry_price - stop_loss_points
-    else:
-        # Short: price going UP is loss
-        stop_price = entry_price + stop_loss_points
-
-    # Direction-aware check
-    # Long: stop when price falls to/below stop level
-    # Short: stop when price rises to/above stop level
     if is_long:
         if current_price <= stop_price:
             log_debug(f"Stop loss hit: price {current_price} <= stop {stop_price}")
