@@ -1245,6 +1245,22 @@ def get_enabled_source_ticker_pairs(
     return _build_usable_alert_pairs(profile_settings, profile_settings.position.ticker)
 
 
+def get_all_source_ticker_pairs(
+    profile_settings: ProfileSettings,
+) -> set[tuple[str, str]]:
+    """Get (source, ticker) pairs for ALL known alert types, regardless of enabled status.
+
+    Used by the alerts display endpoint to show all alerts for the profile's ticker,
+    including disabled sources (which appear with a trade_skip_reason).
+    """
+    ticker = profile_settings.position.ticker
+    pairs: set[tuple[str, str]] = set()
+    for source_codes in ALERT_TYPE_TO_SOURCES.values():
+        for source_code in source_codes:
+            pairs.add((source_code, ticker))
+    return pairs
+
+
 def _build_usable_alert_pairs(
     profile_settings: ProfileSettings, position_ticker: str
 ) -> set[tuple[str, str]]:

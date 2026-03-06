@@ -160,7 +160,7 @@ async def _resolve_source_filter(
     Returns:
         Tuple of (source_ticker_pairs or None, SourceFilterInfo or None)
     """
-    from services.data_availability import get_enabled_source_ticker_pairs
+    from services.data_availability import get_all_source_ticker_pairs
 
     target_date = parsed_start or parsed_end
 
@@ -174,7 +174,7 @@ async def _resolve_source_filter(
                     profile_service = get_profile_config_service()
                     if profile_service:
                         validated = profile_service.validate_snapshot(settings)
-                        pairs = get_enabled_source_ticker_pairs(validated)
+                        pairs = get_all_source_ticker_pairs(validated)
                         if pairs:
                             return pairs, SourceFilterInfo(
                                 profile_name=profile_name,
@@ -189,7 +189,7 @@ async def _resolve_source_filter(
                 profile_service = get_profile_config_service()
                 if profile_service:
                     bt_settings = profile_service.validate_snapshot(config_snapshot)
-                    pairs = get_enabled_source_ticker_pairs(bt_settings)
+                    pairs = get_all_source_ticker_pairs(bt_settings)
                     if pairs:
                         return pairs, SourceFilterInfo(
                             profile_name=latest_run.get("profile_name") or "unknown",
@@ -200,7 +200,7 @@ async def _resolve_source_filter(
         profile_service = get_profile_config_service()
         if profile_service:
             active_settings = await profile_service.get_profile_settings()
-            pairs = get_enabled_source_ticker_pairs(active_settings)
+            pairs = get_all_source_ticker_pairs(active_settings)
             if pairs:
                 profile = await profile_service.get_active_profile()
                 pname = profile["name"] if profile else "active"
