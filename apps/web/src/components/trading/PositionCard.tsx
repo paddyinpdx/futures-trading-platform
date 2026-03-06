@@ -632,8 +632,7 @@ export function PositionCard({
                 initialQuantity={position.initial_quantity ?? position.quantity}
                 onUpdate={() => onClose?.()}
                 initialTargets={position.scale_out_targets
-                  ?.filter(t => t.manual)
-                  .map(t => ({ points: t.points, quantity: t.quantity }))}
+                  ?.map(t => ({ points: t.points, quantity: t.quantity }))}
               />
             </>
           )}
