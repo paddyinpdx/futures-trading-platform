@@ -21,6 +21,9 @@ const PRIOR_DAY_LEVELS = new Set([
   'D21EMA',
   'D50SMA',
   'D200SMA',
+  'rvw_m',
+  'rvw_q',
+  'rvw_y',
 ])
 
 function isLevelStale(level: { name: string; timestamp: string }): boolean {

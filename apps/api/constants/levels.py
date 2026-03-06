@@ -68,7 +68,7 @@ ALL_TIERED_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVEL
 
 # Prior-day levels — stored on day N but relevant for trading on day N+1.
 # Includes RTH structural levels (KDL), volume profile levels (VPL),
-# and daily MAs (MA) — all generated after RTH close (~15:00 PT).
+# daily MAs (MA), and longer-period VWAPs (M/Q/Y) — all sent once daily at close.
 # Single source of truth for which levels have day-shift freshness semantics.
 PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
     {
@@ -83,6 +83,9 @@ PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
         "D21EMA",
         "D50SMA",
         "D200SMA",
+        "rvw_m",
+        "rvw_q",
+        "rvw_y",
     }
 )
 
