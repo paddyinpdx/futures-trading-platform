@@ -25,7 +25,7 @@ from utils.instruments import get_contract_multiplier
 
 from constants.levels import (
     ALL_TIERED_LEVELS,
-    RTH_SESSION_LEVELS,
+    PRIOR_DAY_LEVELS,
     TIER_1_LEVELS,
     TIER_2_LEVELS,
     TIER_3_LEVELS,
@@ -146,19 +146,22 @@ def is_level_fresh_for_date(
 ) -> bool:
     """Check if a level is fresh for the given trading date.
 
-    RTH session levels (prior_rth_high, prior_rth_low, settlement, prior_halfback)
-    are stored on day N but relevant for trading on day N+1. They're considered
-    fresh if created on the previous trading day or the trading date itself.
+    Prior-day levels (KDL RTH levels + VPL levels) are stored on day N but
+    relevant for trading on day N+1. They're considered fresh if created on
+    the previous trading day or the trading date itself.
 
-    The dual check handles both:
-    - Old format: KDL sends all levels at 6:35 AM next morning (created_at on trading_date)
-    - New format: KDL sends RTH levels at 14:30 PT same day (created_at on prev_trading_day)
+    Uses PT date (not UTC) to avoid DST edge cases where a 15:00 PT timestamp
+    could land on the next UTC calendar day.
 
     All other levels must be from the trading date to be considered fresh.
     """
-    level_date = created_at.date()
+    from constants.market import PT_TZ
 
-    if level_name in RTH_SESSION_LEVELS:
+    # Convert to PT before extracting date to match DB queries that use
+    # DATE(created_at AT TIME ZONE 'America/Los_Angeles')
+    level_date = created_at.astimezone(PT_TZ).date()
+
+    if level_name in PRIOR_DAY_LEVELS:
         if level_date == trading_date:
             return True
         prev_day = get_most_recent_trading_day(ticker, trading_date - timedelta(days=1))

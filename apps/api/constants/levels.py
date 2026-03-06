@@ -108,10 +108,12 @@ TIER_3_LEVELS: frozenset[str] = frozenset(
 TIER_4_LEVELS: frozenset[str] = frozenset({"rvw_d", "rvw_dalt"})
 ALL_TIERED_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVELS | TIER_4_LEVELS
 
-# RTH session levels — stored on day N but relevant for trading on day N+1.
+# Prior-day levels — stored on day N but relevant for trading on day N+1.
+# Includes RTH structural levels (KDL) and volume profile levels (VPL),
+# both generated after RTH close (~15:00 PT).
 # Single source of truth for which levels have day-shift freshness semantics.
-RTH_SESSION_LEVELS: frozenset[str] = frozenset(
-    {"prior_rth_high", "prior_rth_low", "settlement", "prior_halfback"}
+PRIOR_DAY_LEVELS: frozenset[str] = frozenset(
+    {"prior_rth_high", "prior_rth_low", "settlement", "prior_halfback", "poc", "vah", "val"}
 )
 
 # Import-time validation: every tiered level must be in a registered source OR computed set

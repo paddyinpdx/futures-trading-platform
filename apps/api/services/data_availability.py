@@ -27,7 +27,7 @@ from constants.levels import (
     DYNAMIC_SOURCES,
     LEVEL_SOURCES,
     PRIMARY_SOURCES,
-    RTH_SESSION_LEVELS,
+    PRIOR_DAY_LEVELS,
     SECONDARY_SOURCES,
 )
 from constants.market import PT_TZ, RTH_CLOSE_TIME
@@ -292,7 +292,7 @@ async def check_latest(
         RTH_LEVEL_MIN_TIME = time(14, 55)
         if source == "KDL":
             for name in present:
-                if name in RTH_SESSION_LEVELS:
+                if name in PRIOR_DAY_LEVELS:
                     level_data = all_levels[name]
                     created_at = (
                         level_data.get("created_at") if isinstance(level_data, dict) else None
@@ -866,7 +866,7 @@ def extract_requirements_from_profile(
     # --- Priority 2: Exit conditions (levels/zones only, not prices) ---
     # NOTE: Prices removed from DA check (2026-02-08). Price gap detection is now
     # done during backtest event replay and reported post-run.
-    # Note: Current ExitSettings (stop_loss_points, take_profit, ema_exit)
+    # Note: Current ExitSettings (stop_loss, take_profit, ema_exit)
     # don't have level/zone-based requirements. This call is a no-op but kept for
     # future extensibility if level-based exits are added.
     _extract_from_exit_settings(
@@ -911,7 +911,7 @@ def _extract_from_exit_settings(
     the EMA level from the levels table.
 
     Exit types and their requirements:
-    - stop_loss_points: float (no DB requirement)
+    - stop_loss: StopLossSettings (no DB requirement)
     - take_profit: TakeProfitSettings (no DB requirement)
     - ema_exit: EMAExitSettings (DOES require EMA level from DB)
     - scale_out: ScaleOutSettings (HLS only, no DB requirement)
