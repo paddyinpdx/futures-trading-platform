@@ -24,6 +24,7 @@ from schemas.trading_profiles import (
     PositionSettings,
     ProfileSettings,
     QualificationSettings,
+    StopLossSettings,
 )
 
 
@@ -266,7 +267,7 @@ async def insert_test_trade(
     closed_at: datetime | None = None,
     opened_at: datetime | None = None,
     backtest_run_id=None,
-    exit_settings: str = '{"stop_loss_points": 100.0}',
+    exit_settings: str = '{"stop_loss": {"initial": 100.0}}',
     quantity: int = 1,
     remaining_quantity: int | None = None,
     initial_quantity: int | None = None,
@@ -392,7 +393,7 @@ def make_profile_settings(**overrides) -> ProfileSettings:
     # Extract known shorthand overrides
     ticker = overrides.pop("ticker", "MES")
     quantity = overrides.pop("quantity", 1)
-    stop_loss_points = overrides.pop("stop_loss_points", 10.0)
+    stop_loss_initial = overrides.pop("stop_loss_initial", 10.0)
     max_open_trades = overrides.pop("max_open_trades", 3)
     daily_loss_limit = overrides.pop("daily_loss_limit", None)
     last_entry_time_during_rth = overrides.pop("last_entry_time_during_rth", "12:50")
@@ -401,7 +402,7 @@ def make_profile_settings(**overrides) -> ProfileSettings:
         position=PositionSettings(ticker=ticker, quantity=quantity),
         qualification=QualificationSettings(),
         management=ManagementSettings(
-            exit_settings=ExitSettings(stop_loss_points=stop_loss_points),
+            exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=stop_loss_initial)),
             max_open_trades=max_open_trades,
             daily_loss_limit=daily_loss_limit,
             last_entry_time_during_rth=last_entry_time_during_rth,

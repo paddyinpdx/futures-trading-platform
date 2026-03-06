@@ -152,7 +152,7 @@ class TestEnableEmaExit:
         )
         assert row_before is not None
         es_before = _parse_exit_settings(row_before)
-        assert "stop_loss_points" in es_before
+        assert "stop_loss" in es_before
 
         # Enable ema_exit
         response = await client.patch(
@@ -161,14 +161,14 @@ class TestEnableEmaExit:
         )
         assert response.status_code == 200
 
-        # Verify stop_loss_points is still there
+        # Verify stop_loss is still there
         row_after = await db_pool.fetchrow(
             "SELECT exit_settings FROM trades WHERE id = $1::uuid",
             test_trade,
         )
         assert row_after is not None
         exit_settings = _parse_exit_settings(row_after)
-        assert "stop_loss_points" in exit_settings
+        assert "stop_loss" in exit_settings
         assert "ema_exit" in exit_settings
         assert exit_settings["ema_exit"]["enabled"] is True
 

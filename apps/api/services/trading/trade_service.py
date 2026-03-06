@@ -47,7 +47,9 @@ from domain.types import (
     QualificationConfigDict,
     ScaleOutSettingsDict,
     ScaleOutTargetDict,
+    StopLossSettingsDict,
     TakeProfitSettingsDict,
+    TighterStopSettingsDict,
     TickerPriceInfoDict,
     TradeActionResultDict,
     TradeAlertWithQualification,
@@ -525,7 +527,9 @@ class TradeService:
         if scale_out_targets is not None or price_stop_loss is not None:
             # Explicit params provided
             if price_stop_loss is not None:
-                exit_settings["stop_loss_points"] = abs(limit_price - price_stop_loss)
+                exit_settings["stop_loss"] = StopLossSettingsDict(
+                    initial=abs(limit_price - price_stop_loss)
+                )
             if scale_out_targets is not None:
                 exit_settings["scale_out"] = ScaleOutSettingsDict(targets=scale_out_targets)
         else:
@@ -631,7 +635,9 @@ class TradeService:
         exit_settings_dict: ExitSettingsDict = {}
 
         if price_stop_loss is not None:
-            exit_settings_dict["stop_loss_points"] = abs(price - price_stop_loss)
+            exit_settings_dict["stop_loss"] = StopLossSettingsDict(
+                initial=abs(price - price_stop_loss)
+            )
         if scale_out_targets is not None:
             exit_settings_dict["scale_out"] = {"targets": scale_out_targets}
 
@@ -1216,7 +1222,10 @@ class TradeService:
                             if isinstance(so_exit_raw, dict)
                             else None
                         )
-                        so_stop_pts = so_exit.get("stop_loss_points") if so_exit else None
+                        so_sl: StopLossSettingsDict | None = (
+                            so_exit.get("stop_loss") if so_exit else None
+                        )
+                        so_stop_pts = so_sl.get("initial") if so_sl else None
                         if so_stop_pts is not None:
                             so_entry = float(so_trade_fresh["entry_price"])
                             if so_dir in ("bullish", "long"):
@@ -1600,7 +1609,10 @@ class TradeService:
                         exit_settings = (
                             cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
                         )
-                        stop_pts = exit_settings.get("stop_loss_points") if exit_settings else None
+                        sl_dict: StopLossSettingsDict | None = (
+                            exit_settings.get("stop_loss") if exit_settings else None
+                        )
+                        stop_pts = sl_dict.get("initial") if sl_dict else None
                         if stop_pts is not None:
                             direction = trade["direction"]
                             if direction in ("bullish", "long"):
@@ -2163,7 +2175,8 @@ class TradeService:
                 extreme_delta = abs(float(entry_price) - float(cancel_price))
                 if exit_settings_resolved is None:
                     exit_settings_resolved = {}
-                profile_stop = exit_settings_resolved.get("stop_loss_points")
+                sl_dict: StopLossSettingsDict | None = exit_settings_resolved.get("stop_loss")
+                profile_stop = sl_dict.get("initial") if isinstance(sl_dict, dict) else None
                 if profile_stop is not None:
                     if extreme_delta > profile_stop:
                         raise AlertStopExceedsProfileError(
@@ -2175,7 +2188,9 @@ class TradeService:
                         f"profile={profile_stop:.2f}pts → using profile stop"
                     )
                 else:
-                    exit_settings_resolved["stop_loss_points"] = extreme_delta
+                    exit_settings_resolved["stop_loss"] = StopLossSettingsDict(
+                        initial=extreme_delta
+                    )
                     log_info(
                         f"{alert_source} trade: no profile stop, "
                         f"using extreme={extreme_delta:.2f}pts"
@@ -2314,8 +2329,11 @@ class TradeService:
 
         # Place broker orders if live trading is enabled (not backtest, not paper)
         if self._ibkr and not backtest_run_id:
+            sl_for_broker: StopLossSettingsDict | None = (
+                exit_settings_resolved.get("stop_loss") if exit_settings_resolved else None
+            )
             stop_loss_pts_for_broker = (
-                exit_settings_resolved.get("stop_loss_points") if exit_settings_resolved else None
+                sl_for_broker.get("initial") if isinstance(sl_for_broker, dict) else None
             )
             entry_oid, stop_oid = await self._place_broker_orders_for_trade(
                 trade, stop_loss_pts_for_broker
@@ -2350,8 +2368,9 @@ class TradeService:
         stop_price: Optional[float] = None
         target_price: Optional[float] = None
         if exit_settings_resolved:
-            # stop_loss_points is points against trade - compute actual price for logging
-            stop_loss_pts = exit_settings_resolved.get("stop_loss_points")
+            # stop_loss.initial is points against trade - compute actual price for logging
+            sl_log: StopLossSettingsDict | None = exit_settings_resolved.get("stop_loss")
+            stop_loss_pts = sl_log.get("initial") if isinstance(sl_log, dict) else None
             if stop_loss_pts is not None:
                 entry_float = float(entry_price)
                 if direction in ("bullish", "long"):
@@ -2672,9 +2691,17 @@ class TradeService:
 
         resolved: ExitSettingsDict = {}
 
-        # stop_loss_points is a simple float (points against trade) - just copy it
-        if exit_settings.stop_loss_points is not None:
-            resolved["stop_loss_points"] = exit_settings.stop_loss_points
+        # stop_loss: initial + optional tighter stop
+        if exit_settings.stop_loss:
+            sl: StopLossSettingsDict = {}
+            if exit_settings.stop_loss.initial is not None:
+                sl["initial"] = exit_settings.stop_loss.initial
+            if exit_settings.stop_loss.tighter:
+                sl["tighter"] = cast(
+                    TighterStopSettingsDict, exit_settings.stop_loss.tighter.model_dump()
+                )
+            if sl:
+                resolved["stop_loss"] = sl
 
         # Copy take_profit as-is (key_level will be resolved in _create_trade)
         if exit_settings.take_profit:
@@ -2719,8 +2746,16 @@ class TradeService:
         # Handle both typed ExitSettings and legacy dicts
         if isinstance(exit_settings, ExitSettings):
             # Typed model - use attribute access
-            if exit_settings.stop_loss_points is not None:
-                resolved["stop_loss_points"] = exit_settings.stop_loss_points
+            if exit_settings.stop_loss:
+                sl: StopLossSettingsDict = {}
+                if exit_settings.stop_loss.initial is not None:
+                    sl["initial"] = exit_settings.stop_loss.initial
+                if exit_settings.stop_loss.tighter:
+                    sl["tighter"] = cast(
+                        TighterStopSettingsDict, exit_settings.stop_loss.tighter.model_dump()
+                    )
+                if sl:
+                    resolved["stop_loss"] = sl
             if exit_settings.take_profit:
                 resolved["take_profit"] = cast(
                     TakeProfitSettingsDict, exit_settings.take_profit.model_dump()
@@ -2733,9 +2768,9 @@ class TradeService:
                 resolved["use_alert_stop"] = exit_settings.use_alert_stop
         else:
             # Raw dict from config_snapshot JSONB
-            stop_loss_value = exit_settings.get("stop_loss_points")
-            if stop_loss_value is not None:
-                resolved["stop_loss_points"] = float(stop_loss_value)
+            sl_raw = exit_settings.get("stop_loss")
+            if isinstance(sl_raw, dict):
+                resolved["stop_loss"] = sl_raw
             if exit_settings.get("take_profit"):
                 resolved["take_profit"] = exit_settings["take_profit"]
             if exit_settings.get("ema_exit"):

@@ -229,7 +229,7 @@ class TestProfileSettingsIntegration:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss_points": 10.0,  # Points against trade
+                    "stop_loss": {"initial": 10.0},  # Points against trade
                 },
             },
         )
@@ -251,7 +251,7 @@ class TestProfileSettingsIntegration:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss_points": 10.0,  # Points against trade
+                    "stop_loss": {"initial": 10.0},  # Points against trade
                 },
             },
         )
@@ -270,7 +270,7 @@ class TestProfileSettingsIntegration:
             management={
                 "max_open_trades": 3,
                 "exit_settings": {
-                    "stop_loss_points": 10.0,
+                    "stop_loss": {"initial": 10.0},
                 },
             },
         )

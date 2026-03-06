@@ -5,7 +5,7 @@ These functions convert profile exit settings to resolved static prices:
 - _resolve_exit_settings: Fetches profile by name and resolves exit conditions
 - _resolve_exit_settings_from_config: Takes exit settings dict and resolves conditions
 
-The stop_loss_points field is always positive (points against the trade).
+The stop_loss.initial field is always positive (points against the trade).
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -20,6 +20,7 @@ from schemas.trading_profiles import (
     ExitSettings,
     KeyLevelSettings,
     RemainderSettings,
+    StopLossSettings,
     TakeProfitSettings,
     TighterStopSettings,
 )
@@ -54,40 +55,40 @@ class TestResolveExitSettingsFromConfig:
     def test_typed_exit_settings_stop_loss_bullish(self, resolver):
         """Test typed ExitSettings with stop loss for bullish trade."""
         exit_settings = ExitSettings(
-            stop_loss_points=10.0,  # 10 points against the trade
+            stop_loss=StopLossSettings(initial=10.0),  # 10 points against the trade
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert result is not None
-        assert "stop_loss_points" in result
-        # stop_loss_points is always positive (points against trade)
-        assert result["stop_loss_points"] == 10.0
+        assert "stop_loss" in result
+        # stop_loss.initial is always positive (points against trade)
+        assert result["stop_loss"]["initial"] == 10.0
 
     def test_typed_exit_settings_stop_loss_bearish(self, resolver):
         """Test typed ExitSettings with stop loss for bearish trade."""
         exit_settings = ExitSettings(
-            stop_loss_points=10.0,  # 10 points against the trade
+            stop_loss=StopLossSettings(initial=10.0),  # 10 points against the trade
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bearish")
 
         assert result is not None
-        assert "stop_loss_points" in result
-        # stop_loss_points is passed through as-is, direction handling is in check_stop_loss()
-        assert result["stop_loss_points"] == 10.0
+        assert "stop_loss" in result
+        # stop_loss.initial is passed through as-is, direction handling is in check_stop_loss()
+        assert result["stop_loss"]["initial"] == 10.0
 
     def test_typed_exit_settings_with_take_profit(self, resolver):
         """Test typed ExitSettings with take_profit settings (passed through)."""
         exit_settings = ExitSettings(
-            stop_loss_points=10.0,
+            stop_loss=StopLossSettings(
+                initial=10.0,
+                tighter=TighterStopSettings(enabled=True, trigger_points=15.0, stop_points=5.0),
+            ),
             take_profit=TakeProfitSettings(
                 min_level_distance_points=20.0,
                 key_level=KeyLevelSettings(enabled=True, quantity=3),
                 remainder=RemainderSettings(enabled=True, points=40.0),
-                tighter_stop=TighterStopSettings(
-                    enabled=True, trigger_points=15.0, stop_points=5.0
-                ),
             ),
         )
 
@@ -99,14 +100,14 @@ class TestResolveExitSettingsFromConfig:
         assert result["take_profit"]["key_level"]["quantity"] == 3
         assert result["take_profit"]["remainder"]["enabled"] is True
         assert result["take_profit"]["remainder"]["points"] == 40.0
-        assert result["take_profit"]["tighter_stop"]["enabled"] is True
-        assert result["take_profit"]["tighter_stop"]["trigger_points"] == 15.0
-        assert result["take_profit"]["tighter_stop"]["stop_points"] == 5.0
+        assert result["stop_loss"]["tighter"]["enabled"] is True
+        assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
+        assert result["stop_loss"]["tighter"]["stop_points"] == 5.0
 
     def test_typed_exit_settings_with_ema_exit(self, resolver):
         """Test typed ExitSettings with EMA exit (passed through)."""
         exit_settings = ExitSettings(
-            stop_loss_points=10.0,
+            stop_loss=StopLossSettings(initial=10.0),
             ema_exit=EMAExitSettings(
                 enabled=True,
                 timeframe="5m",
@@ -126,14 +127,14 @@ class TestResolveExitSettingsFromConfig:
     def test_typed_exit_settings_all_options(self, resolver):
         """Test typed ExitSettings with all options set."""
         exit_settings = ExitSettings(
-            stop_loss_points=10.0,
+            stop_loss=StopLossSettings(
+                initial=10.0,
+                tighter=TighterStopSettings(enabled=True, trigger_points=15.0, stop_points=5.0),
+            ),
             take_profit=TakeProfitSettings(
                 min_level_distance_points=20.0,
                 key_level=KeyLevelSettings(enabled=True, quantity=3),
                 remainder=RemainderSettings(enabled=True, points=40.0),
-                tighter_stop=TighterStopSettings(
-                    enabled=True, trigger_points=15.0, stop_points=5.0
-                ),
             ),
             ema_exit=EMAExitSettings(
                 enabled=True,
@@ -146,7 +147,7 @@ class TestResolveExitSettingsFromConfig:
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
-        assert "stop_loss_points" in result
+        assert "stop_loss" in result
         assert "take_profit" in result
         assert "ema_exit" in result
 
@@ -157,27 +158,29 @@ class TestResolveExitSettingsFromConfig:
     def test_dict_stop_loss_float(self, resolver):
         """Test raw dict format with float stop loss."""
         exit_settings = {
-            "stop_loss_points": 10.0,
+            "stop_loss": {"initial": 10.0},
         }
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert result is not None
-        assert result["stop_loss_points"] == 10.0
+        assert result["stop_loss"]["initial"] == 10.0
 
     def test_dict_with_take_profit(self, resolver):
         """Test raw dict with take_profit (passed through as-is)."""
         exit_settings = {
-            "stop_loss_points": 10.0,
-            "take_profit": {
-                "min_level_distance_points": 20.0,
-                "key_level": {"enabled": True, "quantity": 3},
-                "remainder": {"enabled": True, "points": 40.0},
-                "tighter_stop": {
+            "stop_loss": {
+                "initial": 10.0,
+                "tighter": {
                     "enabled": True,
                     "trigger_points": 15.0,
                     "stop_points": 5.0,
                 },
+            },
+            "take_profit": {
+                "min_level_distance_points": 20.0,
+                "key_level": {"enabled": True, "quantity": 3},
+                "remainder": {"enabled": True, "points": 40.0},
             },
         }
 
@@ -185,12 +188,12 @@ class TestResolveExitSettingsFromConfig:
 
         assert result["take_profit"]["min_level_distance_points"] == 20.0
         assert result["take_profit"]["key_level"]["enabled"] is True
-        assert result["take_profit"]["tighter_stop"]["trigger_points"] == 15.0
+        assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
 
     def test_dict_with_ema_exit(self, resolver):
         """Test raw dict with EMA exit (passed through as-is)."""
         exit_settings = {
-            "stop_loss_points": 10.0,
+            "stop_loss": {"initial": 10.0},
             "ema_exit": {
                 "enabled": True,
                 "timeframe": "5m",
@@ -241,7 +244,7 @@ class TestResolveExitSettings:
         """Test resolving exit settings from a named profile."""
         from services.trading.trade_service import TradeService
 
-        # Mock profile data with stop_loss_points
+        # Mock profile data with stop_loss.initial
         profile_data = {
             "name": "test-profile",
             "settings": {
@@ -250,7 +253,7 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss_points": 10.0,
+                        "stop_loss": {"initial": 10.0},
                     },
                 },
             },
@@ -268,7 +271,7 @@ class TestResolveExitSettings:
         )
 
         assert result is not None
-        assert result["stop_loss_points"] == 10.0
+        assert result["stop_loss"]["initial"] == 10.0
         mock_repos.trading_profiles.get_by_name.assert_called_once_with("test-profile")
 
     @pytest.mark.asyncio
@@ -284,7 +287,7 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss_points": 15.0,
+                        "stop_loss": {"initial": 15.0},
                     },
                 },
             },
@@ -300,7 +303,7 @@ class TestResolveExitSettings:
             profile_name=None,
         )
 
-        assert result["stop_loss_points"] == 15.0
+        assert result["stop_loss"]["initial"] == 15.0
         mock_repos.trading_profiles.get_system_default.assert_called_once()
 
     @pytest.mark.asyncio
@@ -350,7 +353,7 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss_points": 10.0,
+                        "stop_loss": {"initial": 10.0},
                     },
                 },
             },
@@ -366,8 +369,8 @@ class TestResolveExitSettings:
             profile_name="test-profile",
         )
 
-        # stop_loss_points is passed through; direction handling is in check_stop_loss()
-        assert result["stop_loss_points"] == 10.0
+        # stop_loss.initial is passed through; direction handling is in check_stop_loss()
+        assert result["stop_loss"]["initial"] == 10.0
 
     @pytest.mark.asyncio
     async def test_profile_with_all_exit_types(self, mock_trade_service, mock_repos):
@@ -382,16 +385,18 @@ class TestResolveExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss_points": 10.0,
-                        "take_profit": {
-                            "min_level_distance_points": 20.0,
-                            "key_level": {"enabled": True, "quantity": 3},
-                            "remainder": {"enabled": True, "points": 40.0},
-                            "tighter_stop": {
+                        "stop_loss": {
+                            "initial": 10.0,
+                            "tighter": {
                                 "enabled": True,
                                 "trigger_points": 15.0,
                                 "stop_points": 5.0,
                             },
+                        },
+                        "take_profit": {
+                            "min_level_distance_points": 20.0,
+                            "key_level": {"enabled": True, "quantity": 3},
+                            "remainder": {"enabled": True, "points": 40.0},
                         },
                         "ema_exit": {
                             "enabled": True,
@@ -415,12 +420,12 @@ class TestResolveExitSettings:
             profile_name="full-profile",
         )
 
-        assert "stop_loss_points" in result
+        assert "stop_loss" in result
         assert "take_profit" in result
         assert "ema_exit" in result
 
         # Verify take_profit sub-settings are passed through
         assert result["take_profit"]["key_level"]["enabled"] is True
         assert result["take_profit"]["remainder"]["points"] == 40.0
-        assert result["take_profit"]["tighter_stop"]["trigger_points"] == 15.0
+        assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
         assert result["ema_exit"]["timeframe"] == "5m"

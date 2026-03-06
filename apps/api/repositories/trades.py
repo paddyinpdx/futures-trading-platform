@@ -926,7 +926,7 @@ class TradeRepository(BaseRepository):
         self, trade_id: UUID, stop_loss_points: float
     ) -> Optional[TradeRow]:
         """
-        Update a trade's stop_loss_points in exit_settings JSONB.
+        Update a trade's stop_loss.initial in exit_settings JSONB.
 
         Does NOT reset tighter_stop_triggered — if tighter stop already fired
         and the trade is still in profit past the trigger threshold, resetting
@@ -943,8 +943,12 @@ class TradeRepository(BaseRepository):
         query = """
             UPDATE trades
             SET exit_settings = jsonb_set(
-                COALESCE(exit_settings, '{}'),
-                '{stop_loss_points}',
+                jsonb_set(
+                    COALESCE(exit_settings, '{}'),
+                    '{stop_loss}',
+                    COALESCE(exit_settings->'stop_loss', '{}')
+                ),
+                '{stop_loss,initial}',
                 to_jsonb($1::numeric)
             )
             WHERE id = $2
@@ -1436,7 +1440,7 @@ class TradeRepository(BaseRepository):
     async def activate_tighter_stop(self, trade_id: UUID, stop_points: float) -> None:
         """
         Activate tighter stop — sets tighter_stop_triggered = TRUE and updates
-        stop_loss_points to the specified value in exit_settings JSONB.
+        stop_loss.initial to the specified value in exit_settings JSONB.
 
         stop_points=0 is equivalent to old breakeven behavior (stop at entry).
 
@@ -1452,14 +1456,26 @@ class TradeRepository(BaseRepository):
                 cached["tighter_stop_triggered"] = True
                 exit_settings = cached.get("exit_settings")
                 if isinstance(exit_settings, dict):
-                    exit_settings["stop_loss_points"] = stop_points
+                    sl = exit_settings.get("stop_loss")
+                    if isinstance(sl, dict):
+                        sl["initial"] = stop_points
+                    else:
+                        exit_settings["stop_loss"] = {"initial": stop_points}
             return
 
         await self.execute(
             """
             UPDATE trades
             SET tighter_stop_triggered = TRUE,
-                exit_settings = jsonb_set(exit_settings, '{stop_loss_points}', $2::jsonb)
+                exit_settings = jsonb_set(
+                    jsonb_set(
+                        COALESCE(exit_settings, '{}'),
+                        '{stop_loss}',
+                        COALESCE(exit_settings->'stop_loss', '{}')
+                    ),
+                    '{stop_loss,initial}',
+                    $2::jsonb
+                )
             WHERE id = $1
             """,
             trade_id,
@@ -1569,7 +1585,7 @@ class TradeRepository(BaseRepository):
         Args:
             trade_data: Dict with trade fields:
                 - ticker, trading_account, direction, entry_price, quantity
-                - exit_settings: JSONB with stop_loss_points, take_profit, ema_exit config
+                - exit_settings: JSONB with stop_loss, take_profit, ema_exit config
                 - And optional: trade_alert_qualification_id, entry_order_id,
                   live, tags, price_source, config_snapshot, manual
 
@@ -1693,7 +1709,7 @@ class TradeRepository(BaseRepository):
                 - trade_alert_qualification_id, ticker, direction, quantity
                 - entry_price, limit_price
                 - trading_account
-                - exit_settings: JSONB with stop_loss_points, take_profit, ema_exit config
+                - exit_settings: JSONB with stop_loss, take_profit, ema_exit config
                 - And optional: opened_at (for backtesting with simulation timestamp)
 
         Returns:

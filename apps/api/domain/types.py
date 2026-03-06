@@ -1142,6 +1142,13 @@ class ResolvedKeyLevelTargetDict(TypedDict, total=False):
     zone_health: float  # 0.0-1.0, present when FVG target was health-adjusted
 
 
+class StopLossSettingsDict(TypedDict, total=False):
+    """Stop loss configuration — initial stop and optional tighter stop."""
+
+    initial: Optional[float]
+    tighter: Optional[TighterStopSettingsDict]
+
+
 class TakeProfitSettingsDict(TypedDict, total=False):
     """Unified take profit configuration.
 
@@ -1152,7 +1159,6 @@ class TakeProfitSettingsDict(TypedDict, total=False):
     min_level_distance_points: float
     key_level: Optional[KeyLevelSettingsDict | ResolvedKeyLevelTargetDict]
     remainder: Optional[RemainderSettingsDict]
-    tighter_stop: Optional[TighterStopSettingsDict]
 
 
 class EMAExitSettingsDict(TypedDict, total=False):
@@ -1187,10 +1193,10 @@ class ExitSettingsDict(TypedDict, total=False):
     Matches schemas.trading_profiles.ExitSettings structure.
     """
 
-    # Stop loss in points against the trade (always positive)
-    stop_loss_points: Optional[float]
+    # Stop loss (initial + optional tighter stop)
+    stop_loss: Optional[StopLossSettingsDict]
 
-    # Unified take profit (key level + remainder + tighter stop)
+    # Unified take profit (key level + remainder)
     take_profit: Optional[TakeProfitSettingsDict]
 
     # EMA-based exit

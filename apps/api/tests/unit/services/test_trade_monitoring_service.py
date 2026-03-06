@@ -48,7 +48,7 @@ def _skip_trade_logs():
 # Shared exit_settings for EMA tests
 _EMA_EXIT_SETTINGS = json.dumps(
     {
-        "stop_loss_points": 15.0,
+        "stop_loss": {"initial": 15.0},
         "ema_exit": {
             "enabled": True,
             "timeframe": "5m",
@@ -61,9 +61,9 @@ _EMA_EXIT_SETTINGS = json.dumps(
 
 _EMA_AND_TIGHTER_STOP_SETTINGS = json.dumps(
     {
-        "stop_loss_points": 0,  # Stop moved to entry (tighter stop)
-        "take_profit": {
-            "tighter_stop": {
+        "stop_loss": {
+            "initial": 0,  # Stop moved to entry (tighter stop)
+            "tighter": {
                 "trigger_points": 10.0,
                 "stop_points": 0.0,
             },
@@ -303,7 +303,7 @@ class TestEmaExitNeedsReclaim:
 class TestTighterStopAndEmaInteraction:
     """
     Test interaction between tighter stop (at entry) and EMA exit.
-    When tighter stop is active (stop_loss_points=0), the stop fires before EMA check.
+    When tighter stop is active (stop_loss.initial=0), the stop fires before EMA check.
     """
 
     @pytest.mark.asyncio
@@ -326,7 +326,7 @@ class TestTighterStopAndEmaInteraction:
 
         result = await service.check_exits(
             ticker="MES",
-            current_price=6946.0,  # Below entry (6949), stop_loss_points=0 → fires
+            current_price=6946.0,  # Below entry (6949), stop_loss.initial=0 → fires
             time_context=tc,
         )
 
@@ -351,7 +351,7 @@ class TestTighterStopAndEmaInteraction:
         tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 23, 10, 0, 0)))
 
         # Price at 6949 = entry, EMA at 6945 (price above EMA = OK)
-        # But stop_loss_points=0 means stop at entry → triggers
+        # But stop_loss.initial=0 means stop at entry → triggers
         result = await service.check_exits(ticker="MES", current_price=6949.0, time_context=tc)
 
         assert len(result.exits) == 1
@@ -364,9 +364,9 @@ class TestTighterStopAndEmaInteraction:
 
 _TIGHTER_STOP_SETTINGS = json.dumps(
     {
-        "stop_loss_points": 5.0,  # Manually edited stop
-        "take_profit": {
-            "tighter_stop": {
+        "stop_loss": {
+            "initial": 5.0,  # Manually edited stop
+            "tighter": {
                 "enabled": True,
                 "trigger_points": 10.0,
                 "stop_points": 3.0,
@@ -380,7 +380,7 @@ class TestManualStopPreservation:
     """
     Regression test: manual stop edit must not be overwritten by tighter stop.
 
-    Before the fix, update_trade_stop_loss_points() reset tighter_stop_triggered
+    Before the fix, update_trade_stop_loss() reset tighter_stop_triggered
     to false. On the next price tick, check_tighter_stop() would see
     already_triggered=false, and if the trade was still in profit past the
     trigger threshold, it would immediately re-trigger and overwrite the manual
@@ -620,7 +620,7 @@ class TestScaleOutTargets:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "scale_out": {"targets": [{"points": 106.25, "quantity": 6, "manual": True}]},
             }
         )
@@ -650,7 +650,7 @@ class TestScaleOutTargets:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "scale_out": {"targets": [{"points": 50.0, "quantity": 3, "manual": True}]},
             }
         )
@@ -679,7 +679,7 @@ class TestScaleOutTargets:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "scale_out": {"targets": [{"points": 106.25, "quantity": 6, "manual": True}]},
             }
         )
@@ -707,7 +707,7 @@ class TestScaleOutTargets:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "scale_out": {
                     "targets": [
                         {"points": 20.0, "quantity": 2, "manual": True},
@@ -741,7 +741,7 @@ class TestScaleOutTargets:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "scale_out": {"targets": [{"points": 50.0, "quantity": 6, "manual": True}]},
             }
         )
@@ -782,7 +782,7 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
@@ -808,7 +808,7 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 13, 5, tzinfo=PT),  # After EOD
         )
 
@@ -834,14 +834,14 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
         await insert_test_trade(
             db,
             status="open",
             entry_price=6955.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 13, 5, tzinfo=PT),
         )
 
@@ -867,7 +867,7 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
@@ -892,7 +892,7 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
@@ -917,7 +917,7 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
@@ -942,13 +942,13 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
         tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 1, 5, 14, 0, 0)))
 
-        # Price dropped 15 points below entry (stop_loss_points=15)
+        # Price dropped 15 points below entry (stop_loss.initial=15)
         result = await service.check_exits(
             ticker="MES",
             current_price=6935.0,  # 6950 - 15 = 6935
@@ -969,7 +969,7 @@ class TestEodCloseExtendedHours:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
@@ -1004,7 +1004,7 @@ class TestEodCloseDefaultTrue:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
@@ -1031,7 +1031,7 @@ class TestEodCloseDefaultTrue:
             db,
             status="open",
             entry_price=6950.0,
-            exit_settings='{"stop_loss_points": 15.0}',
+            exit_settings='{"stop_loss": {"initial": 15.0}}',
             opened_at=datetime(2026, 1, 5, 10, 30, tzinfo=PT),
         )
 
@@ -1064,7 +1064,7 @@ class TestRemainderTPWithQuantity:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "key_level": {
@@ -1112,7 +1112,7 @@ class TestRemainderTPWithQuantity:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "remainder": {
@@ -1146,7 +1146,7 @@ class TestRemainderTPWithQuantity:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "remainder": {
@@ -1182,7 +1182,7 @@ class TestRemainderTPWithQuantity:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 100.0,
+                "stop_loss": {"initial": 100.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "key_level": {
@@ -1225,7 +1225,7 @@ class TestRemainderTPWithQuantity:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 25.0,
+                "stop_loss": {"initial": 25.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "key_level": {
@@ -1267,7 +1267,7 @@ class TestRemainderTPWithQuantity:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 15.0,
+                "stop_loss": {"initial": 15.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "remainder": {
@@ -1305,7 +1305,7 @@ class TestRemainderTPWithQuantity:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 100.0,
+                "stop_loss": {"initial": 100.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "remainder": {

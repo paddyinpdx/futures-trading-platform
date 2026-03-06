@@ -249,13 +249,13 @@ class TestTransformPendingTrade:
 class TestTransformTargetFields:
     """Tests for transform_target_fields - extracts stop/target from exit_settings."""
 
-    def test_extracts_stop_loss_from_stop_loss_points(self):
-        """Should compute stop_loss price from stop_loss_points + entry + direction."""
+    def test_extracts_stop_loss_from_stop_loss_initial(self):
+        """Should compute stop_loss price from stop_loss.initial + entry + direction."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
-                "stop_loss_points": 10.0,
+                "stop_loss": {"initial": 10.0},
             },
         }
         result = transform_target_fields(trade)
@@ -322,12 +322,12 @@ class TestTransformTargetFields:
         assert result["price_stop_loss"] is None
 
     def test_stop_loss_with_scale_out_targets(self):
-        """Should use stop_loss_points for stop and scale_out for profit targets."""
+        """Should use stop_loss.initial for stop and scale_out for profit targets."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
-                "stop_loss_points": 15.0,
+                "stop_loss": {"initial": 15.0},
                 "scale_out": {
                     "enabled": True,
                     "targets": [{"points": 10, "quantity": 5}],
@@ -336,7 +336,7 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        # Stop loss from stop_loss_points: 6000 - 15
+        # Stop loss from stop_loss.initial: 6000 - 15
         assert result["price_stop_loss"] == 5985.0
         # Profit target from scale_out
         assert result["price_profit_target"] == 6010.0

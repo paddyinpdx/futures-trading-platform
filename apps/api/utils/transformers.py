@@ -8,12 +8,13 @@ field handling and null-safe conversions.
 import json
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Optional, cast
 from uuid import UUID
 
 from domain.types import (
     PartialExitDict,
     ScaleOutFieldsDict,
+    StopLossSettingsDict,
     TradeExitRow,
     TradeRow,
     TradeRowWithContext,
@@ -292,7 +293,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform profit target and stop loss fields.
 
     Extracts stop/target from exit_settings JSONB column.
-    - Stop loss: from stop_loss_points
+    - Stop loss: from stop_loss.initial
     - Profit targets: from take_profit.remainder or scale_out.targets (manual edit)
     """
     price_stop_loss = None
@@ -311,8 +312,11 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 exit_settings = None
 
         if exit_settings and isinstance(exit_settings, dict):
-            # Extract stop_loss_points
-            stop_loss_pts = safe_float(exit_settings.get("stop_loss_points"))
+            # Extract stop_loss.initial
+            sl_dict = cast("StopLossSettingsDict | None", exit_settings.get("stop_loss"))
+            stop_loss_pts = (
+                safe_float(sl_dict.get("initial")) if isinstance(sl_dict, dict) else None
+            )
             if stop_loss_pts is not None:
                 entry_price = safe_float(trade.get("entry_price"))
                 direction = trade.get("direction", "long")

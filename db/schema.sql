@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict lMeHFpJnesx2C00s9m8vOMOJ0NEY3QxWMBU38JmhRjk3k7yXIihkvmrPoWyL0Ky
+\restrict GzYTlRYNPdG0bYTBMyX75dAvmTeCRU0JY1YhcuPNiBSomEfUniapPhKnxDvSRzr
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -1630,5 +1630,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict lMeHFpJnesx2C00s9m8vOMOJ0NEY3QxWMBU38JmhRjk3k7yXIihkvmrPoWyL0Ky
+\unrestrict GzYTlRYNPdG0bYTBMyX75dAvmTeCRU0JY1YhcuPNiBSomEfUniapPhKnxDvSRzr
 

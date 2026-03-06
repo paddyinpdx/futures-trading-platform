@@ -86,7 +86,7 @@ def sample_trade():
         "direction": "long",  # New schema uses long/short
         "entry_price": Decimal("5995"),
         "exit_settings": {
-            "stop_loss_points": 15.0,
+            "stop_loss": {"initial": 15.0},
             "take_profit": {"remainder": {"enabled": True, "points": 55.0}},
         },
         "status": "open",
@@ -316,7 +316,7 @@ class TestDataHelper:
             direction,
             Decimal(str(entry_price)),
             Decimal(str(exit_price)) if exit_price is not None else None,
-            '{"stop_loss_points": 15.0, "take_profit": {"remainder": {"enabled": true, "points": 55.0}}}',
+            '{"stop_loss": {"initial": 15.0}, "take_profit": {"remainder": {"enabled": true, "points": 55.0}}}',
             status,
             Decimal(str(peak_pnl_pts)),
             Decimal("0"),

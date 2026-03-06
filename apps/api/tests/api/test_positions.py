@@ -1068,7 +1068,7 @@ class TestStatsFormulaConsistency:
                 entry_price, status, opened_at, backtest_run_id,
                 exit_settings, price_source, quantity, initial_quantity, remaining_quantity
             ) VALUES ($1, 'MES', 'Test', 'long', 6005.00, 'open', $2, $3,
-                      '{"stop_loss_points": 15.0}', 'backtest', 1, 1, 1)
+                      '{"stop_loss": {"initial": 15.0}}', 'backtest', 1, 1, 1)
             """,
             self.open_bt_trade_id,
             now + timedelta(minutes=20),

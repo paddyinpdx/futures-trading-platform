@@ -275,7 +275,7 @@ def _make_trade_row(
     """Create a minimal TradeRow-like dict for testing."""
     exit_settings: dict = {}
     if stop_loss_points is not None:
-        exit_settings["stop_loss_points"] = stop_loss_points
+        exit_settings["stop_loss"] = {"initial": stop_loss_points}
     if remainder_points is not None:
         exit_settings["take_profit"] = {
             "remainder": {"enabled": True, "points": remainder_points},

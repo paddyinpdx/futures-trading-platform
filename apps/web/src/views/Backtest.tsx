@@ -947,7 +947,7 @@ export function Backtest() {
                         value={slot.overrideText}
                         onChange={(e) => store.setRunSlot(variationIndex, { overrideText: e.target.value })}
                         disabled={loading}
-                        placeholder="stop_loss_points: 3.0&#10;opposing_conviction: false"
+                        placeholder="stop_loss:&#10;  initial: 3.0&#10;opposing_conviction: false"
                         rows={3}
                         className={`flex-1 min-w-[455px] font-mono text-xs p-2 border rounded bg-background resize-y placeholder:text-muted-foreground/30 placeholder:italic ${
                           parseError ? 'border-red-500' : 'border-border'

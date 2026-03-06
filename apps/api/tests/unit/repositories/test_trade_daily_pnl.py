@@ -46,7 +46,7 @@ async def _create_and_close_trade(
         "trading_account": "Test",
         "direction": "long",
         "entry_price": Decimal("6000.00"),
-        "exit_settings": {"stop_loss_points": 10.0},
+        "exit_settings": {"stop_loss": {"initial": 10.0}},
         "backtest_run_id": backtest_run_id,
     }
     if closed_at:
@@ -129,7 +129,7 @@ class TestGetDailyRealizedPnl:
         await db.execute(
             """
             INSERT INTO trading_profiles (name, settings, is_active, is_system)
-            VALUES ('TEST', '{"position":{"ticker":"MES","quantity":1},"qualification":{"alert_types":{"rev":true}},"management":{"max_open_trades":3,"exit_settings":{"stop_loss_points":10}}}'::jsonb, false, false)
+            VALUES ('TEST', '{"position":{"ticker":"MES","quantity":1},"qualification":{"alert_types":{"rev":true}},"management":{"max_open_trades":3,"exit_settings":{"stop_loss":{"initial":10}}}}'::jsonb, false, false)
             """
         )
         await db.execute(
@@ -196,7 +196,7 @@ class TestGetDailyRealizedPnlCache:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
 

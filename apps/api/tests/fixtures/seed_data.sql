@@ -11,10 +11,10 @@ SET search_path TO public;
 BEGIN;
 
 -- Trading Profiles (required for API startup)
--- NOTE: stop_loss_points is always positive (points against the trade)
+-- NOTE: stop_loss.initial is always positive (points against the trade)
 INSERT INTO trading_profiles (name, settings, is_active, is_system, description) VALUES
-  ('DEFAULT', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0},"tighter_stop":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"stop_loss_points":10.0},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', TRUE, TRUE, 'Test profile'),
-  ('BACKTEST', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0},"tighter_stop":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"stop_loss_points":10.0},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', FALSE, FALSE, 'Backtest profile for testing');
+  ('DEFAULT', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"stop_loss":{"initial":10.0,"tighter":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0}}},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', TRUE, TRUE, 'Test profile'),
+  ('BACKTEST', '{"position":{"ticker":"MES","quantity":10},"management":{"restrictions":[],"exit_settings":{"ema_exit":{"period":8,"enabled":true,"timeframe":"5m","reclaim_minutes":10,"loss_buffer_points":3.0},"stop_loss":{"initial":10.0,"tighter":{"enabled":true,"stop_points":5.0,"trigger_points":15.0}},"take_profit":{"min_level_distance_points":20.0,"key_level":{"enabled":true,"quantity":1},"remainder":{"enabled":true,"points":40.0}}},"max_open_trades":5},"qualification":{"alert_types":{"rev":{"enabled":true}}}}', FALSE, FALSE, 'Backtest profile for testing');
 
 -- Trade Alerts
 INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message, icons) VALUES

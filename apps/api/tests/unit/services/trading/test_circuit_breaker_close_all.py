@@ -166,7 +166,7 @@ class TestCircuitBreakerCloseAll:
     async def test_cb_preempts_other_exit_checks(self, db):
         """When CB fires, it should preempt ALL other exit checks (stop loss, etc.).
 
-        Trade has stop_loss_points=5 which would trigger at 5995.
+        Trade has stop_loss.initial=5 which would trigger at 5995.
         But CB also fires. CB should take priority — exit reason should be
         'daily_loss_circuit_breaker', not 'stop_loss'.
         """
@@ -189,7 +189,7 @@ class TestCircuitBreakerCloseAll:
             db,
             status="open",
             entry_price=6000.0,
-            exit_settings='{"stop_loss_points": 5}',
+            exit_settings='{"stop_loss": {"initial": 5}}',
             backtest_run_id=bt_run_id,
         )
 

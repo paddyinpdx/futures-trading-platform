@@ -40,7 +40,7 @@ PROFILE_WITH_DLL = {
         "alert_types": {"rev": {"enabled": True}},
     },
     "management": {
-        "exit_settings": {"stop_loss_points": 10.0},
+        "exit_settings": {"stop_loss": {"initial": 10.0}},
         "max_open_trades": 3,
         "last_entry_time_during_rth": "12:30",
         "daily_loss_limit": 1500.0,
@@ -54,7 +54,7 @@ PROFILE_WITHOUT_DLL = {
         "alert_types": {"rev": {"enabled": True}},
     },
     "management": {
-        "exit_settings": {"stop_loss_points": 10.0},
+        "exit_settings": {"stop_loss": {"initial": 10.0}},
         "max_open_trades": 3,
         "last_entry_time_during_rth": "12:30",
     },
@@ -62,7 +62,7 @@ PROFILE_WITHOUT_DLL = {
 
 
 POSITION_CONFIG = PositionSettings(ticker="MES", quantity=1)
-EXIT_SETTINGS_CONFIG = {"stop_loss_points": 10.0}
+EXIT_SETTINGS_CONFIG = {"stop_loss": {"initial": 10.0}}
 
 
 async def _insert_backtest_run(db_pool, run_id, settings: dict | None = None) -> None:

@@ -590,13 +590,13 @@ class TestCheckLiveOrders:
             entry_order_id="500",
             stop_order_id="501",
             entry_price=6050.0,
-            exit_settings={"stop_loss_points": 10.0},
+            exit_settings={"stop_loss": {"initial": 10.0}},
         )
         updated_trade = make_trade(
             entry_order_id="500",
             stop_order_id="501",
             entry_price=6050.50,
-            exit_settings={"stop_loss_points": 10.0},
+            exit_settings={"stop_loss": {"initial": 10.0}},
         )
         mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
         mock_repos.trades.update_entry_price = AsyncMock(return_value=updated_trade)

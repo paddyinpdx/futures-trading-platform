@@ -249,7 +249,7 @@ class TestExtractRequirementsIntegration:
                     {"type": "time", "operator": "after", "value": "09:30"},
                 ],
                 "exit_settings": {
-                    "stop_loss_points": 15.0,  # Points against trade (always positive)
+                    "stop_loss": {"initial": 15.0},  # Points against trade (always positive)
                     "ema_exit": {
                         "enabled": True,
                         "timeframe": "5m",

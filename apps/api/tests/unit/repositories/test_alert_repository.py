@@ -331,7 +331,7 @@ class TestBacktestRunIdFiltering:
                               trade_alert_qualification_id, backtest_run_id,
                               trading_account, exit_settings)
             VALUES ($1, 'MES', 'long', 'open', 6000.00, $2, $3, 'test',
-                   '{"stop_loss_points": 10}')
+                   '{"stop_loss": {"initial": 10}}')
             """,
             trade_id,
             data["bt_qual1_id"],

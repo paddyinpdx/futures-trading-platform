@@ -15,7 +15,13 @@ import pytz
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from domain.types import BacktestRunRow, ScaleOutTargetDict, TradeRow, TradeRowWithContext
+from domain.types import (
+    BacktestRunRow,
+    ScaleOutTargetDict,
+    StopLossSettingsDict,
+    TradeRow,
+    TradeRowWithContext,
+)
 from repositories import Repositories
 from schemas.responses import (
     CancelTradeResponse,
@@ -918,7 +924,7 @@ async def update_trade_price_stop_loss(
     entry_price = float(trade["entry_price"])
     new_price = float(body.price_stop_loss)
 
-    # Compute old stop price from stop_loss_points
+    # Compute old stop price from stop_loss.initial
     raw_exit = trade.get("exit_settings")
     if isinstance(raw_exit, str):
         import json
@@ -928,7 +934,8 @@ async def update_trade_price_stop_loss(
         exit_settings_dict = dict(raw_exit)
     else:
         exit_settings_dict = {}
-    old_stop_points = exit_settings_dict.get("stop_loss_points")
+    sl_dict: StopLossSettingsDict | None = exit_settings_dict.get("stop_loss")
+    old_stop_points = sl_dict.get("initial") if isinstance(sl_dict, dict) else None
     if old_stop_points is not None and isinstance(old_stop_points, (int, float)):
         if trade["direction"] == "long":
             old_value: Optional[float] = entry_price - old_stop_points

@@ -399,12 +399,12 @@ class TestLevelCongestionFreshnessScenarios:
     def _q(self) -> TradeAlertQualifier:
         return _make_qualifier({"level_congestion": {"enabled": True}})
 
-    def test_stale_mpl_not_counted(self):
-        """Stale poc (yesterday) should not trigger congestion."""
+    def test_stale_rvw_w_not_counted(self):
+        """Stale rvw_w (yesterday, not a prior-day level) should not trigger congestion."""
         levels = {
-            "poc": {
+            "rvw_w": {
                 "price": 6005.0,
-                "display_name": "POC",
+                "display_name": "Weekly VWAP",
                 "created_at": PT.localize(datetime(2026, 1, 5, 10, 0)),
             },
         }

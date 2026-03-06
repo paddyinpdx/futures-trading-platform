@@ -402,10 +402,10 @@ class TestLevelFreshness:
     Levels without created_at (plain floats, dicts missing the field) pass through.
     """
 
-    # --- POC level — freshness targets ---
+    # --- POC level — prior-day freshness (day-shift) ---
 
-    def test_stale_poc_is_skipped(self):
-        """poc from yesterday should be excluded."""
+    def test_poc_from_yesterday_is_fresh(self):
+        """poc is a prior-day level — yesterday's poc is fresh for today."""
         levels = {
             "poc": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
@@ -417,7 +417,8 @@ class TestLevelFreshness:
             quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result is not None
+        assert result["level_name"] == "poc"
 
     def test_fresh_poc_is_eligible(self):
         """poc from today should be included."""
@@ -701,7 +702,7 @@ class TestLevelFreshness:
         levels = {
             "D8EMA": _make_level(6050.0, dt=stale_dt),
             "rvw_d": _make_level(6070.0, dt=stale_dt),
-            "poc": _make_level(6080.0, dt=stale_dt),
+            "rvw_w": _make_level(6080.0, dt=stale_dt),
         }
         result = resolve_key_level_target(
             levels=levels,
@@ -1168,10 +1169,10 @@ class TestCongestion:
         )
         assert reason is None
 
-    def test_stale_poc_not_counted(self):
-        """Stale poc should not trigger congestion."""
+    def test_stale_rvw_w_not_counted(self):
+        """Stale rvw_w (not a prior-day level) should not trigger congestion."""
         levels = {
-            "poc": _make_level(
+            "rvw_w": _make_level(
                 6035.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
             ),  # Yesterday
         }
@@ -1599,9 +1600,9 @@ class TestBuildOpposingCandidates:
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 0
 
-    def test_stale_poc_excluded(self):
+    def test_stale_rvw_w_excluded(self):
         levels = {
-            "poc": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
+            "rvw_w": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
         candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
         assert len(candidates) == 0
@@ -2111,12 +2112,12 @@ class TestResolveComplexScenarios:
         assert result["level_name"] == "prior_rth_high"
         assert result["tier"] == 2
 
-    def test_stale_poc_skipped_but_fresh_one_used(self):
-        """Stale poc skipped, but fresh on_high available."""
+    def test_stale_rvw_w_skipped_but_fresh_one_used(self):
+        """Stale rvw_w skipped, but fresh on_high available."""
         levels = {
-            "poc": _make_level(
+            "rvw_w": _make_level(
                 6040.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
-            ),  # Stale
+            ),  # Stale (not a prior-day level)
             "on_high": _make_level(
                 6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)
             ),  # Fresh
@@ -2223,10 +2224,15 @@ class TestIsLevelFreshForDate:
         created = datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc)
         assert is_level_fresh_for_date("on_low", created, date(2026, 2, 18), "MES")
 
-    def test_poc_from_yesterday_stale(self):
-        """POC from yesterday → stale (no day-shift)."""
+    def test_poc_from_yesterday_fresh(self):
+        """POC from yesterday → fresh (prior-day level with day-shift)."""
         created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
-        assert not is_level_fresh_for_date("poc", created, date(2026, 2, 18), "MES")
+        assert is_level_fresh_for_date("poc", created, date(2026, 2, 18), "MES")
+
+    def test_rvw_w_from_yesterday_stale(self):
+        """rvw_w from yesterday → stale (no day-shift)."""
+        created = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
+        assert not is_level_fresh_for_date("rvw_w", created, date(2026, 2, 18), "MES")
 
     def test_d8ema_from_yesterday_stale(self):
         """D8EMA from yesterday → stale (no day-shift)."""

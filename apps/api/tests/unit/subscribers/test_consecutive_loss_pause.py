@@ -28,6 +28,7 @@ from schemas.trading_profiles import (
     PositionSettings,
     ProfileSettings,
     QualificationSettings,
+    StopLossSettings,
     TradeGatesSettings,
 )
 from tests.unit.conftest import (
@@ -62,7 +63,7 @@ def _make_settings(
             ),
         ),
         management=ManagementSettings(
-            exit_settings=ExitSettings(stop_loss_points=10.0),
+            exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
             max_open_trades=3,
             last_entry_time_during_rth="12:50",
         ),
@@ -177,7 +178,7 @@ async def _insert_trade_with_source(
         closed_at,
         opened_at,
         backtest_run_id,
-        '{"stop_loss_points": 100.0}',
+        '{"stop_loss": {"initial": 100.0}}',
         1,
         1,
         1,

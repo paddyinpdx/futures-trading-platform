@@ -44,9 +44,9 @@ def system_config():
 
 @pytest.fixture
 def base_exit_settings():
-    """Base exit settings with required stop_loss_points (always positive)."""
+    """Base exit settings with required stop_loss.initial (always positive)."""
     return {
-        "stop_loss_points": 10.0,  # 10 points against the trade
+        "stop_loss": {"initial": 10.0},  # 10 points against the trade
     }
 
 
@@ -396,6 +396,7 @@ class TestProfileSettingsCache:
             PositionSettings,
             ProfileSettings,
             QualificationSettings,
+            StopLossSettings,
         )
 
         service = ProfileConfigService(mock_db_pool, system_config)
@@ -410,7 +411,7 @@ class TestProfileSettingsCache:
             position=PositionSettings(ticker="MNQ", quantity=2),
             qualification=QualificationSettings(),
             management=ManagementSettings(
-                exit_settings=ExitSettings(stop_loss_points=10.0),
+                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
                 max_open_trades=3,
             ),
         )
@@ -432,6 +433,7 @@ class TestProfileSettingsCache:
             PositionSettings,
             ProfileSettings,
             QualificationSettings,
+            StopLossSettings,
         )
 
         service = ProfileConfigService(mock_db_pool, system_config)
@@ -445,7 +447,7 @@ class TestProfileSettingsCache:
             position=PositionSettings(ticker="MNQ", quantity=2),
             qualification=QualificationSettings(),
             management=ManagementSettings(
-                exit_settings=ExitSettings(stop_loss_points=10.0),
+                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
                 max_open_trades=3,
             ),
         )

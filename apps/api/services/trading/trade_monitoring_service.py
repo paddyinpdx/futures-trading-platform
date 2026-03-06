@@ -450,16 +450,19 @@ class TradeMonitoringService:
                     trade_logger = TradeLogger(self.repos)
 
                     # Check stop_loss
-                    if exit_settings.stop_loss_points is not None:
+                    stop_loss_pts = (
+                        exit_settings.stop_loss.initial if exit_settings.stop_loss else None
+                    )
+                    if stop_loss_pts is not None:
                         stop_result = check_stop_loss(
-                            stop_loss_points=exit_settings.stop_loss_points,
+                            stop_loss_points=stop_loss_pts,
                             current_price=current_price,
                             entry_price=entry_price,
                             direction=direction,
                         )
                         if stop_result.triggered:
                             stop_exit_price = stop_result.exit_price or current_price
-                            # When tighter stop was triggered, stop_loss_points was reduced.
+                            # When tighter stop was triggered, stop_loss.initial was reduced.
                             # Use "tighter_stop" reason for frontend styling.
                             exit_reason = "tighter_stop" if tighter_stop_triggered else "stop_loss"
                             await trade_logger.log_exit_triggered(
@@ -479,8 +482,8 @@ class TradeMonitoringService:
                             continue
 
                     # Check tighter stop TRIGGER — moves stop closer when profit threshold reached
-                    if exit_settings.take_profit:
-                        ts = exit_settings.take_profit.tighter_stop
+                    if exit_settings.stop_loss:
+                        ts = exit_settings.stop_loss.tighter
                         if ts and ts.enabled:
                             ts_result = check_tighter_stop(
                                 trigger_points=ts.trigger_points,

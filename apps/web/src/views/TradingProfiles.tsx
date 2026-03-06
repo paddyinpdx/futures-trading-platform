@@ -961,44 +961,159 @@ export function TradingProfiles() {
                   </div>
 
                   {/* Stop Loss - points against trade (always positive) */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.management.exit_settings?.stop_loss_points != null}
-                      onChange={(e) =>
-                        updateManagement({
-                          exit_settings: {
-                            ...editedSettings.management.exit_settings,
-                            stop_loss_points: e.target.checked ? 10 : undefined,
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <Label
-                      path='management.exit_settings.stop_loss_points'
-                      className='text-sm font-medium text-red-600 w-24'
-                    >
-                      Stop Loss
-                    </Label>
+                  <div>
+                    <div className='flex items-center gap-3 min-h-[32px]'>
+                      <input
+                        type='checkbox'
+                        checked={editedSettings.management.exit_settings?.stop_loss?.initial
+                          != null}
+                        onChange={(e) =>
+                          updateManagement({
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              stop_loss: e.target.checked
+                                ? {
+                                  ...editedSettings.management.exit_settings?.stop_loss,
+                                  initial:
+                                    editedSettings.management.exit_settings?.stop_loss?.initial
+                                      ?? 10,
+                                }
+                                : editedSettings.management.exit_settings?.stop_loss?.tighter
+                                ? {
+                                  tighter:
+                                    editedSettings.management.exit_settings.stop_loss.tighter,
+                                }
+                                : undefined,
+                            },
+                          })}
+                        className='h-4 w-4'
+                      />
+                      <Label
+                        path='management.exit_settings.stop_loss.initial'
+                        className='text-sm font-medium text-red-600 w-24'
+                      >
+                        Stop Loss
+                      </Label>
 
-                    {editedSettings.management.exit_settings?.stop_loss_points != null && (
-                      <>
-                        <input
-                          type='number'
-                          value={editedSettings.management.exit_settings?.stop_loss_points ?? 10}
-                          onChange={(e) =>
-                            updateManagement({
-                              exit_settings: {
-                                ...editedSettings.management.exit_settings,
-                                stop_loss_points: parseFloat(e.target.value) || 10,
-                              },
-                            })}
-                          className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
-                          step='1'
-                          min='0'
-                        />
-                        <span className='text-sm text-muted-foreground'>pts against trade</span>
-                      </>
+                      {editedSettings.management.exit_settings?.stop_loss?.initial != null && (
+                        <>
+                          <input
+                            type='number'
+                            value={editedSettings.management.exit_settings?.stop_loss?.initial
+                              ?? 10}
+                            onChange={(e) =>
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  stop_loss: {
+                                    ...editedSettings.management.exit_settings?.stop_loss,
+                                    initial: parseFloat(e.target.value) || 10,
+                                  },
+                                },
+                              })}
+                            className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
+                            step='1'
+                            min='0'
+                          />
+                          <span className='text-sm text-muted-foreground'>pts against trade</span>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Tighter Stop (under Stop Loss) */}
+                    {editedSettings.management.exit_settings?.stop_loss && (
+                      <div className='ml-7 mt-2'>
+                        <div className='flex items-center gap-2'>
+                          <input
+                            type='checkbox'
+                            checked={editedSettings.management.exit_settings.stop_loss
+                              .tighter?.enabled ?? false}
+                            onChange={(e) => {
+                              const sl = editedSettings.management.exit_settings!.stop_loss!
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  stop_loss: {
+                                    ...sl,
+                                    tighter: {
+                                      enabled: e.target.checked,
+                                      stop_points: sl.tighter?.stop_points ?? 5,
+                                      trigger_points: sl.tighter?.trigger_points ?? 15,
+                                    },
+                                  },
+                                },
+                              })
+                            }}
+                            className='h-4 w-4'
+                          />
+                          {editedSettings.management.exit_settings.stop_loss.tighter?.enabled
+                            ? (
+                              <>
+                                <Label path='management.exit_settings.stop_loss.tighter'>
+                                  Move stop to
+                                </Label>
+                                <input
+                                  type='number'
+                                  min='0'
+                                  step='1'
+                                  value={editedSettings.management.exit_settings.stop_loss
+                                    .tighter?.stop_points ?? 5}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, parseFloat(e.target.value) || 5)
+                                    const sl = editedSettings.management.exit_settings!.stop_loss!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        stop_loss: {
+                                          ...sl,
+                                          tighter: {
+                                            ...sl.tighter!,
+                                            stop_points: val,
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>pts at</span>
+                                <input
+                                  type='number'
+                                  min='1'
+                                  step='1'
+                                  value={editedSettings.management.exit_settings.stop_loss
+                                    .tighter?.trigger_points ?? 15}
+                                  onChange={(e) => {
+                                    const val = Math.max(1, parseFloat(e.target.value) || 15)
+                                    const sl = editedSettings.management.exit_settings!.stop_loss!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        stop_loss: {
+                                          ...sl,
+                                          tighter: {
+                                            ...sl.tighter!,
+                                            trigger_points: val,
+                                          },
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>pts profit</span>
+                              </>
+                            )
+                            : (
+                              <Label
+                                path='management.exit_settings.stop_loss.tighter'
+                                className='text-sm text-muted-foreground/50'
+                              >
+                                Tighten stop loss after reaching profit threshold
+                              </Label>
+                            )}
+                        </div>
+                      </div>
                     )}
                   </div>
 
@@ -1103,9 +1218,6 @@ export function TradingProfiles() {
                                     ?.key_level ?? { enabled: true, quantity: 1 },
                                   remainder: editedSettings.management.exit_settings?.take_profit
                                     ?.remainder ?? { enabled: true, points: 40 },
-                                  tighter_stop: editedSettings.management.exit_settings?.take_profit
-                                    ?.tighter_stop
-                                    ?? { enabled: true, stop_points: 5, trigger_points: 15 },
                                 }
                                 : undefined,
                             },
@@ -1344,98 +1456,6 @@ export function TradingProfiles() {
                           }
                           return null
                         })()}
-
-                        {/* Tighter Stop */}
-                        <div className='flex items-center gap-2'>
-                          <input
-                            type='checkbox'
-                            checked={editedSettings.management.exit_settings.take_profit
-                              .tighter_stop?.enabled ?? false}
-                            onChange={(e) => {
-                              const tp = editedSettings.management.exit_settings!.take_profit!
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  take_profit: {
-                                    ...tp,
-                                    tighter_stop: {
-                                      enabled: e.target.checked,
-                                      stop_points: tp.tighter_stop?.stop_points ?? 5,
-                                      trigger_points: tp.tighter_stop?.trigger_points ?? 15,
-                                    },
-                                  },
-                                },
-                              })
-                            }}
-                            className='h-4 w-4'
-                          />
-                          {editedSettings.management.exit_settings.take_profit.tighter_stop?.enabled
-                            ? (
-                              <>
-                                <Label path='management.exit_settings.take_profit.tighter_stop'>
-                                  Move stop to
-                                </Label>
-                                <input
-                                  type='number'
-                                  min='0'
-                                  step='1'
-                                  value={editedSettings.management.exit_settings.take_profit
-                                    .tighter_stop?.stop_points ?? 5}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, parseFloat(e.target.value) || 5)
-                                    const tp = editedSettings.management.exit_settings!.take_profit!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        take_profit: {
-                                          ...tp,
-                                          tighter_stop: {
-                                            ...tp.tighter_stop!,
-                                            stop_points: val,
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>pts at</span>
-                                <input
-                                  type='number'
-                                  min='1'
-                                  step='1'
-                                  value={editedSettings.management.exit_settings.take_profit
-                                    .tighter_stop?.trigger_points ?? 15}
-                                  onChange={(e) => {
-                                    const val = Math.max(1, parseFloat(e.target.value) || 15)
-                                    const tp = editedSettings.management.exit_settings!.take_profit!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        take_profit: {
-                                          ...tp,
-                                          tighter_stop: {
-                                            ...tp.tighter_stop!,
-                                            trigger_points: val,
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>pts profit</span>
-                              </>
-                            )
-                            : (
-                              <Label
-                                path='management.exit_settings.take_profit.tighter_stop'
-                                className='text-sm text-muted-foreground/50'
-                              >
-                                Tighten stop loss after reaching profit threshold
-                              </Label>
-                            )}
-                        </div>
 
                         {/* Validation: combined KL + remainder quantity must not exceed position size */}
                         {(() => {

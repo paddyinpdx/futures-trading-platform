@@ -228,13 +228,13 @@ class TestActivateTighterStop:
 
     @pytest.mark.asyncio
     async def test_activate_tighter_stop(self, trade_repo, sample_trade, db):
-        """Should set tighter_stop_triggered to true and update stop_loss_points."""
+        """Should set tighter_stop_triggered to true and update stop_loss.initial."""
         import json
 
-        # Set up exit_settings with stop_loss_points
+        # Set up exit_settings with stop_loss
         await db.execute(
             "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
-            json.dumps({"stop_loss_points": 10.0}),
+            json.dumps({"stop_loss": {"initial": 10.0}}),
             sample_trade,
         )
 
@@ -250,7 +250,7 @@ class TestActivateTighterStop:
             if isinstance(row["exit_settings"], str)
             else row["exit_settings"]
         )
-        assert exit_settings["stop_loss_points"] == 3.0
+        assert exit_settings["stop_loss"]["initial"] == 3.0
 
     @pytest.mark.asyncio
     async def test_activate_tighter_stop_idempotent(self, trade_repo, sample_trade, db):
@@ -259,7 +259,7 @@ class TestActivateTighterStop:
 
         await db.execute(
             "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
-            json.dumps({"stop_loss_points": 10.0}),
+            json.dumps({"stop_loss": {"initial": 10.0}}),
             sample_trade,
         )
 

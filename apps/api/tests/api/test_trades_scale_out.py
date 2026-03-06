@@ -68,7 +68,7 @@ class TestOpenTradesScaleOut:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss_points": 10.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
+            '{"stop_loss": {"initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "open",
             10,  # quantity
             10,  # initial_quantity
@@ -158,7 +158,7 @@ class TestOpenTradesScaleOut:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss_points": 10.0}',
+            '{"stop_loss": {"initial": 10.0}}',
             "open",
             10,
             10,  # initial
@@ -272,7 +272,7 @@ class TestOpenTradesScaleOut:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss_points": 10.0}',
+            '{"stop_loss": {"initial": 10.0}}',
             "open",
             1,
             1,  # initial = remaining = 1 (no partial exits)
@@ -370,7 +370,7 @@ class TestClosedTradesScaleOut:
             "long",
             Decimal("6000.00"),
             Decimal("6020.00"),  # final exit price
-            '{"stop_loss_points": 10.0}',
+            '{"stop_loss": {"initial": 10.0}}',
             "closed",
             10,
             10,  # initial
@@ -517,7 +517,7 @@ class TestClosedTradesScaleOut:
             "long",
             Decimal("6000.00"),
             Decimal("6015.00"),
-            '{"stop_loss_points": 10.0}',
+            '{"stop_loss": {"initial": 10.0}}',
             "closed",
             1,
             1,  # initial = 1 (single contract)
@@ -609,7 +609,7 @@ class TestPendingTradesScaleOut:
             "long",
             Decimal("6000.00"),
             Decimal("5995.00"),  # limit price below current
-            '{"stop_loss_points": 20.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
+            '{"stop_loss": {"initial": 20.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "pending",
             10,
             10,  # initial_quantity
@@ -693,7 +693,7 @@ class TestScaleOutDataTypes:
             "Test",
             "long",
             Decimal("6000.00"),
-            '{"stop_loss_points": 10.0}',
+            '{"stop_loss": {"initial": 10.0}}',
             "open",
             10,
             10,
@@ -825,7 +825,7 @@ class TestShortPositionScaleOut:
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
-            '{"stop_loss_points": 10.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
+            '{"stop_loss": {"initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "open",
             10,
             10,  # initial_quantity
@@ -911,7 +911,7 @@ class TestShortPositionScaleOut:
             "Test",
             "short",  # SHORT position
             Decimal("6000.00"),
-            '{"stop_loss_points": 10.0}',
+            '{"stop_loss": {"initial": 10.0}}',
             "open",
             10,
             10,
@@ -1030,7 +1030,7 @@ class TestShortPositionScaleOut:
             "short",  # SHORT position
             Decimal("6000.00"),
             Decimal("5980.00"),  # Exit below entry = profit for short
-            '{"stop_loss_points": 10.0}',
+            '{"stop_loss": {"initial": 10.0}}',
             "closed",
             10,
             10,
@@ -1167,7 +1167,7 @@ class TestShortPositionScaleOut:
             "short",  # SHORT position
             Decimal("6000.00"),
             Decimal("6005.00"),  # Limit above current for short entry
-            '{"stop_loss_points": 20.0, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
+            '{"stop_loss": {"initial": 20.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}',
             "pending",
             10,
             10,
@@ -1250,7 +1250,7 @@ class TestShortPositionScaleOut:
             "Test",
             "short",
             Decimal("6000.00"),
-            '{"stop_loss_points": 20.0}',
+            '{"stop_loss": {"initial": 20.0}}',
             "open",
             10,
             10,

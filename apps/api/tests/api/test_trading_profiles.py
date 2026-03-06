@@ -20,7 +20,7 @@ def make_valid_profile_settings(
         "management": {
             "max_open_trades": max_open_trades,
             "exit_settings": {
-                "stop_loss_points": 10.0,
+                "stop_loss": {"initial": 10.0},
             },
         },
     }
@@ -165,7 +165,7 @@ class TestTradingProfilesWithRestrictions:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss_points": 10.0,
+                        "stop_loss": {"initial": 10.0},
                     },
                     "restrictions": [
                         {

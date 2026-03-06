@@ -47,7 +47,7 @@ class TestCacheReadWriteRoundTrip:
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
                 "exit_settings": {
-                    "stop_loss_points": 10.0,
+                    "stop_loss": {"initial": 10.0},
                     "scale_out": {"enabled": True, "targets": [{"points": 5, "quantity": 1}]},
                 },
             }
@@ -67,7 +67,7 @@ class TestCacheReadWriteRoundTrip:
         # Cache should always have exit_settings as dict (normalized on write)
         exit_settings = cached["exit_settings"]
         assert isinstance(exit_settings, dict)
-        assert exit_settings["stop_loss_points"] == 10.0
+        assert exit_settings["stop_loss"]["initial"] == 10.0
 
     @pytest.mark.asyncio
     async def test_cache_matches_db(self, db):
@@ -81,7 +81,7 @@ class TestCacheReadWriteRoundTrip:
                 "trading_account": "Test",
                 "direction": "short",
                 "entry_price": Decimal("6050.00"),
-                "exit_settings": {"stop_loss_points": 15.0},
+                "exit_settings": {"stop_loss": {"initial": 15.0}},
             }
         )
 
@@ -113,7 +113,7 @@ class TestCacheReadWriteRoundTrip:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("5990.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
 
@@ -134,7 +134,7 @@ class TestCacheReadWriteRoundTrip:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
 
@@ -162,7 +162,7 @@ class TestTighterStopCacheMutation:
 
     @pytest.mark.asyncio
     async def test_tighter_stop_updates_cached_exit_settings(self, db):
-        """activate_tighter_stop sets stop_loss_points and tighter_stop_triggered=True in cache."""
+        """activate_tighter_stop sets stop_loss.initial and tighter_stop_triggered=True in cache."""
         repo = TradeRepository(db)
         enable_backtest_trade_cache()
 
@@ -172,7 +172,7 @@ class TestTighterStopCacheMutation:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
 
@@ -185,7 +185,7 @@ class TestTighterStopCacheMutation:
 
         exit_settings = cached["exit_settings"]
         assert isinstance(exit_settings, dict)
-        assert exit_settings["stop_loss_points"] == 3.0
+        assert exit_settings["stop_loss"]["initial"] == 3.0
 
     @pytest.mark.asyncio
     async def test_tighter_stop_cache_only_in_backtest(self, db):
@@ -199,7 +199,7 @@ class TestTighterStopCacheMutation:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
 
@@ -213,7 +213,7 @@ class TestTighterStopCacheMutation:
         assert cached["tighter_stop_triggered"] is True
         exit_settings = cached["exit_settings"]
         assert isinstance(exit_settings, dict)
-        assert exit_settings["stop_loss_points"] == 3.0
+        assert exit_settings["stop_loss"]["initial"] == 3.0
 
         # DB should NOT be updated (tighter stop is cache-only)
         disable_backtest_trade_cache()
@@ -233,7 +233,7 @@ class TestTighterStopCacheMutation:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
 
@@ -246,7 +246,7 @@ class TestTighterStopCacheMutation:
         db_exit_settings = from_db["exit_settings"]
         if isinstance(db_exit_settings, str):
             db_exit_settings = json.loads(db_exit_settings)
-        assert db_exit_settings["stop_loss_points"] == 3.0
+        assert db_exit_settings["stop_loss"]["initial"] == 3.0
 
 
 class TestHasOpenOrPendingTrades:
@@ -280,7 +280,7 @@ class TestHasOpenOrPendingTrades:
                 "trading_account": "Test",
                 "direction": "long",
                 "entry_price": Decimal("6000.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
         assert has_open_or_pending_trades() is True
@@ -302,7 +302,7 @@ class TestHasOpenOrPendingTrades:
                 "trading_account": "Test",
                 "direction": "short",
                 "entry_price": Decimal("6050.00"),
-                "exit_settings": {"stop_loss_points": 10.0},
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
             }
         )
         assert has_open_or_pending_trades() is True

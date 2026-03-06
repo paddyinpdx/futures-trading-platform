@@ -34,7 +34,7 @@ def _profile_settings(rev_as_exit: bool = True, only_close_rev: bool = True) -> 
             "alert_types": {"rev": {"enabled": True}, "fvgrev": {"enabled": True}},
         },
         "management": {
-            "exit_settings": {"stop_loss_points": 10.0},
+            "exit_settings": {"stop_loss": {"initial": 10.0}},
             "max_open_trades": 5,
             "last_entry_time_during_rth": "12:30",
             "only_close_rev_on_dir_change": only_close_rev,
@@ -44,7 +44,7 @@ def _profile_settings(rev_as_exit: bool = True, only_close_rev: bool = True) -> 
 
 
 POSITION_CONFIG = PositionSettings(ticker="MES", quantity=1)
-EXIT_SETTINGS_CONFIG = {"stop_loss_points": 10.0}
+EXIT_SETTINGS_CONFIG = {"stop_loss": {"initial": 10.0}}
 
 
 async def _insert_backtest_run(db_pool, run_id, settings: dict) -> None:
@@ -114,7 +114,7 @@ async def _insert_trade_with_source(
         opened_at,
         backtest_run_id,
         qual_id,
-        '{"stop_loss_points": 10}',
+        '{"stop_loss": {"initial": 10}}',
     )
     return trade_id, alert_id, qual_id
 

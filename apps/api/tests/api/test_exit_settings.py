@@ -8,8 +8,8 @@ NOTE: This file uses the shared `client` fixture from conftest.py which:
 - Can be overridden via KERYX_API_URL environment variable
 - Is automatically wrapped in an async context
 
-The stop_loss_points field is always positive (points against the trade).
-Example: stop_loss_points=10.0 means stop loss is 10 points against the trade direction.
+The stop_loss.initial field is always positive (points against the trade).
+Example: stop_loss.initial=10.0 means stop loss is 10 points against the trade direction.
 """
 
 from typing import Any, Optional
@@ -30,7 +30,8 @@ def make_profile_with_exits(
             "qualification": {},
             "management": {
                 "max_open_trades": max_open_trades,
-                "exit_settings": exit_settings or {"stop_loss_points": 10},  # Points against trade
+                "exit_settings": exit_settings
+                or {"stop_loss": {"initial": 10}},  # Points against trade
             },
         },
     }
@@ -50,7 +51,7 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_simple_stop",
             exit_settings={
-                "stop_loss_points": 10.0,  # 10 points against the trade
+                "stop_loss": {"initial": 10.0},  # 10 points against the trade
             },
         )
 
@@ -66,7 +67,7 @@ class TestProfileWithExitSettings:
         assert "exit_settings" in data["settings"]["management"]
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss_points"] == 10.0
+        assert exit_settings["stop_loss"]["initial"] == 10.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_simple_stop")
@@ -77,16 +78,18 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_with_take_profit",
             exit_settings={
-                "stop_loss_points": 15.0,  # 15 points against the trade
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
-                    "remainder": {"enabled": True, "points": 40.0},
-                    "tighter_stop": {
+                "stop_loss": {
+                    "initial": 15.0,  # 15 points against the trade
+                    "tighter": {
                         "enabled": True,
                         "trigger_points": 15.0,
                         "stop_points": 5.0,
                     },
+                },
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
+                    "remainder": {"enabled": True, "points": 40.0},
                 },
             },
         )
@@ -100,11 +103,11 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss_points"] == 15.0
+        assert exit_settings["stop_loss"]["initial"] == 15.0
         assert exit_settings["take_profit"]["min_level_distance_points"] == 20.0
         assert exit_settings["take_profit"]["key_level"]["enabled"] is True
         assert exit_settings["take_profit"]["remainder"]["points"] == 40.0
-        assert exit_settings["take_profit"]["tighter_stop"]["trigger_points"] == 15.0
+        assert exit_settings["stop_loss"]["tighter"]["trigger_points"] == 15.0
 
         # Cleanup
         await client.delete("/trading-profiles/test_with_take_profit")
@@ -115,7 +118,7 @@ class TestProfileWithExitSettings:
         profile_data = make_profile_with_exits(
             "test_with_ema",
             exit_settings={
-                "stop_loss_points": 10.0,
+                "stop_loss": {"initial": 10.0},
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",
@@ -134,7 +137,7 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss_points"] == 10.0
+        assert exit_settings["stop_loss"]["initial"] == 10.0
         assert exit_settings["ema_exit"]["enabled"] is True
         assert exit_settings["ema_exit"]["timeframe"] == "5m"
         assert exit_settings["ema_exit"]["period"] == 8
@@ -149,7 +152,7 @@ class TestProfileWithExitSettings:
         create_data = make_profile_with_exits(
             "test_update_exits",
             exit_settings={
-                "stop_loss_points": 10,
+                "stop_loss": {"initial": 10},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "remainder": {"enabled": True, "points": 30.0},
@@ -171,7 +174,7 @@ class TestProfileWithExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss_points": 20.0,  # Changed
+                        "stop_loss": {"initial": 20.0},  # Changed
                         "take_profit": {
                             "min_level_distance_points": 25.0,  # Changed
                             "remainder": {"enabled": True, "points": 50.0},  # Changed
@@ -187,7 +190,7 @@ class TestProfileWithExitSettings:
         data = response.json()
         exit_settings = data["settings"]["management"]["exit_settings"]
 
-        assert exit_settings["stop_loss_points"] == 20.0
+        assert exit_settings["stop_loss"]["initial"] == 20.0
         assert exit_settings["take_profit"]["min_level_distance_points"] == 25.0
         assert exit_settings["take_profit"]["remainder"]["points"] == 50.0
 
@@ -239,8 +242,8 @@ class TestExitSettingsSchema:
         exit_settings = schemas["ExitSettings"]
         props = exit_settings.get("properties", {})
 
-        # stop_loss_points should be a simple number now
-        assert "stop_loss_points" in props
+        # stop_loss should be present as an object
+        assert "stop_loss" in props
 
     @pytest.mark.asyncio
     async def test_profile_schema_includes_exit_settings(self, client):
@@ -272,15 +275,17 @@ class TestExitSettingsIntegration:
             "test_workflow_exits",
             max_open_trades=2,
             exit_settings={
-                "stop_loss_points": 12.0,
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
-                    "tighter_stop": {
+                "stop_loss": {
+                    "initial": 12.0,
+                    "tighter": {
                         "enabled": True,
                         "trigger_points": 10.0,
                         "stop_points": 3.0,
                     },
+                },
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
                 },
             },
         )
@@ -305,7 +310,7 @@ class TestExitSettingsIntegration:
         assert data["settings"]["management"]["exit_settings"] is not None
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss_points"] == 12.0
+        assert exit_settings["stop_loss"]["initial"] == 12.0
         assert exit_settings["take_profit"]["key_level"]["enabled"] is True
 
         # Reactivate DEFAULT and cleanup
@@ -318,7 +323,7 @@ class TestExitSettingsIntegration:
         original_data = make_profile_with_exits(
             "test_original_exits",
             exit_settings={
-                "stop_loss_points": 10.0,
+                "stop_loss": {"initial": 10.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "remainder": {"enabled": True, "points": 40.0},
@@ -345,7 +350,7 @@ class TestExitSettingsIntegration:
         assert data["name"] == "test_duplicated_exits"
 
         exit_settings = data["settings"]["management"]["exit_settings"]
-        assert exit_settings["stop_loss_points"] == 10.0
+        assert exit_settings["stop_loss"]["initial"] == 10.0
         assert exit_settings["take_profit"]["remainder"]["enabled"] is True
         assert exit_settings["take_profit"]["remainder"]["points"] == 40.0
 
@@ -365,7 +370,7 @@ class TestShortPositionExitSettings:
 
     Ensures that exit settings work correctly for short trades, not just long.
     For shorts:
-    - stop_loss_points: 10.0 means stop 10 points ABOVE entry (against the trade)
+    - stop_loss.initial: 10.0 means stop 10 points ABOVE entry (against the trade)
     - Tighter stop moves stop closer when profitable
     - Take profit targets are hit when price moves DOWN (profit for short)
     """
@@ -376,16 +381,18 @@ class TestShortPositionExitSettings:
         profile_data = make_profile_with_exits(
             "test_short_exits",
             exit_settings={
-                "stop_loss_points": 10.0,  # 10 points against the trade (above entry for shorts)
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
-                    "remainder": {"enabled": True, "points": 40.0},
-                    "tighter_stop": {
+                "stop_loss": {
+                    "initial": 10.0,  # 10 points against the trade (above entry for shorts)
+                    "tighter": {
                         "enabled": True,
                         "trigger_points": 15.0,
                         "stop_points": 5.0,
                     },
+                },
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
+                    "remainder": {"enabled": True, "points": 40.0},
                 },
             },
         )
@@ -399,9 +406,9 @@ class TestShortPositionExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         # Verify settings are stored correctly
-        assert exit_settings["stop_loss_points"] == 10.0
+        assert exit_settings["stop_loss"]["initial"] == 10.0
         assert exit_settings["take_profit"]["key_level"]["enabled"] is True
-        assert exit_settings["take_profit"]["tighter_stop"]["enabled"] is True
+        assert exit_settings["stop_loss"]["tighter"]["enabled"] is True
 
         await client.delete("/trading-profiles/test_short_exits")
 
@@ -414,7 +421,7 @@ class TestShortPositionExitSettings:
         profile_data = make_profile_with_exits(
             "test_short_ema",
             exit_settings={
-                "stop_loss_points": 10.0,
+                "stop_loss": {"initial": 10.0},
                 "ema_exit": {
                     "enabled": True,
                     "timeframe": "5m",
@@ -445,16 +452,18 @@ class TestShortPositionExitSettings:
         profile_data = make_profile_with_exits(
             "test_short_full_strategy",
             exit_settings={
-                "stop_loss_points": 12.0,  # 12 pts above entry
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
-                    "remainder": {"enabled": True, "points": 40.0},
-                    "tighter_stop": {
+                "stop_loss": {
+                    "initial": 12.0,  # 12 pts above entry
+                    "tighter": {
                         "enabled": True,
                         "trigger_points": 15.0,
                         "stop_points": 5.0,
                     },
+                },
+                "take_profit": {
+                    "min_level_distance_points": 20.0,
+                    "key_level": {"enabled": True, "quantity": 3},
+                    "remainder": {"enabled": True, "points": 40.0},
                 },
                 "ema_exit": {
                     "enabled": True,
@@ -474,10 +483,10 @@ class TestShortPositionExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         # Verify all exit types are present
-        assert exit_settings["stop_loss_points"] == 12.0
+        assert exit_settings["stop_loss"]["initial"] == 12.0
         assert exit_settings["take_profit"]["key_level"]["enabled"] is True
         assert exit_settings["take_profit"]["remainder"]["enabled"] is True
-        assert exit_settings["take_profit"]["tighter_stop"]["enabled"] is True
+        assert exit_settings["stop_loss"]["tighter"]["enabled"] is True
         assert exit_settings["ema_exit"]["enabled"] is True
 
         # Cleanup
@@ -490,7 +499,7 @@ class TestShortPositionExitSettings:
         create_data = make_profile_with_exits(
             "test_long_to_short",
             exit_settings={
-                "stop_loss_points": 10.0,
+                "stop_loss": {"initial": 10.0},
                 "take_profit": {
                     "min_level_distance_points": 20.0,
                     "remainder": {"enabled": True, "points": 30.0},
@@ -511,16 +520,18 @@ class TestShortPositionExitSettings:
                 "management": {
                     "max_open_trades": 3,
                     "exit_settings": {
-                        "stop_loss_points": 8.0,  # Tighter stop for shorts
-                        "take_profit": {
-                            "min_level_distance_points": 15.0,
-                            "key_level": {"enabled": True, "quantity": 2},
-                            "remainder": {"enabled": True, "points": 25.0},
-                            "tighter_stop": {
+                        "stop_loss": {
+                            "initial": 8.0,  # Tighter stop for shorts
+                            "tighter": {
                                 "enabled": True,
                                 "trigger_points": 10.0,
                                 "stop_points": 3.0,
                             },
+                        },
+                        "take_profit": {
+                            "min_level_distance_points": 15.0,
+                            "key_level": {"enabled": True, "quantity": 2},
+                            "remainder": {"enabled": True, "points": 25.0},
                         },
                     },
                 },
@@ -534,9 +545,9 @@ class TestShortPositionExitSettings:
         exit_settings = data["settings"]["management"]["exit_settings"]
 
         # Verify updated settings
-        assert exit_settings["stop_loss_points"] == 8.0
+        assert exit_settings["stop_loss"]["initial"] == 8.0
         assert exit_settings["take_profit"]["key_level"]["enabled"] is True
         assert exit_settings["take_profit"]["remainder"]["points"] == 25.0
-        assert exit_settings["take_profit"]["tighter_stop"]["enabled"] is True
+        assert exit_settings["stop_loss"]["tighter"]["enabled"] is True
 
         await client.delete("/trading-profiles/test_long_to_short")

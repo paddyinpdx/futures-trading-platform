@@ -5,10 +5,6 @@ export interface PositionSettings {
   quantity: number // Number of contracts/shares
 }
 
-// stop_loss_points: Always positive, always means "points against the trade".
-// e.g., stop_loss_points: 10 = exit if price moves 10 points against position.
-// Direction handling is automatic (code calculates correct stop price for longs/shorts).
-
 // EMA exit settings
 export interface EMAExitSettings {
   enabled: boolean
@@ -36,17 +32,22 @@ export interface TighterStopSettings {
   trigger_points: number // When profit reaches this, tighten stop
 }
 
+// Stop loss settings (initial + optional tighter stop)
+export interface StopLossSettings {
+  initial?: number // Points against trade (always positive)
+  tighter?: TighterStopSettings
+}
+
 export interface TakeProfitSettings {
   min_level_distance_points: number
   key_level?: KeyLevelSettings
   remainder?: RemainderSettings
-  tighter_stop?: TighterStopSettings
 }
 
 // Consolidated exit settings - 1:1 with UI controls
 export interface ExitSettings {
-  // Stop loss in points against the trade (always positive)
-  stop_loss_points?: number
+  // Stop loss (initial + optional tighter stop)
+  stop_loss?: StopLossSettings
   // Unified take profit
   take_profit?: TakeProfitSettings
   // EMA-based exit

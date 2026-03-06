@@ -29,7 +29,7 @@ from schemas.trading_profiles import PositionSettings
 from services.trading.trade_service import TradeService
 from utils.exceptions import AlertStopExceedsProfileError
 
-# Minimal profile settings for tests (no stop_loss_points)
+# Minimal profile settings for tests (no stop_loss)
 PROFILE_SETTINGS_NO_STOP = {
     "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
@@ -43,7 +43,7 @@ PROFILE_SETTINGS_NO_STOP = {
     },
 }
 
-# Profile with stop_loss_points = 5
+# Profile with stop_loss.initial = 5
 PROFILE_SETTINGS_STOP_5 = {
     "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
@@ -51,13 +51,13 @@ PROFILE_SETTINGS_STOP_5 = {
         "alert_types": {"rev": {"enabled": True}},
     },
     "management": {
-        "exit_settings": {"stop_loss_points": 5.0},
+        "exit_settings": {"stop_loss": {"initial": 5.0}},
         "max_open_trades": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
 
-# Profile with stop_loss_points = 15 (wider than typical extreme)
+# Profile with stop_loss.initial = 15 (wider than typical extreme)
 PROFILE_SETTINGS_STOP_15 = {
     "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
@@ -65,13 +65,13 @@ PROFILE_SETTINGS_STOP_15 = {
         "alert_types": {"rev": {"enabled": True}},
     },
     "management": {
-        "exit_settings": {"stop_loss_points": 15.0},
+        "exit_settings": {"stop_loss": {"initial": 15.0}},
         "max_open_trades": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
 
-# Profile with stop_loss_points = 20 (wider than typical extreme, for skip test)
+# Profile with stop_loss.initial = 20 (wider than typical extreme, for skip test)
 PROFILE_SETTINGS_STOP_20 = {
     "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
@@ -79,14 +79,14 @@ PROFILE_SETTINGS_STOP_20 = {
         "alert_types": {"rev": {"enabled": True}},
     },
     "management": {
-        "exit_settings": {"stop_loss_points": 20.0},
+        "exit_settings": {"stop_loss": {"initial": 20.0}},
         "max_open_trades": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
 
 
-# Profile with stop_loss_points = 10 and use_alert_stop: true (for REV tests)
+# Profile with stop_loss.initial = 10 and use_alert_stop: true (for REV tests)
 PROFILE_SETTINGS_ALERT_STOP_10 = {
     "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
@@ -94,13 +94,13 @@ PROFILE_SETTINGS_ALERT_STOP_10 = {
         "alert_types": {"rev": {"enabled": True}},
     },
     "management": {
-        "exit_settings": {"stop_loss_points": 10.0, "use_alert_stop": True},
+        "exit_settings": {"stop_loss": {"initial": 10.0}, "use_alert_stop": True},
         "max_open_trades": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
 
-# Profile with stop_loss_points = 10 but use_alert_stop: false (default)
+# Profile with stop_loss.initial = 10 but use_alert_stop: false (default)
 PROFILE_SETTINGS_NO_ALERT_STOP_10 = {
     "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
@@ -108,13 +108,13 @@ PROFILE_SETTINGS_NO_ALERT_STOP_10 = {
         "alert_types": {"rev": {"enabled": True}},
     },
     "management": {
-        "exit_settings": {"stop_loss_points": 10.0},
+        "exit_settings": {"stop_loss": {"initial": 10.0}},
         "max_open_trades": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
 
-# Profile with use_alert_stop but no profile stop_loss_points
+# Profile with use_alert_stop but no profile stop_loss
 PROFILE_SETTINGS_ALERT_STOP_NO_PROFILE = {
     "position": {"ticker": "MES", "quantity": 1},
     "qualification": {
@@ -241,7 +241,7 @@ class TestFVGREVStopLossDerivation:
 
     @pytest.mark.asyncio
     async def test_fvgrev_no_profile_stop_uses_extreme(self, db_pool, system_config):
-        """No profile stop_loss_points -> use extreme delta as stop."""
+        """No profile stop_loss -> use extreme delta as stop."""
         trade_ids = []
         try:
             await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_NO_STOP)
@@ -267,8 +267,8 @@ class TestFVGREVStopLossDerivation:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None, "FVGREV trade must have exit_settings"
-            assert exit_settings["stop_loss_points"] == pytest.approx(7.0), (
-                f"Expected 7.0 (|6912-6905|), got {exit_settings['stop_loss_points']}"
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(7.0), (
+                f"Expected 7.0 (|6912-6905|), got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:
@@ -328,9 +328,9 @@ class TestFVGREVStopLossDerivation:
                 "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss_points"] == pytest.approx(15.0), (
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(15.0), (
                 f"Extreme (7) <= profile (15), expected profile stop 15.0, "
-                f"got {exit_settings['stop_loss_points']}"
+                f"got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:
@@ -363,9 +363,9 @@ class TestFVGREVStopLossDerivation:
                 "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss_points"] == pytest.approx(20.0), (
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(20.0), (
                 f"Extreme (20) == profile (20), expected 20.0, "
-                f"got {exit_settings['stop_loss_points']}"
+                f"got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:
@@ -397,8 +397,8 @@ class TestFVGREVStopLossDerivation:
                 "SELECT exit_settings FROM trades WHERE id = $1", trade["id"]
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
-            assert exit_settings["stop_loss_points"] == pytest.approx(7.0), (
-                f"Expected 7.0 (|6088-6095|), got {exit_settings['stop_loss_points']}"
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(7.0), (
+                f"Expected 7.0 (|6088-6095|), got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:
@@ -508,9 +508,9 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss_points"] == pytest.approx(10.0), (
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(10.0), (
                 f"Extreme (5) <= profile (10), expected profile stop 10.0, "
-                f"got {exit_settings['stop_loss_points']}"
+                f"got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:
@@ -577,8 +577,8 @@ class TestRevAlertStop:
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
             # Profile stop (10) should NOT be tightened because use_alert_stop is not set
-            assert exit_settings["stop_loss_points"] == pytest.approx(10.0), (
-                f"Expected profile stop 10.0 (use_alert_stop not set), got {exit_settings['stop_loss_points']}"
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(10.0), (
+                f"Expected profile stop 10.0 (use_alert_stop not set), got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:
@@ -586,7 +586,7 @@ class TestRevAlertStop:
 
     @pytest.mark.asyncio
     async def test_rev_use_alert_stop_no_profile_stop(self, db_pool, system_config):
-        """REV with use_alert_stop=true but no profile stop_loss_points -> use extreme."""
+        """REV with use_alert_stop=true but no profile stop_loss -> use extreme."""
         trade_ids = []
         try:
             await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_ALERT_STOP_NO_PROFILE)
@@ -613,8 +613,8 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss_points"] == pytest.approx(7.0), (
-                f"No profile stop, expected extreme (7.0), got {exit_settings['stop_loss_points']}"
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(7.0), (
+                f"No profile stop, expected extreme (7.0), got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:
@@ -649,9 +649,9 @@ class TestRevAlertStop:
             )
             exit_settings = _parse_jsonb(row["exit_settings"])
             assert exit_settings is not None
-            assert exit_settings["stop_loss_points"] == pytest.approx(10.0), (
+            assert exit_settings["stop_loss"]["initial"] == pytest.approx(10.0), (
                 f"Bearish extreme (6) <= profile (10), expected profile 10.0, "
-                f"got {exit_settings['stop_loss_points']}"
+                f"got {exit_settings['stop_loss']['initial']}"
             )
 
         finally:

@@ -324,7 +324,7 @@ class TestPartialCloseTrade:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 20.0,
+                "stop_loss": {"initial": 20.0},
                 "take_profit": {
                     "key_level": {
                         "level_name": "D50EMA",
@@ -362,7 +362,7 @@ class TestPartialCloseTrade:
         assert "key_level" not in tp, "key_level should be removed after KL TP fires"
         # Other exit settings should be preserved
         assert tp.get("remainder", {}).get("enabled") is True
-        assert es.get("stop_loss_points") == 20.0
+        assert es.get("stop_loss", {}).get("initial") == 20.0
 
     @pytest.mark.asyncio
     async def test_non_kl_tp_exit_preserves_key_level(self, db):
@@ -371,7 +371,7 @@ class TestPartialCloseTrade:
 
         exit_settings = json.dumps(
             {
-                "stop_loss_points": 20.0,
+                "stop_loss": {"initial": 20.0},
                 "take_profit": {
                     "key_level": {
                         "level_name": "D50EMA",

@@ -264,6 +264,21 @@ class TighterStopSettings(BaseModel):
     trigger_points: float = Field(15.0, ge=1, description="When profit reaches this, tighten stop")
 
 
+class StopLossSettings(BaseModel):
+    """Stop loss configuration — initial stop and optional tighter stop."""
+
+    initial: Optional[float] = Field(
+        None,
+        ge=0,
+        description="Stop loss in points against the trade. Always positive. "
+        "e.g., 10 = exit if price moves 10 points against your position. "
+        "Direction handling is automatic.",
+    )
+    tighter: Optional[TighterStopSettings] = Field(
+        None, description="Move stop closer when profit threshold reached"
+    )
+
+
 class TakeProfitSettings(BaseModel):
     """Unified take profit configuration — replaces old scale_out, breakeven, trailing."""
 
@@ -275,9 +290,6 @@ class TakeProfitSettings(BaseModel):
     )
     remainder: Optional[RemainderSettings] = Field(
         None, description="Close remaining contracts at fixed points from entry"
-    )
-    tighter_stop: Optional[TighterStopSettings] = Field(
-        None, description="Move stop closer when profit threshold reached"
     )
 
 
@@ -329,28 +341,25 @@ class ExitSettings(BaseModel):
     Exit configuration for a trade or profile.
 
     Three main exit mechanisms:
-    - stop_loss_points: float → check_stop_loss() - points against trade
-    - take_profit: TakeProfitSettings → key level TP, remainder TP, tighter stop
+    - stop_loss: StopLossSettings → initial stop + optional tighter stop
+    - take_profit: TakeProfitSettings → key level TP, remainder TP
     - ema_exit: EMAExitSettings → check_ema_exit()
 
     Stop loss convention: Always positive, always means "points against the trade".
-    e.g., stop_loss_points: 10 = exit if trade goes 10 points against you.
+    e.g., stop_loss.initial: 10 = exit if trade goes 10 points against you.
     Direction handling is automatic (code flips for shorts).
     """
 
-    # Stop loss in points against the trade (always positive)
-    stop_loss_points: Optional[float] = Field(
+    # Stop loss (initial + optional tighter stop)
+    stop_loss: Optional[StopLossSettings] = Field(
         None,
-        ge=0,
-        description="Stop loss in points against the trade. Always positive. "
-        "e.g., 10 = exit if price moves 10 points against your position. "
-        "Direction handling is automatic.",
+        description="Stop loss: initial points against trade + optional tighter stop trigger.",
     )
 
-    # Unified take profit (key level + remainder + tighter stop)
+    # Unified take profit (key level + remainder)
     take_profit: Optional[TakeProfitSettings] = Field(
         None,
-        description="Unified take profit: key level TP, remainder target, tighter stop.",
+        description="Unified take profit: key level TP, remainder target.",
     )
 
     # EMA-based exit
@@ -375,18 +384,6 @@ class ExitSettings(BaseModel):
             data.pop("breakeven", None)
             data.pop("trailing", None)
             data.pop("scale_out", None)
-            # Migrate old key_level_tp to take_profit.key_level if not already migrated
-            old_kl = data.pop("key_level_tp", None)
-            if old_kl and isinstance(old_kl, dict) and "take_profit" not in data:
-                # Only migrate config-style (has 'enabled'), not resolved targets
-                if old_kl.get("enabled") and "target_points" not in old_kl:
-                    data["take_profit"] = {
-                        "min_level_distance_points": old_kl.get("min_profit_points", 20.0),
-                        "key_level": {
-                            "enabled": True,
-                            "quantity": max(1, round(old_kl.get("quantity_pct", 50.0) / 100 * 2)),
-                        },
-                    }
         return data
 
 

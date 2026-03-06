@@ -41,7 +41,7 @@ def _make_base_profile_dict() -> dict[str, Any]:
         "management": {
             "max_open_trades": 3,
             "exit_settings": {
-                "stop_loss_points": 10.0,
+                "stop_loss": {"initial": 10.0},
             },
         },
     }
@@ -112,7 +112,7 @@ class TestExtractRequirementsFromProfile:
             {
                 "management": {
                     "exit_settings": {
-                        "stop_loss_points": 10.0,
+                        "stop_loss": {"initial": 10.0},
                         "ema_exit": {
                             "enabled": True,
                             "timeframe": "5m",
@@ -135,7 +135,7 @@ class TestExtractRequirementsFromProfile:
         assert ema_req.priority == Priority.EXIT_CONDITIONS
 
     # NOTE: Tests for ExitCondition-based level/zone extraction removed.
-    # stop_loss_points is now a simple positive float (points against trade).
+    # stop_loss.initial is now a simple positive float (points against trade).
     # Level-based and zone-based exit conditions no longer exist.
 
     def test_deduplicates_requirements(self, base_profile_settings):
@@ -155,7 +155,7 @@ class TestExtractRequirementsFromProfile:
             {
                 "management": {
                     "exit_settings": {
-                        "stop_loss_points": 10.0,
+                        "stop_loss": {"initial": 10.0},
                         "ema_exit": {
                             "enabled": True,
                             "timeframe": "5m",

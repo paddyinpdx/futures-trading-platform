@@ -298,7 +298,7 @@ async def _check_cancelled_in_db(db_pool: "asyncpg.Pool[asyncpg.Record]", run_id
 def _format_settings_summary(settings: "ProfileSettings") -> str:
     """Format key profile settings as a compact one-liner for log output."""
     mgmt = settings.management
-    sl = mgmt.exit_settings.stop_loss_points
+    sl = mgmt.exit_settings.stop_loss.initial if mgmt.exit_settings.stop_loss else None
     sl_str = f"{sl:.0f}pts" if sl is not None else "off"
     eth = "yes" if mgmt.allow_opening_trades_during_extended_hours else "no"
     eod = "yes" if mgmt.close_trades_at_end_of_rth else "no"
