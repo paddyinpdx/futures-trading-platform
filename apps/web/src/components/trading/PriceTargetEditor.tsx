@@ -144,11 +144,18 @@ export function PriceTargetEditor({
     checkLevelsScroll()
   }, [levels, checkLevelsScroll])
 
-  // Reload data when mode changes
+  // Reload data when mode changes (but not on initial open with pre-populated targets)
+  const initialOpenRef = useRef(false)
   useEffect(() => {
     if (isOpen) {
-      setSelectedValue(null)
-      setCustomPrice('')
+      if (initialOpenRef.current) {
+        // Mode changed after dialog was already open — reset selection
+        setSelectedValue(null)
+        setCustomPrice('')
+      }
+      initialOpenRef.current = true
+    } else {
+      initialOpenRef.current = false
     }
   }, [mode, isOpen])
 
@@ -225,11 +232,30 @@ export function PriceTargetEditor({
   // Use openPrice (snapshotted at dialog open) for filtering so levels don't shift as price ticks
   const maxDistance = openPrice > 0 ? Math.round(openPrice * 0.01) : 9999
 
+  // Build set of prices from initialTargets so edited targets always appear
+  const initialTargetPrices = useRef(new Set<number>())
+  useEffect(() => {
+    if (isOpen && initialTargets && initialTargets.length > 0 && entryPrice) {
+      const prices = new Set<number>()
+      for (const t of initialTargets) {
+        const p = direction === 'long' ? entryPrice + t.points : entryPrice - t.points
+        prices.add(Math.round(p * 100) / 100)
+      }
+      initialTargetPrices.current = prices
+    } else if (!isOpen) {
+      initialTargetPrices.current = new Set()
+    }
+  }, [isOpen, initialTargets, entryPrice, direction])
+
   const getRelevantLevels = () => {
     // Exclude intraday moving averages (e.g. 5m8EMA, 1m50SMA, 15m150SMA) — only show daily+ MAs
     const INTRADAY_MA_PATTERN = /^\d+m\d+/i
+    const editPrices = initialTargetPrices.current
     return levels.filter(l => {
       if (INTRADAY_MA_PATTERN.test(l.name)) return false
+      // Always include levels matching existing targets being edited
+      const rounded = Math.round(l.price * 100) / 100
+      if (editPrices.size > 0 && editPrices.has(rounded)) return true
       const distance = Math.abs(l.price - openPrice)
       if (distance > maxDistance) return false
       // Filter by directional validity
