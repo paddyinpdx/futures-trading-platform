@@ -1000,9 +1000,8 @@ class TradeService:
         new_remaining = remaining - quantity
         await self.trade_repo.update_remaining_quantity(trade_id, new_remaining)
 
-        # Clear resolved KL TP target after execution so frontend shows "None"
-        if exit_reason.startswith("key_level_tp:"):
-            await self.trade_repo.clear_key_level_tp(trade_id)
+        # Consume the fired target so it doesn't re-trigger on the next tick
+        await self.trade_repo.consume_take_profit_target(trade_id, exit_reason, quantity)
 
         ctx = exec_context_label(
             is_backtest=bool(trade.get("backtest_run_id")), ibkr_mode=self._ibkr_mode

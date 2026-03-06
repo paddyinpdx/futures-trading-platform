@@ -24,7 +24,7 @@ from uuid import UUID
 import pytz
 
 from context import TimeContext
-from domain.types import ResolvedKeyLevelTargetDict, TradeRow
+from domain.types import ExitSettingsDict, TradeRow
 from repositories import Repositories
 from schemas.trading_profiles import (
     EMAExitSettings,
@@ -40,6 +40,7 @@ from ._exit_rules import (
     check_take_profit,
     check_tighter_stop,
 )
+from ._take_profit_targets import collect_targets
 
 # Type checking imports
 if TYPE_CHECKING:
@@ -318,122 +319,42 @@ class TradeMonitoringService:
             initial_qty = trade.get("initial_quantity", trade.get("quantity", 1))
 
             # =================================================================
-            # KEY LEVEL TAKE PROFIT (partial exit at nearest structural level)
+            # TAKE PROFIT TARGETS (unified evaluation of all TP sources)
             # =================================================================
             if exit_settings_dict and remaining_qty > 0:
-                tp_settings = exit_settings_dict.get("take_profit")
-                if tp_settings and isinstance(tp_settings, dict):
-                    kl_raw = tp_settings.get("key_level")
-                    if kl_raw and isinstance(kl_raw, dict) and "target_points" in kl_raw:
-                        # Resolved target (has target_points)
-                        kl_tp = cast(ResolvedKeyLevelTargetDict, kl_raw)
-                        kl_target_points = float(kl_tp["target_points"])
-                        kl_qty = int(kl_tp.get("quantity", 1))
-                        # Guard: already exited enough contracts for KL TP
-                        closed_so_far = initial_qty - remaining_qty
-                        if closed_so_far < kl_qty:
-                            tp_result = check_take_profit(
-                                take_profit_points=kl_target_points,
-                                current_price=current_price,
-                                entry_price=entry_price,
-                                direction=direction,
-                            )
-                            if tp_result.triggered:
-                                actual_qty = min(kl_qty - closed_so_far, remaining_qty)
-                                level_name = kl_tp.get("level_name", "key_level")
-                                # Strip trailing price from FVG names for clean aggregation
-                                reason_name = level_name
-                                if level_name.startswith("fvg_"):
-                                    parts = level_name.rsplit("_", 1)
-                                    if len(parts) == 2:
-                                        try:
-                                            float(parts[1])
-                                            reason_name = parts[0]
-                                        except ValueError:
-                                            pass
-                                result.scale_out_exits.append(
-                                    ScaleOutExitDecision(
-                                        trade_id=trade["id"],
-                                        trade=trade,
-                                        quantity=actual_qty,
-                                        exit_price=current_price,
-                                        exit_reason=f"key_level_tp:{reason_name}",
-                                    )
-                                )
-                                remaining_qty -= actual_qty
+                tp_targets = collect_targets(
+                    cast(ExitSettingsDict, exit_settings_dict), initial_qty, remaining_qty
+                )
+                for tp_target in tp_targets:
+                    if remaining_qty <= 0:
+                        break
 
-            # =================================================================
-            # REMAINDER TAKE PROFIT (close all remaining at fixed points)
-            # =================================================================
-            if exit_settings_dict and remaining_qty > 0:
-                tp_settings = exit_settings_dict.get("take_profit")
-                if tp_settings and isinstance(tp_settings, dict):
-                    remainder = tp_settings.get("remainder")
-                    if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
-                        raw_pts = remainder.get("points", 40.0)
-                        remainder_points = (
-                            float(raw_pts) if isinstance(raw_pts, (int, float)) else 40.0
-                        )
-                        tp_result = check_take_profit(
-                            take_profit_points=remainder_points,
-                            current_price=current_price,
-                            entry_price=entry_price,
-                            direction=direction,
-                        )
-                        if tp_result.triggered:
-                            raw_rem_qty = remainder.get("quantity")
-                            actual_qty = (
-                                min(int(raw_rem_qty), remaining_qty)
-                                if isinstance(raw_rem_qty, (int, float))
-                                else remaining_qty
-                            )
-                            result.scale_out_exits.append(
-                                ScaleOutExitDecision(
-                                    trade_id=trade["id"],
-                                    trade=trade,
-                                    quantity=actual_qty,
-                                    exit_price=current_price,
-                                    exit_reason="remainder_tp",
-                                )
-                            )
-                            remaining_qty -= actual_qty
+                    unfilled = (
+                        tp_target.quantity - tp_target.filled
+                        if tp_target.quantity > 0
+                        else remaining_qty
+                    )
+                    if unfilled <= 0:
+                        continue  # Fully consumed
 
-            # =================================================================
-            # SCALE-OUT TARGETS (manual price targets set via UI)
-            # =================================================================
-            if exit_settings_dict and remaining_qty > 0:
-                scale_out = exit_settings_dict.get("scale_out")
-                if scale_out and isinstance(scale_out, dict):
-                    targets = scale_out.get("targets")
-                    if targets and isinstance(targets, list):
-                        for target in targets:
-                            if not isinstance(target, dict) or remaining_qty <= 0:
-                                continue
-                            target_points = target.get("points")
-                            target_qty = target.get("quantity", 1)
-                            if not isinstance(target_points, (int, float)):
-                                continue
-                            tp_result = check_take_profit(
-                                take_profit_points=float(target_points),
-                                current_price=current_price,
-                                entry_price=entry_price,
-                                direction=direction,
+                    tp_result = check_take_profit(
+                        take_profit_points=tp_target.points,
+                        current_price=current_price,
+                        entry_price=entry_price,
+                        direction=direction,
+                    )
+                    if tp_result.triggered:
+                        actual_qty = min(unfilled, remaining_qty)
+                        result.scale_out_exits.append(
+                            ScaleOutExitDecision(
+                                trade_id=trade["id"],
+                                trade=trade,
+                                quantity=actual_qty,
+                                exit_price=current_price,
+                                exit_reason=tp_target.exit_reason,
                             )
-                            if tp_result.triggered:
-                                actual_qty = min(
-                                    int(target_qty) if isinstance(target_qty, (int, float)) else 1,
-                                    remaining_qty,
-                                )
-                                result.scale_out_exits.append(
-                                    ScaleOutExitDecision(
-                                        trade_id=trade["id"],
-                                        trade=trade,
-                                        quantity=actual_qty,
-                                        exit_price=current_price,
-                                        exit_reason="scale_out_tp",
-                                    )
-                                )
-                                remaining_qty -= actual_qty
+                        )
+                        remaining_qty -= actual_qty
 
             # =================================================================
             # CONDITION-BASED EXITS

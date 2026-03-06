@@ -1175,6 +1175,7 @@ class ScaleOutTargetDict(TypedDict):
     points: float  # Target in points from entry
     quantity: int  # Contracts to close at this target
     manual: NotRequired[bool]  # True when target was manually set via PriceTargetEditor
+    filled: NotRequired[int]  # Contracts already closed for this target (consumption tracking)
 
 
 class ScaleOutSettingsDict(TypedDict, total=False):
