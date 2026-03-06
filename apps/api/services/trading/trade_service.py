@@ -42,14 +42,12 @@ from domain.types import (
     ParsedTradeAlertDict,
     PartialCloseResultDict,
     PositionPnlUpdateEntryDict,
-    ResolvedKeyLevelTargetDict,
     PositionsPnlUpdateDict,
     QualificationConfigDict,
-    ScaleOutSettingsDict,
-    ScaleOutTargetDict,
     StopLossSettingsDict,
     TakeProfitSettingsDict,
     TighterStopSettingsDict,
+    TargetDict,
     TickerPriceInfoDict,
     TradeActionResultDict,
     TradeAlertWithQualification,
@@ -101,6 +99,21 @@ if TYPE_CHECKING:
 
 # Module-level set to prevent repeated alerts for trades stuck in closing state
 _closing_alerted: set[UUID] = set()
+
+
+def _strip_fvg_price_suffix(level_name: str) -> str:
+    """Strip trailing price from FVG names: 'fvg_bull_25000.50' -> 'fvg_bull'."""
+    if not level_name.startswith("fvg_"):
+        return level_name
+    parts = level_name.rsplit("_", 1)
+    if len(parts) == 2:
+        try:
+            float(parts[1])
+            return parts[0]
+        except ValueError:
+            pass
+    return level_name
+
 
 # =============================================================================
 # Result Types
@@ -472,7 +485,7 @@ class TradeService:
         trade_alert_qualification_id: Optional[UUID] = None,
         account_name: Optional[str] = None,
         ticker: Optional[str] = None,
-        scale_out_targets: Optional[list[ScaleOutTargetDict]] = None,
+        targets: Optional[list[TargetDict]] = None,
         price_stop_loss: Optional[float] = None,
         approval_required: bool = False,
         time_context: Optional[TimeContext] = None,
@@ -492,7 +505,7 @@ class TradeService:
             trade_alert_qualification_id: UUID of confidence record
             account_name: Account to use
             ticker: Ticker symbol
-            scale_out_targets: Tiered take profit targets [{points, quantity, manual}]
+            targets: Tiered take profit targets [{points, quantity, level}]
             price_stop_loss: Absolute stop loss price
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
@@ -524,14 +537,26 @@ class TradeService:
 
         # Build exit_settings: use explicit params if provided, otherwise resolve from profile
         exit_settings: ExitSettingsDict = {}
-        if scale_out_targets is not None or price_stop_loss is not None:
+        if targets is not None or price_stop_loss is not None:
             # Explicit params provided
             if price_stop_loss is not None:
                 exit_settings["stop_loss"] = StopLossSettingsDict(
                     initial=abs(limit_price - price_stop_loss)
                 )
-            if scale_out_targets is not None:
-                exit_settings["scale_out"] = ScaleOutSettingsDict(targets=scale_out_targets)
+            if targets is not None:
+                # Convert manual targets to unified format
+                unified: list[TargetDict] = [
+                    TargetDict(
+                        points=t["points"],
+                        quantity=t["quantity"],
+                        level=t.get("level", "custom"),
+                        origin="manual",
+                        status="pending",
+                    )
+                    for t in targets
+                ]
+                unified.sort(key=lambda x: x["points"])
+                exit_settings["targets"] = unified
         else:
             # No explicit exit params - resolve from profile
             resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
@@ -598,7 +623,7 @@ class TradeService:
         ticker: str,
         direction: str,
         price: float,
-        scale_out_targets: Optional[list[ScaleOutTargetDict]] = None,
+        targets: Optional[list[TargetDict]] = None,
         price_stop_loss: Optional[float] = None,
     ) -> TradeRow:
         """
@@ -612,7 +637,7 @@ class TradeService:
             ticker: Ticker symbol (e.g., "MES", "SPX")
             direction: Trade direction ("long"/"bullish" or "short"/"bearish")
             price: Entry price (for reference, actual entry uses current market price)
-            scale_out_targets: Tiered take profit targets [{points, quantity, manual}]
+            targets: Tiered take profit targets [{points, quantity, level}]
             price_stop_loss: Explicit stop loss price
 
         Returns:
@@ -638,8 +663,20 @@ class TradeService:
             exit_settings_dict["stop_loss"] = StopLossSettingsDict(
                 initial=abs(price - price_stop_loss)
             )
-        if scale_out_targets is not None:
-            exit_settings_dict["scale_out"] = {"targets": scale_out_targets}
+        if targets is not None:
+            # Convert manual targets to unified format
+            unified: list[TargetDict] = [
+                TargetDict(
+                    points=t["points"],
+                    quantity=t["quantity"],
+                    level=t.get("level", "custom"),
+                    origin="manual",
+                    status="pending",
+                )
+                for t in targets
+            ]
+            unified.sort(key=lambda x: x["points"])
+            exit_settings_dict["targets"] = unified
 
         # If no exit settings specified, use None to trigger profile-based lookup
         exit_settings_resolved: Optional[ExitSettingsDict] = (
@@ -1000,8 +1037,29 @@ class TradeService:
         new_remaining = remaining - quantity
         await self.trade_repo.update_remaining_quantity(trade_id, new_remaining)
 
-        # Consume the fired target so it doesn't re-trigger on the next tick
-        await self.trade_repo.consume_take_profit_target(trade_id, exit_reason, quantity)
+        # Mark the fired target as filled so it doesn't re-trigger on the next tick
+        # Extract level from tp:{level} exit reason format
+        if exit_reason.startswith("tp:"):
+            tp_level = exit_reason[3:]
+            # Find matching target points from exit_settings
+            es = trade.get("exit_settings")
+            if isinstance(es, str):
+                es = json.loads(es)
+            if isinstance(es, dict):
+                targets_list = es.get("targets", [])
+                if isinstance(targets_list, list):
+                    for t in targets_list:
+                        if (
+                            isinstance(t, dict)
+                            and t.get("level") == tp_level
+                            and t.get("status") != "filled"
+                        ):
+                            tp_points = t.get("points")
+                            if isinstance(tp_points, (int, float)):
+                                await self.trade_repo.mark_target_filled(
+                                    trade_id, float(tp_points), tp_level
+                                )
+                                break
 
         ctx = exec_context_label(
             is_backtest=bool(trade.get("backtest_run_id")), ibkr_mode=self._ibkr_mode
@@ -1633,30 +1691,38 @@ class TradeService:
                             cast(ExitSettingsDict, exit_raw) if isinstance(exit_raw, dict) else None
                         )
                         if exit_settings:
-                            tp = exit_settings.get("take_profit")
-                            if isinstance(tp, dict):
-                                kl_raw = tp.get("key_level")
-                                if isinstance(kl_raw, dict) and "level_price" in kl_raw:
-                                    kl = cast(ResolvedKeyLevelTargetDict, kl_raw)
-                                    target_price = float(kl["target_price"])
-                                    direction = trade["direction"]
-                                    is_long = direction in ("long", "bullish")
-                                    new_target_pts = (
-                                        (target_price - new_price)
-                                        if is_long
-                                        else (new_price - target_price)
+                            # Recalculate target points for auto-resolved targets
+                            targets_list = exit_settings.get("targets")
+                            if isinstance(targets_list, list) and targets_list:
+                                direction = trade["direction"]
+                                is_long = direction in ("long", "bullish")
+                                changed = False
+                                for t in targets_list:
+                                    if not isinstance(t, dict):
+                                        continue
+                                    level_price = t.get("level_price")
+                                    if level_price is not None:
+                                        # Auto-resolved target with known level price
+                                        new_pts = (
+                                            (float(level_price) - new_price)
+                                            if is_long
+                                            else (new_price - float(level_price))
+                                        )
+                                        if new_pts > 0:
+                                            t["points"] = round(new_pts, 2)
+                                            changed = True
+                                    # Manual custom targets keep their points (distance from entry)
+                                if changed:
+                                    # Re-sort by points
+                                    targets_list.sort(key=lambda x: float(x.get("points", 0)))
+                                    await self.trade_repo.update_trade_targets(
+                                        trade["id"], targets_list
                                     )
-                                    if new_target_pts > 0:
-                                        kl["target_points"] = round(new_target_pts, 2)
-                                        await self.trade_repo.update_exit_conditions(
-                                            trade["id"], {"take_profit": tp}
-                                        )
-                                        await logger.log(
-                                            trade["id"],
-                                            f"KL TP recalculated: {kl.get('level_name')} "
-                                            f"target_points → {new_target_pts:.1f} pts "
-                                            f"(entry corrected to ${new_price:.2f})",
-                                        )
+                                    await logger.log(
+                                        trade["id"],
+                                        f"TP targets recalculated "
+                                        f"(entry corrected to ${new_price:.2f})",
+                                    )
 
                     # NOTE: Do NOT append to `updated` here. This trade is still open —
                     # only its entry price was corrected. Callers treat `updated` as
@@ -2196,8 +2262,10 @@ class TradeService:
         else:
             price_source = "simulated"
 
-        # Resolve key level take profit target (if enabled in take_profit settings)
+        # Build unified targets[] list from take_profit settings
+        unified_targets: list[TargetDict] = []
         tp_settings = exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
+        kl_target = None
         if isinstance(tp_settings, dict):
             kl_config = tp_settings.get("key_level")
             if kl_config and isinstance(kl_config, dict) and kl_config.get("enabled"):
@@ -2244,12 +2312,22 @@ class TradeService:
                     zones=kl_zones,
                     ticker=ticker,
                 )
-                tp_dict = (
-                    exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
-                )
-                if kl_target and exit_settings_resolved is not None and tp_dict is not None:
-                    # Store resolved target under take_profit.key_level
-                    tp_dict["key_level"] = kl_target
+                if kl_target:
+                    level_name = kl_target.get("level_name", "key_level")
+                    # Strip FVG price suffix for clean level identifier
+                    clean_level = _strip_fvg_price_suffix(level_name)
+                    unified_targets.append(
+                        {
+                            "points": float(kl_target["target_points"]),
+                            "quantity": kl_quantity,
+                            "level": clean_level,
+                            "origin": "auto",
+                            "status": "pending",
+                            "level_price": float(
+                                kl_target.get("level_price", kl_target["target_price"])
+                            ),
+                        }
+                    )
                     health_str = (
                         f", zone_health={kl_target['zone_health']:.0%}"
                         if "zone_health" in kl_target
@@ -2260,11 +2338,30 @@ class TradeService:
                         f"{kl_target['target_price']:.2f} "
                         f"({kl_target['target_points']:.1f}pts{health_str})"
                     )
-                    # Deferred: log to trade_logs after trade is created (see below)
-                elif exit_settings_resolved is not None and tp_dict is not None:
-                    # No eligible level found — remove key_level from take_profit
-                    tp_dict.pop("key_level", None)
+                else:
                     log_debug("Key level TP: no eligible level found ahead of trade")
+
+            # Add remainder target
+            remainder = tp_settings.get("remainder")
+            if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
+                raw_pts = remainder.get("points", 40.0)
+                remainder_points = float(raw_pts) if isinstance(raw_pts, (int, float)) else 40.0
+                unified_targets.append(
+                    {
+                        "points": remainder_points,
+                        "quantity": 0,  # 0 = all remaining
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "pending",
+                    }
+                )
+
+        # Sort targets by points ascending (closest first)
+        unified_targets.sort(key=lambda t: t["points"])
+
+        # Store targets in exit_settings
+        if exit_settings_resolved is not None and unified_targets:
+            exit_settings_resolved["targets"] = unified_targets
 
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
@@ -2385,17 +2482,12 @@ class TradeService:
 
         # Key level TP target for logging
         kl_tp_info = ""
-        if exit_settings_resolved:
-            tp_log = exit_settings_resolved.get("take_profit")
-            if tp_log and isinstance(tp_log, dict):
-                kl_tp_log = tp_log.get("key_level")
-                if kl_tp_log and isinstance(kl_tp_log, dict) and "target_price" in kl_tp_log:
-                    resolved_kl = cast(ResolvedKeyLevelTargetDict, kl_tp_log)
-                    kl_tp_info = (
-                        f", KL TP: ${resolved_kl['target_price']:.2f} "
-                        f"({resolved_kl['level_name']}, {resolved_kl['target_points']:.1f}pts, "
-                        f"qty={resolved_kl['quantity']})"
-                    )
+        if kl_target:
+            kl_tp_info = (
+                f", KL TP: ${kl_target['target_price']:.2f} "
+                f"({kl_target['level_name']}, {kl_target['target_points']:.1f}pts, "
+                f"qty={kl_target['quantity']})"
+            )
 
         exit_info = ""
         if stop_price:
@@ -2444,20 +2536,15 @@ class TradeService:
         )
 
         # Log KL TP target to trade_logs (resolved earlier, deferred until trade exists)
-        if exit_settings_resolved:
-            tp_kl = exit_settings_resolved.get("take_profit")
-            if tp_kl and isinstance(tp_kl, dict):
-                kl_log = tp_kl.get("key_level")
-                if kl_log and isinstance(kl_log, dict) and "target_price" in kl_log:
-                    resolved_kl = cast(ResolvedKeyLevelTargetDict, kl_log)
-                    await logger.log(
-                        trade["id"],
-                        f"KL TP: {resolved_kl['level_name']} @ "
-                        f"${resolved_kl['target_price']:.2f} "
-                        f"({resolved_kl['target_points']:.1f} pts, "
-                        f"qty={resolved_kl['quantity']})",
-                        context_time,
-                    )
+        if kl_target:
+            await logger.log(
+                trade["id"],
+                f"KL TP: {kl_target['level_name']} @ "
+                f"${kl_target['target_price']:.2f} "
+                f"({kl_target['target_points']:.1f} pts, "
+                f"qty={kl_target['quantity']})",
+                context_time,
+            )
 
         # Log initial EMA state if EMA exit is enabled
         if ema_at_open is not None and ema_exit_settings:

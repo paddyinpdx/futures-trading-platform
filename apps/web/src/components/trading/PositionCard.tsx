@@ -1,5 +1,5 @@
 import { api } from '@/api/client'
-import type { PartialExit, Position, ScaleOutTarget } from '@/api/types'
+import type { PartialExit, Position, Target } from '@/api/types'
 import { PriceAge } from '@/components/common/PriceAge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,8 +13,8 @@ import { PnLDisplay } from './PnLDisplay'
 import { PriceTargetEditor } from './PriceTargetEditor'
 import { TradeLogsDialog } from './TradeLogsDialog'
 
-// Check if trade has scale-out data
-function isScaleOutTrade(position: Position): boolean {
+// Check if trade has partial close data
+function hasPartialCloses(position: Position): boolean {
   const hasPartialExits = (position.partial_exits?.length ?? 0) > 0
   const hasMultipleExits = (position.exits?.length ?? 0) > 1
   const hasRemainingDiff = position.initial_quantity !== undefined
@@ -124,7 +124,7 @@ export function PositionCard({
           <CardTitle className='text-sm font-medium flex items-center gap-2'>
             <span>{position.ticker}</span>
             {/* Show position fraction for scale-out trades, otherwise just quantity */}
-            {isScaleOutTrade(position) && !isClosed
+            {hasPartialCloses(position) && !isClosed
               ? (
                 <span className='text-muted-foreground'>
                   {position.remaining_quantity ?? position.quantity}/{position.initial_quantity
@@ -297,7 +297,9 @@ export function PositionCard({
                         <div className='flex items-center gap-2'>
                           <span className='text-muted-foreground'>{exit.quantity}×</span>
                           <span>${formatPrice(exit.exit_price)}</span>
-                          {exit.exit_reason?.startsWith('key_level_tp:') && (
+                          {exit.exit_reason?.startsWith('tp:')
+                            && exit.exit_reason !== 'tp:custom'
+                            && exit.exit_reason !== 'tp:remainder' && (
                             <span className='text-muted-foreground'>fill for</span>
                           )}
                           <span className={getExitReasonColor(exit.exit_reason)}>
@@ -321,7 +323,7 @@ export function PositionCard({
                 )
                 : (
                   <div className='text-xs text-muted-foreground/60 ml-2'>
-                    {(position.scale_out_targets && position.scale_out_targets.length > 0)
+                    {(position.targets && position.targets.length > 0)
                         || position.price_profit_target
                       ? 'Pending'
                       : 'N/A: No target set'}
@@ -372,7 +374,9 @@ export function PositionCard({
                     <div className='flex items-center gap-2'>
                       <span className='text-muted-foreground'>{exit.quantity}×</span>
                       <span>${formatPrice(exit.exit_price)}</span>
-                      {exit.exit_reason?.startsWith('key_level_tp:') && (
+                      {exit.exit_reason?.startsWith('tp:')
+                        && exit.exit_reason !== 'tp:custom'
+                        && exit.exit_reason !== 'tp:remainder' && (
                         <span className='text-muted-foreground'>fill for</span>
                       )}
                       <span className={getExitReasonColor(exit.exit_reason)}>
@@ -395,7 +399,7 @@ export function PositionCard({
           )}
 
           <div className='grid grid-cols-2 gap-2 pb-[5px] text-sm'>
-            {!isClosed && position.scale_out_targets && position.scale_out_targets.length > 0
+            {!isClosed && position.targets && position.targets.length > 0
               ? (
                 // Scale-out: tiered targets in col 1, stop in col 2
                 <>
@@ -414,7 +418,7 @@ export function PositionCard({
                       </button>
                     </div>
                     <div className='space-y-0.5 ml-2'>
-                      {position.scale_out_targets.map((target: ScaleOutTarget, idx: number) => (
+                      {position.targets.map((target: Target, idx: number) => (
                         <div key={idx}>
                           <div className='flex items-center gap-2 text-xs'>
                             <span className='text-muted-foreground w-6'>{target.quantity}×</span>
@@ -426,13 +430,14 @@ export function PositionCard({
                             </span>
                           </div>
                           <div className='text-xs ml-8'>
-                            {target.level_name
+                            {target.level && target.level !== 'custom'
+                                && target.level !== 'remainder'
                               ? (
                                 <span className='text-green-600'>
-                                  {formatExitReason(`key_level_tp:${target.level_name}`)}
+                                  {formatExitReason(`tp:${target.level}`)}
                                 </span>
                               )
-                              : target.manual
+                              : target.origin === 'manual'
                               ? <span className='text-muted-foreground'>Manual</span>
                               : <span className='text-muted-foreground'>Profile</span>}
                           </div>
@@ -501,17 +506,17 @@ export function PositionCard({
                         </button>
                       )}
                     </div>
-                    {!isClosed && position.scale_out_targets?.[0] && (
+                    {!isClosed && position.targets?.[0] && (
                       <div className='text-sm'>
-                        {position.scale_out_targets[0].level_name
+                        {position.targets[0].level
+                            && position.targets[0].level !== 'custom'
+                            && position.targets[0].level !== 'remainder'
                           ? (
                             <span className='text-green-600'>
-                              {formatExitReason(
-                                `key_level_tp:${position.scale_out_targets[0].level_name}`,
-                              )}
+                              {formatExitReason(`tp:${position.targets[0].level}`)}
                             </span>
                           )
-                          : position.scale_out_targets[0].manual
+                          : position.targets[0].origin === 'manual'
                           ? <span className='text-muted-foreground'>Manual</span>
                           : <span className='text-muted-foreground'>Profile</span>}
                       </div>
@@ -631,7 +636,7 @@ export function PositionCard({
                 remainingQuantity={position.remaining_quantity ?? position.quantity}
                 initialQuantity={position.initial_quantity ?? position.quantity}
                 onUpdate={() => onClose?.()}
-                initialTargets={position.scale_out_targets
+                initialTargets={position.targets
                   ?.map(t => ({ points: t.points, quantity: t.quantity }))}
               />
             </>

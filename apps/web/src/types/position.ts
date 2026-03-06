@@ -9,13 +9,15 @@ export interface PartialExit {
   closed_at: string
 }
 
-/** A tiered take profit target for scale-out trades */
-export interface ScaleOutTarget {
+/** A unified take profit target */
+export interface Target {
   points: number
   quantity: number
   price: number // Computed absolute price for display
-  level_name?: string // Key level name (e.g., "prev_day_high")
-  manual?: boolean // True when target was manually set via PriceTargetEditor
+  level: string // Level identifier (e.g., "rvw_w", "custom", "remainder")
+  origin: string // "auto" or "manual"
+  status: string // "pending" or "filled"
+  level_name?: string // Alias for level (backward compat)
 }
 
 export interface Position {
@@ -60,7 +62,7 @@ export interface Position {
   partial_exits?: PartialExit[] // For open trades with partial closes
   realized_pnl_dollars?: number // Sum of P&L from partial exits
   exits?: PartialExit[] // For closed trades (all exits)
-  scale_out_targets?: ScaleOutTarget[] // Tiered take profit targets
+  targets?: Target[] // Tiered take profit targets
   status?: 'pending' | 'open' | 'closing' | 'closed'
   backtest_run_id?: string | null
   trade_mode?: 'live' | 'paper' | 'sim'

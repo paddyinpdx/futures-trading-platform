@@ -12,7 +12,6 @@ export function formatExitReason(reason: string): string {
     target: 'Take Profit',
     stop_loss: 'Stop Loss',
     tighter_stop: 'Tighter Stop',
-    remainder_tp: 'Remainder TP',
     ema_exit: 'Lost EMA',
     lost_ema: 'Lost EMA',
     eod_close: 'EOD Close',
@@ -21,8 +20,10 @@ export function formatExitReason(reason: string): string {
     scale_out: 'Scale Out',
   }
   if (labels[reason]) return labels[reason]
-  if (reason.startsWith('key_level_tp:')) {
-    const level = reason.slice('key_level_tp:'.length)
+  if (reason.startsWith('tp:')) {
+    const level = reason.slice('tp:'.length)
+    if (level === 'custom') return 'Custom TP'
+    if (level === 'remainder') return 'Remainder TP'
     if (LEVEL_DISPLAY_NAMES[level]) return LEVEL_DISPLAY_NAMES[level]
     if (level.startsWith('fvg_')) {
       // fvg_supply_bottom_6050.25 → "Supply Zone Bottom"
@@ -33,6 +34,13 @@ export function formatExitReason(reason: string): string {
     }
     return level.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
   }
+  // Legacy format support (pre-migration data)
+  if (reason.startsWith('key_level_tp:')) {
+    const level = reason.slice('key_level_tp:'.length)
+    if (LEVEL_DISPLAY_NAMES[level]) return LEVEL_DISPLAY_NAMES[level]
+    return level.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
+  }
+  if (reason === 'remainder_tp') return 'Remainder TP'
   return reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
 }
 
@@ -54,7 +62,9 @@ export function getExitReasonColor(reason: string): string {
     scale_out: 'text-green-600',
   }
   return colors[reason]
-    || (reason.startsWith('key_level_tp:') ? 'text-green-600' : 'text-muted-foreground')
+    || (reason.startsWith('tp:') || reason.startsWith('key_level_tp:')
+      ? 'text-green-600'
+      : 'text-muted-foreground')
 }
 
 /**
@@ -75,7 +85,7 @@ export function getExitReasonBadgeColor(reason: string): string {
     scale_out: 'border-green-600 text-green-600',
   }
   return colors[reason]
-    || (reason.startsWith('key_level_tp:')
+    || (reason.startsWith('tp:') || reason.startsWith('key_level_tp:')
       ? 'border-green-600 text-green-600'
       : 'border-muted-foreground text-muted-foreground')
 }

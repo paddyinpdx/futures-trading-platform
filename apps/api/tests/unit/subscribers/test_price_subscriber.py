@@ -277,9 +277,15 @@ def _make_trade_row(
     if stop_loss_points is not None:
         exit_settings["stop_loss"] = {"initial": stop_loss_points}
     if remainder_points is not None:
-        exit_settings["take_profit"] = {
-            "remainder": {"enabled": True, "points": remainder_points},
-        }
+        exit_settings["targets"] = [
+            {
+                "points": remainder_points,
+                "quantity": 0,
+                "level": "remainder",
+                "origin": "auto",
+                "status": "pending",
+            },
+        ]
     return cast(
         TradeRow,
         {

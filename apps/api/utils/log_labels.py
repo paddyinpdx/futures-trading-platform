@@ -68,6 +68,14 @@ def exit_label(reason: str) -> str:
     label = EXIT_REASON_LABELS.get(reason)
     if label:
         return label
+    if reason.startswith("tp:"):
+        level = reason[3:]
+        if level == "custom":
+            return "Custom TP"
+        if level == "remainder":
+            return "Remainder TP"
+        return f"TP: {_format_kl_tp_level(level)}"
+    # Legacy format support
     if reason.startswith("key_level_tp:"):
         level_name = reason[len("key_level_tp:") :]
         return f"KL TP: {_format_kl_tp_level(level_name)}"

@@ -1169,22 +1169,18 @@ class EMAExitSettingsDict(TypedDict, total=False):
     period: int  # e.g., 8
 
 
-class ScaleOutTargetDict(TypedDict):
-    """Single exit target in a scale-out sequence (manual price target edit)."""
+class TargetDict(TypedDict, total=False):
+    """Single take-profit target in the unified targets[] list.
 
-    points: float  # Target in points from entry
-    quantity: int  # Contracts to close at this target
-    manual: NotRequired[bool]  # True when target was manually set via PriceTargetEditor
-    filled: NotRequired[int]  # Contracts already closed for this target (consumption tracking)
+    All TP sources (key level, remainder, manual) share this shape.
+    """
 
-
-class ScaleOutSettingsDict(TypedDict, total=False):
-    """Scale-out exit configuration (manual price target edit)."""
-
-    enabled: bool
-    targets: list[ScaleOutTargetDict]
-    tighter_stop_trigger: Optional[float]
-    tighter_stop_points: float
+    points: float  # Points from entry to trigger (always positive)
+    quantity: int  # Contracts to close. 0 = all remaining (remainder only)
+    level: str  # Level identifier (e.g. "rvw_w", "D21EMA", "custom", "remainder")
+    origin: str  # "auto" (system-resolved) or "manual" (user-set via UI)
+    status: str  # "pending" or "filled"
+    level_price: NotRequired[float]  # Absolute price of the structural level (auto only)
 
 
 class ExitSettingsDict(TypedDict, total=False):
@@ -1206,8 +1202,8 @@ class ExitSettingsDict(TypedDict, total=False):
     # Alert-based stop loss (REV opt-in, FVGREV always on)
     use_alert_stop: Optional[bool]
 
-    # Scale-out targets (manual price target edit)
-    scale_out: Optional[ScaleOutSettingsDict]
+    # Unified take profit targets list
+    targets: NotRequired[list[TargetDict]]
 
 
 # =============================================================================

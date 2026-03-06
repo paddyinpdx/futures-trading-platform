@@ -97,6 +97,7 @@ export function PriceTargetEditor({
   const [togglingEma, setTogglingEma] = useState(false)
   const levelsScrollRef = useRef<HTMLDivElement>(null)
   const [levelsCanScroll, setLevelsCanScroll] = useState(false)
+  const [selectedLevelName, setSelectedLevelName] = useState<string | null>(null)
 
   // Take profit quantity state (target mode only)
   const posQty = remainingQuantity ?? initialQuantity ?? 1
@@ -366,16 +367,17 @@ export function PriceTargetEditor({
       }
 
       if (mode === 'target') {
-        // Build scale_out_targets array
+        // Build targets array with level identifier
         const entry = entryPrice ?? openPrice
         const firstPoints = direction === 'long' ? price - entry : entry - price
-        const targets: { points: number; quantity: number }[] = [
-          { points: firstPoints, quantity: firstQty },
+        const level = selectedLevelName ?? 'custom'
+        const targets: { points: number; quantity: number; level: string }[] = [
+          { points: firstPoints, quantity: firstQty, level },
         ]
         if (remainderEnabled && remainderQty > 0) {
-          targets.push({ points: remainderPts, quantity: remainderQty })
+          targets.push({ points: remainderPts, quantity: remainderQty, level: 'custom' })
         }
-        await api.updateScaleOutTargets(tradeId!, targets)
+        await api.updateTargets(tradeId!, targets)
       } else {
         await api.updatePriceStopLoss(tradeId!, price)
       }
@@ -415,6 +417,7 @@ export function PriceTargetEditor({
         return
       }
       setSelectedValue(price)
+      setSelectedLevelName(null) // Custom price, no named level
     }
   }
 
@@ -474,6 +477,7 @@ export function PriceTargetEditor({
                           return
                         }
                         setSelectedValue(level.price)
+                        setSelectedLevelName(level.name)
                       }}
                       className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
                         isSelected
@@ -550,6 +554,8 @@ export function PriceTargetEditor({
                         return
                       }
                       setSelectedValue(relevantPrice)
+                      // Build zone level name (e.g., "fvg_bull")
+                      setSelectedLevelName(`fvg_${zone.direction}`)
                     }}
                     className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
                       isSelected

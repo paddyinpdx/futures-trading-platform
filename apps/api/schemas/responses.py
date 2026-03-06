@@ -403,25 +403,26 @@ class PartialExitItem(BaseModel):
         }
 
 
-class ScaleOutTargetItem(BaseModel):
-    """A tiered take profit target for scale-out trades."""
+class TargetItem(BaseModel):
+    """A unified take profit target."""
 
     points: float = Field(description="Points offset from entry")
-    quantity: int = Field(description="Contracts to exit at this target")
+    quantity: int = Field(description="Contracts to exit at this target (0 = all remaining)")
     price: float = Field(description="Computed target price")
-    level_name: Optional[str] = Field(
-        default=None, description="Level name for key level TP targets"
-    )
-    manual: Optional[bool] = Field(default=None, description="Whether this target was manually set")
+    level: str = Field(default="custom", description="Level identifier")
+    origin: str = Field(default="auto", description="'auto' or 'manual'")
+    status: str = Field(default="pending", description="'pending' or 'filled'")
+    level_name: Optional[str] = Field(default=None, description="Level name (alias for level)")
 
     class Config:
-        extra = "forbid"
         json_schema_extra = {
             "example": {
-                "points": 5.0,
+                "points": 39.2,
                 "quantity": 3,
-                "price": 6055.00,
-                "level_name": "D50EMA",
+                "price": 6039.20,
+                "level": "rvw_w",
+                "origin": "auto",
+                "status": "pending",
             }
         }
 
@@ -1120,7 +1121,7 @@ class OpenPosition(BaseModel):
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    scale_out_targets: Optional[list["ScaleOutTargetItem"]] = Field(
+    targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
 
@@ -1220,7 +1221,7 @@ class ClosedPosition(BaseModel):
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    scale_out_targets: Optional[list["ScaleOutTargetItem"]] = Field(
+    targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
 

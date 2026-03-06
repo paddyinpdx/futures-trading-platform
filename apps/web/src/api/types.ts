@@ -7,7 +7,7 @@ export type {
   DataAvailabilityResponse,
 } from '../types/backtest'
 export type { Level } from '../types/level'
-export type { PartialExit, Position, PositionsPnL, ScaleOutTarget } from '../types/position'
+export type { PartialExit, Position, PositionsPnL, Target } from '../types/position'
 export type {
   ExitSettings,
   PositionSettings,

@@ -10,11 +10,12 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from utils.instruments import get_valid_tickers
 
 
-class ScaleOutTargetInput(BaseModel):
+class TargetInput(BaseModel):
     """A single tiered take profit target."""
 
     points: float = Field(description="Points offset from entry price")
     quantity: int = Field(description="Number of contracts to exit at this target")
+    level: str = Field(default="custom", description="Level identifier (e.g. 'rvw_w', 'custom')")
 
 
 class PriceProfitTargetUpdate(BaseModel):
@@ -22,23 +23,23 @@ class PriceProfitTargetUpdate(BaseModel):
 
     Provide EITHER:
     - price_profit_target: Set a single static price target (disables tiered exits)
-    - scale_out_targets: Set tiered take profit targets (points-based)
+    - targets: Set tiered take profit targets (points-based)
     """
 
     price_profit_target: Optional[Decimal] = Field(
-        default=None, description="Static price target (mutually exclusive with scale_out_targets)"
+        default=None, description="Static price target (mutually exclusive with targets)"
     )
-    scale_out_targets: Optional[list[ScaleOutTargetInput]] = Field(
+    targets: Optional[list[TargetInput]] = Field(
         default=None, description="Tiered targets with points and quantity"
     )
 
     @model_validator(mode="after")
     def validate_mutual_exclusivity(self) -> "PriceProfitTargetUpdate":
         """Ensure only one type of target is provided."""
-        if self.price_profit_target is not None and self.scale_out_targets is not None:
-            raise ValueError("Cannot set both price_profit_target and scale_out_targets")
-        if self.price_profit_target is None and self.scale_out_targets is None:
-            raise ValueError("Must provide either price_profit_target or scale_out_targets")
+        if self.price_profit_target is not None and self.targets is not None:
+            raise ValueError("Cannot set both price_profit_target and targets")
+        if self.price_profit_target is None and self.targets is None:
+            raise ValueError("Must provide either price_profit_target or targets")
         return self
 
 
@@ -61,13 +62,13 @@ class ManualTradeRequest(BaseModel):
     """Request to open a manual trade.
 
     Direction uses long/short terminology matching trade storage.
-    Exit settings use the same scale_out_targets format as the update endpoint.
+    Exit settings use the same targets format as the update endpoint.
     """
 
     ticker: str
     direction: Literal["long", "short"]
     price: float
-    scale_out_targets: Optional[list[ScaleOutTargetInput]] = Field(
+    targets: Optional[list[TargetInput]] = Field(
         default=None, description="Tiered take profit targets [{points, quantity}]"
     )
     price_stop_loss: Optional[float] = None

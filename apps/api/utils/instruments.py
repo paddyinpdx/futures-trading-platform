@@ -187,6 +187,19 @@ def get_instrument_symbol(ticker: str) -> str:
     return ticker
 
 
+def get_tick_size(ticker: str) -> float | None:
+    """Get tick size for a futures ticker, or None for stocks."""
+    normalized = normalize_ticker(ticker)
+    if normalized in FUTURES_CONFIG:
+        return FUTURES_CONFIG[normalized]["tick_size"]
+    return None
+
+
+def round_to_tick(price: float, tick_size: float) -> float:
+    """Round a price to the nearest tick increment."""
+    return round(round(price / tick_size) * tick_size, 10)
+
+
 def is_futures_ticker(ticker: str) -> bool:
     """Check if ticker is a futures contract."""
     return normalize_ticker(ticker) in FUTURES_CONFIG

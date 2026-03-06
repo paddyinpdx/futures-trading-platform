@@ -20,16 +20,15 @@ export interface PendingOrder {
   approval_required?: boolean
   /** Why pending order was cancelled (null if still active) */
   exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null
-  /** Exit settings including scale-out targets */
+  /** Exit settings including targets */
   exit_settings?: {
     stop_loss?: {
       initial?: number
       tighter?: { enabled: boolean; stop_points: number; trigger_points: number }
     }
-    scale_out?: {
-      enabled: boolean
-      targets: Array<{ points: number; quantity: number }>
-    }
+    targets?: Array<
+      { points: number; quantity: number; level: string; origin: string; status: string }
+    >
   } | null
 }
 

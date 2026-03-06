@@ -621,7 +621,15 @@ class TestScaleOutTargets:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "scale_out": {"targets": [{"points": 106.25, "quantity": 6, "manual": True}]},
+                "targets": [
+                    {
+                        "points": 106.25,
+                        "quantity": 6,
+                        "level": "custom",
+                        "origin": "manual",
+                        "status": "pending",
+                    }
+                ],
             }
         )
         await insert_test_trade(
@@ -639,7 +647,7 @@ class TestScaleOutTargets:
         result = await service.check_exits(ticker="MNQ", current_price=25100.75, time_context=tc)
 
         assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "scale_out_tp"
+        assert result.scale_out_exits[0].exit_reason == "tp:custom"
         assert result.scale_out_exits[0].quantity == 6
 
     @pytest.mark.asyncio
@@ -651,7 +659,15 @@ class TestScaleOutTargets:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "scale_out": {"targets": [{"points": 50.0, "quantity": 3, "manual": True}]},
+                "targets": [
+                    {
+                        "points": 50.0,
+                        "quantity": 3,
+                        "level": "custom",
+                        "origin": "manual",
+                        "status": "pending",
+                    }
+                ],
             }
         )
         await insert_test_trade(
@@ -668,7 +684,7 @@ class TestScaleOutTargets:
         result = await service.check_exits(ticker="MES", current_price=6951.0, time_context=tc)
 
         assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "scale_out_tp"
+        assert result.scale_out_exits[0].exit_reason == "tp:custom"
         assert result.scale_out_exits[0].quantity == 3
 
     @pytest.mark.asyncio
@@ -680,7 +696,15 @@ class TestScaleOutTargets:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "scale_out": {"targets": [{"points": 106.25, "quantity": 6, "manual": True}]},
+                "targets": [
+                    {
+                        "points": 106.25,
+                        "quantity": 6,
+                        "level": "custom",
+                        "origin": "manual",
+                        "status": "pending",
+                    }
+                ],
             }
         )
         await insert_test_trade(
@@ -708,12 +732,22 @@ class TestScaleOutTargets:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "scale_out": {
-                    "targets": [
-                        {"points": 20.0, "quantity": 2, "manual": True},
-                        {"points": 40.0, "quantity": 2, "manual": True},
-                    ]
-                },
+                "targets": [
+                    {
+                        "points": 20.0,
+                        "quantity": 2,
+                        "level": "custom",
+                        "origin": "manual",
+                        "status": "pending",
+                    },
+                    {
+                        "points": 40.0,
+                        "quantity": 2,
+                        "level": "custom",
+                        "origin": "manual",
+                        "status": "pending",
+                    },
+                ],
             }
         )
         await insert_test_trade(
@@ -742,7 +776,15 @@ class TestScaleOutTargets:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "scale_out": {"targets": [{"points": 50.0, "quantity": 6, "manual": True}]},
+                "targets": [
+                    {
+                        "points": 50.0,
+                        "quantity": 6,
+                        "level": "custom",
+                        "origin": "manual",
+                        "status": "pending",
+                    }
+                ],
             }
         )
         # Only 3 remaining out of 6 initial
@@ -1065,20 +1107,22 @@ class TestRemainderTPWithQuantity:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {
-                        "enabled": True,
+                "targets": [
+                    {
+                        "points": 30.0,
                         "quantity": 2,
-                        "target_points": 30.0,
-                        "level_name": "prior_rth_high",
+                        "level": "prior_rth_high",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                    "remainder": {
-                        "enabled": True,
+                    {
                         "points": 50.0,
                         "quantity": 3,
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                },
+                ],
             }
         )
         await insert_test_trade(
@@ -1098,10 +1142,10 @@ class TestRemainderTPWithQuantity:
 
         assert len(result.scale_out_exits) == 2
         # First: KL TP closes 2
-        assert result.scale_out_exits[0].exit_reason == "key_level_tp:prior_rth_high"
+        assert result.scale_out_exits[0].exit_reason == "tp:prior_rth_high"
         assert result.scale_out_exits[0].quantity == 2
         # Second: remainder closes 3 (not all remaining 4)
-        assert result.scale_out_exits[1].exit_reason == "remainder_tp"
+        assert result.scale_out_exits[1].exit_reason == "tp:remainder"
         assert result.scale_out_exits[1].quantity == 3
 
     @pytest.mark.asyncio
@@ -1113,13 +1157,15 @@ class TestRemainderTPWithQuantity:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "remainder": {
-                        "enabled": True,
+                "targets": [
+                    {
                         "points": 40.0,
+                        "quantity": 0,
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                },
+                ],
             }
         )
         await insert_test_trade(
@@ -1135,7 +1181,7 @@ class TestRemainderTPWithQuantity:
         result = await service.check_exits(ticker="MES", current_price=6945.0, time_context=tc)
 
         assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "remainder_tp"
+        assert result.scale_out_exits[0].exit_reason == "tp:remainder"
         assert result.scale_out_exits[0].quantity == 4  # All remaining
 
     @pytest.mark.asyncio
@@ -1147,14 +1193,15 @@ class TestRemainderTPWithQuantity:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "remainder": {
-                        "enabled": True,
+                "targets": [
+                    {
                         "points": 40.0,
                         "quantity": 5,
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                },
+                ],
             }
         )
         await insert_test_trade(
@@ -1183,20 +1230,22 @@ class TestRemainderTPWithQuantity:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 100.0},
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {
-                        "enabled": True,
+                "targets": [
+                    {
+                        "points": 25.0,
                         "quantity": 2,
-                        "target_points": 25.0,
-                        "level_name": "settlement",
+                        "level": "settlement",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                    "remainder": {
-                        "enabled": True,
+                    {
                         "points": 40.0,
                         "quantity": 3,
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                },
+                ],
             }
         )
         await insert_test_trade(
@@ -1226,20 +1275,22 @@ class TestRemainderTPWithQuantity:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 25.0},
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {
-                        "enabled": True,
+                "targets": [
+                    {
+                        "points": 30.0,
                         "quantity": 4,
-                        "target_points": 30.0,
-                        "level_name": "prior_rth_high",
+                        "level": "prior_rth_high",
+                        "origin": "auto",
+                        "status": "filled",
                     },
-                    "remainder": {
-                        "enabled": True,
+                    {
                         "points": 50.0,
                         "quantity": 2,
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                },
+                ],
             }
         )
         # remaining_quantity is 0 — KL already closed everything
@@ -1268,14 +1319,15 @@ class TestRemainderTPWithQuantity:
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 15.0},
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "remainder": {
-                        "enabled": True,
+                "targets": [
+                    {
                         "points": 40.0,
                         "quantity": 2,
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "filled",
                     },
-                },
+                ],
             }
         )
         # 1 runner remaining after previous partial exits

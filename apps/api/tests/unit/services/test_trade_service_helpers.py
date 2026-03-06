@@ -110,7 +110,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6960.0,  # 10 pts profit
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             time_context=None,
         )
 
@@ -131,7 +131,7 @@ class TestPartialCloseTrade:
         )
         assert exit_row is not None
         assert exit_row["quantity"] == 2
-        assert exit_row["exit_reason"] == "remainder_tp"
+        assert exit_row["exit_reason"] == "tp:remainder"
         assert exit_row["pnl_points"] == Decimal("10.00")
         assert exit_row["exit_sequence"] == 1
 
@@ -167,7 +167,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6940.0,  # Price dropped = profit for short
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             time_context=None,
         )
 
@@ -206,7 +206,7 @@ class TestPartialCloseTrade:
                 trade_id=UUID(trade_id),
                 quantity=5,
                 exit_price=6960.0,
-                exit_reason="remainder_tp",
+                exit_reason="tp:remainder",
                 time_context=None,
             )
 
@@ -243,7 +243,7 @@ class TestPartialCloseTrade:
                 trade_id=uuid4(),
                 quantity=1,
                 exit_price=6960.0,
-                exit_reason="remainder_tp",
+                exit_reason="tp:remainder",
                 time_context=None,
             )
 
@@ -263,7 +263,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=2,
             exit_price=6960.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             time_context=time_context,
         )
 
@@ -286,7 +286,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=1,
             exit_price=6955.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             time_context=None,
         )
         # Second partial close
@@ -294,7 +294,7 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=1,
             exit_price=6960.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             time_context=None,
         )
 
@@ -305,10 +305,10 @@ class TestPartialCloseTrade:
         )
         assert len(exits) == 2
         assert exits[0]["exit_sequence"] == 1
-        assert exits[0]["exit_reason"] == "remainder_tp"
+        assert exits[0]["exit_reason"] == "tp:remainder"
         assert exits[0]["pnl_points"] == Decimal("5.00")
         assert exits[1]["exit_sequence"] == 2
-        assert exits[1]["exit_reason"] == "remainder_tp"
+        assert exits[1]["exit_reason"] == "tp:remainder"
         assert exits[1]["pnl_points"] == Decimal("10.00")
 
         # Remaining quantity should be 3 (5 - 1 - 1)
@@ -318,22 +318,29 @@ class TestPartialCloseTrade:
         assert row["remaining_quantity"] == 3
 
     @pytest.mark.asyncio
-    async def test_kl_tp_exit_clears_key_level_from_exit_settings(self, db):
-        """KL TP partial close should remove take_profit.key_level from exit_settings."""
+    async def test_tp_exit_marks_target_filled(self, db):
+        """TP partial close should mark the matching target as filled."""
         import json
 
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 20.0},
-                "take_profit": {
-                    "key_level": {
-                        "level_name": "D50EMA",
-                        "target_price": 6970.0,
-                        "target_points": 20.0,
+                "targets": [
+                    {
+                        "points": 20.0,
                         "quantity": 1,
+                        "level": "D50EMA",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                    "remainder": {"enabled": True, "points": 40.0},
-                },
+                    {
+                        "points": 40.0,
+                        "quantity": 0,
+                        "level": "remainder",
+                        "origin": "auto",
+                        "status": "pending",
+                    },
+                ],
             }
         )
         trade_id = await insert_test_trade(
@@ -349,37 +356,37 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=1,
             exit_price=6970.0,
-            exit_reason="key_level_tp:D50EMA",
+            exit_reason="tp:D50EMA",
             time_context=None,
         )
 
-        # Verify key_level is gone from exit_settings
+        # Verify target is marked filled, remainder still pending
         row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
         es = row["exit_settings"]
         if isinstance(es, str):
             es = json.loads(es)
-        tp = es.get("take_profit", {})
-        assert "key_level" not in tp, "key_level should be removed after KL TP fires"
-        # Other exit settings should be preserved
-        assert tp.get("remainder", {}).get("enabled") is True
+        targets = es.get("targets", [])
+        assert targets[0]["status"] == "filled", "D50EMA target should be marked filled"
+        assert targets[1]["status"] == "pending", "remainder should still be pending"
         assert es.get("stop_loss", {}).get("initial") == 20.0
 
     @pytest.mark.asyncio
-    async def test_non_kl_tp_exit_preserves_key_level(self, db):
-        """Non-KL-TP exit reasons should NOT clear take_profit.key_level."""
+    async def test_non_tp_exit_preserves_targets(self, db):
+        """Non-TP exit reasons should NOT mark any targets as filled."""
         import json
 
         exit_settings = json.dumps(
             {
                 "stop_loss": {"initial": 20.0},
-                "take_profit": {
-                    "key_level": {
-                        "level_name": "D50EMA",
-                        "target_price": 6970.0,
-                        "target_points": 20.0,
+                "targets": [
+                    {
+                        "points": 20.0,
                         "quantity": 1,
+                        "level": "D50EMA",
+                        "origin": "auto",
+                        "status": "pending",
                     },
-                },
+                ],
             }
         )
         trade_id = await insert_test_trade(
@@ -395,17 +402,17 @@ class TestPartialCloseTrade:
             trade_id=UUID(trade_id),
             quantity=1,
             exit_price=6990.0,
-            exit_reason="remainder_tp",
+            exit_reason="tighter_stop",
             time_context=None,
         )
 
-        # Verify key_level is still present
+        # Verify target is still pending
         row = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))
         es = row["exit_settings"]
         if isinstance(es, str):
             es = json.loads(es)
-        tp = es.get("take_profit", {})
-        assert "key_level" in tp, "key_level should be preserved for non-KL-TP exits"
+        targets = es.get("targets", [])
+        assert targets[0]["status"] == "pending", "target should be preserved for non-TP exits"
 
 
 # =============================================================================
@@ -1087,7 +1094,7 @@ class TestCheckAndApplyExits:
         scale_out.trade_id = trade_id
         scale_out.quantity = 2
         scale_out.exit_price = 6960.0
-        scale_out.exit_reason = "remainder_tp"
+        scale_out.exit_reason = "tp:remainder"
         scale_out.trade = {"ticker": "MES", "direction": "long"}
 
         sample_exit_result.scale_out_exits = [scale_out]
@@ -1112,7 +1119,7 @@ class TestCheckAndApplyExits:
             trade_id=trade_id,
             quantity=2,
             exit_price=6960.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             time_context=None,
         )
 
@@ -1126,7 +1133,7 @@ class TestCheckAndApplyExits:
         assert event.quantity == 2
         assert event.remaining_quantity == 3
         assert event.exit_price == 6960.0
-        assert event.exit_reason == "remainder_tp"
+        assert event.exit_reason == "tp:remainder"
         assert event.pnl_points == 10.0
         assert event.pnl_dollars == 50.0
         assert event.time_context is None

@@ -19,7 +19,7 @@ from domain.types import (
     TradeRow,
     TradeRowWithContext,
 )
-from utils.instruments import get_contract_multiplier
+from utils.instruments import get_contract_multiplier, get_tick_size, round_to_tick
 
 
 def serialize_for_json(obj: Any) -> Any:
@@ -294,11 +294,11 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
 
     Extracts stop/target from exit_settings JSONB column.
     - Stop loss: from stop_loss.initial
-    - Profit targets: from take_profit.remainder or scale_out.targets (manual edit)
+    - Profit targets: from exit_settings.targets[]
     """
     price_stop_loss = None
     price_profit_target = None
-    scale_out_targets = None
+    targets = None
 
     exit_settings = trade.get("exit_settings")
     if exit_settings:
@@ -322,75 +322,54 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 direction = trade.get("direction", "long")
                 if entry_price:
                     is_long = direction in ("long", "bullish")
-                    price_stop_loss = (
+                    raw_stop = (
                         entry_price - stop_loss_pts if is_long else entry_price + stop_loss_pts
                     )
+                    # Round to tick size for futures (avoids invalid decimals)
+                    ticker = str(trade.get("ticker", ""))
+                    tick = get_tick_size(ticker)
+                    price_stop_loss = round_to_tick(raw_stop, tick) if tick else raw_stop
 
             entry_price = safe_float(trade.get("entry_price"))
             direction = trade.get("direction", "long")
             is_long = direction in ("long", "bullish")
 
-            # Extract profit target from take_profit.remainder
-            take_profit = exit_settings.get("take_profit")
-            if take_profit and isinstance(take_profit, dict):
-                remainder = take_profit.get("remainder")
-                if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
-                    points = safe_float(remainder.get("points"))
-                    if points and entry_price:
-                        price_profit_target = (
-                            entry_price + points if is_long else entry_price - points
-                        )
+            # Extract targets from unified targets[] list
+            targets_list = exit_settings.get("targets")
+            if targets_list and isinstance(targets_list, list) and entry_price:
+                targets = []
+                for target in targets_list:
+                    if not isinstance(target, dict):
+                        continue
+                    if target.get("status") == "filled":
+                        continue
+                    points = safe_float(target.get("points"))
+                    qty_raw = target.get("quantity", 0)
+                    qty = int(qty_raw) if isinstance(qty_raw, (int, float)) else 0
+                    if points:
+                        price = entry_price + points if is_long else entry_price - points
+                        t: dict[str, Any] = {
+                            "points": points,
+                            "quantity": qty,
+                            "price": round(price, 2),
+                            "level": target.get("level", "custom"),
+                            "origin": target.get("origin", "auto"),
+                            "status": target.get("status", "pending"),
+                        }
+                        level_name = target.get("level")
+                        if level_name:
+                            t["level_name"] = level_name
+                        targets.append(t)
 
-                # Extract resolved key level TP target
-                kl = take_profit.get("key_level")
-                if kl and isinstance(kl, dict) and "target_points" in kl:
-                    kl_points = safe_float(kl.get("target_points"))
-                    kl_qty_raw = kl.get("quantity", 1)
-                    kl_qty = int(kl_qty_raw) if isinstance(kl_qty_raw, (int, float)) else 1
-                    kl_price = safe_float(kl.get("target_price"))
-                    if kl_qty > 0 and kl_points and kl_price:
-                        scale_out_targets = [
-                            {
-                                "points": kl_points,
-                                "quantity": kl_qty,
-                                "price": round(kl_price, 2),
-                                "level_name": kl.get("level_name"),
-                            }
-                        ]
-                        if price_profit_target is None:
-                            price_profit_target = round(kl_price, 2)
-
-            # Extract profit targets from scale_out.targets (manual price target edit)
-            scale_out = exit_settings.get("scale_out")
-            if scale_out and isinstance(scale_out, dict) and scale_out.get("enabled"):
-                targets = scale_out.get("targets", [])
-                if targets and isinstance(targets, list):
-                    scale_out_targets = []
-                    for target in targets:
-                        if isinstance(target, dict):
-                            points = safe_float(target.get("points"))
-                            qty_raw = target.get("quantity", 0)
-                            qty = int(qty_raw) if isinstance(qty_raw, (int, float)) else 0
-                            if qty > 0 and points and entry_price:
-                                price = entry_price + points if is_long else entry_price - points
-                                t: dict[str, Any] = {
-                                    "points": points,
-                                    "quantity": qty,
-                                    "price": round(price, 2),
-                                }
-                                if target.get("manual"):
-                                    t["manual"] = True
-                                scale_out_targets.append(t)
-
-                    if scale_out_targets:
-                        price_profit_target = safe_float(scale_out_targets[0]["price"])
+                if targets:
+                    price_profit_target = safe_float(targets[0]["price"])
 
     return {
         "profit_target": None,  # Legacy field removed
         "stop_loss": None,  # Legacy field removed
         "price_profit_target": price_profit_target,
         "price_stop_loss": price_stop_loss,
-        "scale_out_targets": scale_out_targets,
+        "targets": targets,
     }
 
 

@@ -60,9 +60,9 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
   const isCancelled = order.status === 'closed'
   const cancellationBadge = getCancellationBadge(order.exit_reason)
 
-  // Get scale-out targets if available
-  const scaleOut = order.exit_settings?.scale_out
-  const hasScaleOut = scaleOut?.enabled && scaleOut.targets && scaleOut.targets.length > 0
+  // Get targets if available
+  const targets = order.exit_settings?.targets
+  const hasTargets = targets && targets.length > 0
 
   const handleCancel = async () => {
     setCancelling(true)
@@ -184,12 +184,12 @@ export function PendingOrderCard({ order, onCancel, onEdit }: PendingOrderCardPr
           </span>
         </div>
 
-        {/* Scale-Out Targets or Single Profit Target */}
-        {hasScaleOut
+        {/* Targets or Single Profit Target */}
+        {hasTargets
           ? (
             <div className='space-y-1'>
               <span className='text-sm text-muted-foreground'>Take Profit</span>
-              {scaleOut!.targets.map((target, idx) => (
+              {targets.map((target, idx) => (
                 <div key={idx} className='flex justify-between items-center text-sm pl-2'>
                   <span className='text-muted-foreground/70'>
                     TP{idx + 1} (+{target.points}pts, {target.quantity} qty)

@@ -44,7 +44,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
     (activeProfileTicker as SupportedTicker) || 'MES',
   )
   // Exit settings
-  const [scaleOutTargets, setScaleOutTargets] = useState<
+  const [profitTargets, setProfitTargets] = useState<
     { points: number; quantity: number }[] | null
   >(null)
   const [stopLossPrice, setStopLossPrice] = useState<number | null>(null)
@@ -70,7 +70,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       }
       setLimitPrice(editingOrder.limit_price.toString())
       setStopLossPrice(editingOrder.price_stop_loss ?? null)
-      setScaleOutTargets(null) // TODO: pre-populate from pending order if needed
+      setProfitTargets(null) // TODO: pre-populate from pending order if needed
     }
   }, [editingOrder, open])
 
@@ -121,7 +121,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           ticker,
           direction,
           price,
-          scale_out_targets: scaleOutTargets ?? undefined,
+          targets: profitTargets ?? undefined,
           price_stop_loss: stopLossPrice ?? undefined,
         })
         toast.success(
@@ -135,7 +135,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       // Reset form
       setDirection('long')
       setTicker('MES')
-      setScaleOutTargets(null)
+      setProfitTargets(null)
       setStopLossPrice(null)
       setLimitPrice('')
     } catch (error) {
@@ -153,7 +153,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
     if (!open) {
       setShowConfirmation(false)
       setLimitPrice('')
-      setScaleOutTargets(null)
+      setProfitTargets(null)
       setStopLossPrice(null)
     }
     onOpenChange(open)
@@ -203,8 +203,8 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                     </span>
                   </div>
                 )}
-                {scaleOutTargets
-                  && scaleOutTargets.map((t, i) => (
+                {profitTargets
+                  && profitTargets.map((t, i) => (
                     <div key={i} className='flex justify-between'>
                       <span className='text-muted-foreground'>
                         {i === 0 ? 'Profit Target' : 'Remainder Target'}
@@ -342,8 +342,8 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                       </button>
                     </div>
                     <div className='text-xs ml-2'>
-                      {scaleOutTargets
-                        ? scaleOutTargets.map((t, i) => (
+                      {profitTargets
+                        ? profitTargets.map((t, i) => (
                           <div key={i} className='font-medium'>
                             {t.quantity}× @ +{t.points.toFixed(1)} pts
                           </div>
@@ -392,8 +392,8 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                   direction={direction}
                   entryPrice={entryPrice}
                   initialMode='target'
-                  initialTargets={scaleOutTargets ?? undefined}
-                  onSelect={(config) => setScaleOutTargets(config?.targets ?? null)}
+                  initialTargets={profitTargets ?? undefined}
+                  onSelect={(config) => setProfitTargets(config?.targets ?? null)}
                 />
                 <PriceTargetEditor
                   isOpen={showStopEditor}

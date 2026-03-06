@@ -16,7 +16,7 @@ from domain.types import (
     ExitSettingsDict,
     PendingOrderSummaryDict,
     PendingTradeUpdateInput,
-    ScaleOutTargetDict,
+    TargetDict,
     TradeCloseInput,
     TradeCreateInput,
     TradeExitRow,
@@ -892,35 +892,33 @@ class TradeRepository(BaseRepository):
             result = await self.execute(query, trade_id, status)
         return result
 
-    async def update_trade_scale_out_targets(
-        self, trade_id: UUID, targets: list[ScaleOutTargetDict]
+    async def update_trade_targets(
+        self, trade_id: UUID, targets: list[TargetDict]
     ) -> Optional[TradeRow]:
         """
-        Update a trade's scale_out targets in exit_settings JSONB.
+        Replace the targets[] list in exit_settings JSONB.
+
+        Preserves auto-resolved targets and replaces manual ones.
+        Targets should already be sorted by points ascending.
 
         Args:
             trade_id: The trade UUID
-            targets: List of target dicts with {points, quantity}
+            targets: Complete targets list (auto + manual, sorted)
 
         Returns:
             Updated trade row
         """
-        import json
-
-        # Build the scale_out structure
-        scale_out = {"enabled": True, "targets": targets}
-
         query = """
             UPDATE trades
             SET exit_settings = jsonb_set(
                 COALESCE(exit_settings, '{}'),
-                '{scale_out}',
+                '{targets}',
                 $1::jsonb
             )
             WHERE id = $2
             RETURNING *
         """
-        row = await self.fetchrow(query, json.dumps(scale_out), trade_id)
+        row = await self.fetchrow(query, json.dumps(targets), trade_id)
         return cast(TradeRow, row) if row else None
 
     async def update_trade_stop_loss_points(
@@ -2122,64 +2120,25 @@ class TradeRepository(BaseRepository):
             trade_id,
         )
 
-    async def consume_take_profit_target(
-        self, trade_id: UUID, exit_reason: str, closed_quantity: int
-    ) -> None:
+    async def mark_target_filled(self, trade_id: UUID, points: float, level: str) -> None:
         """
-        Mark a take-profit target as consumed after partial_close_trade executes it.
+        Mark a specific target as filled in exit_settings.targets[].
 
-        Dispatches by exit_reason to handle each target source:
-        - key_level_tp:* -> removes take_profit.key_level
-        - scale_out_tp -> removes or decrements the first unfilled manual target
-        - remainder_tp -> no-op (closes all remaining, trade closes anyway)
+        Matches by points + level (unique pair). Handles both live DB
+        and backtest cache paths.
 
         Args:
             trade_id: The trade UUID
-            exit_reason: The exit reason string from the scale-out decision
-            closed_quantity: Number of contracts closed in this partial exit
-        """
-        if exit_reason.startswith("key_level_tp:"):
-            await self._clear_key_level_tp(trade_id)
-        elif exit_reason == "scale_out_tp":
-            await self._consume_manual_scale_out_target(trade_id, closed_quantity)
-        # remainder_tp: no consumption needed — it closes all remaining
-
-    async def _clear_key_level_tp(self, trade_id: UUID) -> None:
-        """Remove the resolved key_level target from exit_settings after KL TP fires."""
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                exit_settings = cached.get("exit_settings")
-                if isinstance(exit_settings, dict):
-                    tp = exit_settings.get("take_profit")
-                    if isinstance(tp, dict) and "key_level" in tp:
-                        del tp["key_level"]
-            return
-
-        await self.execute(
-            """
-            UPDATE trades
-            SET exit_settings = exit_settings #- '{take_profit,key_level}'
-            WHERE id = $1
-              AND exit_settings->'take_profit' ? 'key_level'
-            """,
-            trade_id,
-        )
-
-    async def _consume_manual_scale_out_target(self, trade_id: UUID, closed_quantity: int) -> None:
-        """
-        Consume the first unfilled manual scale-out target after execution.
-
-        The monitoring loop processes targets in order, so the first target with
-        remaining unfilled quantity is always the one that just fired.
+            points: Target points value
+            level: Target level identifier
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
             if cached:
                 exit_settings = cached.get("exit_settings")
                 if isinstance(exit_settings, dict):
-                    self._consume_scale_out_in_dict(
-                        cast(ExitSettingsDict, exit_settings), closed_quantity
+                    self._mark_target_filled_in_dict(
+                        cast(ExitSettingsDict, exit_settings), points, level
                     )
             return
 
@@ -2194,10 +2153,10 @@ class TradeRepository(BaseRepository):
         if not isinstance(exit_settings, dict):
             return
 
-        if not self._consume_scale_out_in_dict(
-            cast(ExitSettingsDict, exit_settings), closed_quantity
+        if not self._mark_target_filled_in_dict(
+            cast(ExitSettingsDict, exit_settings), points, level
         ):
-            return  # Nothing to consume
+            return  # No matching target found
 
         await self.execute(
             "UPDATE trades SET exit_settings = $1::jsonb WHERE id = $2",
@@ -2206,41 +2165,33 @@ class TradeRepository(BaseRepository):
         )
 
     @staticmethod
-    def _consume_scale_out_in_dict(exit_settings: ExitSettingsDict, closed_quantity: int) -> bool:
+    def _mark_target_filled_in_dict(
+        exit_settings: ExitSettingsDict,
+        points: float,
+        level: str,
+    ) -> bool:
         """
-        Mutate exit_settings dict to consume the first unfilled scale-out target.
+        Mutate exit_settings dict to mark a target as filled by points + level match.
 
-        Returns True if a target was consumed, False if nothing to consume.
+        Returns True if a target was marked, False if no match found.
         """
-        scale_out = exit_settings.get("scale_out")
-        if not isinstance(scale_out, dict):
-            return False
-        targets = scale_out.get("targets")
-        if not isinstance(targets, list) or not targets:
+        targets = exit_settings.get("targets")
+        if not isinstance(targets, list):
             return False
 
-        for i, t in enumerate(targets):
+        for t in targets:
             if not isinstance(t, dict):
                 continue
-            raw_filled = t.get("filled", 0)
-            filled = int(raw_filled) if isinstance(raw_filled, (int, float)) else 0
-            raw_qty = t.get("quantity", 1)
-            qty = int(raw_qty) if isinstance(raw_qty, (int, float)) else 1
-            unfilled = qty - filled
-            if unfilled > 0:
-                new_filled = filled + closed_quantity
-                if new_filled >= qty:
-                    targets.pop(i)  # Fully consumed — remove
-                else:
-                    targets[i]["filled"] = new_filled  # Partially consumed
-                break
+            t_points = t.get("points")
+            if not isinstance(t_points, (int, float)):
+                continue
+            if abs(float(t_points) - points) < 0.01 and t.get("level") == level:
+                if t.get("status") == "filled":
+                    return False  # Already filled
+                t["status"] = "filled"
+                return True
 
-        if not targets:
-            del exit_settings["scale_out"]
-        else:
-            scale_out["targets"] = targets
-
-        return True
+        return False
 
     async def get_exits_for_trade(self, trade_id: UUID) -> List[TradeExitRow]:
         """

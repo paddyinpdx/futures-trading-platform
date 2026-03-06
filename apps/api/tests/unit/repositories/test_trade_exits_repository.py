@@ -75,7 +75,7 @@ async def sample_trade_with_partial_exits(db, sample_trade):
         1,
         3,
         Decimal("6010.00"),
-        "remainder_tp",
+        "tp:remainder",
         Decimal("10.00"),
         datetime.now(pytz.UTC),
     )
@@ -90,7 +90,7 @@ async def sample_trade_with_partial_exits(db, sample_trade):
         2,
         3,
         Decimal("6020.00"),
-        "remainder_tp",
+        "tp:remainder",
         Decimal("20.00"),
         datetime.now(pytz.UTC),
     )
@@ -118,7 +118,7 @@ class TestCreatePartialExit:
             exit_sequence=1,
             quantity=5,
             exit_price=6010.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=10.0,
             closed_at=datetime.now(pytz.UTC),
         )
@@ -128,7 +128,7 @@ class TestCreatePartialExit:
         assert result["trade_id"] == sample_trade
         assert result["exit_sequence"] == 1
         assert result["quantity"] == 5
-        assert result["exit_reason"] == "remainder_tp"
+        assert result["exit_reason"] == "tp:remainder"
         assert float(result["pnl_points"]) == 10.0
 
     @pytest.mark.asyncio
@@ -139,7 +139,7 @@ class TestCreatePartialExit:
             exit_sequence=1,
             quantity=3,
             exit_price=6010.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=10.0,
             closed_at=datetime.now(pytz.UTC),
         )
@@ -148,7 +148,7 @@ class TestCreatePartialExit:
             exit_sequence=2,
             quantity=3,
             exit_price=6020.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=20.0,
             closed_at=datetime.now(pytz.UTC),
         )
@@ -294,9 +294,9 @@ class TestGetExitsForTrade:
 
         assert len(exits) == 2
         assert exits[0]["exit_sequence"] == 1
-        assert exits[0]["exit_reason"] == "remainder_tp"
+        assert exits[0]["exit_reason"] == "tp:remainder"
         assert exits[1]["exit_sequence"] == 2
-        assert exits[1]["exit_reason"] == "remainder_tp"
+        assert exits[1]["exit_reason"] == "tp:remainder"
 
     @pytest.mark.asyncio
     async def test_nonexistent_trade_returns_empty(self, trade_repo):

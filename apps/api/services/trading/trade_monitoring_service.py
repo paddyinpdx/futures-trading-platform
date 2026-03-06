@@ -329,14 +329,6 @@ class TradeMonitoringService:
                     if remaining_qty <= 0:
                         break
 
-                    unfilled = (
-                        tp_target.quantity - tp_target.filled
-                        if tp_target.quantity > 0
-                        else remaining_qty
-                    )
-                    if unfilled <= 0:
-                        continue  # Fully consumed
-
                     tp_result = check_take_profit(
                         take_profit_points=tp_target.points,
                         current_price=current_price,
@@ -344,7 +336,7 @@ class TradeMonitoringService:
                         direction=direction,
                     )
                     if tp_result.triggered:
-                        actual_qty = min(unfilled, remaining_qty)
+                        actual_qty = min(tp_target.quantity, remaining_qty)
                         result.scale_out_exits.append(
                             ScaleOutExitDecision(
                                 trade_id=trade["id"],

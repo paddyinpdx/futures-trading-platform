@@ -1,13 +1,13 @@
 """
 Unit tests for ManualTradeRequest schema validation.
 
-Tests scale_out_targets, stop loss validation, and field constraints.
+Tests targets, stop loss validation, and field constraints.
 """
 
 import pytest
 from pydantic import ValidationError
 
-from schemas.trading import ManualTradeRequest, ScaleOutTargetInput
+from schemas.trading import ManualTradeRequest, TargetInput
 
 
 class TestManualTradeRequestSchema:
@@ -19,25 +19,45 @@ class TestManualTradeRequestSchema:
         assert req.ticker == "MES"
         assert req.direction == "long"
         assert req.price == 6000.0
-        assert req.scale_out_targets is None
+        assert req.targets is None
         assert req.price_stop_loss is None
 
-    def test_with_scale_out_targets(self):
-        """Request with tiered scale-out targets."""
+    def test_with_targets(self):
+        """Request with tiered take profit targets."""
         req = ManualTradeRequest(
             ticker="MES",
             direction="long",
             price=6000.0,
-            scale_out_targets=[
-                ScaleOutTargetInput(points=30.0, quantity=1),
-                ScaleOutTargetInput(points=50.0, quantity=2),
+            targets=[
+                TargetInput(points=30.0, quantity=1),
+                TargetInput(points=50.0, quantity=2),
             ],
         )
-        assert len(req.scale_out_targets) == 2
-        assert req.scale_out_targets[0].points == 30.0
-        assert req.scale_out_targets[0].quantity == 1
-        assert req.scale_out_targets[1].points == 50.0
-        assert req.scale_out_targets[1].quantity == 2
+        assert len(req.targets) == 2
+        assert req.targets[0].points == 30.0
+        assert req.targets[0].quantity == 1
+        assert req.targets[1].points == 50.0
+        assert req.targets[1].quantity == 2
+
+    def test_target_with_level(self):
+        """Target with explicit level name."""
+        req = ManualTradeRequest(
+            ticker="MES",
+            direction="long",
+            price=6000.0,
+            targets=[TargetInput(points=30.0, quantity=1, level="rvw_w")],
+        )
+        assert req.targets[0].level == "rvw_w"
+
+    def test_target_defaults_level_to_custom(self):
+        """Target without level defaults to 'custom'."""
+        req = ManualTradeRequest(
+            ticker="MES",
+            direction="long",
+            price=6000.0,
+            targets=[TargetInput(points=30.0, quantity=1)],
+        )
+        assert req.targets[0].level == "custom"
 
     def test_with_stop_loss(self):
         """Request with stop loss price."""
@@ -50,15 +70,15 @@ class TestManualTradeRequestSchema:
         assert req.price_stop_loss == 5950.0
 
     def test_with_both_targets_and_stop(self):
-        """Request with both scale-out targets and stop loss."""
+        """Request with both targets and stop loss."""
         req = ManualTradeRequest(
             ticker="MES",
             direction="short",
             price=6000.0,
-            scale_out_targets=[ScaleOutTargetInput(points=40.0, quantity=1)],
+            targets=[TargetInput(points=40.0, quantity=1)],
             price_stop_loss=6050.0,
         )
-        assert req.scale_out_targets is not None
+        assert req.targets is not None
         assert req.price_stop_loss == 6050.0
 
     def test_long_stop_below_price(self):

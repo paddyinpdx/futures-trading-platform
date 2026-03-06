@@ -32,7 +32,7 @@ class TestManualTradeValidation:
                 "direction": "long",
                 "price": 6000.0,
                 "price_stop_loss": 5950.0,
-                "scale_out_targets": [{"points": 50.0, "quantity": 1}],
+                "targets": [{"points": 50.0, "quantity": 1}],
             },
         )
         # Valid request passes validation (200), returns 400 if market closed,
@@ -68,15 +68,15 @@ class TestManualTradeValidation:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_scale_out_targets_accepted(self, client):
-        """POST trades/manual - scale_out_targets passes validation"""
+    async def test_targets_accepted(self, client):
+        """POST trades/manual - targets passes validation"""
         response = await client.post(
             "trades/manual",
             json={
                 "ticker": "MES",
                 "direction": "long",
                 "price": 6000.0,
-                "scale_out_targets": [
+                "targets": [
                     {"points": 30.0, "quantity": 1},
                     {"points": 50.0, "quantity": 1},
                 ],
@@ -86,15 +86,15 @@ class TestManualTradeValidation:
         assert response.status_code in [200, 400, 503]
 
     @pytest.mark.asyncio
-    async def test_scale_out_targets_with_stop(self, client):
-        """POST trades/manual - scale_out_targets + stop loss passes validation"""
+    async def test_targets_with_stop(self, client):
+        """POST trades/manual - targets + stop loss passes validation"""
         response = await client.post(
             "trades/manual",
             json={
                 "ticker": "MES",
                 "direction": "short",
                 "price": 6000.0,
-                "scale_out_targets": [{"points": 40.0, "quantity": 2}],
+                "targets": [{"points": 40.0, "quantity": 2}],
                 "price_stop_loss": 6050.0,
             },
         )
@@ -102,7 +102,7 @@ class TestManualTradeValidation:
 
     @pytest.mark.asyncio
     async def test_valid_long_with_exit_settings(self, client):
-        """POST trades/manual - valid long with scale-out targets and stop"""
+        """POST trades/manual - valid long with targets and stop"""
         response = await client.post(
             "trades/manual",
             json={
@@ -110,14 +110,14 @@ class TestManualTradeValidation:
                 "direction": "long",
                 "price": 6000.0,
                 "price_stop_loss": 5950.0,
-                "scale_out_targets": [{"points": 50.0, "quantity": 1}],
+                "targets": [{"points": 50.0, "quantity": 1}],
             },
         )
         assert response.status_code in [200, 400, 503]
 
     @pytest.mark.asyncio
     async def test_valid_short_with_exit_settings(self, client):
-        """POST trades/manual - valid short with scale-out targets and stop"""
+        """POST trades/manual - valid short with targets and stop"""
         response = await client.post(
             "trades/manual",
             json={
@@ -125,7 +125,7 @@ class TestManualTradeValidation:
                 "direction": "short",
                 "price": 6000.0,
                 "price_stop_loss": 6050.0,
-                "scale_out_targets": [{"points": 50.0, "quantity": 1}],
+                "targets": [{"points": 50.0, "quantity": 1}],
             },
         )
         assert response.status_code in [200, 400, 503]

@@ -1,306 +1,305 @@
 """
 Unit tests for the unified take-profit target collection.
 
-Tests _take_profit_targets.collect_targets() which normalizes all TP sources
-(key level, remainder, manual scale-out) into a single priority-ordered list.
+Tests _take_profit_targets.collect_targets() which reads from the flat
+targets[] list in exit_settings and returns pending NormalizedTarget items.
 
 Pure unit tests — no DB needed.
 """
 
-from services.trading._take_profit_targets import (
-    _strip_fvg_price_suffix,
-    collect_targets,
-)
+from services.trading._take_profit_targets import collect_targets
 
 
 # =============================================================================
-# collect_targets — basic extraction
+# collect_targets — basic extraction from flat targets[]
 # =============================================================================
 
 
-class TestCollectTargetsKeyLevel:
-    """Key Level TP extraction (priority 1)."""
+class TestCollectTargetsBasic:
+    """Basic extraction from the flat targets[] list."""
 
-    def test_extracts_key_level_target(self):
+    def test_extracts_single_pending_target(self):
         exit_settings = {
-            "take_profit": {
-                "key_level": {
-                    "target_points": 38.0,
+            "targets": [
+                {
+                    "points": 38.0,
                     "quantity": 3,
-                    "level_name": "D21EMA",
-                    "target_price": 6038.0,
-                }
-            }
+                    "level": "D21EMA",
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ]
         }
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert len(targets) == 1
         t = targets[0]
-        assert t.source == "key_level"
         assert t.points == 38.0
         assert t.quantity == 3
-        assert t.exit_reason == "key_level_tp:D21EMA"
-        assert t.level_name == "D21EMA"
-        assert t.filled == 0  # initial_qty == remaining_qty → 0 filled
+        assert t.exit_reason == "tp:D21EMA"
+        assert t.level == "D21EMA"
 
-    def test_key_level_filled_from_quantity_delta(self):
-        """KL TP infers filled from initial_qty - remaining_qty."""
+    def test_extracts_multiple_targets_in_order(self):
         exit_settings = {
-            "take_profit": {
-                "key_level": {
-                    "target_points": 38.0,
+            "targets": [
+                {
+                    "points": 20.0,
                     "quantity": 3,
-                    "level_name": "POC",
-                }
-            }
-        }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=9)
-        assert targets[0].filled == 3  # 12 - 9 = 3
-
-    def test_key_level_skipped_when_no_target_points(self):
-        exit_settings = {"take_profit": {"key_level": {"quantity": 3, "level_name": "POC"}}}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert len(targets) == 0
-
-    def test_fvg_level_name_stripped(self):
-        exit_settings = {
-            "take_profit": {
-                "key_level": {
-                    "target_points": 20.0,
-                    "quantity": 3,
-                    "level_name": "fvg_bull_25000.50",
-                }
-            }
-        }
-        targets = collect_targets(exit_settings, initial_qty=6, remaining_qty=6)
-        assert targets[0].exit_reason == "key_level_tp:fvg_bull"
-
-
-class TestCollectTargetsRemainder:
-    """Remainder TP extraction (priority 2)."""
-
-    def test_extracts_remainder_target(self):
-        exit_settings = {"take_profit": {"remainder": {"enabled": True, "points": 60.0}}}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert len(targets) == 1
-        t = targets[0]
-        assert t.source == "remainder"
-        assert t.points == 60.0
-        assert t.quantity == 0  # 0 = all remaining
-        assert t.exit_reason == "remainder_tp"
-
-    def test_remainder_with_explicit_quantity(self):
-        exit_settings = {
-            "take_profit": {"remainder": {"enabled": True, "points": 60.0, "quantity": 6}}
-        }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert targets[0].quantity == 6
-
-    def test_remainder_skipped_when_disabled(self):
-        exit_settings = {"take_profit": {"remainder": {"enabled": False, "points": 60.0}}}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert len(targets) == 0
-
-    def test_remainder_skipped_when_not_present(self):
-        exit_settings = {"take_profit": {}}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert len(targets) == 0
-
-
-class TestCollectTargetsManualScaleOut:
-    """Manual scale-out targets extraction (priority 3)."""
-
-    def test_extracts_manual_targets(self):
-        exit_settings = {
-            "scale_out": {
-                "enabled": True,
-                "targets": [
-                    {"points": 62.0, "quantity": 3, "manual": True},
-                    {"points": 405.0, "quantity": 6, "manual": True},
-                ],
-            }
-        }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert len(targets) == 2
-        assert targets[0].points == 62.0
-        assert targets[0].quantity == 3
-        assert targets[0].source == "manual"
-        assert targets[0].exit_reason == "scale_out_tp"
-        assert targets[1].points == 405.0
-        assert targets[1].quantity == 6
-
-    def test_manual_target_with_filled(self):
-        """Targets with filled > 0 are partially consumed."""
-        exit_settings = {
-            "scale_out": {
-                "enabled": True,
-                "targets": [
-                    {"points": 62.0, "quantity": 6, "manual": True, "filled": 3},
-                ],
-            }
-        }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=9)
-        assert targets[0].filled == 3
-
-    def test_manual_target_defaults_filled_to_zero(self):
-        exit_settings = {
-            "scale_out": {
-                "enabled": True,
-                "targets": [{"points": 62.0, "quantity": 3}],
-            }
-        }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert targets[0].filled == 0
-
-    def test_skips_invalid_targets(self):
-        exit_settings = {
-            "scale_out": {
-                "enabled": True,
-                "targets": [
-                    {"quantity": 3},  # Missing points
-                    "not_a_dict",
-                    {"points": "bad", "quantity": 3},  # Non-numeric points
-                    {"points": 50.0, "quantity": 3},  # Valid
-                ],
-            }
-        }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert len(targets) == 1
-        assert targets[0].points == 50.0
-
-
-# =============================================================================
-# collect_targets — priority ordering
-# =============================================================================
-
-
-class TestCollectTargetsPriority:
-    """All three sources collected in correct priority order."""
-
-    def test_all_three_sources_in_priority_order(self):
-        exit_settings = {
-            "take_profit": {
-                "key_level": {
-                    "target_points": 20.0,
-                    "quantity": 3,
-                    "level_name": "POC",
+                    "level": "POC",
+                    "origin": "auto",
+                    "status": "pending",
                 },
-                "remainder": {"enabled": True, "points": 100.0},
-            },
-            "scale_out": {
-                "enabled": True,
-                "targets": [{"points": 60.0, "quantity": 3, "manual": True}],
-            },
+                {
+                    "points": 60.0,
+                    "quantity": 3,
+                    "level": "custom",
+                    "origin": "manual",
+                    "status": "pending",
+                },
+                {
+                    "points": 100.0,
+                    "quantity": 0,
+                    "level": "remainder",
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ]
         }
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert len(targets) == 3
-        assert targets[0].source == "key_level"
-        assert targets[1].source == "remainder"
-        assert targets[2].source == "manual"
+        assert targets[0].exit_reason == "tp:POC"
+        assert targets[1].exit_reason == "tp:custom"
+        assert targets[2].exit_reason == "tp:remainder"
 
-    def test_empty_exit_settings(self):
-        targets = collect_targets({}, initial_qty=12, remaining_qty=12)
+    def test_empty_targets_list_returns_empty(self):
+        exit_settings = {"targets": []}
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert targets == []
 
-    def test_no_take_profit_key(self):
+    def test_no_targets_key_returns_empty(self):
         exit_settings = {"stop_loss": {"initial": 50.0}}
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert targets == []
 
-    def test_only_manual_targets(self):
+    def test_empty_exit_settings_returns_empty(self):
+        targets = collect_targets({}, initial_qty=12, remaining_qty=12)
+        assert targets == []
+
+
+# =============================================================================
+# collect_targets — status-based filtering
+# =============================================================================
+
+
+class TestCollectTargetsStatusFiltering:
+    """Targets with status 'filled' are skipped."""
+
+    def test_skips_filled_targets(self):
         exit_settings = {
-            "scale_out": {
-                "enabled": True,
-                "targets": [{"points": 62.0, "quantity": 3}],
-            }
+            "targets": [
+                {
+                    "points": 20.0,
+                    "quantity": 3,
+                    "level": "POC",
+                    "origin": "auto",
+                    "status": "filled",
+                },
+                {
+                    "points": 60.0,
+                    "quantity": 3,
+                    "level": "custom",
+                    "origin": "manual",
+                    "status": "pending",
+                },
+            ]
         }
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert len(targets) == 1
-        assert targets[0].source == "manual"
+        assert targets[0].level == "custom"
+
+    def test_all_filled_returns_empty(self):
+        exit_settings = {
+            "targets": [
+                {
+                    "points": 20.0,
+                    "quantity": 3,
+                    "level": "POC",
+                    "origin": "auto",
+                    "status": "filled",
+                },
+                {
+                    "points": 60.0,
+                    "quantity": 3,
+                    "level": "custom",
+                    "origin": "manual",
+                    "status": "filled",
+                },
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        assert targets == []
+
+    def test_mixed_filled_and_pending(self):
+        exit_settings = {
+            "targets": [
+                {"points": 20.0, "quantity": 3, "level": "POC", "status": "filled"},
+                {"points": 40.0, "quantity": 3, "level": "custom", "status": "pending"},
+                {"points": 60.0, "quantity": 6, "level": "D21EMA", "status": "filled"},
+                {"points": 100.0, "quantity": 0, "level": "remainder", "status": "pending"},
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=6)
+        assert len(targets) == 2
+        assert targets[0].level == "custom"
+        assert targets[1].level == "remainder"
 
 
 # =============================================================================
-# _strip_fvg_price_suffix
+# collect_targets — remainder (quantity: 0)
 # =============================================================================
 
 
-class TestStripFvgPriceSuffix:
-    def test_strips_price_from_fvg_name(self):
-        assert _strip_fvg_price_suffix("fvg_bull_25000.50") == "fvg_bull"
+class TestCollectTargetsRemainder:
+    """Remainder targets (quantity=0) use remaining_qty as effective quantity."""
 
-    def test_leaves_non_fvg_names_alone(self):
-        assert _strip_fvg_price_suffix("D21EMA") == "D21EMA"
-        assert _strip_fvg_price_suffix("POC") == "POC"
+    def test_remainder_gets_remaining_qty(self):
+        exit_settings = {
+            "targets": [
+                {
+                    "points": 100.0,
+                    "quantity": 0,
+                    "level": "remainder",
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=9)
+        assert len(targets) == 1
+        assert targets[0].quantity == 9
+        assert targets[0].exit_reason == "tp:remainder"
 
-    def test_leaves_fvg_without_price_suffix(self):
-        assert _strip_fvg_price_suffix("fvg_bull") == "fvg_bull"
-
-    def test_leaves_fvg_with_non_numeric_suffix(self):
-        assert _strip_fvg_price_suffix("fvg_bull_zone") == "fvg_bull_zone"
+    def test_remainder_with_full_remaining(self):
+        exit_settings = {
+            "targets": [
+                {
+                    "points": 80.0,
+                    "quantity": 0,
+                    "level": "remainder",
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        assert targets[0].quantity == 12
 
 
 # =============================================================================
-# Edge cases
+# collect_targets — exit_reason format
+# =============================================================================
+
+
+class TestCollectTargetsExitReasons:
+    """Exit reason is always tp:{level}."""
+
+    def test_auto_level_exit_reason(self):
+        exit_settings = {
+            "targets": [
+                {"points": 30.0, "quantity": 3, "level": "rvw_w", "status": "pending"},
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        assert targets[0].exit_reason == "tp:rvw_w"
+
+    def test_custom_exit_reason(self):
+        exit_settings = {
+            "targets": [
+                {"points": 30.0, "quantity": 3, "level": "custom", "status": "pending"},
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        assert targets[0].exit_reason == "tp:custom"
+
+    def test_remainder_exit_reason(self):
+        exit_settings = {
+            "targets": [
+                {"points": 100.0, "quantity": 0, "level": "remainder", "status": "pending"},
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        assert targets[0].exit_reason == "tp:remainder"
+
+    def test_fvg_level_exit_reason(self):
+        exit_settings = {
+            "targets": [
+                {"points": 20.0, "quantity": 3, "level": "fvg_bull", "status": "pending"},
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=6, remaining_qty=6)
+        assert targets[0].exit_reason == "tp:fvg_bull"
+
+    def test_defaults_level_to_custom(self):
+        """Target without level field defaults to 'custom'."""
+        exit_settings = {
+            "targets": [
+                {"points": 30.0, "quantity": 3, "status": "pending"},
+            ]
+        }
+        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        assert targets[0].exit_reason == "tp:custom"
+        assert targets[0].level == "custom"
+
+
+# =============================================================================
+# collect_targets — edge cases
 # =============================================================================
 
 
 class TestCollectTargetsEdgeCases:
-    """Edge cases and boundary conditions."""
+    """Edge cases and invalid data handling."""
 
-    def test_take_profit_not_a_dict(self):
-        """take_profit value is not a dict — should be handled gracefully."""
-        exit_settings = {"take_profit": "invalid"}
+    def test_targets_not_a_list(self):
+        exit_settings = {"targets": "invalid"}
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert targets == []
 
-    def test_scale_out_not_a_dict(self):
-        exit_settings = {"scale_out": "invalid"}
+    def test_target_not_a_dict(self):
+        exit_settings = {"targets": ["not_a_dict", 42]}
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert targets == []
 
-    def test_scale_out_targets_not_a_list(self):
-        exit_settings = {"scale_out": {"enabled": True, "targets": "invalid"}}
+    def test_target_missing_points(self):
+        exit_settings = {"targets": [{"quantity": 3, "level": "custom", "status": "pending"}]}
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
         assert targets == []
 
-    def test_key_level_defaults_quantity_to_1(self):
-        exit_settings = {"take_profit": {"key_level": {"target_points": 20.0, "level_name": "POC"}}}
+    def test_target_non_numeric_points(self):
+        exit_settings = {"targets": [{"points": "bad", "quantity": 3, "status": "pending"}]}
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert targets[0].quantity == 1
+        assert targets == []
 
-    def test_remainder_defaults_points_to_40(self):
-        """Remainder with missing points defaults to 40."""
-        exit_settings = {"take_profit": {"remainder": {"enabled": True}}}
+    def test_target_defaults_quantity_to_zero(self):
+        """Missing quantity defaults to 0 (= all remaining)."""
+        exit_settings = {"targets": [{"points": 30.0, "level": "custom", "status": "pending"}]}
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert targets[0].points == 40.0
+        assert targets[0].quantity == 12  # 0 → remaining_qty
 
-    def test_remainder_with_non_numeric_points_defaults(self):
-        exit_settings = {"take_profit": {"remainder": {"enabled": True, "points": "bad"}}}
+    def test_target_without_status_treated_as_pending(self):
+        """Target without explicit status is not skipped (only 'filled' is skipped)."""
+        exit_settings = {"targets": [{"points": 30.0, "quantity": 3, "level": "custom"}]}
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert targets[0].points == 40.0
+        assert len(targets) == 1
 
-    def test_manual_target_defaults_quantity_to_1(self):
+    def test_skips_invalid_keeps_valid(self):
+        """Invalid targets are skipped, valid ones returned."""
         exit_settings = {
-            "scale_out": {
-                "enabled": True,
-                "targets": [{"points": 30.0}],
-            }
+            "targets": [
+                {"quantity": 3},  # Missing points
+                "not_a_dict",
+                {"points": "bad", "quantity": 3, "status": "pending"},
+                {"points": 50.0, "quantity": 3, "level": "custom", "status": "pending"},
+            ]
         }
         targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert targets[0].quantity == 1
-
-    def test_filled_exceeds_quantity_treated_as_fully_consumed(self):
-        """If filled >= quantity in the monitoring loop, unfilled <= 0 → skip.
-
-        collect_targets just reports the values; the monitoring loop skips via
-        unfilled <= 0 check. Verify the data is faithfully passed through.
-        """
-        exit_settings = {
-            "scale_out": {
-                "enabled": True,
-                "targets": [{"points": 30.0, "quantity": 3, "filled": 5}],
-            }
-        }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
-        assert targets[0].filled == 5
-        assert targets[0].quantity == 3
-        # unfilled = 3 - 5 = -2, monitoring loop will skip
+        assert len(targets) == 1
+        assert targets[0].points == 50.0

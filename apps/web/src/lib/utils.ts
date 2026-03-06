@@ -57,6 +57,9 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   // Intraday MAs
   '5m8EMA': '5m 8 EMA',
   '5m21EMA': '5m 21 EMA',
+  // Take profit targets
+  custom: 'Custom TP',
+  remainder: 'Remainder TP',
 }
 
 /**

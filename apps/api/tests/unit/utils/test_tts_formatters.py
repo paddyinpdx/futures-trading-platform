@@ -126,11 +126,11 @@ class TestFormatScaleOutForTts:
             direction="long",
             quantity=2,
             remaining_quantity=3,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=7.0,
             pnl_dollars=70.0,
         )
-        assert "Scaled out 2 contracts MES long at remainder tp" in msg
+        assert "Scaled out 2 contracts MES long at tp:remainder" in msg
         assert "7.0 points" in msg
         assert "70 dollar profit" in msg
         assert "3 remaining" in msg
@@ -159,12 +159,11 @@ class TestFormatScaleOutForTts:
             direction="long",
             quantity=1,
             remaining_quantity=1,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=20.0,
             pnl_dollars=40.0,
         )
-        assert "remainder tp" in msg
-        assert "remainder_tp" not in msg
+        assert "tp:remainder" in msg
 
     def test_zero_pnl_is_profit(self):
         """Zero P&L should use 'profit' (not loss)."""
@@ -173,7 +172,7 @@ class TestFormatScaleOutForTts:
             direction="long",
             quantity=1,
             remaining_quantity=0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=0.0,
             pnl_dollars=0.0,
         )

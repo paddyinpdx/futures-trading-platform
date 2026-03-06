@@ -160,6 +160,8 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         "stop_loss": "stop loss",
         "tighter_stop": "tighter stop",
         "remainder_tp": "remainder take profit",
+        "tp:remainder": "remainder take profit",
+        "tp:custom": "custom take profit",
         "eod_close": "end of day",
         "settlement": "settlement",
         "direction_change": "direction change",
@@ -171,6 +173,9 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
     # (not part of TradeRow TypedDict since column was dropped)
     exit_reason = str(trade.get("exit_reason") or "closed")
     reason_text = reason_map.get(exit_reason, exit_reason)
+    # Handle tp:{level} format
+    if exit_reason.startswith("tp:") and exit_reason not in reason_map:
+        reason_text = "take profit"
 
     # Handle EMA exit reasons with direction-aware messaging
     # "lost_ema" is the exit reason code, but the message should reflect

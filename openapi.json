@@ -418,7 +418,7 @@
           "Trades"
         ],
         "summary": "Update Take Profit",
-        "description": "Update profit targets using scale_out.targets.\n\nBody options:\n- {\"price_profit_target\": 6050.00} - Single price target (converted to scale_out)\n- {\"scale_out_targets\": [{\"points\": 10, \"quantity\": 5}, {\"points\": 20, \"quantity\": 5}]}",
+        "description": "Update profit targets using unified targets[].\n\nBody options:\n- {\"price_profit_target\": 6050.00} - Single price target\n- {\"targets\": [{\"points\": 10, \"quantity\": 5, \"level\": \"rvw_w\"}]}",
         "operationId": "update_trade_price_profit_target_trades__trade_id__price_profit_target_patch",
         "parameters": [
           {
@@ -3548,11 +3548,11 @@
             "title": "Price Stop Loss",
             "description": "Stop loss price"
           },
-          "scale_out_targets": {
+          "targets": {
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/ScaleOutTargetItem"
+                  "$ref": "#/components/schemas/TargetItem"
                 },
                 "type": "array"
               },
@@ -3560,7 +3560,7 @@
                 "type": "null"
               }
             ],
-            "title": "Scale Out Targets",
+            "title": "Targets",
             "description": "Tiered take profit targets"
           },
           "tighter_stop_triggered": {
@@ -5105,11 +5105,11 @@
             "type": "number",
             "title": "Price"
           },
-          "scale_out_targets": {
+          "targets": {
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/ScaleOutTargetInput"
+                  "$ref": "#/components/schemas/TargetInput"
                 },
                 "type": "array"
               },
@@ -5117,7 +5117,7 @@
                 "type": "null"
               }
             ],
-            "title": "Scale Out Targets",
+            "title": "Targets",
             "description": "Tiered take profit targets [{points, quantity}]"
           },
           "price_stop_loss": {
@@ -5139,7 +5139,7 @@
           "price"
         ],
         "title": "ManualTradeRequest",
-        "description": "Request to open a manual trade.\n\nDirection uses long/short terminology matching trade storage.\nExit settings use the same scale_out_targets format as the update endpoint."
+        "description": "Request to open a manual trade.\n\nDirection uses long/short terminology matching trade storage.\nExit settings use the same targets format as the update endpoint."
       },
       "MarketDateCheckResponse": {
         "properties": {
@@ -5506,11 +5506,11 @@
             "title": "Price Stop Loss",
             "description": "Stop loss price"
           },
-          "scale_out_targets": {
+          "targets": {
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/ScaleOutTargetItem"
+                  "$ref": "#/components/schemas/TargetItem"
                 },
                 "type": "array"
               },
@@ -5518,7 +5518,7 @@
                 "type": "null"
               }
             ],
-            "title": "Scale Out Targets",
+            "title": "Targets",
             "description": "Tiered take profit targets"
           },
           "tighter_stop_triggered": {
@@ -6367,13 +6367,13 @@
               }
             ],
             "title": "Price Profit Target",
-            "description": "Static price target (mutually exclusive with scale_out_targets)"
+            "description": "Static price target (mutually exclusive with targets)"
           },
-          "scale_out_targets": {
+          "targets": {
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/components/schemas/ScaleOutTargetInput"
+                  "$ref": "#/components/schemas/TargetInput"
                 },
                 "type": "array"
               },
@@ -6381,13 +6381,13 @@
                 "type": "null"
               }
             ],
-            "title": "Scale Out Targets",
+            "title": "Targets",
             "description": "Tiered targets with points and quantity"
           }
         },
         "type": "object",
         "title": "PriceProfitTargetUpdate",
-        "description": "Update take profit settings.\n\nProvide EITHER:\n- price_profit_target: Set a single static price target (disables tiered exits)\n- scale_out_targets: Set tiered take profit targets (points-based)"
+        "description": "Update take profit settings.\n\nProvide EITHER:\n- price_profit_target: Set a single static price target (disables tiered exits)\n- targets: Set tiered take profit targets (points-based)"
       },
       "PriceStopLossUpdate": {
         "properties": {
@@ -6566,85 +6566,6 @@
         ],
         "title": "RestrictionCriterion",
         "description": "Auto-trade restriction criterion.\n\nWhen any restriction condition is NOT met, trades require manual approval\ninstead of auto-executing."
-      },
-      "ScaleOutTargetInput": {
-        "properties": {
-          "points": {
-            "type": "number",
-            "title": "Points",
-            "description": "Points offset from entry price"
-          },
-          "quantity": {
-            "type": "integer",
-            "title": "Quantity",
-            "description": "Number of contracts to exit at this target"
-          }
-        },
-        "type": "object",
-        "required": [
-          "points",
-          "quantity"
-        ],
-        "title": "ScaleOutTargetInput",
-        "description": "A single tiered take profit target."
-      },
-      "ScaleOutTargetItem": {
-        "properties": {
-          "points": {
-            "type": "number",
-            "title": "Points",
-            "description": "Points offset from entry"
-          },
-          "quantity": {
-            "type": "integer",
-            "title": "Quantity",
-            "description": "Contracts to exit at this target"
-          },
-          "price": {
-            "type": "number",
-            "title": "Price",
-            "description": "Computed target price"
-          },
-          "level_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Level Name",
-            "description": "Level name for key level TP targets"
-          },
-          "manual": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manual",
-            "description": "Whether this target was manually set"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "points",
-          "quantity",
-          "price"
-        ],
-        "title": "ScaleOutTargetItem",
-        "description": "A tiered take profit target for scale-out trades.",
-        "example": {
-          "level_name": "D50EMA",
-          "points": 5.0,
-          "price": 6055.0,
-          "quantity": 3
-        }
       },
       "SourceFilterInfo": {
         "properties": {
@@ -6853,6 +6774,98 @@
         "type": "object",
         "title": "TakeProfitSettings",
         "description": "Unified take profit configuration \u2014 replaces old scale_out, breakeven, trailing."
+      },
+      "TargetInput": {
+        "properties": {
+          "points": {
+            "type": "number",
+            "title": "Points",
+            "description": "Points offset from entry price"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "description": "Number of contracts to exit at this target"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level",
+            "description": "Level identifier (e.g. 'rvw_w', 'custom')",
+            "default": "custom"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points",
+          "quantity"
+        ],
+        "title": "TargetInput",
+        "description": "A single tiered take profit target."
+      },
+      "TargetItem": {
+        "properties": {
+          "points": {
+            "type": "number",
+            "title": "Points",
+            "description": "Points offset from entry"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "description": "Contracts to exit at this target (0 = all remaining)"
+          },
+          "price": {
+            "type": "number",
+            "title": "Price",
+            "description": "Computed target price"
+          },
+          "level": {
+            "type": "string",
+            "title": "Level",
+            "description": "Level identifier",
+            "default": "custom"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin",
+            "description": "'auto' or 'manual'",
+            "default": "auto"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "'pending' or 'filled'",
+            "default": "pending"
+          },
+          "level_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level Name",
+            "description": "Level name (alias for level)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points",
+          "quantity",
+          "price"
+        ],
+        "title": "TargetItem",
+        "description": "A unified take profit target.",
+        "example": {
+          "level": "rvw_w",
+          "origin": "auto",
+          "points": 39.2,
+          "price": 6039.2,
+          "quantity": 3,
+          "status": "pending"
+        }
       },
       "TighterStopSettings": {
         "properties": {

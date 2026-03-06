@@ -7,7 +7,7 @@ Handles trade CRUD operations, pending orders, and trade parameter updates.
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, cast
 from uuid import UUID
 
 import pytz
@@ -17,8 +17,8 @@ from fastapi.responses import JSONResponse
 
 from domain.types import (
     BacktestRunRow,
-    ScaleOutTargetDict,
     StopLossSettingsDict,
+    TargetDict,
     TradeRow,
     TradeRowWithContext,
 )
@@ -825,11 +825,11 @@ async def update_trade_price_profit_target(
     trade_id: str, body: PriceProfitTargetUpdate, repos: Repositories = Depends(get_repositories)
 ) -> TradeUpdateResponse:
     """
-    Update profit targets using scale_out.targets.
+    Update profit targets using unified targets[].
 
     Body options:
-    - {"price_profit_target": 6050.00} - Single price target (converted to scale_out)
-    - {"scale_out_targets": [{"points": 10, "quantity": 5}, {"points": 20, "quantity": 5}]}
+    - {"price_profit_target": 6050.00} - Single price target
+    - {"targets": [{"points": 10, "quantity": 5, "level": "rvw_w"}]}
     """
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
@@ -839,8 +839,6 @@ async def update_trade_price_profit_target(
     remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
     is_long = direction in ("long", "bullish")
 
-    # Get old value for logging (from first scale_out target if exists)
-    old_value = None
     import json
 
     exit_settings_raw = trade.get("exit_settings")
@@ -850,48 +848,79 @@ async def update_trade_price_profit_target(
                 exit_settings_raw = json.loads(exit_settings_raw)
             except json.JSONDecodeError:
                 exit_settings_raw = {}
-        # Type narrow to dict for attribute access
-        if isinstance(exit_settings_raw, dict):
-            scale_out = exit_settings_raw.get("scale_out", {})
-            if isinstance(scale_out, dict):
-                targets_list = scale_out.get("targets", [])
-                if isinstance(targets_list, list) and targets_list and entry_price:
-                    first_target = targets_list[0]
-                    if isinstance(first_target, dict):
-                        points_val = first_target.get("points", 0)
-                        first_points = (
-                            float(points_val) if isinstance(points_val, (int, float)) else 0.0
-                        )
-                        old_value = (
-                            entry_price + first_points if is_long else entry_price - first_points
-                        )
+    if not isinstance(exit_settings_raw, dict):
+        exit_settings_raw = {}
 
-    # Build scale_out targets
-    targets: list[ScaleOutTargetDict]
-    if body.scale_out_targets is not None:
-        # Use provided tiered targets directly (manual edit)
-        targets = [
-            {"points": t.points, "quantity": t.quantity, "manual": True}
-            for t in body.scale_out_targets
-        ]
-        new_value = body.scale_out_targets[0].points if body.scale_out_targets else 0
-        new_value_display = f"{len(body.scale_out_targets)} tiered targets"
+    # Get old value for logging (from first manual target if exists)
+    old_value = None
+    existing_targets = cast(list[TargetDict], exit_settings_raw.get("targets", []))
+    if isinstance(existing_targets, list) and existing_targets and entry_price:
+        for et in existing_targets:
+            if isinstance(et, dict) and et.get("origin") == "manual":
+                pts = et.get("points", 0)
+                first_pts = float(pts) if isinstance(pts, (int, float)) else 0.0
+                old_value = entry_price + first_pts if is_long else entry_price - first_pts
+                break
+
+    # Build new manual targets from request
+    new_manual: list[TargetDict] = []
+    if body.targets is not None:
+        for t in body.targets:
+            new_manual.append(
+                {
+                    "points": t.points,
+                    "quantity": t.quantity,
+                    "level": t.level,
+                    "origin": "manual",
+                    "status": "pending",
+                }
+            )
+        new_value = body.targets[0].points if body.targets else 0
+        new_value_display = f"{len(body.targets)} tiered targets"
     else:
-        # Convert single price target to scale_out format (manual edit)
         target_price = float(body.price_profit_target)  # type: ignore[arg-type]
         points = target_price - entry_price if is_long else entry_price - target_price
-        targets = [{"points": round(points, 2), "quantity": remaining_qty, "manual": True}]
+        new_manual.append(
+            {
+                "points": round(points, 2),
+                "quantity": remaining_qty,
+                "level": "custom",
+                "origin": "manual",
+                "status": "pending",
+            }
+        )
         new_value = target_price
         new_value_display = str(target_price)
 
-    updated = await repos.trades.update_trade_scale_out_targets(trade_uuid, targets)
+    # Preserve auto targets, replace manual targets
+    auto_targets = [
+        t for t in existing_targets if isinstance(t, dict) and t.get("origin") == "auto"
+    ]
+    merged: list[TargetDict] = auto_targets + new_manual
+
+    # Sort by points ascending
+    merged.sort(key=lambda t: float(t.get("points", 0)))
+
+    # Validate total non-zero quantity doesn't exceed remaining
+    total_qty = sum(
+        int(t.get("quantity", 0))
+        for t in merged
+        if int(t.get("quantity", 0)) > 0 and t.get("status") != "filled"
+    )
+    if total_qty > remaining_qty:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Total target quantity ({total_qty}) exceeds remaining contracts ({remaining_qty})",
+        )
+
+    updated = await repos.trades.update_trade_targets(trade_uuid, merged)
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)
     await logger.log_target_edited(
         trade_id=trade_uuid,
         old_price=old_value,
-        new_price=new_value if isinstance(new_value, (int, float)) else targets[0]["points"],
+        new_price=new_value if isinstance(new_value, (int, float)) else new_manual[0]["points"],
         context_time=datetime.now(pytz.UTC),
     )
 
@@ -923,6 +952,19 @@ async def update_trade_price_stop_loss(
 
     entry_price = float(trade["entry_price"])
     new_price = float(body.price_stop_loss)
+    direction = trade["direction"]
+
+    # Validate stop is on correct side of entry price
+    if direction in ("long", "bullish") and new_price >= entry_price:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Stop must be below entry price (${entry_price:.2f}) for long trades",
+        )
+    if direction in ("short", "bearish") and new_price <= entry_price:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Stop must be above entry price (${entry_price:.2f}) for short trades",
+        )
 
     # Compute old stop price from stop_loss.initial
     raw_exit = trade.get("exit_settings")
@@ -1191,11 +1233,11 @@ async def open_manual_trade(
             limit_price=body.price,
             trade_alert_qualification_id=trade_alert_qualification_id,
             ticker=body.ticker,
-            scale_out_targets=[
-                {"points": t.points, "quantity": t.quantity, "manual": True}
-                for t in body.scale_out_targets
+            targets=[
+                TargetDict(points=t.points, quantity=t.quantity, level=t.level)
+                for t in body.targets
             ]
-            if body.scale_out_targets
+            if body.targets
             else None,
             price_stop_loss=body.price_stop_loss,
         )
@@ -1216,11 +1258,11 @@ async def open_manual_trade(
             ticker=body.ticker,
             direction=body.direction,
             price=body.price,
-            scale_out_targets=[
-                {"points": t.points, "quantity": t.quantity, "manual": True}
-                for t in body.scale_out_targets
+            targets=[
+                TargetDict(points=t.points, quantity=t.quantity, level=t.level)
+                for t in body.targets
             ]
-            if body.scale_out_targets
+            if body.targets
             else None,
             price_stop_loss=body.price_stop_loss,
         )

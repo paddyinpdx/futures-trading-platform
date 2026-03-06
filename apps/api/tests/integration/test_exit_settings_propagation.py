@@ -220,9 +220,8 @@ class TestAllExitTypesPropagate:
 
         Exit types:
         - stop_loss.initial (float, positive = points against trade)
-        - take_profit (TakeProfitSettings - key level TP, remainder, tighter stop)
+        - take_profit (TakeProfitSettings - key level TP, remainder)
         - ema_exit (EMAExitSettings)
-        - scale_out (ScaleOutSettings - HLS strategy only)
         """
         profile_name = f"test_all_exits_{uuid4().hex[:8]}"
         trade_id = uuid4()
@@ -251,14 +250,6 @@ class TestAllExitTypesPropagate:
                 "period": 8,
                 "reclaim_minutes": 10,
                 "loss_buffer_points": 3.0,
-            },
-            "scale_out": {
-                "enabled": True,
-                "targets": [
-                    {"points": 10.0, "quantity": 5},
-                    {"points": 20.0, "quantity": 5},
-                ],
-                "tighter_stop_trigger": 20.0,
             },
         }
 
@@ -321,16 +312,12 @@ class TestAllExitTypesPropagate:
             assert "stop_loss" in resolved, "stop_loss missing"
             assert "take_profit" in resolved, "take_profit missing"
             assert "ema_exit" in resolved, "ema_exit missing"
-            assert "scale_out" in resolved, "scale_out missing"
-
             # 5. Verify actual values (not just existence)
             assert resolved["stop_loss"]["initial"] == 10.0
             assert resolved["take_profit"]["min_level_distance_points"] == 20.0
             assert resolved["take_profit"]["remainder"]["points"] == 15.0
             assert resolved["stop_loss"]["tighter"]["trigger_points"] == 10.0
             assert resolved["ema_exit"]["period"] == 8
-            assert resolved["scale_out"]["enabled"] is True
-            assert len(resolved["scale_out"]["targets"]) == 2
 
             # 6. Create trade and verify DB state
             await db_pool.execute(
@@ -369,8 +356,6 @@ class TestAllExitTypesPropagate:
             assert db_exit_settings["take_profit"]["remainder"]["points"] == 15.0
             assert db_exit_settings["stop_loss"]["tighter"]["trigger_points"] == 10.0
             assert db_exit_settings["ema_exit"]["enabled"] is True
-            assert db_exit_settings["scale_out"]["enabled"] is True
-            assert len(db_exit_settings["scale_out"]["targets"]) == 2
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
@@ -401,7 +386,6 @@ class TestExitSettingsSchemaValidation:
             "stop_loss",
             "take_profit",
             "ema_exit",
-            "scale_out",
             "use_alert_stop",
         }
 
