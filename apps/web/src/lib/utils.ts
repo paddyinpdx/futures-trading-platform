@@ -40,20 +40,19 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   vah: 'Value Area High',
   poc: 'Point of Control',
   val: 'Value Area Low',
-  // RVW (DB-sourced)
+  // RVW (Rolling VWAPs)
   rvw_m: 'Monthly VWAP',
   rvw_q: 'Quarterly VWAP',
   rvw_y: 'Yearly VWAP',
-  // RVW (auto-calculated)
   rvw_d: 'Daily VWAP',
   rvw_dalt: 'Daily Alt VWAP',
   rvw_w: 'Weekly VWAP',
-  // MA (auto-calculated)
+  // MA (Daily Moving Averages)
   D8EMA: 'Daily 8 EMA',
   D21EMA: 'Daily 21 EMA',
   D50SMA: 'Daily 50 SMA',
   D200SMA: 'Daily 200 SMA',
-  // 2DVW (auto-calculated)
+  // 2DVW
   '2dvw': '2-Day VWAP',
   // Intraday MAs
   '5m8EMA': '5m 8 EMA',

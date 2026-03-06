@@ -3,15 +3,7 @@
  * Used by both Backtest results and Dashboard views.
  */
 
-const ACRONYMS = new Set(['rth', 'ema', 'vwap', 'fvg', 'ma', 'poc', 'vah', 'val'])
-
-function titleWithAcronyms(text: string): string {
-  return text
-    .replace(/_/g, ' ')
-    .split(' ')
-    .map(w => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)))
-    .join(' ')
-}
+import { LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 
 export function formatExitReason(reason: string): string {
   if (!reason) return 'Manual'
@@ -31,14 +23,15 @@ export function formatExitReason(reason: string): string {
   if (labels[reason]) return labels[reason]
   if (reason.startsWith('key_level_tp:')) {
     const level = reason.slice('key_level_tp:'.length)
+    if (LEVEL_DISPLAY_NAMES[level]) return LEVEL_DISPLAY_NAMES[level]
     if (level.startsWith('fvg_')) {
-      // fvg_supply_bottom → "KL TP: Supply Zone Bottom"
+      // fvg_supply_bottom_6050.25 → "Supply Zone Bottom"
       const parts = level.slice(4).split('_')
       const dir = parts[0] ? parts[0][0].toUpperCase() + parts[0].slice(1) : 'FVG'
       const edge = parts[1] ? parts[1][0].toUpperCase() + parts[1].slice(1) : ''
-      return `KL TP: ${dir} Zone ${edge}`.trim()
+      return `${dir} Zone ${edge}`.trim()
     }
-    return `KL TP: ${titleWithAcronyms(level)}`
+    return level.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
   }
   return reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
 }
