@@ -2054,6 +2054,71 @@ class TradeService:
         log_debug(f"Entry price from price_provider: {entry_price}")
         tags = ",".join(qualification_tags) if qualification_tags else ""
 
+        # Get exit_settings and resolve to static prices BEFORE closing opposing trades.
+        # The alert stop check may reject the trade (AlertStopExceedsProfileError),
+        # and we must not close opposing trades for a trade that won't open.
+        # For backtests: use exit_settings_config from config_snapshot (bypasses profile lookup)
+        # For live trades: look up from profile
+        if exit_settings_config:
+            exit_settings_resolved = self._resolve_exit_settings_from_config(
+                exit_settings_config, float(entry_price), direction
+            )
+            log_debug(
+                f"_create_trade: Using exit_settings_config, resolved={exit_settings_resolved is not None}"
+            )
+        else:
+            exit_settings_resolved = await self._resolve_exit_settings(
+                float(entry_price), direction, profile_name
+            )
+            log_debug(
+                f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
+            )
+        # For alerts with cancel_pending_price metadata, validate the alert's
+        # extreme distance against the profile stop loss.
+        # - If extreme_delta > profile_stop → skip the trade (entry too far from zone)
+        # - If extreme_delta <= profile_stop → always use profile_stop (never tighten)
+        # - If no profile stop → use extreme as fallback
+        # - FVGREV: always uses alert stop logic
+        # - REV/REVM: only when profile has use_alert_stop: true
+        alert_source = alert.get("source", "")
+        use_alert_stop = alert_source == "FVGREV" or (
+            alert_source in ("REV", "REVM")
+            and exit_settings_resolved is not None
+            and exit_settings_resolved.get("use_alert_stop") is True
+        )
+        if use_alert_stop:
+            alert_metadata = alert.get("metadata")
+            # Defensive: metadata may be a JSON string if JSONB wasn't auto-deserialized
+            if isinstance(alert_metadata, str):
+                import json as _json
+
+                alert_metadata = _json.loads(alert_metadata)
+            cancel_price = alert_metadata.get("cancel_pending_price") if alert_metadata else None
+            if cancel_price is not None:
+                extreme_delta = abs(float(entry_price) - float(cancel_price))
+                if exit_settings_resolved is None:
+                    exit_settings_resolved = {}
+                sl_dict: StopLossSettingsDict | None = exit_settings_resolved.get("stop_loss")
+                profile_stop = sl_dict.get("initial") if isinstance(sl_dict, dict) else None
+                if profile_stop is not None:
+                    if extreme_delta > profile_stop:
+                        raise AlertStopExceedsProfileError(
+                            extreme_delta, profile_stop, alert_source or ""
+                        )
+                    # extreme_delta <= profile_stop: use profile stop (never tighten)
+                    log_info(
+                        f"{alert_source} trade: extreme={extreme_delta:.2f}pts <= "
+                        f"profile={profile_stop:.2f}pts → using profile stop"
+                    )
+                else:
+                    exit_settings_resolved["stop_loss"] = StopLossSettingsDict(
+                        initial=extreme_delta
+                    )
+                    log_info(
+                        f"{alert_source} trade: no profile stop, "
+                        f"using extreme={extreme_delta:.2f}pts"
+                    )
+
         # Close opposite direction trades before opening new one
         backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
         open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
@@ -2130,70 +2195,6 @@ class TradeService:
             price_source = "backtest"
         else:
             price_source = "simulated"
-
-        # Get exit_settings and resolve to static prices
-        # For backtests: use exit_settings_config from config_snapshot (bypasses profile lookup)
-        # For live trades: look up from profile
-        if exit_settings_config:
-            # Resolve raw exit_settings_config to static prices
-            exit_settings_resolved = self._resolve_exit_settings_from_config(
-                exit_settings_config, float(entry_price), direction
-            )
-            log_debug(
-                f"_create_trade: Using exit_settings_config, resolved={exit_settings_resolved is not None}"
-            )
-        else:
-            exit_settings_resolved = await self._resolve_exit_settings(
-                float(entry_price), direction, profile_name
-            )
-            log_debug(
-                f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
-            )
-        # For alerts with cancel_pending_price metadata, validate the alert's
-        # extreme distance against the profile stop loss.
-        # - If extreme_delta > profile_stop → skip the trade (entry too far from zone)
-        # - If extreme_delta <= profile_stop → always use profile_stop (never tighten)
-        # - If no profile stop → use extreme as fallback
-        # - FVGREV: always uses alert stop logic
-        # - REV/REVM: only when profile has use_alert_stop: true
-        alert_source = alert.get("source", "")
-        use_alert_stop = alert_source == "FVGREV" or (
-            alert_source in ("REV", "REVM")
-            and exit_settings_resolved is not None
-            and exit_settings_resolved.get("use_alert_stop") is True
-        )
-        if use_alert_stop:
-            alert_metadata = alert.get("metadata")
-            # Defensive: metadata may be a JSON string if JSONB wasn't auto-deserialized
-            if isinstance(alert_metadata, str):
-                import json as _json
-
-                alert_metadata = _json.loads(alert_metadata)
-            cancel_price = alert_metadata.get("cancel_pending_price") if alert_metadata else None
-            if cancel_price is not None:
-                extreme_delta = abs(float(entry_price) - float(cancel_price))
-                if exit_settings_resolved is None:
-                    exit_settings_resolved = {}
-                sl_dict: StopLossSettingsDict | None = exit_settings_resolved.get("stop_loss")
-                profile_stop = sl_dict.get("initial") if isinstance(sl_dict, dict) else None
-                if profile_stop is not None:
-                    if extreme_delta > profile_stop:
-                        raise AlertStopExceedsProfileError(
-                            extreme_delta, profile_stop, alert_source or ""
-                        )
-                    # extreme_delta <= profile_stop: use profile stop (never tighten)
-                    log_info(
-                        f"{alert_source} trade: extreme={extreme_delta:.2f}pts <= "
-                        f"profile={profile_stop:.2f}pts → using profile stop"
-                    )
-                else:
-                    exit_settings_resolved["stop_loss"] = StopLossSettingsDict(
-                        initial=extreme_delta
-                    )
-                    log_info(
-                        f"{alert_source} trade: no profile stop, "
-                        f"using extreme={extreme_delta:.2f}pts"
-                    )
 
         # Resolve key level take profit target (if enabled in take_profit settings)
         tp_settings = exit_settings_resolved.get("take_profit") if exit_settings_resolved else None

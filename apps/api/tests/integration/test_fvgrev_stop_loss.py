@@ -465,6 +465,97 @@ class TestFVGREVStopLossDerivation:
         finally:
             await _cleanup(db_pool, trade_ids, self.PROFILE)
 
+    @pytest.mark.asyncio
+    async def test_fvgrev_exceeds_stop_does_not_close_opposing_trade(self, db_pool, system_config):
+        """Opposing trade must NOT be closed when FVGREV is rejected by stop check.
+
+        Regression test: previously, _create_trade() closed opposing trades
+        via direction_change BEFORE validating the alert stop. A bearish FVGREV
+        with stop exceeding profile would close an existing LONG, then skip
+        the new SHORT — leaving the trader with no position.
+        """
+        trade_ids = []
+        alert_ids = []
+        qual_ids = []
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_STOP_5)
+            service = _make_service(db_pool, system_config, entry_price=6912.0)
+
+            # Seed an existing LONG trade that should survive
+            from decimal import Decimal
+
+            existing_alert_id = uuid4()
+            existing_qual_id = uuid4()
+            existing_trade_id = uuid4()
+
+            await db_pool.execute(
+                """
+                INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+                VALUES ($1, 'MES', 'REV', 'bullish', $2, 'REV bullish')
+                """,
+                existing_alert_id,
+                Decimal("6900.0"),
+            )
+            alert_ids.append(existing_alert_id)
+
+            await db_pool.execute(
+                """
+                INSERT INTO trade_alert_qualifications (id, trade_alert_id)
+                VALUES ($1, $2)
+                """,
+                existing_qual_id,
+                existing_alert_id,
+            )
+            qual_ids.append(existing_qual_id)
+
+            await db_pool.execute(
+                """
+                INSERT INTO trades (
+                    id, ticker, direction, entry_price, trading_account,
+                    status, opened_at, trade_alert_qualification_id,
+                    exit_settings
+                ) VALUES ($1, 'MES', 'long', $2, 'Backtest', 'open', NOW(), $3,
+                          '{"stop_loss": {"initial": 5}}')
+                """,
+                existing_trade_id,
+                Decimal("6900.0"),
+                existing_qual_id,
+            )
+            trade_ids.append(existing_trade_id)
+
+            # Bearish FVGREV with extreme (7pts) > profile stop (5pts) → should skip
+            alert = _make_fvgrev_alert(
+                direction="bearish", price=6912.0, cancel_pending_price=6919.0
+            )
+
+            with pytest.raises(AlertStopExceedsProfileError):
+                await service._create_trade(
+                    alert_id=uuid4(),
+                    alert=alert,
+                    account_name="Backtest",
+                    ticker="MES",
+                    profile_name=self.PROFILE,
+                    position_config=POSITION_CONFIG,
+                )
+
+            # The existing LONG must still be open
+            row = await db_pool.fetchrow(
+                "SELECT status FROM trades WHERE id = $1", existing_trade_id
+            )
+            assert row is not None, "Existing trade row must exist"
+            assert row["status"] == "open", (
+                f"Opposing trade must remain open when FVGREV is rejected, got: {row['status']}"
+            )
+
+        finally:
+            for tid in trade_ids:
+                await db_pool.execute("DELETE FROM trades WHERE id = $1", tid)
+            for qid in qual_ids:
+                await db_pool.execute("DELETE FROM trade_alert_qualifications WHERE id = $1", qid)
+            for aid in alert_ids:
+                await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", aid)
+            await db_pool.execute("DELETE FROM trading_profiles WHERE name = $1", self.PROFILE)
+
 
 class TestRevAlertStop:
     """
