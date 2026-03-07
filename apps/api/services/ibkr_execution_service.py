@@ -236,8 +236,8 @@ class IBKRExecutionService:
                         )
                         await self._finalize_callback(trade_id, vwap)
                 elif is_exit:
-                    # Scale-out fill — reconcile using order VWAP
-                    await self._reconcile_exit_order(trade_id, order_id_str, vwap, "scale-out")
+                    # Partial close fill — reconcile using order VWAP
+                    await self._reconcile_exit_order(trade_id, order_id_str, vwap, "partial-close")
 
             elif status == "closed":
                 # Already closed — reconcile specific exit row using order VWAP

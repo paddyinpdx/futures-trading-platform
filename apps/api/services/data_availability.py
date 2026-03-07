@@ -914,7 +914,7 @@ def _extract_from_exit_settings(
     - stop_loss: StopLossSettings (no DB requirement)
     - take_profit: TakeProfitSettings (no DB requirement)
     - ema_exit: EMAExitSettings (DOES require EMA level from DB)
-    - scale_out: ScaleOutSettings (HLS only, no DB requirement)
+    - targets: Take-profit targets (no DB requirement)
     """
     # EMA exit requires the EMA level from the database
     if exit_settings.ema_exit and exit_settings.ema_exit.enabled:

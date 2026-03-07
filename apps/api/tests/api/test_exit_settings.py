@@ -48,7 +48,7 @@ class TestProfileWithExitSettings:
 
     @pytest.mark.asyncio
     async def test_create_profile_with_simple_stop_loss(self, client):
-        """Create a profile with simple stop_loss (float) and scale_out targets."""
+        """Create a profile with simple stop_loss (float) and take-profit targets."""
         profile_data = make_profile_with_exits(
             "test_simple_stop",
             exit_settings={

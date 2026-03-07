@@ -374,11 +374,11 @@ class TradeModeResponse(BaseModel):
     new_mode: str
 
 
-# --- Scale-Out Models ---
+# --- Partial Exit Models ---
 
 
 class PartialExitItem(BaseModel):
-    """A single partial exit in a scale-out sequence."""
+    """A single partial exit in a partial exit sequence."""
 
     sequence: int = Field(description="Exit sequence number (1, 2, 3...)")
     quantity: int = Field(description="Contracts closed in this exit")
@@ -541,7 +541,7 @@ class PendingTradeItem(BaseModel):
     )
     exit_settings: Optional[dict[str, Any]] = Field(
         default=None,
-        description="Exit settings including scale_out targets",
+        description="Exit settings including take-profit targets",
     )
 
     class Config:
@@ -848,7 +848,7 @@ class ClosedTradesResponse(BaseModel):
                         "quantity": 10,
                         "initial_quantity": 10,
                         "pnl_dollars": 637.50,
-                        "exit_reason": "scale_out",
+                        "exit_reason": "tp:remainder",
                         "exits": [
                             {
                                 "sequence": 1,
@@ -1083,11 +1083,11 @@ class OpenPosition(BaseModel):
     # Position config
     quantity: int = Field(default=1, description="Number of contracts/shares")
 
-    # Scale-out fields
+    # Partial exit fields
     initial_quantity: Optional[int] = Field(default=None, description="Original position size")
     remaining_quantity: Optional[int] = Field(default=None, description="Contracts still open")
     partial_exits: Optional[list["PartialExitItem"]] = Field(
-        default=None, description="Partial exits taken (scale-out)"
+        default=None, description="Partial exits taken"
     )
     realized_pnl_dollars: Optional[float] = Field(
         default=None, description="Realized P&L from partial exits"
@@ -1182,10 +1182,10 @@ class ClosedPosition(BaseModel):
     # Position config
     quantity: int = Field(default=1, description="Number of contracts/shares")
 
-    # Scale-out fields
+    # Partial exit fields
     initial_quantity: Optional[int] = Field(default=None, description="Original position size")
     exits: Optional[list["PartialExitItem"]] = Field(
-        default=None, description="All exits for scale-out trades"
+        default=None, description="All exits for trades with partial exits"
     )
 
     # Entry data

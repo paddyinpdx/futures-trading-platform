@@ -109,7 +109,7 @@ async def generate_backtest_export(
     ws_daily = wb.create_sheet("Daily Summary")
     _build_daily_sheet(ws_daily, summary)
 
-    # --- Sheet 5: Trade Exits (scale-outs) ---
+    # --- Sheet 5: Trade Exits (partial closes) ---
     ws_exits = wb.create_sheet("Trade Exits")
     _build_exits_sheet(ws_exits, all_trades, exits_by_trade, pt, multiplier)
 
@@ -402,7 +402,7 @@ def _build_exits_sheet(
     pt: tzinfo,
     multiplier: int,
 ) -> None:
-    """Build the Trade Exits sheet with one row per exit (scale-out detail)."""
+    """Build the Trade Exits sheet with one row per exit (partial exit detail)."""
     bold = Font(bold=True)
 
     headers = [

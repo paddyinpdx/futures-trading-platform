@@ -5,13 +5,13 @@ Tests cover:
 - format_trade_alert_for_tts: Trade alert announcement formatting
 - format_qualification_result_for_tts: Qualification result formatting
 - format_pending_trade_for_tts: Pending trade formatting
-- format_scale_out_for_tts: Partial exit announcement formatting
+- format_partial_close_for_tts: Partial exit announcement formatting
 """
 
 from utils.tts_formatters import (
     format_pending_trade_for_tts,
     format_qualification_result_for_tts,
-    format_scale_out_for_tts,
+    format_partial_close_for_tts,
     format_trade_alert_for_tts,
 )
 
@@ -116,12 +116,12 @@ class TestFormatPendingTradeForTts:
         assert msg == "Pending MNQ bearish order at 21500"
 
 
-class TestFormatScaleOutForTts:
-    """Tests for scale-out TTS message formatting."""
+class TestFormatPartialCloseForTts:
+    """Tests for partial close TTS message formatting."""
 
-    def test_profitable_scale_out(self):
-        """Profitable scale-out should say 'profit' with correct values."""
-        msg = format_scale_out_for_tts(
+    def test_profitable_partial_close(self):
+        """Profitable partial close should say 'profit' with correct values."""
+        msg = format_partial_close_for_tts(
             ticker="MES",
             direction="long",
             quantity=2,
@@ -130,14 +130,14 @@ class TestFormatScaleOutForTts:
             pnl_points=7.0,
             pnl_dollars=70.0,
         )
-        assert "Scaled out 2 contracts MES long at tp:remainder" in msg
+        assert "Closed 2 contracts MES long at tp:remainder" in msg
         assert "7.0 points" in msg
         assert "70 dollar profit" in msg
         assert "3 remaining" in msg
 
-    def test_losing_scale_out(self):
+    def test_losing_partial_close(self):
         """Negative P&L should say 'loss' with absolute values."""
-        msg = format_scale_out_for_tts(
+        msg = format_partial_close_for_tts(
             ticker="MES",
             direction="short",
             quantity=1,
@@ -154,7 +154,7 @@ class TestFormatScaleOutForTts:
 
     def test_exit_reason_underscores_replaced(self):
         """Underscores in exit_reason should become spaces for TTS."""
-        msg = format_scale_out_for_tts(
+        msg = format_partial_close_for_tts(
             ticker="MNQ",
             direction="long",
             quantity=1,
@@ -167,7 +167,7 @@ class TestFormatScaleOutForTts:
 
     def test_zero_pnl_is_profit(self):
         """Zero P&L should use 'profit' (not loss)."""
-        msg = format_scale_out_for_tts(
+        msg = format_partial_close_for_tts(
             ticker="MES",
             direction="long",
             quantity=1,

@@ -73,7 +73,7 @@ from events import (
     TradeClosedEvent,
     TradeOpenedEvent,
     TradePendingEvent,
-    TradeScaleOutEvent,
+    TradePartialCloseEvent,
     TradeTriggeredEvent,
     get_event_bus,
 )
@@ -848,7 +848,7 @@ class TradeService:
         pnl_dollars = final_exit_pnl_dollars + Decimal(str(partial_exits_pnl))
 
         # Record the final exit in trade_exits table (if there are contracts to close)
-        # This ensures ALL exits appear in the exits breakdown, not just scale-out exits
+        # This ensures ALL exits appear in the exits breakdown, not just partial close exits
         if quantity > 0:
             exit_sequence = await self.trade_repo.get_next_exit_sequence(trade_id)
             context_time = simulation_timestamp or datetime.now(pytz.UTC)
@@ -971,7 +971,7 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
     ) -> PartialCloseResultDict:
         """
-        Close part of a trade (scale-out exit).
+        Close part of a trade (partial close at take-profit target).
 
         Creates a trade_exits record and updates remaining_quantity on the trade.
         Does NOT close the trade entirely - that happens when remaining_quantity reaches 0.
@@ -1064,7 +1064,7 @@ class TradeService:
         initial = trade.get("initial_quantity", trade.get("quantity", 1))
         pnl_sign = "+" if pnl_dollars >= 0 else "-"
         log_info(
-            f"TradeScaleOutEvent: {ctx} {ticker} {direction} | {label} | "
+            f"TradePartialCloseEvent: {ctx} {ticker} {direction} | {label} | "
             f"{quantity}/{initial} contracts | {pnl_sign}{abs(pnl_points):.1f} pts | "
             f"{pnl_sign}${abs(pnl_dollars):.0f} {pnl_icon(pnl_dollars >= 0)}",
             "📤",
@@ -1082,7 +1082,7 @@ class TradeService:
         # If no remaining quantity, close the trade entirely
         trade_closed = False
         if new_remaining == 0:
-            # Use the actual exit reason (stop_loss, target_X, etc.) not generic "scale_out_complete"
+            # Use the actual exit reason (stop_loss, target_X, etc.) not a generic reason
             result = await self.close_trade(
                 trade_id=trade_id,
                 exit_price=exit_price,
@@ -1215,27 +1215,27 @@ class TradeService:
                                 f"orderId={stop_oid}, target=${stop_price:.2f}",
                             )
 
-        # Execute scale-out partial exits
-        for scale_out_decision in result.scale_out_exits:
+        # Execute partial close exits
+        for pc_decision in result.partial_close_exits:
             partial_result = await self.partial_close_trade(
-                trade_id=scale_out_decision.trade_id,
-                quantity=scale_out_decision.quantity,
-                exit_price=scale_out_decision.exit_price,
-                exit_reason=scale_out_decision.exit_reason,
+                trade_id=pc_decision.trade_id,
+                quantity=pc_decision.quantity,
+                exit_price=pc_decision.exit_price,
+                exit_reason=pc_decision.exit_reason,
                 time_context=time_context,
             )
 
-            # Place broker exit order for scale-out and modify stop quantity
-            if self._ibkr and scale_out_decision.trade.get("entry_order_id"):
-                so_trade = scale_out_decision.trade
-                so_trade_id = scale_out_decision.trade_id
+            # Place broker exit order for partial close and modify stop quantity
+            if self._ibkr and pc_decision.trade.get("entry_order_id"):
+                so_trade = pc_decision.trade
+                so_trade_id = pc_decision.trade_id
                 so_dir = so_trade["direction"]
                 so_exit_action = "SELL" if so_dir in ("bullish", "long") else "BUY"
                 so_logger = TradeLogger(Repositories(self.db))
                 so_exit_oid = await self._ibkr.place_market_order(
                     so_trade["ticker"],
                     so_exit_action,
-                    scale_out_decision.quantity,
+                    pc_decision.quantity,
                 )
                 if so_exit_oid is not None:
                     await self.trade_repo.append_exit_order_id(so_trade_id, str(so_exit_oid))
@@ -1246,13 +1246,13 @@ class TradeService:
                     await so_logger.log_broker_exit_order(
                         so_trade_id,
                         so_exit_action,
-                        scale_out_decision.quantity,
+                        pc_decision.quantity,
                         so_exit_oid,
                     )
                 else:
                     await so_logger.log_broker_error(
                         so_trade_id,
-                        "scale-out exit",
+                        "partial close exit",
                         "place_market_order returned None",
                     )
                 # Modify stop order to match reduced quantity
@@ -1295,26 +1295,26 @@ class TradeService:
                             else:
                                 await so_logger.log_broker_error(
                                     so_trade_id,
-                                    "modify stop (scale-out)",
+                                    "modify stop (partial close)",
                                     f"orderId={so_stop_oid}, qty={so_remaining}",
                                 )
 
-            # Publish scale-out event (subscriber handles WebSocket + TTS)
-            trade = scale_out_decision.trade
-            scale_out_event = TradeScaleOutEvent(
-                trade_id=str(scale_out_decision.trade_id),
+            # Publish partial close event (subscriber handles WebSocket + TTS)
+            trade = pc_decision.trade
+            partial_close_event = TradePartialCloseEvent(
+                trade_id=str(pc_decision.trade_id),
                 ticker=trade.get("ticker", ""),
                 direction=trade.get("direction", ""),
-                quantity=scale_out_decision.quantity,
+                quantity=pc_decision.quantity,
                 remaining_quantity=partial_result["remaining_quantity"],
-                exit_price=scale_out_decision.exit_price,
-                exit_reason=scale_out_decision.exit_reason,
+                exit_price=pc_decision.exit_price,
+                exit_reason=pc_decision.exit_reason,
                 pnl_points=partial_result["pnl_points"],
                 pnl_dollars=partial_result["pnl_dollars"],
                 timestamp=datetime.now(pytz.UTC),
                 time_context=time_context,
             )
-            await get_event_bus().publish("TradeScaleOutEvent", scale_out_event)
+            await get_event_bus().publish("TradePartialCloseEvent", partial_close_event)
 
         # Execute exit decisions
         closed = []
@@ -2986,7 +2986,7 @@ class TradeService:
                 # contract_multiplier defaults to 1 for non-futures
                 mult = get_futures_multiplier(ticker)
                 contract_multiplier: float = float(mult) if mult else 1.0
-                # Use remaining_quantity for trades with partial exits (scale-out)
+                # Use remaining_quantity for trades with partial exits
                 # Use explicit None check because 0 is valid (all contracts exited)
                 remaining = trade.get("remaining_quantity")
                 quantity: int = remaining if remaining is not None else (trade.get("quantity") or 1)

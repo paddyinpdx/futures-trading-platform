@@ -759,7 +759,7 @@ class TradeRepository(BaseRepository):
             unrealized_dollars = unrealized_points * multiplier * remaining_qty
             total += unrealized_dollars
 
-            # Add partial exit P&L (already realized from scale-outs on this trade)
+            # Add partial exit P&L (already realized from partial closes on this trade)
             partial_pnl = await self.get_partial_exits_pnl(trade["id"], multiplier)
             total += partial_pnl
 
@@ -1110,7 +1110,7 @@ class TradeRepository(BaseRepository):
         """
         Reconcile the latest partial exit row with the actual IBKR fill price.
 
-        Called when a scale-out fill arrives for a still-open trade. Updates
+        Called when a partial close fill arrives for a still-open trade. Updates
         the highest-sequence trade_exits row with the new price and recalculated
         P&L points.
 
@@ -2273,7 +2273,7 @@ class TradeRepository(BaseRepository):
         self, ticker: str, account_name: Optional[str] = None
     ) -> List[TradeRow]:
         """
-        Get open trades that have remaining quantity for scale-out monitoring.
+        Get open trades that have remaining quantity for partial close monitoring.
 
         Args:
             ticker: Ticker symbol

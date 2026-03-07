@@ -497,11 +497,11 @@ async def get_open_trades(
 
     Returns today's open trades with calculated P&L based on current prices.
     Prices are delivered via WebSocket - not included in this response.
-    Includes scale-out data (partial exits, remaining quantity) when applicable.
+    Includes partial exit data (remaining quantity, realized P&L) when applicable.
     """
     from utils.transformers import (
         transform_base_trade_fields,
-        transform_scale_out_fields,
+        transform_partial_exit_fields,
         transform_target_fields,
     )
 
@@ -582,8 +582,8 @@ async def get_open_trades(
         position["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
         position.update(transform_target_fields(trade))
 
-        # Add scale-out fields
-        position.update(transform_scale_out_fields(trade, partial_exits))
+        # Add partial exit fields
+        position.update(transform_partial_exit_fields(trade, partial_exits))
 
         # Add EMA exit info
         position["ema_level"] = ema_levels_by_ticker.get(ticker)
@@ -631,13 +631,13 @@ async def get_closed_trades(
 
     Either/or toggle: shows EITHER the latest backtest run's trades OR
     non-backtest trades. Never mixed.
-    Includes scale-out exit breakdown when applicable.
+    Includes partial exit breakdown when applicable.
     """
     from utils.transformers import (
         transform_base_trade_fields,
         transform_closed_position,
         transform_partial_exit,
-        transform_scale_out_fields,
+        transform_partial_exit_fields,
         transform_target_fields,
     )
 
@@ -678,7 +678,7 @@ async def get_closed_trades(
         exits = exits_by_trade.get(trade["id"], [])
         result = transform_closed_position(trade, exits)
 
-        # Add exits breakdown to response if this was a scale-out trade
+        # Add exits breakdown to response if this was a trade with partial exits
         if exits:
             result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
             ticker = trade.get("ticker", "")
@@ -717,7 +717,7 @@ async def get_closed_trades(
         position = transform_base_trade_fields(trade)
         position.update(transform_target_fields(trade))
         partial_exits = exits_by_trade.get(trade["id"], [])
-        position.update(transform_scale_out_fields(trade, partial_exits))
+        position.update(transform_partial_exit_fields(trade, partial_exits))
 
         ticker = trade.get("ticker", "")
         multiplier = get_contract_multiplier(ticker) if ticker else 1
@@ -760,7 +760,7 @@ async def get_closed_trades(
             position = transform_base_trade_fields(trade)
             position.update(transform_target_fields(trade))
             partial_exits = exits_by_trade.get(trade["id"], [])
-            position.update(transform_scale_out_fields(trade, partial_exits))
+            position.update(transform_partial_exit_fields(trade, partial_exits))
             # Add P&L fields so PositionCard can render without crashing
             peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)
             dd_pts = float(trade.get("max_drawdown_pts", 0) or 0)

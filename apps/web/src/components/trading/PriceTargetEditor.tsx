@@ -62,7 +62,7 @@ interface PriceTargetEditorProps {
   onSelect?: (
     config: { targets?: { points: number; quantity: number }[]; stopPrice?: number } | null,
   ) => void
-  /** Pre-populate target editor with existing scale-out targets */
+  /** Pre-populate target editor with existing take-profit targets */
   initialTargets?: { points: number; quantity: number }[]
 }
 

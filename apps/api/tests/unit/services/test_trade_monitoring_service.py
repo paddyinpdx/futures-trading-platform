@@ -625,16 +625,16 @@ class TestShortEmaExitNeedsReclaim:
 # =============================================================================
 
 
-class TestScaleOutTargets:
+class TestTakeProfitTargets:
     """
-    Test scale-out targets set manually via the PriceTargetEditor UI.
-    These are stored in exit_settings.scale_out.targets and should trigger
+    Test take-profit targets set manually via the PriceTargetEditor UI.
+    These are stored in exit_settings.targets and should trigger
     partial exits when price reaches the target.
     """
 
     @pytest.mark.asyncio
-    async def test_short_scale_out_triggers_when_price_below_target(self, db):
-        """SHORT trade should trigger scale-out when price drops to/below target."""
+    async def test_short_tp_triggers_when_price_below_target(self, db):
+        """SHORT trade should trigger partial close when price drops to/below target."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
 
@@ -666,13 +666,13 @@ class TestScaleOutTargets:
         # Price at 25100.75, target at 25209.25 - 106.25 = 25103.00
         result = await service.check_exits(ticker="MNQ", current_price=25100.75, time_context=tc)
 
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "tp:custom"
-        assert result.scale_out_exits[0].quantity == 6
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].exit_reason == "tp:custom"
+        assert result.partial_close_exits[0].quantity == 6
 
     @pytest.mark.asyncio
-    async def test_long_scale_out_triggers_when_price_above_target(self, db):
-        """LONG trade should trigger scale-out when price rises to/above target."""
+    async def test_long_tp_triggers_when_price_above_target(self, db):
+        """LONG trade should trigger partial close when price rises to/above target."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
 
@@ -703,12 +703,12 @@ class TestScaleOutTargets:
         # Price at 6951, target at 6900 + 50 = 6950
         result = await service.check_exits(ticker="MES", current_price=6951.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "tp:custom"
-        assert result.scale_out_exits[0].quantity == 3
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].exit_reason == "tp:custom"
+        assert result.partial_close_exits[0].quantity == 3
 
     @pytest.mark.asyncio
-    async def test_scale_out_does_not_trigger_before_target(self, db):
+    async def test_tp_does_not_trigger_before_target(self, db):
         """Scale-out should NOT trigger when price hasn't reached target."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
@@ -741,10 +741,10 @@ class TestScaleOutTargets:
         # Price at 25110 — still above target of 25103
         result = await service.check_exits(ticker="MNQ", current_price=25110.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 0
+        assert len(result.partial_close_exits) == 0
 
     @pytest.mark.asyncio
-    async def test_multiple_scale_out_targets(self, db):
+    async def test_multiple_tp_targets(self, db):
         """Multiple targets at different levels should each trigger independently."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
@@ -783,12 +783,12 @@ class TestScaleOutTargets:
         # Price at 6945 — both targets hit (6920 and 6940)
         result = await service.check_exits(ticker="MES", current_price=6945.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 2
-        assert result.scale_out_exits[0].quantity == 2
-        assert result.scale_out_exits[1].quantity == 2
+        assert len(result.partial_close_exits) == 2
+        assert result.partial_close_exits[0].quantity == 2
+        assert result.partial_close_exits[1].quantity == 2
 
     @pytest.mark.asyncio
-    async def test_scale_out_quantity_capped_by_remaining(self, db):
+    async def test_tp_quantity_capped_by_remaining(self, db):
         """Scale-out quantity should not exceed remaining_quantity."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
@@ -822,8 +822,8 @@ class TestScaleOutTargets:
 
         result = await service.check_exits(ticker="MES", current_price=6960.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].quantity == 3  # Capped at remaining
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].quantity == 3  # Capped at remaining
 
 
 class TestEodCloseExtendedHours:
@@ -1119,7 +1119,7 @@ class TestRemainderTPWithQuantity:
     """
 
     @pytest.mark.asyncio
-    async def test_remainder_tp_with_quantity_closes_specified_amount(self, db):
+    async def test_remainder_target_with_quantity_closes_specified_amount(self, db):
         """Remainder with quantity=3 on 6-contract trade after KL TP took 2 → closes 3, leaves 1."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
@@ -1160,16 +1160,16 @@ class TestRemainderTPWithQuantity:
         # Price at 6955 → both KL TP (30 pts) and remainder (50 pts) hit
         result = await service.check_exits(ticker="MES", current_price=6955.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 2
+        assert len(result.partial_close_exits) == 2
         # First: KL TP closes 2
-        assert result.scale_out_exits[0].exit_reason == "tp:prior_rth_high"
-        assert result.scale_out_exits[0].quantity == 2
+        assert result.partial_close_exits[0].exit_reason == "tp:prior_rth_high"
+        assert result.partial_close_exits[0].quantity == 2
         # Second: remainder closes 3 (not all remaining 4)
-        assert result.scale_out_exits[1].exit_reason == "tp:remainder"
-        assert result.scale_out_exits[1].quantity == 3
+        assert result.partial_close_exits[1].exit_reason == "tp:remainder"
+        assert result.partial_close_exits[1].quantity == 3
 
     @pytest.mark.asyncio
-    async def test_remainder_tp_without_quantity_closes_all_remaining(self, db):
+    async def test_remainder_target_without_quantity_closes_all_remaining(self, db):
         """Backward compat: no quantity field → closes all remaining."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
@@ -1200,12 +1200,12 @@ class TestRemainderTPWithQuantity:
 
         result = await service.check_exits(ticker="MES", current_price=6945.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "tp:remainder"
-        assert result.scale_out_exits[0].quantity == 4  # All remaining
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].exit_reason == "tp:remainder"
+        assert result.partial_close_exits[0].quantity == 4  # All remaining
 
     @pytest.mark.asyncio
-    async def test_remainder_tp_quantity_capped_by_remaining(self, db):
+    async def test_remainder_target_quantity_capped_by_remaining(self, db):
         """Remainder quantity=5 but only 3 remaining → closes 3."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
@@ -1238,8 +1238,8 @@ class TestRemainderTPWithQuantity:
 
         result = await service.check_exits(ticker="MES", current_price=6945.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].quantity == 3  # Capped at remaining
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].quantity == 3  # Capped at remaining
 
     @pytest.mark.asyncio
     async def test_key_level_then_remainder_then_runner(self, db):
@@ -1282,12 +1282,12 @@ class TestRemainderTPWithQuantity:
         result = await service.check_exits(ticker="MES", current_price=6945.0, time_context=tc)
 
         # KL takes 2, remainder takes 3, 1 runner left
-        assert len(result.scale_out_exits) == 2
-        total_closed = sum(e.quantity for e in result.scale_out_exits)
+        assert len(result.partial_close_exits) == 2
+        total_closed = sum(e.quantity for e in result.partial_close_exits)
         assert total_closed == 5  # 1 runner remains
 
     @pytest.mark.asyncio
-    async def test_remainder_tp_quantity_zero_remaining_no_exit(self, db):
+    async def test_remainder_target_quantity_zero_remaining_no_exit(self, db):
         """After KL TP closes all contracts, remainder check is skipped."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
@@ -1328,7 +1328,7 @@ class TestRemainderTPWithQuantity:
 
         result = await service.check_exits(ticker="MES", current_price=6960.0, time_context=tc)
 
-        assert len(result.scale_out_exits) == 0
+        assert len(result.partial_close_exits) == 0
 
     @pytest.mark.asyncio
     async def test_runner_exits_on_stop_loss(self, db):

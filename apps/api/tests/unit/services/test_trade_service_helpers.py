@@ -91,7 +91,7 @@ def mock_system_config():
 
 
 class TestPartialCloseTrade:
-    """Test partial_close_trade with real DB for scale-out exits."""
+    """Test partial_close_trade with real DB for partial close exits."""
 
     @pytest.fixture(autouse=True)
     def _skip_trade_logs(self):
@@ -997,7 +997,7 @@ class TestCheckAndApplyExits:
         result.peak_pnl_updates = []
         result.max_drawdown_updates = []
         result.tighter_stop_triggers = []
-        result.scale_out_exits = []
+        result.partial_close_exits = []
         return result
 
     @pytest.mark.asyncio
@@ -1079,10 +1079,10 @@ class TestCheckAndApplyExits:
         mock_repos.trades.activate_tighter_stop.assert_called_once_with(trade_id, 5.0)
 
     @pytest.mark.asyncio
-    async def test_executes_scale_out_exits(
+    async def test_executes_partial_close_exits(
         self, mock_db_pool, mock_system_config, mock_repos, sample_exit_result
     ):
-        """Scale-out exits should call partial_close_trade and publish TradeScaleOutEvent."""
+        """Partial close exits should call partial_close_trade and publish TradePartialCloseEvent."""
         from services.trading.trade_service import TradeService
 
         service = TradeService(mock_db_pool, mock_system_config)
@@ -1090,14 +1090,14 @@ class TestCheckAndApplyExits:
         service.trade_repo = mock_repos.trades
 
         trade_id = uuid4()
-        scale_out = MagicMock()
-        scale_out.trade_id = trade_id
-        scale_out.quantity = 2
-        scale_out.exit_price = 6960.0
-        scale_out.exit_reason = "tp:remainder"
-        scale_out.trade = {"ticker": "MES", "direction": "long"}
+        pc = MagicMock()
+        pc.trade_id = trade_id
+        pc.quantity = 2
+        pc.exit_price = 6960.0
+        pc.exit_reason = "tp:remainder"
+        pc.trade = {"ticker": "MES", "direction": "long"}
 
-        sample_exit_result.scale_out_exits = [scale_out]
+        sample_exit_result.partial_close_exits = [pc]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
         service.partial_close_trade = AsyncMock(
             return_value={
@@ -1123,10 +1123,10 @@ class TestCheckAndApplyExits:
             time_context=None,
         )
 
-        # Verify TradeScaleOutEvent was published
+        # Verify TradePartialCloseEvent was published
         mock_bus.publish.assert_called_once()
         event_name, event = mock_bus.publish.call_args[0]
-        assert event_name == "TradeScaleOutEvent"
+        assert event_name == "TradePartialCloseEvent"
         assert event.trade_id == str(trade_id)
         assert event.ticker == "MES"
         assert event.direction == "long"

@@ -1,4 +1,4 @@
-/** A single partial exit in a scale-out sequence */
+/** A single partial exit in a partial exit sequence */
 export interface PartialExit {
   sequence: number
   quantity: number

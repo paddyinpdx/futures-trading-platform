@@ -17,7 +17,7 @@ Closing trades (fill-driven finalization):
 
 Open trades — stop fills (race condition safety net):
 - Stop fills on open trades → finalize when fully filled
-- Exit fills on open trades → reconcile scale-out only, NEVER finalize
+- Exit fills on open trades → reconcile partial close only, NEVER finalize
 
 Edge cases:
 - Trade not found → graceful return
@@ -466,15 +466,15 @@ class TestReconcileOpenStop:
 
 
 # =============================================================================
-# Open trades — scale-out exit fills
+# Open trades — partial close exit fills
 # =============================================================================
 
 
-class TestReconcileOpenScaleOut:
-    """Scale-out exit fills on open trades must NEVER finalize."""
+class TestReconcileOpenPartialClose:
+    """Partial close exit fills on open trades must NEVER finalize."""
 
     @pytest.mark.asyncio
-    async def test_scale_out_fill_does_not_finalize(self, service):
+    async def test_partial_close_fill_does_not_finalize(self, service):
         """Exit order fill on open trade → reconcile via order_id, never finalize."""
         trade_id = uuid4()
         trade = make_trade_row(
@@ -570,8 +570,8 @@ class TestReconcileOpenScaleOut:
         )
 
     @pytest.mark.asyncio
-    async def test_after_prior_scale_out(self, service):
-        """Second scale-out fill (order 201) still does NOT finalize."""
+    async def test_after_prior_partial_close(self, service):
+        """Second partial close fill (order 201) still does NOT finalize."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id,
@@ -643,21 +643,21 @@ class TestReconcileOpenScaleOut:
 
 
 # =============================================================================
-# Multi-step scale-out sequences
+# Multi-step partial close sequences
 # =============================================================================
 
 
-class TestReconcileScaleOutSequence:
+class TestReconcilePartialCloseSequence:
     """Multi-step scenarios testing realistic fill sequences."""
 
     @pytest.mark.asyncio
-    async def test_scale_out_then_stop_close(self, service):
-        """KL TP scale-out fill → reconcile. Then stop fill on closing trade → finalize."""
+    async def test_partial_close_then_stop_close(self, service):
+        """KL TP partial close fill → reconcile. Then stop fill on closing trade → finalize."""
         trade_id = uuid4()
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
-        # Step 1: Scale-out fill arrives while trade is open
+        # Step 1: Partial close fill arrives while trade is open
         trade_open = make_trade_row(
             trade_id=trade_id,
             status="open",
@@ -694,13 +694,13 @@ class TestReconcileScaleOutSequence:
         finalize.assert_called_once_with(trade_id, 6740.50)
 
     @pytest.mark.asyncio
-    async def test_scale_out_then_full_close_exit(self, service):
-        """Scale-out fill → reconcile. Then close_trade exit fill → finalize."""
+    async def test_partial_close_then_full_close_exit(self, service):
+        """Partial close fill → reconcile. Then close_trade exit fill → finalize."""
         trade_id = uuid4()
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
-        # Step 1: Scale-out fill
+        # Step 1: Partial close fill
         trade_open = make_trade_row(
             trade_id=trade_id,
             status="open",
@@ -735,13 +735,13 @@ class TestReconcileScaleOutSequence:
         finalize.assert_called_once_with(trade_id, 6780.00)
 
     @pytest.mark.asyncio
-    async def test_multiple_scale_outs_then_stop(self, service):
-        """Two scale-out fills → reconcile each. Stop fills remaining → finalize."""
+    async def test_multiple_partial_closes_then_stop(self, service):
+        """Two partial close fills → reconcile each. Stop fills remaining → finalize."""
         trade_id = uuid4()
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
 
-        # Step 1: First scale-out
+        # Step 1: First partial close
         trade_3_remaining = make_trade_row(
             trade_id=trade_id,
             status="open",
@@ -759,7 +759,7 @@ class TestReconcileScaleOutSequence:
         await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=1.0, avg_price=6764.25)
         finalize.assert_not_called()
 
-        # Step 2: Second scale-out
+        # Step 2: Second partial close
         trade_2_remaining = make_trade_row(
             trade_id=trade_id,
             status="open",

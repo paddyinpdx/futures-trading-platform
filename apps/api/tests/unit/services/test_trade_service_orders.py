@@ -2,7 +2,7 @@
 Unit tests for TradeService broker order integration.
 
 Tests the broker order wiring in trade lifecycle methods
-(open, close, tighter stop, scale-out, EOD).
+(open, close, tighter stop, partial close, EOD).
 IBKRClient is mocked at the boundary.
 """
 
@@ -473,7 +473,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
         result.peak_pnl_updates = []
         result.max_drawdown_updates = []
         result.tighter_stop_triggers = []
-        result.scale_out_exits = []
+        result.partial_close_exits = []
         result.circuit_breaker_triggered = False
         result.is_eod = False
         return result

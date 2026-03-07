@@ -64,8 +64,8 @@ class TradeExitDecision:
 
 
 @dataclass
-class ScaleOutExitDecision:
-    """Decision for a single scale-out partial exit."""
+class PartialCloseDecision:
+    """Decision for a single partial close (take-profit target exit)."""
 
     trade_id: UUID
     trade: TradeRow
@@ -79,7 +79,7 @@ class TradeMonitoringResult:
     """Results from monitoring open trades."""
 
     exits: List[TradeExitDecision] = field(default_factory=list)
-    scale_out_exits: List[ScaleOutExitDecision] = field(default_factory=list)
+    partial_close_exits: List[PartialCloseDecision] = field(default_factory=list)
     tighter_stop_triggers: List[tuple[UUID, float]] = field(default_factory=list)
     peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
@@ -337,8 +337,8 @@ class TradeMonitoringService:
                     )
                     if tp_result.triggered:
                         actual_qty = min(tp_target.quantity, remaining_qty)
-                        result.scale_out_exits.append(
-                            ScaleOutExitDecision(
+                        result.partial_close_exits.append(
+                            PartialCloseDecision(
                                 trade_id=trade["id"],
                                 trade=trade,
                                 quantity=actual_qty,

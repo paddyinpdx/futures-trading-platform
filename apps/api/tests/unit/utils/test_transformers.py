@@ -17,7 +17,7 @@ from utils.transformers import (
     safe_round,
     transform_partial_exit,
     transform_pending_trade,
-    transform_scale_out_fields,
+    transform_partial_exit_fields,
     transform_target_fields,
 )
 
@@ -537,12 +537,12 @@ class TestTransformPartialExit:
         assert set(result.keys()) == expected_keys
 
 
-class TestTransformScaleOutFields:
-    """Tests for transform_scale_out_fields function."""
+class TestTransformPartialExitFields:
+    """Tests for transform_partial_exit_fields function."""
 
     @pytest.fixture
     def sample_trade(self):
-        """Sample trade row with scale-out fields."""
+        """Sample trade row with partial exit fields."""
         from uuid import uuid4
 
         return {
@@ -574,7 +574,7 @@ class TestTransformScaleOutFields:
 
     def test_transforms_basic_fields(self, sample_trade):
         """Should include initial_quantity, remaining_quantity."""
-        result = transform_scale_out_fields(sample_trade)
+        result = transform_partial_exit_fields(sample_trade)
 
         assert result["initial_quantity"] == 10
         assert result["remaining_quantity"] == 5
@@ -583,7 +583,7 @@ class TestTransformScaleOutFields:
         """Should include partial_exits and realized_pnl_dollars when exits provided."""
         # sample_trade has no ticker, so multiplier defaults to 1
         # pnl_dollars = pnl_points(10.25) * multiplier(1) * quantity(5) = 51.25
-        result = transform_scale_out_fields(sample_trade, sample_exits)
+        result = transform_partial_exit_fields(sample_trade, sample_exits)
 
         assert "partial_exits" in result
         assert len(result["partial_exits"]) == 1
@@ -592,7 +592,7 @@ class TestTransformScaleOutFields:
 
     def test_no_partial_exits_when_none(self, sample_trade):
         """Should not include partial_exits when None provided."""
-        result = transform_scale_out_fields(sample_trade, None)
+        result = transform_partial_exit_fields(sample_trade, None)
 
         assert "partial_exits" not in result
         assert "realized_pnl_dollars" not in result
@@ -629,7 +629,7 @@ class TestTransformScaleOutFields:
 
         # No ticker on sample_trade -> multiplier defaults to 1
         # exit1: 10.0 * 1 * 3 = 30.0, exit2: 20.0 * 1 * 3 = 60.0, total = 90.0
-        result = transform_scale_out_fields(sample_trade, exits)
+        result = transform_partial_exit_fields(sample_trade, exits)
 
         assert result["realized_pnl_dollars"] == 90.0
 
@@ -637,7 +637,7 @@ class TestTransformScaleOutFields:
         """Should use quantity if initial/remaining not set."""
         trade = {"quantity": 10}
 
-        result = transform_scale_out_fields(trade)
+        result = transform_partial_exit_fields(trade)
 
         assert result["initial_quantity"] == 10
         assert result["remaining_quantity"] == 10
@@ -646,12 +646,12 @@ class TestTransformScaleOutFields:
         """remaining_quantity=0 (fully closed) must not fall back to initial_quantity."""
         trade = {"quantity": 5, "initial_quantity": 5, "remaining_quantity": 0}
 
-        result = transform_scale_out_fields(trade)
+        result = transform_partial_exit_fields(trade)
 
         assert result["remaining_quantity"] == 0
 
 
-class TestTransformPendingTradeScaleOut:
+class TestTransformPendingTradePartialExit:
     """Tests for initial_quantity in transform_pending_trade."""
 
     def test_includes_initial_quantity(self):

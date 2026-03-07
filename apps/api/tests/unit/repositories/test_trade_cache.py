@@ -48,7 +48,15 @@ class TestCacheReadWriteRoundTrip:
                 "entry_price": Decimal("6000.00"),
                 "exit_settings": {
                     "stop_loss": {"initial": 10.0},
-                    "scale_out": {"enabled": True, "targets": [{"points": 5, "quantity": 1}]},
+                    "targets": [
+                        {
+                            "points": 5,
+                            "quantity": 1,
+                            "level": "custom",
+                            "origin": "manual",
+                            "status": "pending",
+                        }
+                    ],
                 },
             }
         )

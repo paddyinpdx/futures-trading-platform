@@ -2,7 +2,7 @@
 Pushover Push Notification Service
 
 Sends push notifications to the user's phone via Pushover API.
-Used for trade lifecycle events (opened, closed, scale-out).
+Used for trade lifecycle events (opened, closed, partial close).
 
 Module-level singleton pattern (same as tts_service.py).
 Graceful no-op if not configured.

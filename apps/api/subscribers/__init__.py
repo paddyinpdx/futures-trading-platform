@@ -45,7 +45,6 @@ from .price_subscriber import (
     GapDetectedSubscriber,
     # Registration
     register_subscribers,
-    register_price_subscribers,  # Backward compatibility alias
 )
 
 __all__ = [
@@ -74,5 +73,4 @@ __all__ = [
     # Registration
     "register_subscribers",
     "register_alert_subscribers",
-    "register_price_subscribers",
 ]

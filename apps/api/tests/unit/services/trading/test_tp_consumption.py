@@ -209,9 +209,9 @@ class TestMonitoringTargetConsumption:
 
         # Tick 1: price above target (25000 + 30 = 25030)
         result = await svc.check_exits("MES", 25035.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].quantity == 3
-        assert result.scale_out_exits[0].exit_reason == "tp:custom"
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].quantity == 3
+        assert result.partial_close_exits[0].exit_reason == "tp:custom"
 
         # Simulate consumption
         repo = TradeRepository(db)
@@ -220,7 +220,7 @@ class TestMonitoringTargetConsumption:
 
         # Tick 2: same price, should NOT re-trigger
         result2 = await svc.check_exits("MES", 25035.0, time_context=tc)
-        assert len(result2.scale_out_exits) == 0
+        assert len(result2.partial_close_exits) == 0
 
     @pytest.mark.asyncio
     async def test_two_targets_fire_independently(self, db):
@@ -243,8 +243,8 @@ class TestMonitoringTargetConsumption:
 
         # Tick 1: only first target fires
         result = await svc.check_exits("MES", 25035.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].quantity == 3
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].quantity == 3
 
         # Consume first target
         repo = TradeRepository(db)
@@ -253,12 +253,12 @@ class TestMonitoringTargetConsumption:
 
         # Tick 2: same price, first doesn't re-fire
         result2 = await svc.check_exits("MES", 25035.0, time_context=tc)
-        assert len(result2.scale_out_exits) == 0
+        assert len(result2.partial_close_exits) == 0
 
         # Tick 3: price hits second target
         result3 = await svc.check_exits("MES", 25065.0, time_context=tc)
-        assert len(result3.scale_out_exits) == 1
-        assert result3.scale_out_exits[0].quantity == 6
+        assert len(result3.partial_close_exits) == 1
+        assert result3.partial_close_exits[0].quantity == 6
 
     @pytest.mark.asyncio
     async def test_both_targets_fire_on_same_tick(self, db):
@@ -280,9 +280,9 @@ class TestMonitoringTargetConsumption:
         tc = _make_time_context()
 
         result = await svc.check_exits("MES", 25040.0, time_context=tc)
-        assert len(result.scale_out_exits) == 2
-        assert result.scale_out_exits[0].quantity == 3
-        assert result.scale_out_exits[1].quantity == 3
+        assert len(result.partial_close_exits) == 2
+        assert result.partial_close_exits[0].quantity == 3
+        assert result.partial_close_exits[1].quantity == 3
 
 
 # =============================================================================
@@ -314,8 +314,8 @@ class TestMixedOriginTargets:
 
         # Tick 1: KL TP triggers (20 pts), manual doesn't (40 pts)
         result = await svc.check_exits("MES", 6025.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "tp:POC"
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].exit_reason == "tp:POC"
 
         # Consume KL TP
         repo = TradeRepository(db)
@@ -324,9 +324,9 @@ class TestMixedOriginTargets:
 
         # Tick 2: manual target triggers
         result2 = await svc.check_exits("MES", 6045.0, time_context=tc)
-        assert len(result2.scale_out_exits) == 1
-        assert result2.scale_out_exits[0].exit_reason == "tp:custom"
-        assert result2.scale_out_exits[0].quantity == 3
+        assert len(result2.partial_close_exits) == 1
+        assert result2.partial_close_exits[0].exit_reason == "tp:custom"
+        assert result2.partial_close_exits[0].quantity == 3
 
     @pytest.mark.asyncio
     async def test_kl_manual_remainder_all_fire_sequentially(self, db):
@@ -351,24 +351,24 @@ class TestMixedOriginTargets:
 
         # KL TP fires
         result1 = await svc.check_exits("MES", 6025.0, time_context=tc)
-        assert len(result1.scale_out_exits) == 1
-        assert result1.scale_out_exits[0].exit_reason == "tp:POC"
+        assert len(result1.partial_close_exits) == 1
+        assert result1.partial_close_exits[0].exit_reason == "tp:POC"
         await repo.update_remaining_quantity(UUID(trade_id), 9)
         await repo.mark_target_filled(UUID(trade_id), 20.0, "POC")
 
         # Manual fires
         result2 = await svc.check_exits("MES", 6045.0, time_context=tc)
-        assert len(result2.scale_out_exits) == 1
-        assert result2.scale_out_exits[0].exit_reason == "tp:custom"
-        assert result2.scale_out_exits[0].quantity == 2
+        assert len(result2.partial_close_exits) == 1
+        assert result2.partial_close_exits[0].exit_reason == "tp:custom"
+        assert result2.partial_close_exits[0].quantity == 2
         await repo.update_remaining_quantity(UUID(trade_id), 7)
         await repo.mark_target_filled(UUID(trade_id), 40.0, "custom")
 
         # Remainder fires (all remaining = 7)
         result3 = await svc.check_exits("MES", 6105.0, time_context=tc)
-        assert len(result3.scale_out_exits) == 1
-        assert result3.scale_out_exits[0].exit_reason == "tp:remainder"
-        assert result3.scale_out_exits[0].quantity == 7
+        assert len(result3.partial_close_exits) == 1
+        assert result3.partial_close_exits[0].exit_reason == "tp:remainder"
+        assert result3.partial_close_exits[0].quantity == 7
 
     @pytest.mark.asyncio
     async def test_remainder_only_fires_all_remaining(self, db):
@@ -389,9 +389,9 @@ class TestMixedOriginTargets:
         tc = _make_time_context()
 
         result = await svc.check_exits("MES", 6045.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].quantity == 9
-        assert result.scale_out_exits[0].exit_reason == "tp:remainder"
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].quantity == 9
+        assert result.partial_close_exits[0].exit_reason == "tp:remainder"
 
 
 # =============================================================================
@@ -421,12 +421,12 @@ class TestEdgeCases:
 
         # Price above entry — should NOT trigger for shorts
         result = await svc.check_exits("MES", 25010.0, time_context=tc)
-        assert len(result.scale_out_exits) == 0
+        assert len(result.partial_close_exits) == 0
 
         # Price below entry by 30+ pts — should trigger
         result2 = await svc.check_exits("MES", 24965.0, time_context=tc)
-        assert len(result2.scale_out_exits) == 1
-        assert result2.scale_out_exits[0].quantity == 3
+        assert len(result2.partial_close_exits) == 1
+        assert result2.partial_close_exits[0].quantity == 3
 
     @pytest.mark.asyncio
     async def test_target_quantity_capped_at_remaining(self, db):
@@ -445,8 +445,8 @@ class TestEdgeCases:
         tc = _make_time_context()
 
         result = await svc.check_exits("MES", 25025.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].quantity == 3
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].quantity == 3
 
     @pytest.mark.asyncio
     async def test_no_targets_when_remaining_is_zero(self, db):
@@ -465,7 +465,7 @@ class TestEdgeCases:
         tc = _make_time_context()
 
         result = await svc.check_exits("MES", 25025.0, time_context=tc)
-        assert len(result.scale_out_exits) == 0
+        assert len(result.partial_close_exits) == 0
 
     @pytest.mark.asyncio
     async def test_filled_target_skipped_by_monitoring(self, db):
@@ -505,8 +505,8 @@ class TestEdgeCases:
 
         # Price exceeds both, but first is filled
         result = await svc.check_exits("MES", 25045.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "tp:D21EMA"
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].exit_reason == "tp:D21EMA"
 
     @pytest.mark.asyncio
     async def test_exact_reproduction_of_original_bug(self, db):
@@ -534,9 +534,9 @@ class TestEdgeCases:
 
         # Tick 1: first target triggers
         result = await svc.check_exits("MNQ", 25090.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].quantity == 3
-        assert result.scale_out_exits[0].exit_reason == "tp:custom"
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].quantity == 3
+        assert result.partial_close_exits[0].exit_reason == "tp:custom"
 
         # Consume
         repo = TradeRepository(db)
@@ -545,16 +545,16 @@ class TestEdgeCases:
 
         # Tick 2: first target consumed, second not reached
         result2 = await svc.check_exits("MNQ", 25090.0, time_context=tc)
-        assert len(result2.scale_out_exits) == 0
+        assert len(result2.partial_close_exits) == 0
 
         # Tick 3: still no re-trigger
         result3 = await svc.check_exits("MNQ", 25090.0, time_context=tc)
-        assert len(result3.scale_out_exits) == 0
+        assert len(result3.partial_close_exits) == 0
 
         # Tick 4: second target fires (405 pts from entry = 25432.58)
         result4 = await svc.check_exits("MNQ", 25435.0, time_context=tc)
-        assert len(result4.scale_out_exits) == 1
-        assert result4.scale_out_exits[0].quantity == 6
+        assert len(result4.partial_close_exits) == 1
+        assert result4.partial_close_exits[0].quantity == 6
 
     @pytest.mark.asyncio
     async def test_out_of_order_targets_correct_one_fires(self, db):
@@ -581,8 +581,8 @@ class TestEdgeCases:
 
         # Only 40 pt target fires
         result = await svc.check_exits("MES", 25045.0, time_context=tc)
-        assert len(result.scale_out_exits) == 1
-        assert result.scale_out_exits[0].exit_reason == "tp:custom"
+        assert len(result.partial_close_exits) == 1
+        assert result.partial_close_exits[0].exit_reason == "tp:custom"
 
         # Consume the 40 pt target
         repo = TradeRepository(db)
@@ -591,7 +591,7 @@ class TestEdgeCases:
 
         # Same price — zero exits (40 pt consumed, 120 pt not reached)
         result2 = await svc.check_exits("MES", 25045.0, time_context=tc)
-        assert len(result2.scale_out_exits) == 0
+        assert len(result2.partial_close_exits) == 0
 
         # Verify 120 pt target is still pending
         trade = await db.fetchrow("SELECT exit_settings FROM trades WHERE id = $1", UUID(trade_id))

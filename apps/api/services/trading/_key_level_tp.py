@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Optional, cast
 
-from domain.types import EnrichedLevelDict, LevelsDict, ResolvedKeyLevelTargetDict, ZoneLikeDict
+from domain.types import EnrichedLevelDict, LevelsDict, ResolvedTargetDict, ZoneLikeDict
 
 from ._level_tiers import (
     FVG_LEVEL_PREFIX,
@@ -30,7 +30,7 @@ def resolve_key_level_target(
     current_date: date,
     zones: Sequence[ZoneLikeDict] | None = None,
     ticker: str = "",
-) -> ResolvedKeyLevelTargetDict | None:
+) -> ResolvedTargetDict | None:
     """
     Find the best key level ahead of the trade and return a resolved target.
 
@@ -45,7 +45,7 @@ def resolve_key_level_target(
         ticker: Ticker for holiday-aware freshness check
 
     Returns:
-        ResolvedKeyLevelTargetDict if a target was found, None otherwise.
+        ResolvedTargetDict if a target was found, None otherwise.
     """
     # Enrich levels with FVG zone boundaries (Tier 2)
     enriched = inject_fvg_boundaries(levels, zones)
@@ -125,7 +125,7 @@ def resolve_key_level_target(
     if target_points <= 0:
         return None
 
-    result = ResolvedKeyLevelTargetDict(
+    result = ResolvedTargetDict(
         level_name=name,
         level_price=level_price,
         target_price=target_price,

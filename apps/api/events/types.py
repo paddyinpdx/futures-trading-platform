@@ -144,12 +144,12 @@ class TradeClosedEvent:
 
 
 @dataclass
-class TradeScaleOutEvent:
+class TradePartialCloseEvent:
     """
-    Trade scale-out - partial exit at target.
+    Trade partial close - partial exit at take-profit target.
 
     Publishers:
-        - services/trading/trade_service.py (scale-out exit)
+        - services/trading/trade_service.py (partial close)
 
     Subscribers:
         - WebSocket broadcast

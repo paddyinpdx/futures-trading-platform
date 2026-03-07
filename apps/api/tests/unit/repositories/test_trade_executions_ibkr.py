@@ -1125,7 +1125,7 @@ class TestReconcileExitByOrderId:
             """
             INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
                                      pnl_points, closed_at, exit_order_id)
-            VALUES ($1, 1, 9, 24972.75, 'remainder_tp', 102.75, $2, '251')
+            VALUES ($1, 1, 9, 24972.75, 'tp:remainder', 102.75, $2, '251')
             """,
             trade_uuid,
             datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
@@ -1134,7 +1134,7 @@ class TestReconcileExitByOrderId:
             """
             INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
                                      pnl_points, closed_at, exit_order_id)
-            VALUES ($1, 2, 3, 24970.50, 'remainder_tp', 100.50, $2, '252')
+            VALUES ($1, 2, 3, 24970.50, 'tp:remainder', 100.50, $2, '252')
             """,
             trade_uuid,
             datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
@@ -1275,7 +1275,7 @@ class TestRecalculateTradePnl:
             """
             INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
                                      pnl_points, closed_at, exit_order_id)
-            VALUES ($1, 1, 9, 24901.50, 'remainder_tp', 31.50, $2, '251')
+            VALUES ($1, 1, 9, 24901.50, 'tp:remainder', 31.50, $2, '251')
             """,
             trade_uuid,
             datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
@@ -1285,7 +1285,7 @@ class TestRecalculateTradePnl:
             """
             INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
                                      pnl_points, closed_at, exit_order_id)
-            VALUES ($1, 2, 3, 24896.00, 'remainder_tp', 26.00, $2, '252')
+            VALUES ($1, 2, 3, 24896.00, 'tp:remainder', 26.00, $2, '252')
             """,
             trade_uuid,
             datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),
@@ -1367,7 +1367,7 @@ class TestSetExitOrderId:
             """
             INSERT INTO trade_exits (id, trade_id, exit_sequence, quantity, exit_price, exit_reason,
                                      pnl_points, closed_at)
-            VALUES ($1, $2, 1, 3, 6010.00, 'key_level_tp', 10.0, $3)
+            VALUES ($1, $2, 1, 3, 6010.00, 'tp:prior_rth_high', 10.0, $3)
             """,
             exit_id,
             trade_uuid,
@@ -1408,7 +1408,7 @@ class TestCreatePartialExitWithOrderId:
             exit_sequence=1,
             quantity=3,
             exit_price=6010.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
             exit_order_id="251",
@@ -1439,7 +1439,7 @@ class TestCreatePartialExitWithOrderId:
             exit_sequence=1,
             quantity=3,
             exit_price=6010.0,
-            exit_reason="remainder_tp",
+            exit_reason="tp:remainder",
             pnl_points=10.0,
             closed_at=datetime(2026, 2, 10, 14, 0, tzinfo=timezone.utc),
         )
@@ -1495,7 +1495,7 @@ class TestMultiFillReconciliationScenario:
             """
             INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
                                      pnl_points, closed_at, exit_order_id)
-            VALUES ($1, 1, 9, 24972.75, 'remainder_tp', 102.87, $2, '251')
+            VALUES ($1, 1, 9, 24972.75, 'tp:remainder', 102.87, $2, '251')
             """,
             trade_uuid,
             datetime(2026, 3, 5, 19, 25, 4, tzinfo=timezone.utc),
@@ -1505,7 +1505,7 @@ class TestMultiFillReconciliationScenario:
             """
             INSERT INTO trade_exits (trade_id, exit_sequence, quantity, exit_price, exit_reason,
                                      pnl_points, closed_at, exit_order_id)
-            VALUES ($1, 2, 3, 24970.50, 'remainder_tp', 100.62, $2, '252')
+            VALUES ($1, 2, 3, 24970.50, 'tp:remainder', 100.62, $2, '252')
             """,
             trade_uuid,
             datetime(2026, 3, 5, 19, 25, 8, tzinfo=timezone.utc),

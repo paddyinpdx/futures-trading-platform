@@ -41,7 +41,7 @@ from events import (
     TradeClosedEvent,
     TradeOpenedEvent,
     TradePendingEvent,
-    TradeScaleOutEvent,
+    TradePartialCloseEvent,
     TradeTriggeredEvent,
     TradeSettingsChangedEvent,
 )
@@ -53,7 +53,7 @@ from utils.transformers import serialize_for_json, transform_target_fields
 from utils.tts_formatters import (
     format_pending_trade_for_tts,
     format_qualification_result_for_tts,
-    format_scale_out_for_tts,
+    format_partial_close_for_tts,
     format_trade_alert_for_tts,
     format_trade_close_for_tts,
     format_trade_open_for_tts,
@@ -469,8 +469,8 @@ class TradeClosedSubscriber:
             log_error(f"Error in TradeClosedSubscriber: {e}")
 
 
-class TradeScaleOutSubscriber:
-    """Handles TradeScaleOutEvent: WebSocket broadcast and TTS."""
+class TradePartialCloseSubscriber:
+    """Handles TradePartialCloseEvent: WebSocket broadcast and TTS."""
 
     def __init__(
         self,
@@ -478,15 +478,15 @@ class TradeScaleOutSubscriber:
     ):
         self.get_trading_engine = get_trading_engine
 
-    async def handle(self, event: TradeScaleOutEvent) -> None:
-        """Handle scale-out: broadcast event (frontend fetches fresh data) and TTS."""
+    async def handle(self, event: TradePartialCloseEvent) -> None:
+        """Handle partial close: broadcast event (frontend fetches fresh data) and TTS."""
         if event.time_context is not None:
             return
 
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend(
-                    "TradeScaleOutEvent",
+                    "TradePartialCloseEvent",
                     {
                         "trade_id": event.trade_id,
                         "ticker": event.ticker,
@@ -503,7 +503,7 @@ class TradeScaleOutSubscriber:
 
             # Log is handled by trade_service.py partial_close_trade (canonical log point)
             announce(
-                format_scale_out_for_tts(
+                format_partial_close_for_tts(
                     ticker=event.ticker,
                     direction=event.direction,
                     quantity=event.quantity,
@@ -526,12 +526,12 @@ class TradeScaleOutSubscriber:
                     f"{event.remaining_quantity} remaining\n"
                     f"ID: {trade_id}"
                 )
-                await send_push("Scale-Out", body)
+                await send_push("Partial Close", body)
             except Exception:  # noqa: BLE001 - push must never block
-                log_error("Failed to send scale-out push notification")
+                log_error("Failed to send partial close push notification")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
-            log_error(f"Error in TradeScaleOutSubscriber: {e}")
+            log_error(f"Error in TradePartialCloseSubscriber: {e}")  # noqa: E501
 
 
 class TradeSettingsChangedSubscriber:
@@ -810,10 +810,12 @@ def register_subscribers(
     )
     event_bus.subscribe("TradeClosedEvent", trade_closed.handle, skip_during_backtest=True)
 
-    trade_scale_out = TradeScaleOutSubscriber(
+    trade_partial_close = TradePartialCloseSubscriber(
         get_trading_engine=get_trading_engine,
     )
-    event_bus.subscribe("TradeScaleOutEvent", trade_scale_out.handle, skip_during_backtest=True)
+    event_bus.subscribe(
+        "TradePartialCloseEvent", trade_partial_close.handle, skip_during_backtest=True
+    )
 
     trade_updated = TradeSettingsChangedSubscriber()
     event_bus.subscribe(
@@ -851,12 +853,8 @@ def register_subscribers(
 
     log_info(
         "Event subscribers registered: PriceUpdatedEvent, TradePendingEvent, "
-        "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradeScaleOutEvent, TradeSettingsChangedEvent, "
+        "TradeTriggeredEvent, TradeOpenedEvent, TradeClosedEvent, TradePartialCloseEvent, TradeSettingsChangedEvent, "
         "TradeAlertStoredEvent (TTS), TradeAlertQualifiedEvent, TradeAlertDisqualifiedEvent, "
         "ProfileConfigChangedEvent, GapDetectedEvent, "
         "PositionReconciliationSubscriber"
     )
-
-
-# Backward compatibility alias
-register_price_subscribers = register_subscribers

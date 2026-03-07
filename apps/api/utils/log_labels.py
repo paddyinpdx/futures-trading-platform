@@ -1,7 +1,7 @@
 """
 Shared log formatting labels for trade lifecycle events.
 
-Used by trade_service.py (canonical log point) and subscribers (scale-out, alerts).
+Used by trade_service.py (canonical log point) and subscribers (partial close, alerts).
 Pure data + pure functions — no I/O, no state.
 """
 
@@ -21,13 +21,12 @@ EXIT_REASON_LABELS: dict[str, str] = {
     "target": "Take Profit",
     "stop_loss": "Stop Loss",
     "tighter_stop": "Tighter Stop",
-    "remainder_tp": "Remainder TP",
     "ema_exit": "Lost EMA",
     "lost_ema": "Lost EMA",
     "eod_close": "EOD Close",
     "manual": "Manual",
     "direction_change": "Direction Change",
-    "scale_out": "Scale Out",
+    "partial_close": "Partial Close",
     "daily_loss_circuit_breaker": "Daily Loss Circuit Breaker",
 }
 
@@ -75,10 +74,6 @@ def exit_label(reason: str) -> str:
         if level == "remainder":
             return "Remainder TP"
         return f"TP: {_format_kl_tp_level(level)}"
-    # Legacy format support
-    if reason.startswith("key_level_tp:"):
-        level_name = reason[len("key_level_tp:") :]
-        return f"KL TP: {_format_kl_tp_level(level_name)}"
     return reason.replace("_", " ").title()
 
 

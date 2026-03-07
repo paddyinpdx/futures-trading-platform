@@ -188,7 +188,7 @@ class PendingOrderSummaryDict(TypedDict):
 
 
 class TradeExitRow(TypedDict):
-    """Raw database row from trade_exits table (scale-out partial exits)."""
+    """Raw database row from trade_exits table (partial exits)."""
 
     id: UUID
     trade_id: UUID
@@ -213,8 +213,8 @@ class PartialExitDict(TypedDict):
     closed_at: str  # ISO format
 
 
-class ScaleOutFieldsDict(TypedDict, total=False):
-    """Scale-out fields added to trade responses."""
+class PartialExitFieldsDict(TypedDict, total=False):
+    """Partial exit fields added to trade responses."""
 
     initial_quantity: int
     remaining_quantity: int
@@ -1126,7 +1126,7 @@ class TighterStopSettingsDict(TypedDict, total=False):
     trigger_points: float
 
 
-class ResolvedKeyLevelTargetDict(TypedDict, total=False):
+class ResolvedTargetDict(TypedDict, total=False):
     """Resolved target stored in trade's exit_settings JSONB under take_profit.key_level.
 
     At trade creation, profile config (KeyLevelSettingsDict) is resolved into this
@@ -1155,14 +1155,14 @@ class StopLossSettingsDict(TypedDict, total=False):
 
 
 class TakeProfitSettingsDict(TypedDict, total=False):
-    """Unified take profit configuration.
+    """Take profit resolver configuration (profile config only).
 
-    In profile config, key_level is KeyLevelSettingsDict (enabled + quantity).
-    In trade exit_settings (resolved), key_level is ResolvedKeyLevelTargetDict.
+    Controls how targets[] are built at trade creation time.
+    Trade-level exit_settings uses targets[] directly, not this dict.
     """
 
     min_level_distance_points: float
-    key_level: Optional[KeyLevelSettingsDict | ResolvedKeyLevelTargetDict]
+    key_level: Optional[KeyLevelSettingsDict]
     remainder: Optional[RemainderSettingsDict]
 
 
@@ -1571,7 +1571,7 @@ class BackfillLevelAlertRow(TypedDict):
 
 
 class PartialCloseResultDict(TypedDict):
-    """Result of a partial close (scale-out) operation."""
+    """Result of a partial close operation."""
 
     exit_record: "TradeExitRow"
     remaining_quantity: int

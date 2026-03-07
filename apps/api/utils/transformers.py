@@ -13,7 +13,7 @@ from uuid import UUID
 
 from domain.types import (
     PartialExitDict,
-    ScaleOutFieldsDict,
+    PartialExitFieldsDict,
     StopLossSettingsDict,
     TradeExitRow,
     TradeRow,
@@ -175,13 +175,13 @@ def transform_partial_exit(exit_row: TradeExitRow, contract_multiplier: int = 1)
     }
 
 
-def transform_scale_out_fields(
+def transform_partial_exit_fields(
     trade: TradeRow,
     partial_exits: list[TradeExitRow] | None = None,
-) -> ScaleOutFieldsDict:
-    """Transform scale-out related fields for API response.
+) -> PartialExitFieldsDict:
+    """Transform partial exit fields for API response.
 
-    Pure function: (TradeRow, list[TradeExitRow]) -> ScaleOutFieldsDict
+    Pure function: (TradeRow, list[TradeExitRow]) -> PartialExitFieldsDict
     Works for both open and closed trades.
     """
     from utils.instruments import get_contract_multiplier
@@ -190,7 +190,7 @@ def transform_scale_out_fields(
     rem = trade.get("remaining_quantity")
     remaining_qty = rem if rem is not None else initial_qty
 
-    result: ScaleOutFieldsDict = {
+    result: PartialExitFieldsDict = {
         "initial_quantity": initial_qty,
         "remaining_quantity": remaining_qty,
     }
@@ -410,7 +410,7 @@ def transform_closed_position(
 
     Args:
         trade: Trade record from database
-        exits: Optional list of exit records for scale-out trades.
+        exits: Optional list of exit records for trades with partial exits.
                When provided, points are summed from all exits.
     """
     result = transform_base_trade_fields(trade)
@@ -485,7 +485,7 @@ def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
         "exit_reason": trade["status"]
         if trade["status"] in ("cancelled", "expired", "invalidated")
         else None,
-        # Exit settings for scale-out targets display
+        # Exit settings for targets display
         "exit_settings": safe_jsonb(trade.get("exit_settings")),
     }
 

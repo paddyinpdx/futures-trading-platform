@@ -1,7 +1,7 @@
 """
-API tests for scale-out trade functionality.
+API tests for partial exit trade functionality.
 
-Tests that trade endpoints correctly return scale-out fields:
+Tests that trade endpoints correctly return partial exit fields:
 - /trades/open: initial_quantity, remaining_quantity, partial_exits, realized_pnl_dollars
 - /trades/closed: initial_quantity, exits array
 - /trades/pending: initial_quantity
@@ -14,13 +14,13 @@ from uuid import uuid4
 import pytest
 
 
-class TestOpenTradesScaleOut:
-    """Tests for scale-out fields in /trades/open endpoint."""
+class TestOpenTradesPartialExits:
+    """Tests for partial exit fields in /trades/open endpoint."""
 
     @pytest.mark.asyncio
-    async def test_open_trade_includes_scale_out_fields(self, client, db_pool, test_data):
+    async def test_open_trade_includes_partial_exit_fields(self, client, db_pool, test_data):
         """Open trade response includes initial_quantity and remaining_quantity."""
-        # Create a trade with scale-out fields
+        # Create a trade with partial exit fields
         trade_id = uuid4()
         alert_id = uuid4()
         confidence_id = uuid4()
@@ -90,7 +90,7 @@ class TestOpenTradesScaleOut:
             test_trade = next((t for t in trades if t["id"] == str(trade_id)), None)
             assert test_trade is not None, f"Test trade {trade_id} not found in response"
 
-            # Verify scale-out fields are present
+            # Verify partial exit fields are present
             assert "initial_quantity" in test_trade, "Missing initial_quantity field"
             assert "remaining_quantity" in test_trade, "Missing remaining_quantity field"
             assert "tighter_stop_triggered" in test_trade, "Missing tighter_stop_triggered field"
@@ -183,7 +183,7 @@ class TestOpenTradesScaleOut:
             1,  # exit_sequence
             5,  # quantity
             Decimal("6010.00"),  # exit_price
-            "remainder_tp",  # exit_reason
+            "tp:remainder",  # exit_reason
             Decimal("10.00"),  # pnl_points
             exit_time,
         )
@@ -208,7 +208,7 @@ class TestOpenTradesScaleOut:
             assert exit["sequence"] == 1
             assert exit["quantity"] == 5
             assert exit["exit_price"] == 6010.00
-            assert exit["exit_reason"] == "remainder_tp"
+            assert exit["exit_reason"] == "tp:remainder"
             assert exit["points"] == 10.00
             assert exit["pnl_dollars"] == 250.00
             assert "closed_at" in exit
@@ -307,12 +307,12 @@ class TestOpenTradesScaleOut:
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
-class TestClosedTradesScaleOut:
-    """Tests for scale-out fields in /trades/closed endpoint."""
+class TestClosedTradesPartialExits:
+    """Tests for partial exit fields in /trades/closed endpoint."""
 
     @pytest.mark.asyncio
     async def test_closed_trade_with_exits_includes_exits_array(self, client, db_pool):
-        """Closed scale-out trade shows exits array with all partial exits."""
+        """Closed trade with partial exits shows exits array with all partial exits."""
         trade_id = uuid4()
         alert_id = uuid4()
         confidence_id = uuid4()
@@ -399,7 +399,7 @@ class TestClosedTradesScaleOut:
             1,
             5,
             Decimal("6010.00"),
-            "remainder_tp",
+            "tp:remainder",
             Decimal("10.00"),
             exit1_time,
         )
@@ -416,7 +416,7 @@ class TestClosedTradesScaleOut:
             2,
             5,
             Decimal("6020.00"),
-            "remainder_tp",
+            "tp:remainder",
             Decimal("20.00"),
             exit2_time,
         )
@@ -432,11 +432,11 @@ class TestClosedTradesScaleOut:
             test_trade = next((t for t in trades if t["id"] == str(trade_id)), None)
             assert test_trade is not None, f"Test trade {trade_id} not found in closed trades"
 
-            # Verify scale-out fields
+            # Verify partial exit fields
             assert test_trade["initial_quantity"] == 10, "initial_quantity should be 10"
 
             # Verify exits array
-            assert "exits" in test_trade, "Missing exits array for scale-out trade"
+            assert "exits" in test_trade, "Missing exits array for trade with partial exits"
             exits = test_trade["exits"]
             assert len(exits) == 2, f"Expected 2 exits, got {len(exits)}"
 
@@ -444,14 +444,14 @@ class TestClosedTradesScaleOut:
             assert exits[0]["sequence"] == 1
             assert exits[0]["quantity"] == 5
             assert exits[0]["exit_price"] == 6010.00
-            assert exits[0]["exit_reason"] == "remainder_tp"
+            assert exits[0]["exit_reason"] == "tp:remainder"
             assert exits[0]["points"] == 10.00
             assert exits[0]["pnl_dollars"] == 250.00
 
             assert exits[1]["sequence"] == 2
             assert exits[1]["quantity"] == 5
             assert exits[1]["exit_price"] == 6020.00
-            assert exits[1]["exit_reason"] == "remainder_tp"
+            assert exits[1]["exit_reason"] == "tp:remainder"
             assert exits[1]["points"] == 20.00
             assert exits[1]["pnl_dollars"] == 500.00
 
@@ -462,7 +462,7 @@ class TestClosedTradesScaleOut:
 
     @pytest.mark.asyncio
     async def test_closed_trade_single_exit_no_exits_array(self, client, db_pool):
-        """Closed trade with single exit (non-scale-out) has no exits array."""
+        """Closed trade with single exit (no partial exits) has no exits array."""
         trade_id = uuid4()
         alert_id = uuid4()
         confidence_id = uuid4()
@@ -554,8 +554,8 @@ class TestClosedTradesScaleOut:
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
-class TestPendingTradesScaleOut:
-    """Tests for scale-out fields in /trades/pending endpoint."""
+class TestPendingTradesPartialExits:
+    """Tests for partial exit fields in /trades/pending endpoint."""
 
     @pytest.mark.asyncio
     async def test_pending_trade_includes_initial_quantity(self, client, db_pool):
@@ -587,7 +587,7 @@ class TestPendingTradesScaleOut:
             '{"tags": [], "action": "trade"}',
         )
 
-        # Create pending trade with scale-out quantity
+        # Create pending trade with initial quantity
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -639,8 +639,8 @@ class TestPendingTradesScaleOut:
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
-class TestScaleOutDataTypes:
-    """Tests for correct data type serialization in scale-out fields."""
+class TestPartialExitDataTypes:
+    """Tests for correct data type serialization in partial exit fields."""
 
     @pytest.mark.asyncio
     async def test_partial_exit_fields_are_numeric(self, client, db_pool):
@@ -716,7 +716,7 @@ class TestScaleOutDataTypes:
             1,
             5,
             Decimal("6010.50"),  # Use decimal to ensure proper conversion
-            "remainder_tp",
+            "tp:remainder",
             Decimal("10.50"),
             datetime.now(timezone.utc),
         )
@@ -766,17 +766,17 @@ class TestScaleOutDataTypes:
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
 
 
-class TestShortPositionScaleOut:
+class TestShortPositionPartialExits:
     """
-    Tests for scale-out fields with SHORT positions.
+    Tests for partial exit fields with SHORT positions.
 
-    Ensures that scale-out functionality works correctly for bearish trades,
+    Ensures that partial exit functionality works correctly for bearish trades,
     not just bullish/long trades. P&L calculations differ for shorts:
     - Short P&L = (entry_price - exit_price) * multiplier * quantity
     """
 
     @pytest.mark.asyncio
-    async def test_short_open_trade_includes_scale_out_fields(self, client, db_pool):
+    async def test_short_open_trade_includes_partial_exit_fields(self, client, db_pool):
         """Short open trade response includes initial_quantity and remaining_quantity."""
         trade_id = uuid4()
         alert_id = uuid4()
@@ -846,7 +846,7 @@ class TestShortPositionScaleOut:
             test_trade = next((t for t in trades if t["id"] == str(trade_id)), None)
             assert test_trade is not None, f"Test short trade {trade_id} not found"
 
-            # Verify scale-out fields
+            # Verify partial exit fields
             assert test_trade["direction"] == "short", "Direction should be short"
             assert test_trade["initial_quantity"] == 10
             assert test_trade["remaining_quantity"] == 5
@@ -936,7 +936,7 @@ class TestShortPositionScaleOut:
             1,
             5,
             Decimal("5990.00"),  # Exit BELOW entry = profit for short
-            "remainder_tp",
+            "tp:remainder",
             Decimal("10.00"),  # +10 points profit
             exit_time,
         )
@@ -1059,7 +1059,7 @@ class TestShortPositionScaleOut:
             1,
             5,
             Decimal("5990.00"),
-            "remainder_tp",
+            "tp:remainder",
             Decimal("10.00"),
             exit1_time,
         )
@@ -1077,7 +1077,7 @@ class TestShortPositionScaleOut:
             2,
             5,
             Decimal("5980.00"),
-            "remainder_tp",
+            "tp:remainder",
             Decimal("20.00"),
             exit2_time,
         )

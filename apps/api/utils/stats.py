@@ -257,7 +257,7 @@ def compute_exit_breakdown(
     Compute exit type breakdown from individual exit records.
 
     When exits_by_trade is provided, counts every individual exit (accurate for
-    scale-out trades). Falls back to injected trade-level exit_reason if exits not provided.
+    trades with partial exits). Falls back to injected trade-level exit_reason if exits not provided.
 
     Args:
         trades: List of trade dicts (used as fallback or for trade IDs)

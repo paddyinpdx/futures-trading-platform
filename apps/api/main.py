@@ -463,11 +463,11 @@ async def startup_event():
 
     # Initialize event bus and register subscribers
     from events import init_event_bus
-    from subscribers import register_price_subscribers, register_alert_subscribers
+    from subscribers import register_subscribers, register_alert_subscribers
 
     event_bus = init_event_bus()
     event_bus.set_db_pool(db_pool)  # Enable event persistence
-    register_price_subscribers(
+    register_subscribers(
         event_bus=event_bus,
         get_trading_engine=_get_trading_engine,
         get_db_pool=_get_db_pool,

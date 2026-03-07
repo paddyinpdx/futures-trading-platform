@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from utils.tts_formatters import (
     format_pending_trade_for_tts,
     format_qualification_result_for_tts,
-    format_scale_out_for_tts,
+    format_partial_close_for_tts,
     format_trade_alert_for_tts,
 )
 
@@ -117,7 +117,7 @@ def main() -> None:
     demo_message("Closed MES bullish. target hit. 7.0 points. 35 dollar profit.", pause)
     demo_message("Closed MES bearish. stop loss. 3.5 points. 18 dollar loss.", pause)
     demo_message(
-        format_scale_out_for_tts("MES", "long", 2, 3, "remainder_tp", 7.0, 70.0),
+        format_partial_close_for_tts("MES", "long", 2, 3, "tp:remainder", 7.0, 70.0),
         pause,
         icon="📤",
     )

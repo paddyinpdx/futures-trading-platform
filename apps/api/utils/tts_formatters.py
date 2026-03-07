@@ -112,7 +112,7 @@ def format_trade_open_for_tts(trade: TradeRow) -> str:
     return f"Opened {ticker} {direction} at {int(entry_price)}."
 
 
-def format_scale_out_for_tts(
+def format_partial_close_for_tts(
     ticker: str,
     direction: str,
     quantity: int,
@@ -122,10 +122,10 @@ def format_scale_out_for_tts(
     pnl_dollars: float,
 ) -> str:
     """
-    Format scale-out (partial exit) for TTS announcement.
+    Format partial close (take-profit target exit) for TTS announcement.
 
     Returns:
-        TTS-friendly string like "Scaled out 2 contracts MES long at target 1.
+        TTS-friendly string like "Closed 2 contracts MES long at target.
         7 points. 70 dollar profit. 3 remaining."
     """
     pnl_word = "profit" if pnl_dollars >= 0 else "loss"
@@ -134,7 +134,7 @@ def format_scale_out_for_tts(
     reason_text = exit_reason.replace("_", " ")
 
     return (
-        f"Scaled out {quantity} contracts {ticker} {direction} at {reason_text}. "
+        f"Closed {quantity} contracts {ticker} {direction} at {reason_text}. "
         f"{abs(pnl_points):.1f} points. "
         f"{abs(pnl_dollars):.0f} dollar {pnl_word}. "
         f"{remaining_quantity} remaining."
@@ -159,7 +159,6 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         "target": "target hit",
         "stop_loss": "stop loss",
         "tighter_stop": "tighter stop",
-        "remainder_tp": "remainder take profit",
         "tp:remainder": "remainder take profit",
         "tp:custom": "custom take profit",
         "eod_close": "end of day",

@@ -123,7 +123,7 @@ export function PositionCard({
         <div className='flex flex-col gap-1'>
           <CardTitle className='text-sm font-medium flex items-center gap-2'>
             <span>{position.ticker}</span>
-            {/* Show position fraction for scale-out trades, otherwise just quantity */}
+            {/* Show position fraction for trades with partial exits, otherwise just quantity */}
             {hasPartialCloses(position) && !isClosed
               ? (
                 <span className='text-muted-foreground'>

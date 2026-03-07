@@ -288,7 +288,7 @@ class StopLossSettings(BaseModel):
 
 
 class TakeProfitSettings(BaseModel):
-    """Unified take profit configuration — replaces old scale_out, breakeven, trailing."""
+    """Unified take profit configuration — replaces old breakeven, trailing."""
 
     min_level_distance_points: float = Field(
         20.0, ge=1, description="Only consider levels at least this far from entry"

@@ -185,7 +185,7 @@ export function useWebSocket() {
         usePositionsStore.getState().fetchAll()
       },
 
-      TradeScaleOutEvent: () => {
+      TradePartialCloseEvent: () => {
         usePositionsStore.getState().fetchAll()
       },
 

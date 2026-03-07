@@ -265,7 +265,7 @@ export function TradeLogsDialog({
       })
     }
 
-    // Classify fills: entry vs scale-out vs final exit
+    // Classify fills: entry vs partial close vs final exit
     const isEntrySide = (side: string) => {
       const isBuy = side === 'BOT' || side === 'BUY'
       return direction === 'long' || direction === 'bullish' ? isBuy : !isBuy
