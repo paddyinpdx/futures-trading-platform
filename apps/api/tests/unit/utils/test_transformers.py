@@ -249,13 +249,13 @@ class TestTransformPendingTrade:
 class TestTransformTargetFields:
     """Tests for transform_target_fields - extracts stop/target from exit_settings."""
 
-    def test_extracts_stop_loss_from_stop_loss_initial(self):
-        """Should compute stop_loss price from stop_loss.initial + entry + direction."""
+    def test_extracts_stop_loss_from_stop_loss_price(self):
+        """Should read stop_loss.price directly (resolved absolute price)."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
-                "stop_loss": {"initial": 10.0},
+                "stop_loss": {"price": 5990.0},
             },
         }
         result = transform_target_fields(trade)
@@ -326,12 +326,12 @@ class TestTransformTargetFields:
         assert result["price_profit_target"] == 6962.19
 
     def test_stop_loss_with_targets(self):
-        """Should use stop_loss.initial for stop and targets[] for profit targets."""
+        """Should use stop_loss.price for stop and targets[] for profit targets."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
             "exit_settings": {
-                "stop_loss": {"initial": 15.0},
+                "stop_loss": {"price": 5985.0},
                 "targets": [
                     {
                         "points": 10.0,

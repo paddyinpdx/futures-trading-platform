@@ -275,7 +275,9 @@ def _make_trade_row(
     """Create a minimal TradeRow-like dict for testing."""
     exit_settings: dict = {}
     if stop_loss_points is not None:
-        exit_settings["stop_loss"] = {"initial": stop_loss_points}
+        is_long = direction in ("long", "bullish")
+        stop_price = entry_price - stop_loss_points if is_long else entry_price + stop_loss_points
+        exit_settings["stop_loss"] = {"price": stop_price}
     if remainder_points is not None:
         exit_settings["targets"] = [
             {

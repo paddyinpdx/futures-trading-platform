@@ -362,16 +362,10 @@ class TradeMonitoringService:
                     context_time = current_timestamp
                     trade_logger = TradeLogger(self.repos)
 
-                    # Check stop_loss — read absolute price, fall back to
-                    # computing from initial for old trades
+                    # Check stop_loss — read resolved absolute price
                     stop_price: float | None = None
-                    if exit_settings.stop_loss:
-                        if exit_settings.stop_loss.price is not None:
-                            stop_price = exit_settings.stop_loss.price
-                        elif exit_settings.stop_loss.initial is not None:
-                            pts = exit_settings.stop_loss.initial
-                            is_long = direction in ("long", "bullish")
-                            stop_price = entry_price - pts if is_long else entry_price + pts
+                    if exit_settings.stop_loss and exit_settings.stop_loss.price is not None:
+                        stop_price = exit_settings.stop_loss.price
                     if stop_price is not None:
                         stop_result = check_stop_loss(
                             stop_price=stop_price,
