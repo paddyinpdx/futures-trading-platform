@@ -89,7 +89,7 @@ class TestResolveExitSettingsFromConfig:
             ),
             take_profit=TakeProfitSettings(
                 min_level_distance_points=20.0,
-                key_level=KeyLevelSettings(enabled=True, quantity=3),
+                key_level=KeyLevelSettings(enabled=True, max_targets=3, distribution=[30, 60, 10]),
                 remainder=RemainderSettings(enabled=True, points=40.0),
             ),
         )
@@ -99,7 +99,8 @@ class TestResolveExitSettingsFromConfig:
         assert "take_profit" in result
         assert result["take_profit"]["min_level_distance_points"] == 20.0
         assert result["take_profit"]["key_level"]["enabled"] is True
-        assert result["take_profit"]["key_level"]["quantity"] == 3
+        assert result["take_profit"]["key_level"]["max_targets"] == 3
+        assert result["take_profit"]["key_level"]["distribution"] == [30, 60, 10]
         assert result["take_profit"]["remainder"]["enabled"] is True
         assert result["take_profit"]["remainder"]["points"] == 40.0
         assert result["stop_loss"]["tighter"]["enabled"] is True
@@ -135,7 +136,7 @@ class TestResolveExitSettingsFromConfig:
             ),
             take_profit=TakeProfitSettings(
                 min_level_distance_points=20.0,
-                key_level=KeyLevelSettings(enabled=True, quantity=3),
+                key_level=KeyLevelSettings(enabled=True, max_targets=3, distribution=[30, 60, 10]),
                 remainder=RemainderSettings(enabled=True, points=40.0),
             ),
             ema_exit=EMAExitSettings(
@@ -182,7 +183,7 @@ class TestResolveExitSettingsFromConfig:
             },
             "take_profit": {
                 "min_level_distance_points": 20.0,
-                "key_level": {"enabled": True, "quantity": 3},
+                "key_level": {"enabled": True, "max_targets": 3, "distribution": [30, 60, 10]},
                 "remainder": {"enabled": True, "points": 40.0},
             },
         }
@@ -400,7 +401,11 @@ class TestResolveExitSettings:
                         },
                         "take_profit": {
                             "min_level_distance_points": 20.0,
-                            "key_level": {"enabled": True, "quantity": 3},
+                            "key_level": {
+                                "enabled": True,
+                                "max_targets": 3,
+                                "distribution": [30, 60, 10],
+                            },
                             "remainder": {"enabled": True, "points": 40.0},
                         },
                         "ema_exit": {

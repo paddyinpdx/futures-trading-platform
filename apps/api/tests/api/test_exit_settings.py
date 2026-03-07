@@ -89,7 +89,7 @@ class TestProfileWithExitSettings:
                 },
                 "take_profit": {
                     "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
+                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
                     "remainder": {"enabled": True, "points": 40.0},
                 },
             },
@@ -286,7 +286,7 @@ class TestExitSettingsIntegration:
                 },
                 "take_profit": {
                     "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
+                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
                 },
             },
         )
@@ -392,7 +392,7 @@ class TestShortPositionExitSettings:
                 },
                 "take_profit": {
                     "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
+                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
                     "remainder": {"enabled": True, "points": 40.0},
                 },
             },
@@ -463,7 +463,7 @@ class TestShortPositionExitSettings:
                 },
                 "take_profit": {
                     "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "quantity": 3},
+                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
                     "remainder": {"enabled": True, "points": 40.0},
                 },
                 "ema_exit": {
@@ -531,7 +531,7 @@ class TestShortPositionExitSettings:
                         },
                         "take_profit": {
                             "min_level_distance_points": 15.0,
-                            "key_level": {"enabled": True, "quantity": 2},
+                            "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
                             "remainder": {"enabled": True, "points": 25.0},
                         },
                     },

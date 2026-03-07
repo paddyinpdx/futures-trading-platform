@@ -243,7 +243,27 @@ class KeyLevelSettings(BaseModel):
     """Key level take profit sub-settings within TakeProfitSettings."""
 
     enabled: bool = False
-    quantity: int = Field(1, ge=1, description="Exact contracts to close at key level")
+    max_targets: int = Field(1, ge=1, le=5, description="Max key level targets to resolve")
+    distribution: list[int] = Field(
+        default=[100],
+        description="Percentage distribution per target position (must sum to 100)",
+    )
+    min_target_spacing: float = Field(
+        15.0, ge=5.0, description="Min points between consecutive targets (MES baseline)"
+    )
+
+    @model_validator(mode="after")
+    def validate_distribution(self) -> "KeyLevelSettings":
+        if len(self.distribution) != self.max_targets:
+            msg = f"distribution length ({len(self.distribution)}) must equal max_targets ({self.max_targets})"
+            raise ValueError(msg)
+        if any(v <= 0 for v in self.distribution):
+            msg = "all distribution values must be positive"
+            raise ValueError(msg)
+        if sum(self.distribution) != 100:
+            msg = f"distribution must sum to 100, got {sum(self.distribution)}"
+            raise ValueError(msg)
+        return self
 
 
 class RemainderSettings(BaseModel):

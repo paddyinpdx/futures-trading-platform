@@ -2,7 +2,7 @@
 Unit tests for key level take profit resolution and level tier system.
 
 Tests:
-- resolve_key_level_target() — finds best structural level ahead of trade
+- resolve_key_level_targets() — finds best structural level ahead of trade
 - check_congestion() — tier-aware level congestion detection
 - is_level_fresh_for_date() — RTH day-shift freshness semantics
 - Tier classification, cluster promotion, FVG boundary injection
@@ -11,7 +11,11 @@ Tests:
 from datetime import date, datetime, timezone
 
 from domain.types import LevelLookupDict
-from services.trading._key_level_tp import resolve_key_level_target
+from services.trading._key_level_tp import (
+    compute_remainder_points,
+    distribute_contracts,
+    resolve_key_level_targets,
+)
 from services.trading._level_tiers import (
     build_opposing_candidates,
     calculate_zone_health,
@@ -201,36 +205,33 @@ class TestResolveLongTrade:
             "prior_rth_high": _make_level(6050.0),
             "settlement": _make_level(6070.0),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
-        assert result["level_price"] == 6050.0
-        assert result["target_price"] == 6050.0
-        assert result["target_points"] == 20.0
-        assert result["quantity"] == 1
-        assert result["tier"] == 2  # prior_rth_high is Tier 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[0]["level_price"] == 6050.0
+        assert result[0]["target_price"] == 6050.0
+        assert result[0]["target_points"] == 20.0
+        assert result[0]["tier"] == 2  # prior_rth_high is Tier 2
 
     def test_ignores_levels_below_entry(self):
         levels = {
             "prior_rth_low": _make_level(6010.0),
             "settlement": _make_level(6020.0),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_min_profit_filter(self):
         """Levels closer than min_profit_points should be skipped."""
@@ -238,16 +239,15 @@ class TestResolveLongTrade:
             "prior_rth_high": _make_level(6033.0),  # Only 3 pts away
             "settlement": _make_level(6060.0),  # 30 pts away
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "settlement"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "settlement"
 
     def test_fvg_boundary_as_target(self):
         """FVG zone boundaries should be eligible as Tier 2 targets."""
@@ -255,18 +255,17 @@ class TestResolveLongTrade:
             "on_high": _make_level(6080.0),  # Tier 3, farther away
         }
         zones = [_make_zone("supply", 6055.0, 6050.0)]  # bottom = 6050, nearer
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
-        assert result is not None
-        assert result["level_name"] == "fvg_supply_bottom_6050.0"
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "fvg_supply_bottom_6050.0"
+        assert result[0]["tier"] == 2
 
 
 # =============================================================================
@@ -282,49 +281,46 @@ class TestResolveShortTrade:
             "prior_rth_low": _make_level(6010.0),
             "on_low": _make_level(5990.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="short",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_low"
-        assert result["level_price"] == 6010.0
-        assert result["target_price"] == 6010.0
-        assert result["target_points"] == 20.0
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_low"
+        assert result[0]["level_price"] == 6010.0
+        assert result[0]["target_price"] == 6010.0
+        assert result[0]["target_points"] == 20.0
 
     def test_ignores_levels_above_entry(self):
         levels = {
             "prior_rth_high": _make_level(6050.0),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="short",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_bearish_direction_alias(self):
         """'bearish' should work the same as 'short'."""
         levels = {
             "prior_rth_low": _make_level(6010.0),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="bearish",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_low"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_low"
 
 
 # =============================================================================
@@ -341,17 +337,16 @@ class TestTierOverride:
             "prior_rth_high": _make_level(6048.0),  # Tier 2, 18 pts away (nearest)
             "D8EMA": _make_level(6051.0),  # Tier 1, 21 pts away (within 5 pts of nearest)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "D8EMA"
-        assert result["tier"] == 1
+        assert len(result) > 0
+        assert result[0]["level_name"] == "D8EMA"
+        assert result[0]["tier"] == 1
 
     def test_nearest_wins_when_tier_override_too_far(self):
         """Tier 1 should NOT override if it's more than 5 pts from nearest."""
@@ -359,17 +354,16 @@ class TestTierOverride:
             "prior_rth_high": _make_level(6048.0),  # Tier 2, 18 pts away
             "D8EMA": _make_level(6060.0),  # Tier 1, 30 pts away (12 pts from nearest)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[0]["tier"] == 2
 
     def test_tier1_beats_tier3_within_range(self):
         """Tier 1 (daily MA) beats Tier 3 (VWAP) when close."""
@@ -377,17 +371,16 @@ class TestTierOverride:
             "rvw_w": _make_level(6048.0),  # Tier 3
             "D21EMA": _make_level(6051.0),  # Tier 1, within 5 pts
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "D21EMA"
-        assert result["tier"] == 1
+        assert len(result) > 0
+        assert result[0]["level_name"] == "D21EMA"
+        assert result[0]["tier"] == 1
 
 
 # =============================================================================
@@ -409,32 +402,30 @@ class TestLevelFreshness:
         levels = {
             "poc": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "poc"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "poc"
 
     def test_fresh_poc_is_eligible(self):
         """poc from today should be included."""
         levels = {
             "poc": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "poc"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "poc"
 
     # --- Non-prior-day levels (stale if from yesterday) ---
 
@@ -443,47 +434,44 @@ class TestLevelFreshness:
         levels = {
             "rvw_w": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_fresh_d8ema_is_eligible(self):
         """D8EMA from today should be included."""
         levels = {
             "D8EMA": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "D8EMA"
-        assert result["tier"] == 1
+        assert len(result) > 0
+        assert result[0]["level_name"] == "D8EMA"
+        assert result[0]["tier"] == 1
 
     def test_stale_d200ema_is_skipped(self):
         """D200SMA from 6 days ago should be excluded (the original bug scenario)."""
         levels = {
             "D200SMA": _make_level(6050.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     # --- Tier 2: Key structural levels ---
 
@@ -494,16 +482,15 @@ class TestLevelFreshness:
                 6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
 
     def test_fresh_prior_rth_high_is_eligible(self):
         """prior_rth_high from today should be included."""
@@ -512,16 +499,15 @@ class TestLevelFreshness:
                 6050.0, dt=datetime(2026, 2, 18, 9, 30, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
 
     def test_settlement_from_prev_trading_day_is_fresh(self):
         """settlement from yesterday (prev trading day) is fresh — day-shift semantics."""
@@ -530,16 +516,15 @@ class TestLevelFreshness:
                 6050.0, dt=datetime(2026, 2, 17, 20, 0, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "settlement"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "settlement"
 
     # --- Tier 3/4: VWAPs (the bug that triggered this fix) ---
 
@@ -548,31 +533,29 @@ class TestLevelFreshness:
         levels = {
             "rvw_d": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_fresh_rvw_d_is_eligible(self):
         """rvw_d from today should be included."""
         levels = {
             "rvw_d": _make_level(6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "rvw_d"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "rvw_d"
 
     def test_stale_rvw_dalt_is_skipped(self):
         """rvw_dalt from yesterday should be excluded."""
@@ -581,45 +564,42 @@ class TestLevelFreshness:
                 6010.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="short",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_stale_rvw_w_is_skipped(self):
         """rvw_w (weekly VWAP) from 6 days ago — the original bug scenario."""
         levels = {
             "rvw_w": _make_level(6050.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_stale_2dvw_is_skipped(self):
         """2dvw from yesterday should be excluded."""
         levels = {
             "2dvw": _make_level(6050.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     # --- FVG boundaries: exempt from freshness ---
 
@@ -629,17 +609,16 @@ class TestLevelFreshness:
         # Zone from yesterday — boundary should still be included
         old_dt = datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
         zones = [_make_zone("supply", 6055.0, 6050.0, dt=old_dt)]
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
-        assert result is not None
-        assert result["level_name"] == "fvg_supply_bottom_6050.0"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "fvg_supply_bottom_6050.0"
 
     # --- Edge cases: levels without created_at pass through (permissive) ---
 
@@ -648,30 +627,28 @@ class TestLevelFreshness:
         levels: dict = {
             "prior_rth_high": {"price": 6050.0, "display_name": "Prior RTH High", "ticker": "MES"},
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
 
     def test_plain_float_level_not_affected(self):
         """Plain float levels (not dicts) bypass freshness check entirely."""
         levels: dict = {"prior_rth_high": 6050.0}
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
 
     # --- Mixed scenarios: stale + fresh levels ---
 
@@ -685,16 +662,15 @@ class TestLevelFreshness:
                 6050.0, dt=datetime(2026, 2, 18, 9, 30, 0, tzinfo=timezone.utc)
             ),  # Fresh
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"  # rvw_w (stale) skipped
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"  # rvw_w (stale) skipped
 
     def test_all_non_prior_day_levels_stale_returns_none(self):
         """When every non-prior-day level is stale, no target can be resolved."""
@@ -704,15 +680,14 @@ class TestLevelFreshness:
             "rvw_d": _make_level(6070.0, dt=stale_dt),
             "on_high": _make_level(6080.0, dt=stale_dt),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_rth_level_survives_when_others_stale(self):
         """RTH levels from prev trading day stay fresh when other levels are stale."""
@@ -723,16 +698,15 @@ class TestLevelFreshness:
             "rvw_d": _make_level(6070.0, dt=stale_dt),
             "on_high": _make_level(6080.0, dt=stale_dt),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
 
     def test_fvg_survives_when_all_non_rth_levels_stale(self):
         """FVG boundary is used when all non-RTH regular levels are stale."""
@@ -742,17 +716,16 @@ class TestLevelFreshness:
             "on_high": _make_level(6060.0, dt=stale_dt),
         }
         zones = [_make_zone("supply", 6055.0, 6050.0, dt=stale_dt)]
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
-        assert result is not None
-        assert result["level_name"] == "fvg_supply_bottom_6050.0"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "fvg_supply_bottom_6050.0"
 
 
 # =============================================================================
@@ -764,30 +737,28 @@ class TestEdgeCases:
     """Tests for edge cases and boundary conditions."""
 
     def test_no_levels_returns_none(self):
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels={},
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_all_levels_within_min_profit_returns_none(self):
         levels = {
             "prior_rth_high": _make_level(6032.0),  # Only 2 pts away
             "settlement": _make_level(6034.0),  # Only 4 pts away
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_ineligible_levels_are_excluded(self):
         """Intraday MAs and unknown levels should be skipped."""
@@ -795,46 +766,43 @@ class TestEdgeCases:
             "5m8EMA": _make_level(6050.0),
             "random_level": _make_level(6060.0),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_level_at_exact_entry_price_excluded(self):
         """Level at exactly entry price should not be considered 'ahead'."""
         levels = {
             "prior_rth_high": _make_level(6030.0),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_bullish_direction_alias(self):
         """'bullish' should work the same as 'long'."""
         levels = {
             "prior_rth_high": _make_level(6050.0),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="bullish",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
 
 
 # =============================================================================
@@ -856,21 +824,20 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
         zone["health"] = 0.5  # 50% health -> adjustment = 10 * 0.5 = 5 pts
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
-        assert result["level_name"] == "fvg_supply_bottom_6010.0"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "fvg_supply_bottom_6010.0"
         # target = 6010 + (1 - 0.5) * 10 = 6015
-        assert result["target_price"] == 6015.0
-        assert result["target_points"] == 15.0
-        assert result["zone_health"] == 0.5
+        assert result[0]["target_price"] == 6015.0
+        assert result[0]["target_points"] == 15.0
+        assert result[0]["zone_health"] == 0.5
 
     def test_short_demand_zone_50pct_health(self):
         """Short trade, demand zone at 50% health -> target moves half-depth into zone."""
@@ -878,21 +845,20 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("demand", top=5990.0, bottom=5980.0)
         zone["health"] = 0.5
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="short",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
-        assert result["level_name"] == "fvg_demand_top_5990.0"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "fvg_demand_top_5990.0"
         # target = 5990 - (1 - 0.5) * 10 = 5985
-        assert result["target_price"] == 5985.0
-        assert result["target_points"] == 15.0
-        assert result["zone_health"] == 0.5
+        assert result[0]["target_price"] == 5985.0
+        assert result[0]["target_points"] == 15.0
+        assert result[0]["zone_health"] == 0.5
 
     def test_full_health_no_adjustment(self):
         """Zone at 100% health -> no adjustment, target stays at boundary."""
@@ -900,19 +866,18 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
         zone["health"] = 1.0  # Full health -> no adjustment
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
-        assert result["level_name"] == "fvg_supply_bottom_6010.0"
-        assert result["target_price"] == 6010.0
-        assert "zone_health" not in result  # No health key when no adjustment
+        assert len(result) > 0
+        assert result[0]["level_name"] == "fvg_supply_bottom_6010.0"
+        assert result[0]["target_price"] == 6010.0
+        assert "zone_health" not in result[0]  # No health key when no adjustment
 
     def test_zero_health_full_depth_adjustment(self):
         """Zone at 0% health -> target moves full zone depth past boundary."""
@@ -920,20 +885,19 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
         zone["health"] = 0.0
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
+        assert len(result) > 0
         # target = 6010 + (1 - 0.0) * 10 = 6020 (full depth)
-        assert result["target_price"] == 6020.0
-        assert result["target_points"] == 20.0
-        assert result["zone_health"] == 0.0
+        assert result[0]["target_price"] == 6020.0
+        assert result[0]["target_points"] == 20.0
+        assert result[0]["zone_health"] == 0.0
 
     def test_far_edge_no_adjustment(self):
         """Supply zone top boundary (far edge) for long -> no health adjustment."""
@@ -942,20 +906,19 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("supply", top=6015.0, bottom=6002.0)
         zone["health"] = 0.3
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="long",
             min_profit_points=1.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
+        assert len(result) > 0
         # bottom_6002 is 2pts away, top_6015 is 15pts away
         # Bottom is near edge (supply+bottom+long=opposing near) -> adjusts
-        assert result["level_name"] == "fvg_supply_bottom_6002.0"
-        assert result["zone_health"] == 0.3
+        assert result[0]["level_name"] == "fvg_supply_bottom_6002.0"
+        assert result[0]["zone_health"] == 0.3
 
     def test_demand_zone_for_long_no_adjustment(self):
         """Demand zone boundaries for a long trade are not opposing -> no adjustment."""
@@ -963,19 +926,18 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("demand", top=6020.0, bottom=6010.0)
         zone["health"] = 0.3  # Would be adjusted if opposing, but demand isn't opposing for long
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
+        assert len(result) > 0
         # Demand zone boundaries above for long: not opposing -> no health adjustment
-        assert result["target_price"] == 6010.0  # Stays at boundary
-        assert "zone_health" not in result
+        assert result[0]["target_price"] == 6010.0  # Stays at boundary
+        assert "zone_health" not in result[0]
 
     def test_no_health_key_no_adjustment(self):
         """Zones without 'health' key -> no adjustment (live mode fallback)."""
@@ -983,18 +945,17 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("supply", top=6020.0, bottom=6010.0)
         # No zone["health"] = ... -> no adjustment
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
-        assert result["target_price"] == 6010.0
-        assert "zone_health" not in result
+        assert len(result) > 0
+        assert result[0]["target_price"] == 6010.0
+        assert "zone_health" not in result[0]
 
     def test_short_supply_zone_no_adjustment(self):
         """Supply zone for short trade is not opposing -> no health adjustment."""
@@ -1002,19 +963,18 @@ class TestZoneHealthAdjustment:
         zone = _make_zone("supply", top=5990.0, bottom=5980.0)
         zone["health"] = 0.3
 
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6000.0,
             direction="short",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=[zone],
         )
-        assert result is not None
+        assert len(result) > 0
         # Supply zone below for short: top is near, but supply is not opposing for short
-        assert result["target_price"] == 5990.0
-        assert "zone_health" not in result
+        assert result[0]["target_price"] == 5990.0
+        assert "zone_health" not in result[0]
 
 
 # =============================================================================
@@ -1945,17 +1905,16 @@ class TestResolveComplexScenarios:
             "on_high": _make_level(6050.0),  # Tier 3
             "rvw_w": _make_level(6053.0),  # Tier 3, 3 pts from on_high -> cluster
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "on_high"  # Nearest in cluster
-        assert result["tier"] == 2  # Promoted
+        assert len(result) > 0
+        assert result[0]["level_name"] == "on_high"  # Nearest in cluster
+        assert result[0]["tier"] == 2  # Promoted
 
     def test_tier1_overrides_promoted_cluster(self):
         """Tier 1 within 5 pts of nearest should override promoted cluster."""
@@ -1964,17 +1923,16 @@ class TestResolveComplexScenarios:
             "rvw_w": _make_level(6051.0),  # Tier 3, 3 pts from on_high -> cluster -> Tier 2
             "D8EMA": _make_level(6052.0),  # Tier 1, within 5 pts of nearest (4 pts)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "D8EMA"
-        assert result["tier"] == 1
+        assert len(result) > 0
+        assert result[0]["level_name"] == "D8EMA"
+        assert result[0]["tier"] == 1
 
     def test_all_four_tiers_present(self):
         """With all tiers present, tier 1 within override range wins."""
@@ -1984,17 +1942,16 @@ class TestResolveComplexScenarios:
             "prior_rth_high": _make_level(6048.0),  # Tier 2
             "D8EMA": _make_level(6050.0),  # Tier 1, 5 pts from nearest (within override)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "D8EMA"
-        assert result["tier"] == 1
+        assert len(result) > 0
+        assert result[0]["level_name"] == "D8EMA"
+        assert result[0]["tier"] == 1
 
     def test_all_four_tiers_tier1_too_far(self):
         """Tier 1 too far — cluster promotion determines winner.
@@ -2008,17 +1965,16 @@ class TestResolveComplexScenarios:
             "prior_rth_high": _make_level(6048.0),  # Tier 2
             "D8EMA": _make_level(6060.0),  # Tier 1, 15 pts from nearest — too far
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "on_high"  # Nearest, promoted to T2 via cluster
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "on_high"  # Nearest, promoted to T2 via cluster
+        assert result[0]["tier"] == 2
 
     def test_only_fvg_zones_as_targets(self):
         """When all levels are ineligible, FVG zones should still resolve."""
@@ -2027,50 +1983,47 @@ class TestResolveComplexScenarios:
             "random": _make_level(6060.0),
         }
         zones = [_make_zone("supply", 6055.0, 6050.0)]
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
-        assert result is not None
-        assert result["level_name"] == "fvg_supply_bottom_6050.0"
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "fvg_supply_bottom_6050.0"
+        assert result[0]["tier"] == 2
 
     def test_short_trade_with_fvg_demand_zone(self):
         """Short trade should target FVG demand zone below."""
         levels: dict = {"prior_rth_high": _make_level(6050.0)}  # Above, ignored for short
         zones = [_make_zone("demand", 6015.0, 6010.0)]
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="short",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
-        assert result is not None
-        assert "fvg_demand" in result["level_name"]
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert "fvg_demand" in result[0]["level_name"]
+        assert result[0]["tier"] == 2
 
     def test_min_profit_skips_fvg_too_close(self):
         """FVG zone boundaries within min_profit should be skipped."""
         levels: dict = {}
         zones = [_make_zone("supply", 6033.0, 6031.0)]  # only 1 pt above entry
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
-        assert result is None
+        assert result == []
 
     def test_tier_override_exactly_at_5pts(self):
         """Tier override at exactly 5.0 pts from nearest should NOT trigger.
@@ -2082,17 +2035,16 @@ class TestResolveComplexScenarios:
             "prior_rth_high": _make_level(6045.0),  # Tier 2, nearest (15 pts from entry)
             "D8EMA": _make_level(6050.0),  # Tier 1, 20 pts from entry (5 pts from nearest)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "D8EMA"  # Override applies at exactly 5 pts
-        assert result["tier"] == 1
+        assert len(result) > 0
+        assert result[0]["level_name"] == "D8EMA"  # Override applies at exactly 5 pts
+        assert result[0]["tier"] == 1
 
     def test_tier_override_at_5_point_1_pts_too_far(self):
         """Tier override at 5.1 pts from nearest should NOT trigger."""
@@ -2100,17 +2052,16 @@ class TestResolveComplexScenarios:
             "prior_rth_high": _make_level(6045.0),  # Tier 2, nearest (15 pts from entry)
             "D8EMA": _make_level(6050.1),  # Tier 1, 20.1 pts from entry (5.1 from nearest)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[0]["tier"] == 2
 
     def test_stale_rvw_w_skipped_but_fresh_one_used(self):
         """Stale rvw_w skipped, but fresh on_high available."""
@@ -2122,30 +2073,15 @@ class TestResolveComplexScenarios:
                 6050.0, dt=datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)
             ),  # Fresh
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "on_high"
-
-    def test_quantity_passed_through(self):
-        """quantity should be stored in the resolved target."""
-        levels = {"prior_rth_high": _make_level(6050.0)}
-        result = resolve_key_level_target(
-            levels=levels,
-            entry_price=6030.0,
-            direction="long",
-            min_profit_points=5.0,
-            quantity=3,
-            current_date=TODAY,
-        )
-        assert result is not None
-        assert result["quantity"] == 3
+        assert len(result) > 0
+        assert result[0]["level_name"] == "on_high"
 
     def test_multiple_fvg_zones_nearest_picked(self):
         """With multiple FVG zones, nearest boundary should be picked."""
@@ -2154,17 +2090,16 @@ class TestResolveComplexScenarios:
             _make_zone("supply", 6060.0, 6055.0),  # farther
             _make_zone("supply", 6045.0, 6040.0),  # nearer
         ]
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             zones=zones,
         )
-        assert result is not None
-        assert result["level_price"] == 6040.0  # bottom of nearer zone
+        assert len(result) > 0
+        assert result[0]["level_price"] == 6040.0  # bottom of nearer zone
 
 
 # =============================================================================
@@ -2386,17 +2321,16 @@ class TestKLTPWithDayShiftedLevels:
                 6050.0, dt=datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
-        assert result["target_points"] == 20.0
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[0]["target_points"] == 20.0
 
     def test_settlement_as_tp_from_prev_day(self):
         """Settlement from prev day resolves as TP target."""
@@ -2405,17 +2339,16 @@ class TestKLTPWithDayShiftedLevels:
                 6010.0, dt=datetime(2026, 2, 17, 22, 0, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="short",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is not None
-        assert result["level_name"] == "settlement"
-        assert result["target_points"] == 20.0
+        assert len(result) > 0
+        assert result[0]["level_name"] == "settlement"
+        assert result[0]["target_points"] == 20.0
 
     def test_prior_halfback_from_two_days_ago_excluded(self):
         """prior_halfback from 2 days ago → stale, not a valid target."""
@@ -2424,15 +2357,14 @@ class TestKLTPWithDayShiftedLevels:
                 6050.0, dt=datetime(2026, 2, 16, 22, 0, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
         )
-        assert result is None
+        assert result == []
 
     def test_friday_rth_high_as_target_on_monday(self):
         """Friday's RTH high resolves as TP on Monday (weekend transition)."""
@@ -2442,16 +2374,15 @@ class TestKLTPWithDayShiftedLevels:
                 6050.0, dt=datetime(2026, 2, 20, 22, 0, 0, tzinfo=timezone.utc)
             ),
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=monday,
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
 
 
 # =============================================================================
@@ -2787,18 +2718,17 @@ class TestMnqTierOverride:
             "prior_rth_high": _make_mnq_level(22048.0),  # Tier 2, nearest
             "D8EMA": _make_mnq_level(22060.0),  # Tier 1, 12 pts from nearest (< 12.5)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=22030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             ticker="MNQ",
         )
-        assert result is not None
-        assert result["level_name"] == "D8EMA"
-        assert result["tier"] == 1
+        assert len(result) > 0
+        assert result[0]["level_name"] == "D8EMA"
+        assert result[0]["tier"] == 1
 
     def test_mnq_tier_override_beyond_12_5_pts_no_override(self):
         """MNQ Tier 1 beyond 12.5 pts of nearest should NOT override."""
@@ -2806,18 +2736,17 @@ class TestMnqTierOverride:
             "prior_rth_high": _make_mnq_level(22048.0),  # Tier 2, nearest
             "D8EMA": _make_mnq_level(22062.0),  # Tier 1, 14 pts from nearest (> 12.5)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=22030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             ticker="MNQ",
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[0]["tier"] == 2
 
     def test_mes_tier_override_at_same_distance_no_override(self):
         """Same 12-pt gap on MES should NOT override (only 5 pts allowed)."""
@@ -2825,18 +2754,17 @@ class TestMnqTierOverride:
             "prior_rth_high": _make_level(6048.0),  # Tier 2, nearest
             "D8EMA": _make_level(6060.0),  # Tier 1, 12 pts from nearest (> 5)
         }
-        result = resolve_key_level_target(
+        result = resolve_key_level_targets(
             levels=levels,
             entry_price=6030.0,
             direction="long",
             min_profit_points=5.0,
-            quantity=1,
             current_date=TODAY,
             ticker="MES",
         )
-        assert result is not None
-        assert result["level_name"] == "prior_rth_high"
-        assert result["tier"] == 2
+        assert len(result) > 0
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[0]["tier"] == 2
 
 
 class TestMnqZoneHealth:
@@ -2870,3 +2798,395 @@ class TestMnqZoneHealth:
         mnq_health, _ = calculate_zone_health(22012.5, 22000.0, zone_created, [], ticker="MNQ")
         assert mes_health == 1.0
         assert mnq_health == 1.0
+
+
+class TestDistributeContracts:
+    """Tests for distribute_contracts() — ceil-then-reduce quantity distribution."""
+
+    def test_default_single_target(self):
+        """Single target with [100] gets all contracts."""
+        assert distribute_contracts(12, [100], 1) == [12]
+
+    def test_30_60_10_exact_fit(self):
+        """[30, 60, 10] with 10 contracts: ceil gives exact fit."""
+        # ceil(3.0)=3, ceil(6.0)=6, ceil(1.0)=1 → 10, no reduce needed
+        assert distribute_contracts(10, [30, 60, 10], 3) == [3, 6, 1]
+
+    def test_30_60_10_needs_reduce(self):
+        """[30, 60, 10] with 12 contracts: ceil overshoots, reduce largest."""
+        # ceil(3.6)=4, ceil(7.2)=8, ceil(1.2)=2 → 14, reduce 8→6
+        assert distribute_contracts(12, [30, 60, 10], 3) == [4, 6, 2]
+
+    def test_fewer_found_than_distribution(self):
+        """Only 2 levels found with 3-element distribution: uses first 2 entries."""
+        # ceil(30% of 12)=4, ceil(60% of 12)=8 → 12, exact
+        assert distribute_contracts(12, [30, 60, 10], 2) == [4, 8]
+
+    def test_single_found_of_three(self):
+        """Only 1 level found with 3-element distribution: uses first entry."""
+        # ceil(30% of 12) = 4
+        assert distribute_contracts(12, [30, 60, 10], 1) == [4]
+
+    def test_small_qty_drops_zero_targets(self):
+        """With 2 contracts, some targets reduce to 0 and get dropped."""
+        result = distribute_contracts(2, [30, 60, 10], 3)
+        assert sum(result) <= 2
+        assert all(q > 0 for q in result)
+
+    def test_single_contract(self):
+        """1 contract: only one target can get it."""
+        result = distribute_contracts(1, [30, 60, 10], 3)
+        assert result == [1]
+
+    def test_zero_contracts_returns_empty(self):
+        """0 contracts returns empty list."""
+        assert distribute_contracts(0, [30, 60, 10], 3) == []
+
+    def test_zero_found_returns_empty(self):
+        """0 levels found returns empty list."""
+        assert distribute_contracts(12, [30, 60, 10], 0) == []
+
+    def test_five_contracts_30_60_10(self):
+        """5 contracts with [30, 60, 10]."""
+        # ceil(1.5)=2, ceil(3.0)=3, ceil(0.5)=1 → 6, reduce 3→2
+        assert distribute_contracts(5, [30, 60, 10], 3) == [2, 2, 1]
+
+    def test_three_contracts_30_60_10(self):
+        """3 contracts with [30, 60, 10]."""
+        # ceil(0.9)=1, ceil(1.8)=2, ceil(0.3)=1 → 4, reduce 2→1
+        result = distribute_contracts(3, [30, 60, 10], 3)
+        assert sum(result) == 3
+        assert all(q > 0 for q in result)
+
+    def test_even_split(self):
+        """[50, 50] distributes evenly."""
+        assert distribute_contracts(10, [50, 50], 2) == [5, 5]
+
+    def test_sum_never_exceeds_initial(self):
+        """Sum of distributed quantities never exceeds initial_qty."""
+        for qty in range(1, 20):
+            result = distribute_contracts(qty, [30, 60, 10], 3)
+            assert sum(result) <= qty
+
+
+class TestComputeRemainderPoints:
+    """Tests for compute_remainder_points() — remainder anchoring to last KL target."""
+
+    # =========================================================================
+    # BASIC ANCHORING
+    # =========================================================================
+
+    def test_no_kl_targets_anchors_to_entry(self):
+        """With no KL targets, remainder is just pts from entry (open)."""
+        assert compute_remainder_points(40.0, []) == 40.0
+
+    def test_single_kl_target_anchors_to_it(self):
+        """Remainder anchors past the single KL target."""
+        assert compute_remainder_points(40.0, [30.0]) == 70.0
+
+    def test_multiple_kl_targets_anchors_to_furthest(self):
+        """Remainder anchors past the furthest KL target, not the nearest."""
+        assert compute_remainder_points(40.0, [20.0, 35.0, 65.0]) == 105.0
+
+    def test_two_kl_targets(self):
+        """Remainder anchors past the second of two KL targets."""
+        assert compute_remainder_points(40.0, [25.0, 50.0]) == 90.0
+
+    # =========================================================================
+    # EDGE CASES
+    # =========================================================================
+
+    def test_zero_remainder_points_equals_last_target(self):
+        """0 remainder pts = close exactly at the last target distance."""
+        assert compute_remainder_points(0.0, [30.0]) == 30.0
+
+    def test_small_remainder_points(self):
+        """Small remainder moves just past last target."""
+        assert compute_remainder_points(5.0, [30.0, 50.0]) == 55.0
+
+    def test_large_remainder_points(self):
+        """Large remainder extends well beyond last target."""
+        assert compute_remainder_points(100.0, [20.0]) == 120.0
+
+    def test_single_very_close_target(self):
+        """Target very close to entry still anchors correctly."""
+        assert compute_remainder_points(40.0, [5.0]) == 45.0
+
+    def test_unordered_targets_uses_max(self):
+        """Targets don't need to be sorted — uses max regardless."""
+        assert compute_remainder_points(40.0, [65.0, 20.0, 35.0]) == 105.0
+
+    # =========================================================================
+    # REALISTIC SCENARIOS
+    # =========================================================================
+
+    def test_mes_typical_3_targets(self):
+        """MES with 3 levels at typical distances."""
+        # D8EMA at +22, POC at +38, PDH at +65
+        result = compute_remainder_points(40.0, [22.0, 38.0, 65.0])
+        assert result == 105.0  # 65 + 40 = runner at 105pts
+
+    def test_mes_typical_1_target_found(self):
+        """MES with only 1 level found — remainder closer than 3-target case."""
+        result = compute_remainder_points(40.0, [22.0])
+        assert result == 62.0  # 22 + 40
+
+    def test_spy_typical_distances(self):
+        """SPY-sized distances (smaller than MES)."""
+        result = compute_remainder_points(2.0, [1.5, 3.0])
+        assert result == 5.0  # 3.0 + 2.0
+
+
+class TestTargetBuildingScenarios:
+    """End-to-end scenarios combining distribute_contracts + compute_remainder_points.
+
+    Simulates what trade_service._create_trade() does: resolve targets,
+    distribute contracts, then compute remainder anchor.
+    """
+
+    def _build_targets(
+        self,
+        initial_qty: int,
+        distribution: list[int],
+        kl_target_points: list[float],
+        remainder_points: float,
+    ) -> dict:
+        """Simulate target building from trade_service._create_trade().
+
+        Returns dict with kl_targets (list of {points, qty}), remainder,
+        and summary stats.
+        """
+        num_found = len(kl_target_points)
+        quantities = distribute_contracts(initial_qty, distribution, num_found)
+
+        kl_assignments = []
+        for pts, qty in zip(kl_target_points, quantities, strict=False):
+            kl_assignments.append({"points": pts, "quantity": qty})
+
+        kl_total = sum(a["quantity"] for a in kl_assignments)
+        remainder_abs = compute_remainder_points(remainder_points, kl_target_points)
+        remainder_qty = initial_qty - kl_total  # what's left for remainder
+
+        return {
+            "kl_targets": kl_assignments,
+            "kl_total_qty": kl_total,
+            "remainder_points": remainder_abs,
+            "remainder_qty": remainder_qty,
+            "all_accounted": kl_total + max(remainder_qty, 0) == initial_qty,
+        }
+
+    # =========================================================================
+    # SCENARIO A: All targets found
+    # =========================================================================
+
+    def test_3_contracts_3_targets_all_found(self):
+        """3 contracts, [30,60,10], all 3 levels found → 1/1/1, no remainder."""
+        result = self._build_targets(
+            initial_qty=3,
+            distribution=[30, 60, 10],
+            kl_target_points=[20.0, 40.0, 65.0],
+            remainder_points=40.0,
+        )
+        assert result["kl_total_qty"] == 3
+        assert result["remainder_qty"] == 0  # nothing left
+        assert result["remainder_points"] == 105.0  # 65 + 40 (dead letter)
+        assert result["all_accounted"]
+
+    def test_10_contracts_3_targets_all_found(self):
+        """10 contracts, [30,60,10], all 3 levels found."""
+        result = self._build_targets(
+            initial_qty=10,
+            distribution=[30, 60, 10],
+            kl_target_points=[20.0, 40.0, 65.0],
+            remainder_points=40.0,
+        )
+        assert result["kl_targets"][0]["quantity"] == 3  # 30% of 10
+        assert result["kl_targets"][1]["quantity"] == 6  # 60% of 10
+        assert result["kl_targets"][2]["quantity"] == 1  # 10% of 10
+        assert result["kl_total_qty"] == 10
+        assert result["remainder_qty"] == 0  # all assigned
+
+    # =========================================================================
+    # SCENARIO B: Fewer targets found than max_targets
+    # =========================================================================
+
+    def test_3_contracts_2_of_3_found(self):
+        """3 contracts, [30,60,10], only 2 levels found."""
+        result = self._build_targets(
+            initial_qty=3,
+            distribution=[30, 60, 10],
+            kl_target_points=[20.0, 50.0],
+            remainder_points=40.0,
+        )
+        # distribution[:2] = [30, 60] → ceil(0.9)=1, ceil(1.8)=2 → total=3
+        assert result["kl_total_qty"] == 3
+        assert result["remainder_qty"] == 0
+        assert result["remainder_points"] == 90.0  # 50 + 40
+
+    def test_10_contracts_2_of_3_found(self):
+        """10 contracts, [30,60,10], only 2 levels found."""
+        result = self._build_targets(
+            initial_qty=10,
+            distribution=[30, 60, 10],
+            kl_target_points=[20.0, 50.0],
+            remainder_points=40.0,
+        )
+        # distribution[:2] = [30, 60] → ceil(3.0)=3, ceil(6.0)=6 → total=9
+        assert result["kl_targets"][0]["quantity"] == 3
+        assert result["kl_targets"][1]["quantity"] == 6
+        assert result["kl_total_qty"] == 9
+        assert result["remainder_qty"] == 1  # 1 contract for remainder
+        assert result["remainder_points"] == 90.0  # 50 + 40
+
+    # =========================================================================
+    # SCENARIO C: Only 1 target found
+    # =========================================================================
+
+    def test_3_contracts_1_of_3_found(self):
+        """3 contracts, [30,60,10], only 1 level found → 1 at KL, 2 for remainder."""
+        result = self._build_targets(
+            initial_qty=3,
+            distribution=[30, 60, 10],
+            kl_target_points=[30.0],
+            remainder_points=40.0,
+        )
+        # distribution[:1] = [30] → ceil(0.9)=1
+        assert result["kl_targets"][0]["quantity"] == 1
+        assert result["kl_total_qty"] == 1
+        assert result["remainder_qty"] == 2  # 2 contracts for remainder
+        assert result["remainder_points"] == 70.0  # 30 + 40
+        assert result["all_accounted"]
+
+    def test_10_contracts_1_of_3_found(self):
+        """10 contracts, [30,60,10], only 1 level → 3 at KL, 7 for remainder."""
+        result = self._build_targets(
+            initial_qty=10,
+            distribution=[30, 60, 10],
+            kl_target_points=[30.0],
+            remainder_points=40.0,
+        )
+        # distribution[:1] = [30] → ceil(3.0)=3
+        assert result["kl_targets"][0]["quantity"] == 3
+        assert result["kl_total_qty"] == 3
+        assert result["remainder_qty"] == 7
+        assert result["remainder_points"] == 70.0
+
+    # =========================================================================
+    # SCENARIO D: No targets found
+    # =========================================================================
+
+    def test_3_contracts_no_levels_found(self):
+        """No levels found → all contracts to remainder at entry + pts."""
+        result = self._build_targets(
+            initial_qty=3,
+            distribution=[30, 60, 10],
+            kl_target_points=[],
+            remainder_points=40.0,
+        )
+        assert result["kl_total_qty"] == 0
+        assert result["remainder_qty"] == 3
+        assert result["remainder_points"] == 40.0  # anchored to entry
+        assert result["all_accounted"]
+
+    # =========================================================================
+    # SCENARIO E: Runner via fewer targets
+    # =========================================================================
+
+    def test_3_contracts_2_targets_for_runner(self):
+        """User sets max_targets=2 with 3 contracts to leave 1 runner.
+        distribution=[30,70] → 1 + 2 = 3, no remainder needed."""
+        result = self._build_targets(
+            initial_qty=3,
+            distribution=[30, 70],
+            kl_target_points=[25.0, 50.0],
+            remainder_points=40.0,
+        )
+        # ceil(30%×3)=1, ceil(70%×3)=3 → total 4, reduce 3→2
+        assert result["kl_total_qty"] == 3
+        assert result["remainder_qty"] == 0
+
+    def test_5_contracts_2_targets_leaves_runner(self):
+        """5 contracts, 2 targets [30,70], both found. May leave remainder."""
+        result = self._build_targets(
+            initial_qty=5,
+            distribution=[30, 70],
+            kl_target_points=[25.0, 50.0],
+            remainder_points=40.0,
+        )
+        # ceil(30%×5)=2, ceil(70%×5)=4 → total 6, reduce 4→3
+        assert result["kl_targets"][0]["quantity"] == 2
+        assert result["kl_targets"][1]["quantity"] == 3
+        assert result["kl_total_qty"] == 5
+        assert result["remainder_qty"] == 0
+
+    # =========================================================================
+    # SCENARIO F: Single target distribution
+    # =========================================================================
+
+    def test_single_target_gets_all(self):
+        """max_targets=1, [100] — all contracts at single level."""
+        result = self._build_targets(
+            initial_qty=5,
+            distribution=[100],
+            kl_target_points=[30.0],
+            remainder_points=40.0,
+        )
+        assert result["kl_targets"][0]["quantity"] == 5
+        assert result["kl_total_qty"] == 5
+        assert result["remainder_qty"] == 0
+        assert result["remainder_points"] == 70.0  # dead letter
+
+    def test_single_target_no_level_found(self):
+        """max_targets=1, [100], no level found — all to remainder."""
+        result = self._build_targets(
+            initial_qty=5,
+            distribution=[100],
+            kl_target_points=[],
+            remainder_points=40.0,
+        )
+        assert result["kl_total_qty"] == 0
+        assert result["remainder_qty"] == 5
+        assert result["remainder_points"] == 40.0
+
+    # =========================================================================
+    # EDGE CASES
+    # =========================================================================
+
+    def test_1_contract_3_targets_all_found(self):
+        """1 contract can only go to 1 target — rest are dropped."""
+        result = self._build_targets(
+            initial_qty=1,
+            distribution=[30, 60, 10],
+            kl_target_points=[20.0, 40.0, 65.0],
+            remainder_points=40.0,
+        )
+        assert result["kl_total_qty"] == 1
+        assert result["remainder_qty"] == 0
+
+    def test_1_contract_no_levels(self):
+        """1 contract, no levels → entirely to remainder."""
+        result = self._build_targets(
+            initial_qty=1,
+            distribution=[30, 60, 10],
+            kl_target_points=[],
+            remainder_points=40.0,
+        )
+        assert result["kl_total_qty"] == 0
+        assert result["remainder_qty"] == 1
+        assert result["remainder_points"] == 40.0
+
+    def test_contracts_always_accounted_for(self):
+        """Across a range of qtys and found counts, all contracts are accounted."""
+        for qty in range(1, 15):
+            for num_found in range(0, 4):
+                targets = [20.0 + i * 20.0 for i in range(num_found)]
+                result = self._build_targets(
+                    initial_qty=qty,
+                    distribution=[30, 60, 10],
+                    kl_target_points=targets,
+                    remainder_points=40.0,
+                )
+                assert result["all_accounted"], (
+                    f"qty={qty}, found={num_found}: "
+                    f"kl={result['kl_total_qty']}, rem={result['remainder_qty']}"
+                )

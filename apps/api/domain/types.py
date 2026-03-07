@@ -1108,7 +1108,9 @@ class KeyLevelSettingsDict(TypedDict, total=False):
     """Key level sub-settings within TakeProfitSettingsDict."""
 
     enabled: bool
-    quantity: int
+    max_targets: int
+    distribution: list[int]
+    min_target_spacing: float
 
 
 class RemainderSettingsDict(TypedDict, total=False):
@@ -1127,17 +1129,16 @@ class TighterStopSettingsDict(TypedDict, total=False):
 
 
 class ResolvedTargetDict(TypedDict, total=False):
-    """Resolved target stored in trade's exit_settings JSONB under take_profit.key_level.
+    """Level resolved by the KL TP resolver at trade creation.
 
-    At trade creation, profile config (KeyLevelSettingsDict) is resolved into this
-    concrete target with level name, price, and quantity.
+    Contains level information only — quantity is assigned separately
+    by distribute_contracts() in trade_service._create_trade().
     """
 
     level_name: str  # e.g. "prior_rth_high"
     level_price: float  # e.g. 6045.50 (raw boundary price)
     target_price: float  # e.g. 6045.50 (after health adjustment, no offset)
     target_points: float  # e.g. 18.5 (from entry to target)
-    quantity: int  # Exact contracts to close
     tier: int  # 1, 2, or 3
     zone_health: float  # 0.0-1.0, present when FVG target was health-adjusted
 

@@ -17,7 +17,9 @@ export interface EMAExitSettings {
 // Unified take profit settings
 export interface KeyLevelSettings {
   enabled: boolean
-  quantity: number // Exact contracts to close at key level
+  max_targets: number // Max key level targets to resolve (1-5)
+  distribution: number[] // Percentage per target position, must sum to 100
+  min_target_spacing: number // Min points between consecutive targets (MES baseline)
 }
 
 export interface RemainderSettings {

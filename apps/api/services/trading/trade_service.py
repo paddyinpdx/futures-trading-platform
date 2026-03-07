@@ -42,6 +42,7 @@ from domain.types import (
     ParsedTradeAlertDict,
     PartialCloseResultDict,
     PositionPnlUpdateEntryDict,
+    ResolvedTargetDict,
     PositionsPnlUpdateDict,
     QualificationConfigDict,
     StopLossSettingsDict,
@@ -84,7 +85,7 @@ from services.price_provider import PriceProvider
 from services.trading.trade_logger import TradeLogger
 
 # Import private modules (internal use only)
-from ._key_level_tp import resolve_key_level_target
+from ._key_level_tp import compute_remainder_points, distribute_contracts, resolve_key_level_targets
 from ._level_tiers import calculate_zone_health, resample_to_5m_closes
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 from .trade_monitoring_service import (
@@ -2267,7 +2268,7 @@ class TradeService:
         # Build unified targets[] list from take_profit settings
         unified_targets: list[TargetDict] = []
         tp_settings = exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
-        kl_target = None
+        kl_targets: list[ResolvedTargetDict] = []
         if isinstance(tp_settings, dict):
             kl_config = tp_settings.get("key_level")
             if kl_config and isinstance(kl_config, dict) and kl_config.get("enabled"):
@@ -2298,59 +2299,71 @@ class TradeService:
                             zone["health"] = health
 
                 min_distance = float(tp_settings.get("min_level_distance_points", 20.0))
-                kl_quantity = int(kl_config.get("quantity", 1))
+                kl_max_targets = int(kl_config.get("max_targets", 1))
+                kl_distribution = kl_config.get("distribution", [100])
+                kl_spacing = float(kl_config.get("min_target_spacing", 15.0))
                 trading_date = (
                     time_context.current_time.date()
                     if time_context and time_context.current_time
                     else datetime.now(self.tz).date()
                 )
-                kl_target = resolve_key_level_target(
+                kl_targets = resolve_key_level_targets(
                     levels=kl_levels,
                     entry_price=float(entry_price),
                     direction=direction,
                     min_profit_points=min_distance,
-                    quantity=kl_quantity,
                     current_date=trading_date,
                     zones=kl_zones,
                     ticker=ticker,
+                    max_targets=kl_max_targets,
+                    min_target_spacing=kl_spacing,
                 )
-                if kl_target:
-                    level_name = kl_target.get("level_name", "key_level")
-                    # Strip FVG price suffix for clean level identifier
-                    clean_level = _strip_fvg_price_suffix(level_name)
-                    unified_targets.append(
-                        {
-                            "points": float(kl_target["target_points"]),
-                            "quantity": kl_quantity,
-                            "level": clean_level,
-                            "origin": "auto",
-                            "status": "pending",
-                            "level_price": float(
-                                kl_target.get("level_price", kl_target["target_price"])
-                            ),
-                        }
+                if kl_targets:
+                    quantities = distribute_contracts(
+                        initial_qty=trade_quantity,
+                        distribution=kl_distribution,
+                        num_found=len(kl_targets),
                     )
-                    health_str = (
-                        f", zone_health={kl_target['zone_health']:.0%}"
-                        if "zone_health" in kl_target
-                        else ""
-                    )
-                    log_info(
-                        f"Key level TP: {kl_target['level_name']} at "
-                        f"{kl_target['target_price']:.2f} "
-                        f"({kl_target['target_points']:.1f}pts{health_str})"
-                    )
+                    for kl_target, qty in zip(kl_targets, quantities, strict=False):
+                        level_name = kl_target.get("level_name", "key_level")
+                        clean_level = _strip_fvg_price_suffix(level_name)
+                        unified_targets.append(
+                            {
+                                "points": float(kl_target["target_points"]),
+                                "quantity": qty,
+                                "level": clean_level,
+                                "origin": "auto",
+                                "status": "pending",
+                                "level_price": float(
+                                    kl_target.get("level_price", kl_target["target_price"])
+                                ),
+                            }
+                        )
+                        health_str = (
+                            f", zone_health={kl_target['zone_health']:.0%}"
+                            if "zone_health" in kl_target
+                            else ""
+                        )
+                        log_info(
+                            f"Key level TP: {kl_target['level_name']} at "
+                            f"{kl_target['target_price']:.2f} "
+                            f"({kl_target['target_points']:.1f}pts, "
+                            f"qty={qty}{health_str})"
+                        )
                 else:
-                    log_debug("Key level TP: no eligible level found ahead of trade")
+                    log_debug("Key level TP: no eligible levels found ahead of trade")
 
-            # Add remainder target
+            # Add remainder target: anchored to last KL target, or entry if none
             remainder = tp_settings.get("remainder")
             if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
                 raw_pts = remainder.get("points", 40.0)
                 remainder_points = float(raw_pts) if isinstance(raw_pts, (int, float)) else 40.0
+                kl_distances = [
+                    t["points"] for t in unified_targets if t.get("level") != "remainder"
+                ]
                 unified_targets.append(
                     {
-                        "points": remainder_points,
+                        "points": compute_remainder_points(remainder_points, kl_distances),
                         "quantity": 0,  # 0 = all remaining
                         "level": "remainder",
                         "origin": "auto",
@@ -2477,14 +2490,15 @@ class TradeService:
                 if isinstance(static_price, (int, float)):
                     target_price = float(static_price)
 
-        # Key level TP target for logging
+        # Key level TP targets for logging
         kl_tp_info = ""
-        if kl_target:
-            kl_tp_info = (
-                f", KL TP: ${kl_target['target_price']:.2f} "
-                f"({kl_target['level_name']}, {kl_target['target_points']:.1f}pts, "
-                f"qty={kl_target['quantity']})"
-            )
+        if kl_targets:
+            parts = []
+            for t in kl_targets:
+                parts.append(
+                    f"{t['level_name']} @ ${t['target_price']:.2f} ({t['target_points']:.1f}pts)"
+                )
+            kl_tp_info = f", KL TP: {'; '.join(parts)}"
 
         exit_info = ""
         if stop_price:
@@ -2532,16 +2546,19 @@ class TradeService:
             context_time=context_time,
         )
 
-        # Log KL TP target to trade_logs (resolved earlier, deferred until trade exists)
-        if kl_target:
-            await logger.log(
-                trade["id"],
-                f"KL TP: {kl_target['level_name']} @ "
-                f"${kl_target['target_price']:.2f} "
-                f"({kl_target['target_points']:.1f} pts, "
-                f"qty={kl_target['quantity']})",
-                context_time,
-            )
+        # Log KL TP targets to trade_logs (resolved earlier, deferred until trade exists)
+        if kl_targets and unified_targets:
+            level_targets = [
+                t
+                for t in unified_targets
+                if t.get("origin") == "auto" and t.get("level") != "remainder"
+            ]
+            for lt in level_targets:
+                await logger.log(
+                    trade["id"],
+                    f"KL TP: {lt['level']} @ {lt['points']:.1f} pts, qty={lt['quantity']}",
+                    context_time,
+                )
 
         # Log initial EMA state if EMA exit is enabled
         if ema_at_open is not None and ema_exit_settings:

@@ -111,18 +111,6 @@ export function TradingProfiles() {
   const handleSave = async () => {
     if (!selectedProfile || !editedSettings) return
 
-    // Validate take_profit.key_level.quantity < position.quantity when remainder is also enabled
-    const takeProfit = editedSettings.management?.exit_settings?.take_profit
-    if (takeProfit?.key_level?.enabled && takeProfit?.remainder?.enabled) {
-      const positionQty = editedSettings.position?.quantity || 1
-      if ((takeProfit.key_level.quantity ?? 1) >= positionQty) {
-        toast.error(
-          `Key level quantity (${takeProfit.key_level.quantity}) must be less than position quantity (${positionQty}) when remainder is enabled`,
-        )
-        return
-      }
-    }
-
     try {
       // Strip instrument_type from position - it's derived from ticker on the backend
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -1215,7 +1203,13 @@ export function TradingProfiles() {
                                   min_level_distance_points: editedSettings.management.exit_settings
                                     ?.take_profit?.min_level_distance_points ?? 20,
                                   key_level: editedSettings.management.exit_settings?.take_profit
-                                    ?.key_level ?? { enabled: true, quantity: 1 },
+                                    ?.key_level
+                                    ?? {
+                                      enabled: true,
+                                      max_targets: 1,
+                                      distribution: [100],
+                                      min_target_spacing: 15,
+                                    },
                                   remainder: editedSettings.management.exit_settings?.take_profit
                                     ?.remainder ?? { enabled: true, points: 40 },
                                 }
@@ -1278,7 +1272,9 @@ export function TradingProfiles() {
                                     ...tp,
                                     key_level: {
                                       enabled: e.target.checked,
-                                      quantity: tp.key_level?.quantity ?? 1,
+                                      max_targets: tp.key_level?.max_targets ?? 1,
+                                      distribution: tp.key_level?.distribution ?? [100],
+                                      min_target_spacing: tp.key_level?.min_target_spacing ?? 15,
                                     },
                                   },
                                 },
@@ -1288,47 +1284,108 @@ export function TradingProfiles() {
                           />
                           {editedSettings.management.exit_settings.take_profit.key_level?.enabled
                             ? (
-                              <>
-                                <Label path='management.exit_settings.take_profit.key_level'>
-                                  Sell
-                                </Label>
-                                <input
-                                  type='number'
-                                  min='1'
-                                  value={editedSettings.management.exit_settings.take_profit
-                                    .key_level?.quantity ?? 1}
-                                  onChange={(e) => {
-                                    const qty = Math.max(1, parseInt(e.target.value) || 1)
-                                    const tp = editedSettings.management.exit_settings!.take_profit!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        take_profit: {
-                                          ...tp,
-                                          key_level: {
-                                            enabled: true,
-                                            quantity: qty,
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>
-                                  at key level(s)
-                                </span>
-                              </>
+                              <Label path='management.exit_settings.take_profit.key_level'>
+                                Take profit at key levels
+                              </Label>
                             )
                             : (
                               <Label
                                 path='management.exit_settings.take_profit.key_level'
                                 className='text-sm text-muted-foreground/50'
                               >
-                                Sell partial at nearest structural level
+                                Take profit at key levels
                               </Label>
                             )}
                         </div>
+                        {editedSettings.management.exit_settings.take_profit.key_level?.enabled && (
+                          <div className='ml-6 space-y-2'>
+                            <div className='flex items-center gap-2'>
+                              <Label path='management.exit_settings.take_profit.key_level.max_targets'>
+                                <span className='text-sm text-muted-foreground'>Targets:</span>
+                              </Label>
+                              <input
+                                type='number'
+                                min='1'
+                                max='5'
+                                value={editedSettings.management.exit_settings.take_profit
+                                  .key_level?.max_targets ?? 1}
+                                onChange={(e) => {
+                                  const n = Math.max(1, Math.min(5, parseInt(e.target.value) || 1))
+                                  const tp = editedSettings.management.exit_settings!.take_profit!
+                                  const oldDist = tp.key_level?.distribution ?? [100]
+                                  // Build new distribution: keep existing entries, pad or trim
+                                  let newDist: number[]
+                                  if (n === 1) {
+                                    newDist = [100]
+                                  } else if (n === 2) {
+                                    newDist = [30, 70]
+                                  } else if (n === 3) {
+                                    newDist = [30, 60, 10]
+                                  } else if (n === 4) {
+                                    newDist = [20, 40, 30, 10]
+                                  } else {
+                                    newDist = [15, 30, 25, 20, 10]
+                                  }
+                                  // Preserve existing distribution if length matches
+                                  if (oldDist.length === n) newDist = oldDist
+                                  updateManagement({
+                                    exit_settings: {
+                                      ...editedSettings.management.exit_settings,
+                                      take_profit: {
+                                        ...tp,
+                                        key_level: {
+                                          ...tp.key_level!,
+                                          max_targets: n,
+                                          distribution: newDist,
+                                        },
+                                      },
+                                    },
+                                  })
+                                }}
+                                className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                              />
+                              <span className='text-sm text-muted-foreground'>
+                                Distribution:
+                              </span>
+                              <span className='text-sm font-mono'>
+                                {(editedSettings.management.exit_settings.take_profit
+                                  .key_level?.distribution ?? [100]).join('/')}%
+                              </span>
+                            </div>
+                            <div className='flex items-center gap-2'>
+                              <Label path='management.exit_settings.take_profit.key_level.min_target_spacing'>
+                                <span className='text-sm text-muted-foreground'>Min spacing:</span>
+                              </Label>
+                              <input
+                                type='number'
+                                min='5'
+                                step='5'
+                                value={editedSettings.management.exit_settings.take_profit
+                                  .key_level?.min_target_spacing ?? 15}
+                                onChange={(e) => {
+                                  const v = Math.max(5, parseFloat(e.target.value) || 15)
+                                  const tp = editedSettings.management.exit_settings!.take_profit!
+                                  updateManagement({
+                                    exit_settings: {
+                                      ...editedSettings.management.exit_settings,
+                                      take_profit: {
+                                        ...tp,
+                                        key_level: {
+                                          ...tp.key_level!,
+                                          min_target_spacing: v,
+                                        },
+                                      },
+                                    },
+                                  })
+                                }}
+                                className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                              />
+                              <span className='text-sm text-muted-foreground'>
+                                pts between targets
+                              </span>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Remainder */}
                         <div className='flex items-center gap-2'>
@@ -1340,8 +1397,6 @@ export function TradingProfiles() {
                               ?.enabled}
                             onChange={(e) => {
                               const tp = editedSettings.management.exit_settings!.take_profit!
-                              const posQty = editedSettings.position?.quantity || 1
-                              const klQty = tp.key_level?.enabled ? (tp.key_level.quantity ?? 1) : 0
                               updateManagement({
                                 exit_settings: {
                                   ...editedSettings.management.exit_settings,
@@ -1350,8 +1405,6 @@ export function TradingProfiles() {
                                     remainder: {
                                       enabled: e.target.checked,
                                       points: tp.remainder?.points ?? 40,
-                                      quantity: tp.remainder?.quantity
-                                        ?? Math.max(1, posQty - klQty),
                                     },
                                   },
                                 },
@@ -1363,43 +1416,8 @@ export function TradingProfiles() {
                             ? (
                               <>
                                 <Label path='management.exit_settings.take_profit.remainder'>
-                                  Sell
+                                  Close remaining at
                                 </Label>
-                                <input
-                                  type='number'
-                                  min='1'
-                                  step='1'
-                                  value={editedSettings.management.exit_settings.take_profit
-                                    .remainder?.quantity
-                                    ?? Math.max(
-                                      1,
-                                      (editedSettings.position?.quantity || 1)
-                                        - (editedSettings.management.exit_settings.take_profit
-                                            .key_level?.enabled
-                                          ? (editedSettings.management.exit_settings.take_profit
-                                            .key_level.quantity ?? 1)
-                                          : 0),
-                                    )}
-                                  onChange={(e) => {
-                                    const qty = Math.max(1, parseInt(e.target.value) || 1)
-                                    const tp = editedSettings.management.exit_settings!.take_profit!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        take_profit: {
-                                          ...tp,
-                                          remainder: {
-                                            ...tp.remainder!,
-                                            enabled: true,
-                                            quantity: qty,
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>more at</span>
                                 <input
                                   type='number'
                                   min='1'
@@ -1425,7 +1443,9 @@ export function TradingProfiles() {
                                   }}
                                   className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
                                 />
-                                <span className='text-sm text-muted-foreground'>pts from open</span>
+                                <span className='text-sm text-muted-foreground'>
+                                  pts past last target (or open)
+                                </span>
                               </>
                             )
                             : (
@@ -1437,44 +1457,6 @@ export function TradingProfiles() {
                               </Label>
                             )}
                         </div>
-
-                        {/* Runner note */}
-                        {(() => {
-                          const tp = editedSettings.management.exit_settings.take_profit
-                          const posQty = editedSettings.position?.quantity || 1
-                          const klQty = tp.key_level?.enabled ? (tp.key_level.quantity ?? 1) : 0
-                          const remQty = tp.remainder?.enabled
-                            ? (tp.remainder.quantity ?? Math.max(1, posQty - klQty))
-                            : 0
-                          const runners = posQty - klQty - remQty
-                          if (runners > 0) {
-                            return (
-                              <div className='text-xs text-yellow-500 ml-6'>
-                                This may leave {runners} runner{runners !== 1 ? 's' : ''}
-                              </div>
-                            )
-                          }
-                          return null
-                        })()}
-
-                        {/* Validation: combined KL + remainder quantity must not exceed position size */}
-                        {(() => {
-                          const tp = editedSettings.management.exit_settings.take_profit
-                          const posQty = editedSettings.position?.quantity || 1
-                          const klQty = tp.key_level?.enabled ? (tp.key_level.quantity ?? 1) : 0
-                          const remQty = tp.remainder?.enabled
-                            ? (tp.remainder.quantity ?? Math.max(1, posQty - klQty))
-                            : 0
-                          if (klQty + remQty > posQty) {
-                            return (
-                              <div className='text-xs text-red-500 font-medium'>
-                                Key level ({klQty}) + remainder ({remQty}) exceeds position size (
-                                {posQty})
-                              </div>
-                            )
-                          }
-                          return null
-                        })()}
                       </div>
                     )}
                   </div>
