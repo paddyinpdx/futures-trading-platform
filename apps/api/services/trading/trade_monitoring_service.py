@@ -14,77 +14,33 @@ Usage:
 
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass, field
 from datetime import datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING, List, Optional, cast
+from typing import TYPE_CHECKING, Optional
 from uuid import UUID
 
 import pytz
 
 from context import TimeContext
-from domain.types import ExitSettingsDict, TradeRow
 from repositories import Repositories
-from schemas.trading_profiles import (
-    EMAExitSettings,
-    ExitSettings,
-)
 from services.trading.trade_logger import TradeLogger
-from utils.logger import log_debug, log_error, log_info, log_warning
+from utils.logger import log_debug, log_info, log_warning
 
-# Import private modules
-from ._exit_rules import (
-    check_ema_exit,
-    check_stop_loss,
-    check_take_profit,
-    check_tighter_stop,
+from ._exit_orchestration import (
+    EMATransition,
+    TradeExitDecision,
+    TradeEvaluation,
+    TradeMonitoringResult,
+    evaluate_trade,
+    get_ema_config,
+    parse_exit_settings_json,
 )
-from ._take_profit_targets import collect_targets
 
 # Type checking imports
 if TYPE_CHECKING:
     import asyncpg
+    from domain.types import TradeRow
     from schemas.system_config import SystemConfig
-
-
-# =============================================================================
-# Result Types
-# =============================================================================
-
-
-@dataclass
-class TradeExitDecision:
-    """Decision to exit a trade."""
-
-    trade_id: UUID
-    trade: TradeRow
-    reason: str
-    exit_underlying: Decimal
-
-
-@dataclass
-class PartialCloseDecision:
-    """Decision for a single partial close (take-profit target exit)."""
-
-    trade_id: UUID
-    trade: TradeRow
-    quantity: int
-    exit_price: float
-    exit_reason: str
-
-
-@dataclass
-class TradeMonitoringResult:
-    """Results from monitoring open trades."""
-
-    exits: List[TradeExitDecision] = field(default_factory=list)
-    partial_close_exits: List[PartialCloseDecision] = field(default_factory=list)
-    tighter_stop_triggers: List[tuple[UUID, float]] = field(default_factory=list)
-    peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
-    max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
-    circuit_breaker_triggered: bool = False
-    is_eod: bool = False
 
 
 class TradeMonitoringService:
@@ -266,329 +222,286 @@ class TradeMonitoringService:
             log_debug(f"EOD close time reached ({check_time_of_day}), will close all open trades")
 
         for trade in open_trades:
-            tighter_stop_triggered = trade.get("tighter_stop_triggered", False)
-            peak_pnl = float(trade.get("peak_pnl_pts", 0) or 0)
+            # Pre-fetch EMA level if trade has EMA exit settings
+            ema_level = await self._resolve_ema_level(trade, ticker, time_context)
 
-            # Get trade direction
-            direction = trade.get("direction", "long")
-            entry_price = float(trade["entry_price"])
-
-            log_debug(
-                f"Processing trade {trade.get('id')}: ticker={trade.get('ticker')}, "
-                f"direction={direction}, entry={entry_price}"
+            # Pure evaluation — all decision logic, no side effects
+            evaluation = evaluate_trade(
+                trade=trade,
+                current_price=current_price,
+                current_time=current_timestamp,
+                is_eod_close_time=is_eod_close_time,
+                ema_level=ema_level,
             )
 
-            # Calculate P&L based on direction
-            if direction == "long":
-                pnl_points = current_price - entry_price
-            else:  # short
-                pnl_points = entry_price - current_price
+            # Apply evaluation results
+            self._apply_pnl_updates(evaluation, result)
+            self._apply_partial_closes(evaluation, result)
 
-            # Track peak P&L (stored as points)
-            if pnl_points > peak_pnl:
-                peak_pnl = pnl_points
-                result.peak_pnl_updates.append((trade["id"], Decimal(str(peak_pnl))))
-
-            # Track max drawdown (stored as points, negative when losing)
-            current_drawdown = float(trade.get("max_drawdown_pts", 0) or 0)
-            if pnl_points < current_drawdown:
-                result.max_drawdown_updates.append((trade["id"], Decimal(str(pnl_points))))
-
-            # =================================================================
-            # EOD CLOSE: Highest priority — force close before market close
-            # =================================================================
-            if is_eod_close_time:
-                result.exits.append(
-                    TradeExitDecision(
-                        trade_id=trade["id"],
-                        trade=trade,
-                        reason="eod_close",
-                        exit_underlying=Decimal(str(current_price)),
-                    )
-                )
+            if evaluation.exit:
+                result.exits.append(evaluation.exit)
+                # Log exits that need it
+                await self._log_exit(evaluation, trade, current_price, current_timestamp, ema_level)
                 continue
 
-            # Parse exit settings
-            exit_settings_dict = trade.get("exit_settings")
-            if isinstance(exit_settings_dict, str):
-                exit_settings_dict = json.loads(exit_settings_dict)
-            if not isinstance(exit_settings_dict, dict):
-                exit_settings_dict = None
+            if evaluation.tighter_stop:
+                result.tighter_stop_triggers.append(evaluation.tighter_stop)
+                await self._log_tighter_stop(evaluation, trade, current_timestamp)
 
-            remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
-            initial_qty = trade.get("initial_quantity", trade.get("quantity", 1))
-
-            # =================================================================
-            # TAKE PROFIT TARGETS (unified evaluation of all TP sources)
-            # =================================================================
-            if exit_settings_dict and remaining_qty > 0:
-                tp_targets = collect_targets(
-                    cast(ExitSettingsDict, exit_settings_dict), initial_qty, remaining_qty
+            # Handle EMA state transitions (DB writes + logging)
+            if evaluation.ema_transition:
+                await self._apply_ema_transition(
+                    evaluation, trade, current_price, current_timestamp, ema_level
                 )
-                for tp_target in tp_targets:
-                    if remaining_qty <= 0:
-                        break
 
-                    tp_result = check_take_profit(
-                        take_profit_points=tp_target.points,
-                        current_price=current_price,
-                        entry_price=entry_price,
-                        direction=direction,
-                    )
-                    if tp_result.triggered:
-                        actual_qty = min(tp_target.quantity, remaining_qty)
-                        result.partial_close_exits.append(
-                            PartialCloseDecision(
-                                trade_id=trade["id"],
-                                trade=trade,
-                                quantity=actual_qty,
-                                exit_price=current_price,
-                                exit_reason=tp_target.exit_reason,
-                            )
-                        )
-                        remaining_qty -= actual_qty
-
-            # =================================================================
-            # CONDITION-BASED EXITS
-            # =================================================================
-            if exit_settings_dict:
-                try:
-                    exit_settings = ExitSettings.model_validate(exit_settings_dict)
-                except Exception as e:  # noqa: BLE001 - exit settings parse failure
-                    log_error(f"Failed to parse exit_settings for trade {trade['id']}: {e}")
-                    exit_settings = None
-
-                if exit_settings:
-                    context_time = current_timestamp
-                    trade_logger = TradeLogger(self.repos)
-
-                    # Check stop_loss — read resolved absolute price
-                    stop_price: float | None = None
-                    if exit_settings.stop_loss and exit_settings.stop_loss.price is not None:
-                        stop_price = exit_settings.stop_loss.price
-                    if stop_price is not None:
-                        stop_result = check_stop_loss(
-                            stop_price=stop_price,
-                            current_price=current_price,
-                            direction=direction,
-                        )
-                        if stop_result.triggered:
-                            stop_exit_price = stop_result.exit_price or current_price
-                            exit_reason = "tighter_stop" if tighter_stop_triggered else "stop_loss"
-                            await trade_logger.log_exit_triggered(
-                                trade_id=trade["id"],
-                                reason=exit_reason,
-                                exit_price=stop_exit_price,
-                                context_time=context_time,
-                            )
-                            result.exits.append(
-                                TradeExitDecision(
-                                    trade_id=trade["id"],
-                                    trade=trade,
-                                    reason=exit_reason,
-                                    exit_underlying=Decimal(str(stop_exit_price)),
-                                )
-                            )
-                            continue
-
-                    # Check tighter stop TRIGGER — moves stop closer when profit threshold reached
-                    if exit_settings.stop_loss:
-                        ts = exit_settings.stop_loss.tighter
-                        if ts and ts.enabled:
-                            ts_result = check_tighter_stop(
-                                trigger_points=ts.trigger_points,
-                                stop_points=ts.stop_points,
-                                current_price=current_price,
-                                entry_price=entry_price,
-                                direction=direction,
-                                already_triggered=tighter_stop_triggered,
-                            )
-                            if ts_result.triggered:
-                                # Compute absolute stop price from tighter stop points
-                                is_long = direction in ("long", "bullish")
-                                new_stop_price = (
-                                    entry_price - ts.stop_points
-                                    if is_long
-                                    else entry_price + ts.stop_points
-                                )
-                                result.tighter_stop_triggers.append((trade["id"], new_stop_price))
-                                log_info(
-                                    f"Tighter stop triggered: up {ts.trigger_points} pts, "
-                                    f"stop moved to ${new_stop_price:.2f}"
-                                )
-                                await trade_logger.log_tighter_stop_triggered(
-                                    trade_id=trade["id"],
-                                    trigger_points=ts.trigger_points,
-                                    stop_points=ts.stop_points,
-                                    context_time=context_time,
-                                )
-
-                    # Check EMA exit with reclaim window support
-                    if exit_settings.ema_exit:
-                        try:
-                            ema_settings = (
-                                exit_settings.ema_exit
-                                if isinstance(exit_settings.ema_exit, EMAExitSettings)
-                                else EMAExitSettings(**exit_settings.ema_exit)
-                            )
-                            # Get EMA level from database
-                            ema_level = await self._get_ema_level(
-                                ticker,
-                                ema_settings.timeframe,
-                                ema_settings.period,
-                                time_context,
-                            )
-
-                            # Get trade's EMA state (convert Decimal to float)
-                            ema_at_open_raw = trade.get("ema_at_open")
-                            ema_at_open: float | None = (
-                                float(ema_at_open_raw) if ema_at_open_raw is not None else None
-                            )
-                            ema_reclaimed = trade.get("ema_reclaimed", False)
-                            ema_reclaim_start = trade.get("ema_reclaim_start")
-
-                            # Check EMA exit state
-                            ema_result = check_ema_exit(
-                                settings=ema_settings,
-                                direction=direction,
-                                current_price=current_price,
-                                ema_price=ema_level,
-                                entry_price=entry_price,
-                                ema_at_open=ema_at_open,
-                                ema_reclaimed=ema_reclaimed,
-                                ema_reclaim_start=ema_reclaim_start,
-                                current_time=context_time,
-                            )
-
-                            # Log initial EMA state (once per trade)
-                            trade_uuid = trade["id"]
-                            if trade_uuid not in self._ema_initial_logged:
-                                self._ema_initial_logged.add(trade_uuid)
-                                ema_name = f"{ema_settings.timeframe} {ema_settings.period} EMA"
-                                if ema_level:
-                                    is_long = direction in ("long", "bullish")
-                                    if ema_at_open is not None:
-                                        if is_long:
-                                            has_ema = entry_price >= ema_at_open
-                                        else:
-                                            has_ema = entry_price <= ema_at_open
-                                        state = "has EMA" if has_ema else "needs reclaim"
-                                        delta = entry_price - ema_at_open
-                                        log_debug(
-                                            f"EMA tracking: trade {trade_uuid} entry ${entry_price:.2f} "
-                                            f"vs {ema_name} ${ema_at_open:.2f} ({delta:+.2f} pts) - {state}"
-                                        )
-                                    else:
-                                        side = "above" if ema_result.price_vs_ema > 0 else "below"
-                                        log_debug(
-                                            f"EMA tracking: trade {trade_uuid} price {current_price:.2f} "
-                                            f"{side} {ticker} {ema_name} ({ema_level:.2f}) - no ema_at_open"
-                                        )
-                                else:
-                                    log_debug(
-                                        f"EMA tracking: trade {trade_uuid} - no {ticker} {ema_name} level"
-                                    )
-
-                            # Handle EMA state transitions
-                            if ema_result.should_exit:
-                                loss_buffer = getattr(ema_settings, "loss_buffer_points", 3.0)
-                                log_debug(
-                                    f"EMA LOST: trade {trade['id']} price {current_price:.2f} "
-                                    f"crossed {loss_buffer} pts past EMA {ema_level:.2f}"
-                                )
-                                await trade_logger.log_ema_lost(
-                                    trade_id=trade["id"],
-                                    ema_price=ema_level,
-                                    current_price=current_price,
-                                    loss_buffer=loss_buffer,
-                                    direction=direction,
-                                    context_time=context_time,
-                                )
-                                result.exits.append(
-                                    TradeExitDecision(
-                                        trade_id=trade["id"],
-                                        trade=trade,
-                                        reason="lost_ema",
-                                        exit_underlying=Decimal(str(current_price)),
-                                    )
-                                )
-                                continue
-
-                            elif ema_result.start_reclaim_window:
-                                log_debug(
-                                    f"EMA reclaim started: trade {trade['id']} price {current_price:.2f} "
-                                    f"crossed to right side of EMA {ema_level:.2f}"
-                                )
-                                await self.repos.trades.start_ema_reclaim_window(
-                                    trade["id"], context_time
-                                )
-                                await trade_logger.log_ema_reclaim_started(
-                                    trade_id=trade["id"],
-                                    ema_price=ema_level,
-                                    current_price=current_price,
-                                    direction=direction,
-                                    context_time=context_time,
-                                )
-
-                            elif ema_result.reclaim_confirmed:
-                                elapsed = 0.0
-                                if ema_reclaim_start:
-                                    elapsed = (
-                                        context_time - ema_reclaim_start
-                                    ).total_seconds() / 60.0
-                                log_debug(
-                                    f"EMA RECLAIMED: trade {trade['id']} held right side "
-                                    f"for {elapsed:.1f}min (required: {ema_settings.reclaim_minutes}min)"
-                                )
-                                await self.repos.trades.mark_ema_reclaimed(trade["id"])
-                                await trade_logger.log_ema_reclaimed(
-                                    trade_id=trade["id"],
-                                    elapsed_minutes=elapsed,
-                                    reclaim_minutes=ema_settings.reclaim_minutes,
-                                    context_time=context_time,
-                                )
-
-                            elif ema_result.reclaim_failed:
-                                log_debug(
-                                    f"EMA reclaim failed: trade {trade['id']} price {current_price:.2f} "
-                                    f"crossed back to wrong side"
-                                )
-                                await self.repos.trades.clear_ema_reclaim_start(trade["id"])
-                                await trade_logger.log_ema_reclaim_failed(
-                                    trade_id=trade["id"],
-                                    ema_price=ema_level,
-                                    current_price=current_price,
-                                    direction=direction,
-                                    context_time=context_time,
-                                )
-
-                        except Exception:  # noqa: BLE001 - EMA check failure
-                            log_error(
-                                f"EMA check failed for trade {trade['id']}: {trade.get('ticker')}"
-                            )
-                            # PROTECTIVE EXIT: EMA is critical protection - exit if check fails
-                            log_warning(
-                                f"Protective exit for trade {trade['id']} due to EMA check failure"
-                            )
-                            result.exits.append(
-                                TradeExitDecision(
-                                    trade_id=trade["id"],
-                                    trade=trade,
-                                    reason="protection_degraded",
-                                    exit_underlying=Decimal(str(current_price)),
-                                )
-                            )
-                            continue
+            # Log initial EMA state (once per trade, observational only)
+            await self._log_initial_ema_state(
+                trade, current_price, ema_level, time_context, current_timestamp
+            )
 
             # Trade has no exit_settings and not EOD time - will exit at EOD
-            if not trade.get("exit_settings"):
+            if not trade.get("exit_settings") and not is_eod_close_time:
                 log_debug(f"Trade {trade['id']} has no exit_settings - will exit at EOD")
 
         return result
 
     # =========================================================================
-    # PRIVATE - Exit Checking Helpers
+    # PRIVATE - Apply Evaluation Results
     # =========================================================================
+
+    def _apply_pnl_updates(
+        self, evaluation: TradeEvaluation, result: TradeMonitoringResult
+    ) -> None:
+        """Transfer P&L updates from evaluation to result."""
+        if evaluation.peak_pnl_update:
+            result.peak_pnl_updates.append(evaluation.peak_pnl_update)
+        if evaluation.max_drawdown_update:
+            result.max_drawdown_updates.append(evaluation.max_drawdown_update)
+
+    def _apply_partial_closes(
+        self, evaluation: TradeEvaluation, result: TradeMonitoringResult
+    ) -> None:
+        """Transfer partial close decisions from evaluation to result."""
+        result.partial_close_exits.extend(evaluation.partial_closes)
+
+    async def _log_exit(
+        self,
+        evaluation: TradeEvaluation,
+        trade: TradeRow,
+        current_price: float,
+        context_time: datetime,
+        ema_level: Optional[float],
+    ) -> None:
+        """Log exit-related events based on the exit reason."""
+        assert evaluation.exit is not None
+        trade_logger = TradeLogger(self.repos)
+        reason = evaluation.exit.reason
+
+        if reason in ("stop_loss", "tighter_stop"):
+            await trade_logger.log_exit_triggered(
+                trade_id=trade["id"],
+                reason=reason,
+                exit_price=float(evaluation.exit.exit_underlying),
+                context_time=context_time,
+            )
+        elif reason == "lost_ema" and ema_level is not None:
+            direction = trade.get("direction", "long")
+            # Parse loss_buffer from exit settings for logging
+            es_dict = parse_exit_settings_json(trade)
+            loss_buffer = 3.0
+            if es_dict and es_dict.get("ema_exit"):
+                ema_cfg = es_dict["ema_exit"]
+                if isinstance(ema_cfg, dict):
+                    loss_buffer = float(ema_cfg.get("loss_buffer_points", 3.0))
+            log_debug(
+                f"EMA LOST: trade {trade['id']} price {current_price:.2f} "
+                f"crossed {loss_buffer} pts past EMA {ema_level:.2f}"
+            )
+            await trade_logger.log_ema_lost(
+                trade_id=trade["id"],
+                ema_price=ema_level,
+                current_price=current_price,
+                loss_buffer=loss_buffer,
+                direction=direction,
+                context_time=context_time,
+            )
+        elif reason == "protection_degraded":
+            log_warning(f"Protective exit for trade {trade['id']} due to EMA check failure")
+
+    async def _log_tighter_stop(
+        self,
+        evaluation: TradeEvaluation,
+        trade: TradeRow,
+        context_time: datetime,
+    ) -> None:
+        """Log tighter stop trigger."""
+        assert evaluation.tighter_stop is not None
+        _, new_stop_price = evaluation.tighter_stop
+        trade_logger = TradeLogger(self.repos)
+
+        es_dict = parse_exit_settings_json(trade)
+        if es_dict:
+            try:
+                from schemas.trading_profiles import ExitSettings
+
+                exit_settings = ExitSettings.model_validate(es_dict)
+                if exit_settings.stop_loss and exit_settings.stop_loss.tighter:
+                    ts = exit_settings.stop_loss.tighter
+                    log_info(
+                        f"Tighter stop triggered: up {ts.trigger_points} pts, "
+                        f"stop moved to ${new_stop_price:.2f}"
+                    )
+                    await trade_logger.log_tighter_stop_triggered(
+                        trade_id=trade["id"],
+                        trigger_points=ts.trigger_points,
+                        stop_points=ts.stop_points,
+                        context_time=context_time,
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def _apply_ema_transition(
+        self,
+        evaluation: TradeEvaluation,
+        trade: TradeRow,
+        current_price: float,
+        context_time: datetime,
+        ema_level: Optional[float],
+    ) -> None:
+        """Apply EMA state transitions: DB writes + logging."""
+        transition = evaluation.ema_transition
+        if transition is None:
+            return
+
+        direction = trade.get("direction", "long")
+        trade_logger = TradeLogger(self.repos)
+
+        if transition == EMATransition.RECLAIM_STARTED:
+            log_debug(
+                f"EMA reclaim started: trade {trade['id']} price {current_price:.2f} "
+                f"crossed to right side of EMA {ema_level}"
+            )
+            await self.repos.trades.start_ema_reclaim_window(trade["id"], context_time)
+            await trade_logger.log_ema_reclaim_started(
+                trade_id=trade["id"],
+                ema_price=ema_level,
+                current_price=current_price,
+                direction=direction,
+                context_time=context_time,
+            )
+
+        elif transition == EMATransition.RECLAIM_CONFIRMED:
+            ema_reclaim_start = trade.get("ema_reclaim_start")
+            elapsed = 0.0
+            if ema_reclaim_start:
+                elapsed = (context_time - ema_reclaim_start).total_seconds() / 60.0
+            es_dict = parse_exit_settings_json(trade)
+            reclaim_minutes = 0
+            if es_dict and es_dict.get("ema_exit"):
+                ema_cfg = es_dict["ema_exit"]
+                if isinstance(ema_cfg, dict):
+                    reclaim_minutes = int(ema_cfg.get("reclaim_minutes", 0))
+            log_debug(
+                f"EMA RECLAIMED: trade {trade['id']} held right side "
+                f"for {elapsed:.1f}min (required: {reclaim_minutes}min)"
+            )
+            await self.repos.trades.mark_ema_reclaimed(trade["id"])
+            await trade_logger.log_ema_reclaimed(
+                trade_id=trade["id"],
+                elapsed_minutes=elapsed,
+                reclaim_minutes=reclaim_minutes,
+                context_time=context_time,
+            )
+
+        elif transition == EMATransition.RECLAIM_FAILED:
+            log_debug(
+                f"EMA reclaim failed: trade {trade['id']} price {current_price:.2f} "
+                f"crossed back to wrong side"
+            )
+            await self.repos.trades.clear_ema_reclaim_start(trade["id"])
+            await trade_logger.log_ema_reclaim_failed(
+                trade_id=trade["id"],
+                ema_price=ema_level,
+                current_price=current_price,
+                direction=direction,
+                context_time=context_time,
+            )
+
+    async def _log_initial_ema_state(
+        self,
+        trade: TradeRow,
+        current_price: float,
+        ema_level: Optional[float],
+        time_context: Optional[TimeContext],
+        current_timestamp: datetime,
+    ) -> None:
+        """Log initial EMA state once per trade (observational, for debugging)."""
+        es_dict = parse_exit_settings_json(trade)
+        if not es_dict or not es_dict.get("ema_exit"):
+            return
+
+        trade_uuid = trade["id"]
+        if trade_uuid in self._ema_initial_logged:
+            return
+
+        self._ema_initial_logged.add(trade_uuid)
+        direction = trade.get("direction", "long")
+        entry_price = float(trade["entry_price"])
+
+        ema_cfg = es_dict["ema_exit"]
+        if isinstance(ema_cfg, dict):
+            timeframe = ema_cfg.get("timeframe", "5m")
+            period = ema_cfg.get("period", 8)
+            ema_name = f"{timeframe} {period} EMA"
+        else:
+            ema_name = "EMA"
+
+        ticker = trade.get("ticker", "")
+
+        if ema_level:
+            ema_at_open_raw = trade.get("ema_at_open")
+            if ema_at_open_raw is not None:
+                ema_at_open = float(ema_at_open_raw)
+                is_long = direction in ("long", "bullish")
+                if is_long:
+                    has_ema = entry_price >= ema_at_open
+                else:
+                    has_ema = entry_price <= ema_at_open
+                state = "has EMA" if has_ema else "needs reclaim"
+                delta = entry_price - ema_at_open
+                log_debug(
+                    f"EMA tracking: trade {trade_uuid} entry ${entry_price:.2f} "
+                    f"vs {ema_name} ${ema_at_open:.2f} ({delta:+.2f} pts) - {state}"
+                )
+            else:
+                price_vs_ema = current_price - ema_level
+                side = "above" if price_vs_ema > 0 else "below"
+                log_debug(
+                    f"EMA tracking: trade {trade_uuid} price {current_price:.2f} "
+                    f"{side} {ticker} {ema_name} ({ema_level:.2f}) - no ema_at_open"
+                )
+        else:
+            log_debug(f"EMA tracking: trade {trade_uuid} - no {ticker} {ema_name} level")
+
+    # =========================================================================
+    # PRIVATE - Data Fetching
+    # =========================================================================
+
+    async def _resolve_ema_level(
+        self,
+        trade: TradeRow,
+        ticker: str,
+        time_context: Optional[TimeContext],
+    ) -> Optional[float]:
+        """Pre-fetch EMA level if the trade has EMA exit settings."""
+        es_dict = parse_exit_settings_json(trade)
+        if not es_dict:
+            return None
+        ema_config = get_ema_config(es_dict)
+        if not ema_config:
+            return None
+        timeframe, period = ema_config
+        return await self._get_ema_level(ticker, timeframe, period, time_context)
 
     async def _get_ema_level(
         self,

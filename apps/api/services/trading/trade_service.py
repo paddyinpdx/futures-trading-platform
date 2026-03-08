@@ -88,10 +88,8 @@ from services.trading.trade_logger import TradeLogger
 from ._key_level_tp import compute_remainder_points, distribute_contracts, resolve_key_level_targets
 from ._level_tiers import calculate_zone_health, resample_to_5m_closes
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
-from .trade_monitoring_service import (
-    TradeMonitoringService,
-    TradeMonitoringResult,
-)
+from ._exit_orchestration import TradeMonitoringResult
+from .trade_monitoring_service import TradeMonitoringService
 
 # Type checking imports
 if TYPE_CHECKING:

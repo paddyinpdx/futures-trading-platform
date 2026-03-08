@@ -143,6 +143,17 @@ class TestCheckTakeProfitLong:
         assert result.triggered is True
         assert result.exit_price == 6020.0  # Exit at target level, not current price
 
+    def test_long_take_profit_at_exact_target(self):
+        """Long take profit triggers at exactly the target price."""
+        result = check_take_profit(
+            take_profit_points=20.0,
+            current_price=6020.0,
+            entry_price=6000.0,
+            direction="long",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 6020.0
+
     def test_long_take_profit_not_triggered(self):
         """Long take profit should NOT trigger when price is below target."""
         # Entry at 6000, target at 6020, current price at 6015 (below target)
@@ -153,6 +164,17 @@ class TestCheckTakeProfitLong:
             direction="long",
         )
         assert result.triggered is False
+
+    def test_bullish_direction_same_as_long(self):
+        """'bullish' direction should work same as 'long' for take profit."""
+        result = check_take_profit(
+            take_profit_points=20.0,
+            current_price=6025.0,
+            entry_price=6000.0,
+            direction="bullish",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 6020.0
 
 
 class TestCheckTakeProfitShort:
@@ -170,6 +192,17 @@ class TestCheckTakeProfitShort:
         assert result.triggered is True
         assert result.exit_price == 5980.0  # Exit at target level
 
+    def test_short_take_profit_at_exact_target(self):
+        """Short take profit triggers at exactly the target price."""
+        result = check_take_profit(
+            take_profit_points=20.0,
+            current_price=5980.0,
+            entry_price=6000.0,
+            direction="short",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 5980.0
+
     def test_short_take_profit_not_triggered(self):
         """Short take profit should NOT trigger when price is above target."""
         # Entry at 6000, target at 5980 (for short), current price at 5985 (above target)
@@ -180,6 +213,17 @@ class TestCheckTakeProfitShort:
             direction="short",
         )
         assert result.triggered is False
+
+    def test_bearish_direction_same_as_short(self):
+        """'bearish' direction should work same as 'short' for take profit."""
+        result = check_take_profit(
+            take_profit_points=20.0,
+            current_price=5975.0,
+            entry_price=6000.0,
+            direction="bearish",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 5980.0
 
 
 class TestCheckTakeProfitNone:

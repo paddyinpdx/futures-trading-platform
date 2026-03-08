@@ -828,3 +828,134 @@ class TestOpposingConvictionRatioMode:
             market_conditions={"bear_conviction_fading": True},  # Fading → passes
         )
         assert result.action == "trade"
+
+
+class TestAbsorptionCrossesBoundary:
+    """Boundary tests for absorption_crosses config in the level congestion gate."""
+
+    def test_absorption_crosses_zero_skips_resampling(self):
+        """absorption_crosses=0 should skip absorption checking entirely.
+
+        Kills mutant: `> 0` → `>= 0` (mutmut_45).
+        With >= 0, absorption would run even when disabled (crosses=0).
+        """
+        q = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 0}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Provide price_series that would affect absorption if it ran
+        bar_closes = [
+            (ALERT_TIME.replace(minute=0), 6000.0),
+            (ALERT_TIME.replace(minute=5), 6005.0),
+        ]
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        # D8EMA at 8pts still blocks via tier check (absorption disabled, not tier check)
+        assert result.action == "skip"
+        assert "D8EMA" in (result.skip_reason or "")
+
+    def test_absorption_crosses_one_runs_absorption(self):
+        """absorption_crosses=1 should run absorption checking.
+
+        Kills mutant: `> 0` → `> 1` (mutmut_46).
+        With > 1, absorption_crosses=1 would skip resampling → bar_closes=None →
+        establishment check is permissive → level blocks. With real code, resampling
+        runs → establishment check filters (price never beyond) → level passes.
+        """
+        from datetime import timedelta
+
+        q = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 1}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Price data BEFORE alert_time — never established beyond D8EMA (6008)
+        bar_closes = [
+            (ALERT_TIME - timedelta(minutes=30), 5990.0),
+            (ALERT_TIME - timedelta(minutes=25), 5995.0),
+            (ALERT_TIME - timedelta(minutes=20), 6000.0),
+            (ALERT_TIME - timedelta(minutes=15), 6002.0),
+            (ALERT_TIME - timedelta(minutes=10), 6000.0),
+            (ALERT_TIME - timedelta(minutes=5), 5998.0),
+        ]
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        # Level should be filtered by establishment check (price never beyond D8EMA)
+        assert result.action == "trade"
+
+    def test_no_price_series_skips_absorption(self):
+        """price_series=None with absorption_crosses > 0 should skip absorption.
+
+        Kills mutants: `and` → `or` (mutmut_43, mutmut_44).
+        With `or`, absorption would attempt to run with None price_series.
+        """
+        q = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 3}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # No price_series — absorption should be skipped, level still blocks via tier
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels, price_series=None)
+        assert result.action == "skip"
+        assert "D8EMA" in (result.skip_reason or "")
+
+
+class TestConvictionGateEnabledDefault:
+    """Tests for conviction gate enabled default value."""
+
+    def test_conviction_config_missing_enabled_defaults_disabled(self):
+        """Conviction config without 'enabled' key should default to disabled.
+
+        Kills mutant: `get("enabled", False)` → `get("enabled", True)` (mutmut_169).
+        """
+        # Config has opposing_conviction dict but no "enabled" key
+        q = _make_qualifier({"opposing_conviction": {"mode": "ratio"}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 1.0,
+                "bear_conviction_avg": 5.0,  # Would block if gate enabled
+            },
+        )
+        # Gate disabled by default → trade passes
+        assert result.action == "trade"
+
+
+class TestResultContainsNearestLevels:
+    """Tests that qualification results include nearest_support and nearest_resistance."""
+
+    def test_qualified_result_has_nearest_support(self):
+        """Qualified result should include nearest_support when levels exist."""
+        q = _make_qualifier()
+        levels = {
+            "settlement": {"price": 5990.0, "display_name": "Settlement"},
+            "prior_rth_high": {"price": 6020.0, "display_name": "Prior RTH High"},
+        }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+        assert result.nearest_support is not None
+        assert result.nearest_support["name"] == "settlement"
+        assert result.nearest_support["price"] == 5990.0
+
+    def test_qualified_result_has_nearest_resistance(self):
+        """Qualified result should include nearest_resistance when levels exist."""
+        q = _make_qualifier()
+        levels = {
+            "settlement": {"price": 5990.0, "display_name": "Settlement"},
+            "prior_rth_high": {"price": 6020.0, "display_name": "Prior RTH High"},
+        }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "trade"
+        assert result.nearest_resistance is not None
+        assert result.nearest_resistance["name"] == "prior_rth_high"
+        assert result.nearest_resistance["price"] == 6020.0
+
+    def test_blocked_result_still_has_nearest_levels(self):
+        """Even when blocked by a gate, nearest levels should still be populated."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {
+            "settlement": {"price": 5990.0, "display_name": "Settlement"},
+            "D8EMA": {"price": 6005.0, "display_name": "D8EMA"},  # blocks bullish
+        }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.action == "skip"
+        assert result.nearest_support is not None
+        assert result.nearest_support["name"] == "settlement"
+        assert result.nearest_resistance is not None
+        assert result.nearest_resistance["name"] == "D8EMA"

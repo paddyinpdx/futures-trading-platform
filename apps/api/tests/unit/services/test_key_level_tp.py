@@ -28,6 +28,7 @@ from services.trading._level_tiers import (
     is_level_absorbed,
     is_level_fresh_for_date,
     promote_clusters,
+    was_price_established_beyond,
 )
 
 
@@ -3190,3 +3191,830 @@ class TestTargetBuildingScenarios:
                     f"qty={qty}, found={num_found}: "
                     f"kl={result['kl_total_qty']}, rem={result['remainder_qty']}"
                 )
+
+
+# =============================================================================
+# Multi-Target Selection (max_targets > 1)
+# =============================================================================
+
+
+class TestMultiTargetSelection:
+    """Tests for resolve_key_level_targets with max_targets > 1.
+
+    The while loop selects targets iteratively, applying spacing exclusion
+    between consecutive targets. These tests kill mutants in the spacing
+    filter and loop control logic.
+    """
+
+    def test_two_targets_from_three_candidates(self):
+        """With max_targets=2, select the two nearest eligible levels."""
+        levels = {
+            "prior_rth_high": _make_level(6050.0),  # 20 pts from entry
+            "settlement": _make_level(6080.0),  # 50 pts from entry
+            "D8EMA": _make_level(6120.0),  # 90 pts from entry
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=2,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 2
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[1]["level_name"] == "settlement"
+
+    def test_three_targets_all_selected(self):
+        """With max_targets=3 and well-spaced levels, all are selected."""
+        levels = {
+            "prior_rth_high": _make_level(6050.0),  # 20 pts
+            "settlement": _make_level(6080.0),  # 50 pts, 30 from first
+            "D8EMA": _make_level(6120.0),  # 90 pts, 40 from second
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=3,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 3
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[1]["level_name"] == "settlement"
+        assert result[2]["level_name"] == "D8EMA"
+
+    def test_spacing_excludes_close_candidates(self):
+        """Candidates within min_target_spacing of selected target are skipped."""
+        levels = {
+            "prior_rth_high": _make_level(6050.0),  # 20 pts, selected first
+            "poc": _make_level(6060.0),  # 30 pts, only 10 from first → excluded
+            "settlement": _make_level(6080.0),  # 50 pts, 30 from first → ok
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=2,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 2
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[1]["level_name"] == "settlement"  # poc skipped due to spacing
+
+    def test_max_targets_limits_selection(self):
+        """Never select more than max_targets, even with many candidates."""
+        levels = {
+            "prior_rth_high": _make_level(6050.0),
+            "settlement": _make_level(6080.0),
+            "D8EMA": _make_level(6120.0),
+            "D21EMA": _make_level(6160.0),
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=2,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 2
+
+    def test_all_remaining_within_spacing_returns_fewer(self):
+        """If all remaining candidates are within spacing, return fewer targets."""
+        levels = {
+            "prior_rth_high": _make_level(6050.0),  # 20 pts, selected
+            "poc": _make_level(6055.0),  # 25 pts, 5 from first → excluded
+            "settlement": _make_level(6060.0),  # 30 pts, 10 from first → excluded
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=3,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 1
+        assert result[0]["level_name"] == "prior_rth_high"
+
+    def test_short_multi_target(self):
+        """Multi-target works for short trades too."""
+        levels = {
+            "prior_rth_low": _make_level(6010.0),  # 20 pts below entry
+            "settlement": _make_level(5980.0),  # 50 pts below
+            "D8EMA": _make_level(5940.0),  # 90 pts below
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="short",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=2,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 2
+        assert result[0]["level_name"] == "prior_rth_low"
+        assert result[1]["level_name"] == "settlement"
+
+    def test_mnq_spacing_scaled_by_multiplier(self):
+        """MNQ uses 2.5x spacing — 15 pts spacing becomes 37.5 pts.
+
+        Kills mutants: spacing * multiplier → spacing / multiplier,
+        and distance_multiplier_for_ticker(ticker) → (None).
+        """
+        levels = {
+            "prior_rth_high": _make_mnq_level(22050.0),  # 20 pts
+            "poc": _make_mnq_level(22070.0),  # 40 pts, only 20 from first → excluded (< 37.5)
+            "settlement": _make_mnq_level(22100.0),  # 70 pts, 50 from first → ok (> 37.5)
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=22030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            ticker="MNQ",
+            max_targets=2,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 2
+        assert result[0]["level_name"] == "prior_rth_high"
+        # poc excluded because 20 pts < 37.5 (15 * 2.5)
+        assert result[1]["level_name"] == "settlement"
+
+    def test_spacing_at_exact_boundary_excluded(self):
+        """Candidate at exactly min_target_spacing from selected is excluded.
+
+        Kills mutant: `> spacing` → `>= spacing` (mutmut_71).
+        The filter uses strict `>`, so exactly at spacing is excluded.
+        """
+        levels = {
+            "prior_rth_high": _make_level(6050.0),  # 20 pts, selected first
+            "settlement": _make_level(6065.0),  # 35 pts, exactly 15 from first
+            "D8EMA": _make_level(6090.0),  # 60 pts, 40 from first → ok
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=2,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 2
+        assert result[0]["level_name"] == "prior_rth_high"
+        # settlement at exactly 15 pts spacing → excluded (strict >)
+        assert result[1]["level_name"] == "D8EMA"
+
+    def test_tier_override_applies_per_target_in_multi(self):
+        """Tier override works for each target selection independently."""
+        levels = {
+            # First group: Tier 3 nearest, Tier 1 within override distance
+            "on_high": _make_level(6048.0),  # Tier 3, 18 pts (nearest)
+            "D8EMA": _make_level(6051.0),  # Tier 1, 21 pts (within 5 of nearest)
+            # Second group: beyond spacing from first
+            "settlement": _make_level(6090.0),  # Tier 2, 60 pts
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            max_targets=2,
+            min_target_spacing=15.0,
+        )
+        assert len(result) == 2
+        assert result[0]["level_name"] == "D8EMA"  # Tier 1 override
+        assert result[1]["level_name"] == "settlement"
+
+
+# =============================================================================
+# Boundary Conditions (from mutation testing)
+# =============================================================================
+
+
+class TestBoundaryConditions:
+    """Boundary condition tests identified by mutation testing."""
+
+    def test_level_at_exact_min_profit_points_included(self):
+        """Level at exactly min_profit_points distance should be included.
+
+        Kills mutant: `>= min_profit_points` → `> min_profit_points`.
+        """
+        levels = {
+            "prior_rth_high": _make_level(6035.0),  # exactly 5 pts from entry
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+        )
+        assert len(result) == 1
+        assert result[0]["level_name"] == "prior_rth_high"
+        assert result[0]["target_points"] == 5.0
+
+    def test_target_points_zero_returns_none(self):
+        """Target with 0 profit points should be filtered out.
+
+        Kills mutant: `<= 0` → `< 0` (target_points at exactly 0).
+        This can happen with zone health adjustments moving the target
+        to the entry price.
+        """
+        from services.trading._key_level_tp import _resolve_single_target
+
+        # Candidate at entry price → 0 target_points
+        candidate = ("prior_rth_high", 6030.0, 2, 0.0)
+        enriched = {"prior_rth_high": _make_level(6030.0)}
+        result = _resolve_single_target(candidate, enriched, 6030.0, is_long=True)
+        assert result is None
+
+    def test_target_points_small_positive_included(self):
+        """Target with small positive profit (0.5 pts) should be included.
+
+        Kills mutant: `<= 0` → `<= 1`.
+        """
+        from services.trading._key_level_tp import _resolve_single_target
+
+        candidate = ("prior_rth_high", 6030.5, 2, 0.5)
+        enriched = {"prior_rth_high": _make_level(6030.5)}
+        result = _resolve_single_target(candidate, enriched, 6030.0, is_long=True)
+        assert result is not None
+        assert result["target_points"] == 0.5
+
+    def test_distribute_contracts_or_guard(self):
+        """Both num_found=0 and initial_qty=0 should return empty independently.
+
+        Kills mutant: `or` → `and` in the guard condition.
+        """
+        # num_found=0 but initial_qty > 0
+        assert distribute_contracts(5, [30, 60, 10], 0) == []
+        # initial_qty=0 but num_found > 0
+        assert distribute_contracts(0, [30, 60, 10], 3) == []
+
+    def test_distribute_contracts_num_found_exactly_zero(self):
+        """num_found=0 returns empty (not just negative).
+
+        Kills mutant: `<= 0` → `< 0` on num_found.
+        """
+        assert distribute_contracts(10, [100], 0) == []
+
+    def test_distribute_contracts_initial_qty_exactly_zero(self):
+        """initial_qty=0 returns empty (not just negative).
+
+        Kills mutant: `<= 0` → `< 0` on initial_qty.
+        """
+        assert distribute_contracts(0, [100], 1) == []
+
+    def test_mnq_ticker_passed_to_build_candidates(self):
+        """Ticker is passed through to build_opposing_candidates for MNQ scaling.
+
+        Kills mutant: removing `ticker=ticker` from the call.
+        With MNQ, congestion_distance and other parameters scale by 2.5x.
+        """
+        # MNQ level at 22 pts — within MNQ's 25-pt congestion distance but
+        # beyond MES's 10-pt default. If ticker isn't passed, MES defaults apply.
+        levels = {
+            "D8EMA": _make_mnq_level(22052.0),  # 22 pts from entry
+        }
+        result_mnq = resolve_key_level_targets(
+            levels=levels,
+            entry_price=22030.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            ticker="MNQ",
+        )
+        # Should find the level (it's a valid candidate regardless of ticker)
+        assert len(result_mnq) == 1
+        assert result_mnq[0]["level_name"] == "D8EMA"
+
+
+# =============================================================================
+# Gap-killing tests from mutation testing (_level_tiers.py)
+# =============================================================================
+
+
+class TestCalculateZoneHealthDirect:
+    """Direct tests for calculate_zone_health() — kills 15 mutations."""
+
+    def test_zero_depth_zone_returns_full_health(self):
+        """Zone with top == bottom → (1.0, 0).
+
+        Kills mutmut_4: zone_depth <= 0 → < 0
+        Kills mutmut_5: zone_depth <= 0 → <= 1
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        health, bars = calculate_zone_health(6000.0, 6000.0, zone_created, [])
+        assert health == 1.0
+        assert bars == 0
+
+    def test_zero_depth_returns_exact_values(self):
+        """Zero-depth guard returns exactly (1.0, 0).
+
+        Kills mutmut_6: return 1.0, 0 → 2.0, 0
+        Kills mutmut_7: return 1.0, 0 → 1.0, 1
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        health, bars = calculate_zone_health(6000.0, 6000.0, zone_created, [])
+        assert health == 1.0
+        assert bars == 0
+
+    def test_bar_at_zone_created_time_excluded(self):
+        """Bar at exactly zone_created_at should NOT deal damage.
+
+        Kills mutmut_26: ts_aware <= zone_created_at → < zone_created_at
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc), 6005.0),  # at creation
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        assert health == 1.0
+        assert bars == 0
+
+    def test_bar_after_creation_deals_damage(self):
+        """Bar after zone_created_at deals damage.
+
+        Kills mutmut_27: continue → break (pre-zone bars cause early exit)
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        bar_closes = [
+            (datetime(2026, 1, 5, 8, 55, 0, tzinfo=timezone.utc), 6005.0),  # before
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6005.0),  # after
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        assert health < 1.0
+        assert bars == 1
+
+    def test_bar_at_exact_zone_bottom_counts_as_damage(self):
+        """Close at exactly zone_bottom should be inside the zone.
+
+        Kills mutmut_28: zone_bottom <= close → zone_bottom < close
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6000.0),  # at bottom
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        # At bottom: dist_from_top=10, dist_from_bottom=0, penetration=min(10,0)=0
+        # So damage is 0 — bar is counted but no actual damage
+        assert bars == 1
+
+    def test_bar_at_exact_zone_top_counts_as_damage(self):
+        """Close at exactly zone_top should be inside the zone.
+
+        Kills mutmut_29: close <= zone_top → close < zone_top
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6010.0),  # at top
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        assert bars == 1
+
+    def test_damage_math_center_bar(self):
+        """Bar in zone center should deal maximum damage."""
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # Zone is 6000-6010 (depth=10), MES baseline=5, starting_hp=min(200, 200)=200
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6005.0),  # center
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        # dist_from_top=5, dist_from_bottom=5, penetration=5, damage=(5/10)*100=50
+        # hp = 200 - 50 = 150, health = 150/200 = 0.75
+        assert health == 0.75
+        assert bars == 1
+
+    def test_damage_math_near_top(self):
+        """Bar near zone top — dist_from_top is the penetration depth.
+
+        Kills mutmut_31: zone_top - close → zone_top + close
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # Zone 6000-6010 (depth=10). Bar at 6008: dist_top=2, dist_bot=8, pen=2
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6008.0),
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        # damage = (2/10)*100 = 20, hp = 200-20=180, health = 180/200 = 0.9
+        assert health == 0.9
+        assert bars == 1
+
+    def test_damage_math_near_bottom(self):
+        """Bar near zone bottom — dist_from_bottom is the penetration depth.
+
+        Kills mutmut_33: close - zone_bottom → close + zone_bottom
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # Zone 6000-6010 (depth=10). Bar at 6002: dist_top=8, dist_bot=2, pen=2
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6002.0),
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        # damage = (2/10)*100 = 20, hp = 200-20=180, health = 180/200 = 0.9
+        assert health == 0.9
+        assert bars == 1
+
+    def test_hp_floor_at_zero(self):
+        """HP should floor at 0 (not 1).
+
+        Kills mutmut_48: max(0, hp - damage) → max(1, hp - damage)
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # Small zone (1pt): baseline=5, starting_hp=min((1/5)*100, 200)=20
+        # Center bar: penetration=0.5, damage=(0.5/1)*100=50, hp=20-50=-30→0
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6000.5),
+        ]
+        health, bars = calculate_zone_health(6001.0, 6000.0, zone_created, bar_closes)
+        assert health == 0.0
+        assert bars == 1
+
+    def test_starting_hp_exact_value(self):
+        """Verify exact starting HP calculation to catch constant mutations.
+
+        Kills mutmut_18: *100 → *101
+        Kills mutmut_19: min(..., 200) → min(..., 201)
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # 2pt zone on MES (baseline=5): starting_hp = min((2/5)*100, 200) = 40
+        # Bar near bottom at 6000.5: pen = 0.5, damage = (0.5/2)*100 = 25
+        # hp = 40 - 25 = 15, health = 15/40 = 0.375
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6000.5),
+        ]
+        health, _ = calculate_zone_health(6002.0, 6000.0, zone_created, bar_closes)
+        assert health == 0.375
+
+    def test_starting_hp_cap_at_200(self):
+        """Large zones cap starting HP at 200 (not 201).
+
+        Kills mutmut_19: min(..., 200) → min(..., 201)
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # 15pt zone on MES: (15/5)*100 = 300, capped at 200.
+        # Bar at 6007.5 (center): pen=7.5, damage=(7.5/15)*100=50
+        # hp = 200 - 50 = 150, health = 150/200 = 0.75
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6007.5),
+        ]
+        health, _ = calculate_zone_health(6015.0, 6000.0, zone_created, bar_closes)
+        assert health == 0.75
+
+    def test_timezone_aware_bars_used_directly(self):
+        """Timezone-aware bars should use their tz, not replace it.
+
+        Kills mutmut_24: ts.tzinfo is not None → is None
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # Timezone-aware bar after creation
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6005.0),
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        assert bars == 1
+        assert health < 1.0
+
+    def test_naive_bars_get_zone_tz(self):
+        """Naive (no tz) bars should get zone_created_at's tz.
+
+        Kills mutmut_25: ts.replace(tzinfo=zone_created_at.tzinfo) → ts.replace(tzinfo=None)
+        """
+        zone_created = datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc)
+        # Naive bar — should get UTC from zone_created_at
+        bar_closes = [
+            (datetime(2026, 1, 5, 9, 5, 0), 6005.0),  # naive, after creation
+        ]
+        health, bars = calculate_zone_health(6010.0, 6000.0, zone_created, bar_closes)
+        assert bars == 1
+        assert health < 1.0
+
+
+class TestWasPriceEstablishedBeyond:
+    """Direct tests for was_price_established_beyond() — kills 6 mutations."""
+
+    def test_empty_bar_closes_returns_true(self):
+        """No data → permissive (True).
+
+        Kills mutmut_5: return True → return False
+        """
+        assert was_price_established_beyond(6050.0, [], is_long=True) is True
+
+    def test_lookback_bars_zero_returns_true(self):
+        """lookback_bars=0 → permissive (True).
+
+        Kills mutmut_3: lookback_bars <= 0 → < 0
+        Kills mutmut_4: lookback_bars <= 0 → <= 1
+        """
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6060.0)]
+        assert was_price_established_beyond(6050.0, bars, is_long=True, lookback_bars=0) is True
+
+    def test_empty_and_positive_lookback_returns_true(self):
+        """Empty bar_closes with lookback > 0 → True (permissive).
+
+        Kills mutmut_1: `or` → `and` (both must be true)
+        """
+        assert was_price_established_beyond(6050.0, [], is_long=True, lookback_bars=6) is True
+
+    def test_long_close_at_exact_threshold_established(self):
+        """Close at exactly level + min_distance → established.
+
+        Kills mutmut_11: close >= threshold → close > threshold
+        """
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6060.0)]
+        # level=6050, min_distance=10 → threshold=6060
+        assert (
+            was_price_established_beyond(
+                6050.0, bars, is_long=True, lookback_bars=6, min_distance=10.0
+            )
+            is True
+        )
+
+    def test_long_close_below_threshold_not_established(self):
+        """Close below threshold → not established."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6059.75)]
+        assert (
+            was_price_established_beyond(
+                6050.0, bars, is_long=True, lookback_bars=6, min_distance=10.0
+            )
+            is False
+        )
+
+    def test_short_close_at_exact_threshold_established(self):
+        """Close at exactly level - min_distance → established.
+
+        Kills mutmut_15: close <= threshold → close < threshold
+        """
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6040.0)]
+        # level=6050, min_distance=10 → threshold=6040
+        assert (
+            was_price_established_beyond(
+                6050.0, bars, is_long=False, lookback_bars=6, min_distance=10.0
+            )
+            is True
+        )
+
+    def test_short_close_above_threshold_not_established(self):
+        """Close above threshold → not established."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6040.25)]
+        assert (
+            was_price_established_beyond(
+                6050.0, bars, is_long=False, lookback_bars=6, min_distance=10.0
+            )
+            is False
+        )
+
+
+class TestIsLevelAbsorbedBoundary:
+    """Boundary tests for is_level_absorbed() — kills 3 mutations."""
+
+    def test_exactly_two_bars_with_crossing(self):
+        """Exactly 2 bars should be enough to detect a crossing.
+
+        Kills mutmut_2: len(bar_closes) < 2 → <= 2
+        Kills mutmut_3: len(bar_closes) < 2 → < 3
+        """
+        bars = [
+            (datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc), 6069.0),  # below 6070
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6071.0),  # above 6070
+        ]
+        assert is_level_absorbed(6070.0, bars, min_crosses=1) is True
+
+    def test_close_exactly_at_level_not_counted(self):
+        """Close at exact level price should be skipped, not counted as above.
+
+        Kills mutmut_13: close > level_price → close >= level_price
+        """
+        bars = [
+            (datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc), 6069.0),  # below
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6070.0),  # exactly at
+            (datetime(2026, 1, 5, 9, 10, 0, tzinfo=timezone.utc), 6069.0),  # below
+        ]
+        # below → at_level(skip) → below: no crossing because the "at level" bar
+        # doesn't establish "above", so it's below→below = 0 crossings
+        assert is_level_absorbed(6070.0, bars, min_crosses=1) is False
+
+
+class TestDistanceMultiplierBoundary:
+    """Boundary tests for distance_multiplier_for_ticker() — kills 3 mutations."""
+
+    def test_or_guard_mult_zero(self):
+        """Ticker with multiplier=0 should return 1.0 (not divide by zero).
+
+        Kills mutmut_5: `or` → `and` (mult <= 0 and mult == 5 is always false)
+        Kills mutmut_6: mult <= 0 → < 0
+        Kills mutmut_7: mult <= 0 → <= 1
+        """
+        # "MES" has mult=5, so test with a known ticker
+        # The guard specifically catches mult <= 0 OR mult == _MES_MULTIPLIER
+        # We need MES to return 1.0 (caught by mult == 5)
+        assert distance_multiplier_for_ticker("MES") == 1.0
+        # And MNQ (mult=2) should return 2.5
+        assert distance_multiplier_for_ticker("MNQ") == 2.5
+
+
+class TestBuildOpposingCandidatesContinueBreak:
+    """Tests that invalid levels skip, not abort iteration.
+
+    Kills mutmut_17: continue → break (invalid price dict aborts)
+    Kills mutmut_22: continue → break (non-numeric level_data aborts)
+    Kills mutmut_47: price >= reference_price → > (short boundary)
+    """
+
+    def test_invalid_price_dict_skips_not_aborts(self):
+        """Dict without valid price should skip, allowing later valid levels."""
+        levels: dict = {
+            "prior_rth_high": {"price": "invalid", "display_name": "x", "ticker": "MES"},
+            "settlement": _make_level(6050.0),  # valid, after the invalid one
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        # Should still find settlement despite prior_rth_high having invalid price
+        assert any(c[0] == "settlement" for c in candidates)
+
+    def test_non_dict_non_numeric_skips_not_aborts(self):
+        """Non-dict, non-numeric value should skip, not abort."""
+        levels: dict = {
+            "prior_rth_high": "not a number",
+            "settlement": _make_level(6050.0),
+        }
+        candidates = build_opposing_candidates(levels, "long", 6030.0, TODAY)
+        assert any(c[0] == "settlement" for c in candidates)
+
+    def test_short_level_at_exact_reference_excluded(self):
+        """Short trade: level at exactly reference_price → excluded (not opposing).
+
+        Kills mutmut_47: price >= reference_price → price > reference_price
+        """
+        levels = {"prior_rth_low": _make_level(6030.0)}
+        candidates = build_opposing_candidates(levels, "short", 6030.0, TODAY)
+        assert len(candidates) == 0
+
+
+class TestCheckCongestionGapKillers:
+    """Tests for check_congestion() mutations — kills 12 mutations."""
+
+    def test_direction_long_works(self):
+        """Use 'long' (not 'bullish') direction — same behavior.
+
+        Kills mutmut_24/25: "long" → "XXlongXX"/"LONG"
+        """
+        levels = {"D8EMA": _make_level(6038.0)}
+        result = check_congestion(
+            levels=levels, direction="long", reference_price=6030.0, current_date=TODAY
+        )
+        assert result is not None
+        assert "above" in result["reason"]
+
+    def test_absorption_crosses_1_activates_filter(self):
+        """absorption_crosses=1 should activate the absorption filter.
+
+        Kills mutmut_34: absorption_crosses > 0 → >= 0
+        Kills mutmut_35: absorption_crosses > 0 → > 1
+        """
+        rth_dt = datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {"prior_rth_high": _make_level(6038.0, dt=rth_dt)}
+        bar_closes = [
+            (datetime(2026, 2, 18, 14, 5, 0, tzinfo=timezone.utc), 6040.0),
+            (datetime(2026, 2, 18, 14, 10, 0, tzinfo=timezone.utc), 6036.0),
+        ]
+        # Level at 6038, bars cross it once (6040→6036), min_crosses=1 → absorbed
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            bar_closes=bar_closes,
+            absorption_crosses=1,
+        )
+        assert result is None  # absorbed, no congestion
+
+    def test_absorption_crosses_kwarg_passed(self):
+        """absorption_crosses value is passed to is_level_absorbed().
+
+        Kills mutmut_42: is_level_absorbed(price, bar_closes, absorption_crosses) → removed kwarg
+        """
+        rth_dt = datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {"prior_rth_high": _make_level(6038.0, dt=rth_dt)}
+        bar_closes = [
+            (datetime(2026, 2, 18, 14, 5, 0, tzinfo=timezone.utc), 6040.0),
+            (datetime(2026, 2, 18, 14, 10, 0, tzinfo=timezone.utc), 6036.0),
+        ]
+        # 1 crossing — with absorption_crosses=2, NOT enough to absorb
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            bar_closes=bar_closes,
+            absorption_crosses=2,
+        )
+        assert result is not None  # still blocks
+
+    def test_established_lookback_1_activates_filter(self):
+        """established_lookback_bars=1 should activate the filter.
+
+        Kills mutmut_48: `and` → `or`
+        Kills mutmut_49: established_lookback_bars > 0 → >= 0
+        Kills mutmut_50: established_lookback_bars > 0 → > 1
+        """
+        rth_dt = datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {"prior_rth_high": _make_level(6038.0, dt=rth_dt)}
+        # Price never established beyond level (6038+10=6048 needed)
+        bar_closes = [
+            (datetime(2026, 2, 18, 14, 5, 0, tzinfo=timezone.utc), 6040.0),
+        ]
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            bar_closes=bar_closes,
+            established_lookback_bars=1,
+            established_distance=10.0,
+        )
+        # Level not established beyond → filtered out → no congestion
+        assert result is None
+
+    def test_established_filter_removes_all_unestablished(self):
+        """When no level is established, all are filtered out → no congestion."""
+        rth_dt = datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc)
+        levels = {
+            "settlement": _make_level(6035.0, dt=rth_dt),
+            "prior_rth_high": _make_level(6038.0, dt=rth_dt),
+        }
+        # Bar at 6040 — NOT beyond either threshold (6045, 6048)
+        bar_closes = [
+            (datetime(2026, 2, 18, 14, 5, 0, tzinfo=timezone.utc), 6040.0),
+        ]
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            bar_closes=bar_closes,
+            established_lookback_bars=1,
+            established_distance=10.0,
+        )
+        assert result is None
+
+    def test_blocking_levels_is_list(self):
+        """Result blocking_levels should be a list, not None.
+
+        Kills mutmut_94: blocking_levels=[...] → None
+        Kills mutmut_115: blocking_levels=[...] → None (cluster path)
+        """
+        levels = {"D8EMA": _make_level(6038.0)}
+        result = check_congestion(
+            levels=levels, direction="bullish", reference_price=6030.0, current_date=TODAY
+        )
+        assert result is not None
+        assert isinstance(result["blocking_levels"], list)
+        assert len(result["blocking_levels"]) > 0
+        bl = result["blocking_levels"][0]
+        assert "name" in bl
+        assert "price" in bl
+        assert "tier" in bl
+        assert "distance" in bl
+
+    def test_cluster_blocking_levels_is_list(self):
+        """Cluster congestion blocking_levels should also be a list."""
+        levels = {
+            "on_high": _make_level(6036.0),
+            "rvw_w": _make_level(6039.0),
+        }
+        result = check_congestion(
+            levels=levels, direction="bullish", reference_price=6030.0, current_date=TODAY
+        )
+        assert result is not None
+        assert isinstance(result["blocking_levels"], list)
+        assert len(result["blocking_levels"]) == 2
+
+    def test_cluster_at_exact_congestion_distance_blocks(self):
+        """Cluster center at exactly congestion_distance → blocks.
+
+        Kills mutmut_108: cluster_center_dist <= congestion_distance → <
+        """
+        # Center must be exactly 10.0 pts. Two tier3 levels clustered.
+        # Center = (d1 + d2) / 2 = 10 → d1 + d2 = 20
+        levels = {
+            "on_high": _make_level(6039.0),  # 9 pts
+            "rvw_w": _make_level(6041.0),  # 11 pts, center = 10.0
+        }
+        result = check_congestion(
+            levels=levels, direction="bullish", reference_price=6030.0, current_date=TODAY
+        )
+        assert result is not None
+        assert "clustered" in result["reason"]

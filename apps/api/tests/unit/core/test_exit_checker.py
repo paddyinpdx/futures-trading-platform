@@ -401,6 +401,121 @@ class TestCheckEmaExitShortNeedsReclaim:
         assert result.reclaim_confirmed
 
 
+class TestCheckEmaExitAtExactEma:
+    """Tests for price exactly at the EMA level (boundary between right/wrong side)."""
+
+    @pytest.fixture
+    def ema_settings(self):
+        """EMA settings with 3pt loss buffer."""
+        return EMAExitSettings(
+            enabled=True,
+            timeframe="5m",
+            period=8,
+            reclaim_minutes=10,
+            loss_buffer_points=3.0,
+        )
+
+    @pytest.fixture
+    def now(self):
+        return datetime(2026, 1, 22, 10, 0, 0)
+
+    def test_long_at_exact_ema_is_right_side(self, ema_settings):
+        """Long trade at exactly the EMA should be considered on right side (above = right)."""
+        result = check_ema_exit(
+            settings=ema_settings,
+            direction="bullish",
+            current_price=6000.0,  # Exactly at EMA
+            ema_price=6000.0,
+            entry_price=5998.0,  # Opened below EMA (needs reclaim)
+            ema_at_open=6000.0,
+            ema_reclaimed=False,
+            ema_reclaim_start=None,
+            current_time=datetime(2026, 1, 22, 10, 0, 0),
+        )
+        # At EMA should be "right side" for longs (>= 0), so start reclaim window
+        assert not result.should_exit
+        assert result.start_reclaim_window
+
+    def test_short_at_exact_ema_is_right_side(self, ema_settings):
+        """Short trade at exactly the EMA should be considered on right side (below = right)."""
+        result = check_ema_exit(
+            settings=ema_settings,
+            direction="bearish",
+            current_price=6000.0,  # Exactly at EMA
+            ema_price=6000.0,
+            entry_price=6002.0,  # Opened above EMA (needs reclaim)
+            ema_at_open=5998.0,
+            ema_reclaimed=False,
+            ema_reclaim_start=None,
+            current_time=datetime(2026, 1, 22, 10, 0, 0),
+        )
+        # At EMA should be "right side" for shorts (<= 0), so start reclaim window
+        assert not result.should_exit
+        assert result.start_reclaim_window
+
+    def test_long_entry_at_exact_ema_has_ema(self, ema_settings):
+        """Long trade that entered at exactly the EMA level should be considered as having the EMA."""
+        result = check_ema_exit(
+            settings=ema_settings,
+            direction="bullish",
+            current_price=5996.0,  # Below buffer (would exit if ema_held)
+            ema_price=6000.0,
+            entry_price=6000.0,  # Entered exactly at EMA
+            ema_at_open=6000.0,  # EMA was at same price as entry
+        )
+        # entry_price >= ema_at_open → ema_held=True → should exit (below buffer)
+        assert result.should_exit
+
+    def test_short_entry_at_exact_ema_has_ema(self, ema_settings):
+        """Short trade that entered at exactly the EMA level should be considered as having the EMA."""
+        result = check_ema_exit(
+            settings=ema_settings,
+            direction="bearish",
+            current_price=6004.0,  # Above buffer (would exit if ema_held)
+            ema_price=6000.0,
+            entry_price=6000.0,  # Entered exactly at EMA
+            ema_at_open=6000.0,  # EMA was at same price as entry
+        )
+        # entry_price <= ema_at_open → ema_held=True → should exit (above buffer)
+        assert result.should_exit
+
+    def test_long_at_exact_ema_during_reclaim_does_not_fail(self, ema_settings, now):
+        """Long trade at exactly EMA during reclaim window should not fail reclaim."""
+        reclaim_start = now - timedelta(minutes=5)
+        result = check_ema_exit(
+            settings=ema_settings,
+            direction="bullish",
+            current_price=6000.0,  # Exactly at EMA (price_vs_ema == 0)
+            ema_price=6000.0,
+            entry_price=5998.0,
+            ema_at_open=6000.0,
+            ema_reclaimed=False,
+            ema_reclaim_start=reclaim_start,
+            current_time=now,
+        )
+        # At EMA is right side for longs (>= 0), so reclaim continues (not failed)
+        assert not result.reclaim_failed
+        assert not result.should_exit
+
+    def test_short_at_exact_ema_during_reclaim_does_not_fail(self, ema_settings, now):
+        """Short trade at exactly EMA during reclaim window should not fail reclaim."""
+        reclaim_start = now - timedelta(minutes=5)
+        result = check_ema_exit(
+            settings=ema_settings,
+            direction="bearish",
+            current_price=6000.0,  # Exactly at EMA (price_vs_ema == 0)
+            ema_price=6000.0,
+            entry_price=6002.0,
+            ema_at_open=5998.0,
+            ema_reclaimed=False,
+            ema_reclaim_start=reclaim_start,
+            current_time=now,
+        )
+        # At EMA is right side for shorts (<= 0), so reclaim continues (not failed)
+        assert not result.reclaim_failed
+        assert not result.should_exit
+
+
 class TestCheckEmaExitEdgeCases:
     """Edge case tests for check_ema_exit."""
 

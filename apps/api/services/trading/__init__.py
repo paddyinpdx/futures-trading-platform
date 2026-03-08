@@ -23,11 +23,8 @@ Usage:
 """
 
 from .trade_service import TradeService
-from .trade_monitoring_service import (
-    TradeMonitoringService,
-    TradeMonitoringResult,
-    TradeExitDecision,
-)
+from .trade_monitoring_service import TradeMonitoringService
+from ._exit_orchestration import TradeMonitoringResult, TradeExitDecision
 from ._entry_logic import compute_fvgrev_entry, FVGRevEntryResult
 
 # Alias for future rename
