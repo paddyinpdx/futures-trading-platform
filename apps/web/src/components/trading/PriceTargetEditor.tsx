@@ -231,8 +231,9 @@ export function PriceTargetEditor({
     try {
       // If no price available, fetch directly from API
       const needsPrice = !openPrice && !useSystemStore.getState().tickerPrices[ticker]?.current
+      const globalDate = useSystemStore.getState().globalDate
       const [levelsData, zonesData, priceData] = await Promise.all([
-        api.getLevels(ticker),
+        api.getLevels(ticker, globalDate),
         api.getZones(ticker),
         needsPrice ? api.getTickerPrice(ticker).catch(() => null) : null,
       ])
