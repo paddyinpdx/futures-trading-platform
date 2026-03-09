@@ -157,6 +157,7 @@ class TradeMonitoringSubscriber:
         allow_opening_ext = False
         close_at_eod = True  # Business default: close trades at EOD
         daily_loss_limit: float | None = None
+        max_open_contracts_overnight: int | None = None
         if self.get_profile_config_service:
             pcs = self.get_profile_config_service()
             if pcs:
@@ -166,6 +167,7 @@ class TradeMonitoringSubscriber:
                         allow_opening_ext = mgmt.allow_opening_trades_during_extended_hours
                         close_at_eod = mgmt.close_trades_at_end_of_rth
                         daily_loss_limit = mgmt.daily_loss_limit
+                        max_open_contracts_overnight = mgmt.max_open_contracts_overnight
                 except Exception:  # noqa: BLE001 - event handler boundary
                     log_warning("Failed to load management settings, skipping tick")
                     return
@@ -202,6 +204,7 @@ class TradeMonitoringSubscriber:
                 close_trades_at_end_of_rth=close_at_eod,
                 daily_loss_limit=daily_loss_limit,
                 backtest_run_id=backtest_run_uuid,
+                max_open_contracts_overnight=max_open_contracts_overnight,
             )
             closed_trades.extend(closed or [])
 

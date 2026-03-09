@@ -39,7 +39,7 @@ def _make_base_profile_dict() -> dict[str, Any]:
         },
         "qualification": {},
         "management": {
-            "max_open_trades": 3,
+            "max_open_contracts_rth": 3,
             "exit_settings": {
                 "stop_loss": {"initial": 10.0},
             },

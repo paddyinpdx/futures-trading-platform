@@ -27,7 +27,7 @@ VALUES (
         }
       },
       "management": {
-        "max_open_trades": 3,
+        "max_open_contracts_rth": 6,
         "daily_loss_limit": 400,
         "exit_settings": {
           "stop_loss_points": 10.0,

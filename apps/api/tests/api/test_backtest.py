@@ -373,7 +373,7 @@ class TestBacktestProfileTickerResolution:
                     },
                     "qualification": {},
                     "management": {
-                        "max_open_trades": 3,
+                        "max_open_contracts_rth": 3,
                         "exit_settings": {"stop_loss": {"initial": 10.0}},
                     },
                 },
@@ -451,7 +451,7 @@ class TestBacktestFuturesInstrumentType:
                         },
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },
@@ -552,7 +552,7 @@ class TestBacktestFuturesInstrumentType:
                         },
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },
@@ -624,7 +624,7 @@ class TestBacktestFuturesInstrumentType:
                         },
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },
@@ -747,7 +747,7 @@ class TestBacktestBearishDirection:
                         "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },
@@ -825,7 +825,7 @@ class TestBacktestBearishDirection:
                         "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },
@@ -920,7 +920,7 @@ class TestBacktestBearishDirection:
                         "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 5,  # Allow multiple trades
+                            "max_open_contracts_rth": 5,  # Allow multiple trades
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },
@@ -1183,7 +1183,7 @@ class TestBacktestRunIsolation:
                         },
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },
@@ -1282,7 +1282,7 @@ class TestBacktestRunIsolation:
                         },
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {"stop_loss": {"initial": 10.0}},
                         },
                     },

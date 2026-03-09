@@ -282,14 +282,17 @@ class TradeAlertProcessingService:
                 qualification_result=qualification_result,
             )
 
-        # Check max open trades (skip in backtest mode - backtester manages its own trade count)
-        # Live mode: time_context.current_time is None, check max trades
+        # Check max open contracts (skip in backtest mode - backtester manages its own gating)
+        # Live mode: time_context.current_time is None, check max contracts
         # Backtest mode: time_context.current_time is set, skip check
         if time_context.current_time is None:
             open_trades = await self.repos.trades.get_non_backtest_trades(["open"])
-            max_trades = management.max_open_trades if management else 1
-            if len(open_trades) >= max_trades:
-                skip_reason = f"max_trades_{max_trades}_reached"
+            max_contracts = management.max_open_contracts_rth if management else 1
+            open_contracts = sum(
+                t.get("remaining_quantity", t.get("quantity", 1)) for t in open_trades
+            )
+            if open_contracts >= max_contracts:
+                skip_reason = f"max_contracts_{max_contracts}_reached"
                 if trade_alert_qualification_id:
                     await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
                 return TradeAlertProcessingResult(

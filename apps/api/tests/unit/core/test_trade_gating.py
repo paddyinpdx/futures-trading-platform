@@ -41,8 +41,9 @@ def _make_gating_context(**overrides: Any) -> TradeGatingContext:
     pt_tz = PT_TZ
     defaults: dict[str, Any] = {
         "current_time": pt_tz.localize(datetime(2026, 1, 6, 8, 0)),  # Tuesday 8 AM PT
-        "open_trade_count": 0,
-        "max_open_trades": 3,
+        "open_contracts": 0,
+        "max_open_contracts": 3,
+        "position_quantity": 3,
         "last_entry_time_during_rth": None,
         "system_timezone": TIMEZONE_PT,
     }
@@ -452,21 +453,21 @@ class TestStage10MaxOpenTrades:
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(open_trade_count=3, max_open_trades=3)
+        ctx = _make_gating_context(open_contracts=3, max_open_contracts=3)
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
         assert result.action == "skip"
-        assert result.skip_reason == "max_trades_3_reached"
+        assert result.skip_reason == "max_contracts_3_reached"
 
     def test_below_max_trades_passes(self, qualifier):
         """Alert when below max trades should pass."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(open_trade_count=2, max_open_trades=3)
+        ctx = _make_gating_context(open_contracts=2, max_open_contracts=3)
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
@@ -479,7 +480,7 @@ class TestStage10MaxOpenTrades:
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(open_trade_count=0, max_open_trades=3)
+        ctx = _make_gating_context(open_contracts=0, max_open_contracts=3)
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
@@ -492,7 +493,7 @@ class TestStage10MaxOpenTrades:
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bearish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=3)
+        ctx = _make_gating_context(open_contracts=3, max_open_contracts=3, opposing_contracts=3)
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
@@ -505,21 +506,21 @@ class TestStage10MaxOpenTrades:
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=0)
+        ctx = _make_gating_context(open_contracts=3, max_open_contracts=3, opposing_contracts=0)
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
         assert result.action == "skip"
-        assert result.skip_reason == "max_trades_3_reached"
+        assert result.skip_reason == "max_contracts_3_reached"
 
     def test_mixed_directions_below_max_allows(self, qualifier):
         """Long alert with 2 longs + 1 short (max=3) should pass — only 2 same-direction."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(open_trade_count=3, max_open_trades=3, opposing_trade_count=1)
+        ctx = _make_gating_context(open_contracts=3, max_open_contracts=3, opposing_contracts=1)
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
@@ -532,14 +533,159 @@ class TestStage10MaxOpenTrades:
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
-        ctx = _make_gating_context(open_trade_count=4, max_open_trades=3, opposing_trade_count=1)
+        ctx = _make_gating_context(open_contracts=4, max_open_contracts=3, opposing_contracts=1)
 
         result = qualifier.process(
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
         assert result.action == "skip"
-        assert result.skip_reason == "max_trades_3_reached"
+        assert result.skip_reason == "max_contracts_3_reached"
+
+
+class TestStage10AdjustedQuantity:
+    """Stage 10: Contract-based gating with adjusted quantity."""
+
+    def test_partial_room_adjusts_quantity(self, qualifier):
+        """When 4 contracts open, max=6, qty=3 → adjusted_quantity=2."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(open_contracts=4, max_open_contracts=6, position_quantity=3)
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity == 2
+
+    def test_exactly_enough_room_no_adjustment(self, qualifier):
+        """When available == position_quantity, no adjustment needed."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(open_contracts=3, max_open_contracts=6, position_quantity=3)
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity is None
+
+    def test_more_than_enough_room_no_adjustment(self, qualifier):
+        """When available > position_quantity, no adjustment needed."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(open_contracts=0, max_open_contracts=6, position_quantity=3)
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity is None
+
+    def test_one_contract_room_adjusts_to_one(self, qualifier):
+        """When only 1 contract available, adjusted_quantity=1."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(open_contracts=5, max_open_contracts=6, position_quantity=3)
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity == 1
+
+    def test_opposing_contracts_free_room(self, qualifier):
+        """Opposing contracts free up room: 5 open, 2 opposing, max=6, qty=3."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(
+            open_contracts=5,
+            max_open_contracts=6,
+            opposing_contracts=2,
+            position_quantity=3,
+        )
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        # same_dir = 5 - 2 = 3, available = 6 - 3 = 3, qty = 3 → full qty
+        assert result.action == "trade"
+        assert result.adjusted_quantity is None
+
+    def test_opposing_partial_frees_partial_room(self, qualifier):
+        """Opposing contracts partially free room: 5 open, 1 opposing, max=5, qty=3."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(
+            open_contracts=5,
+            max_open_contracts=5,
+            opposing_contracts=1,
+            position_quantity=3,
+        )
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        # same_dir = 5 - 1 = 4, available = 5 - 4 = 1, qty = 3 → adjusted to 1
+        assert result.action == "trade"
+        assert result.adjusted_quantity == 1
+
+    def test_trace_shows_reduced_qty(self, qualifier):
+        """Qualification trace shows reduced quantity details."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(open_contracts=4, max_open_contracts=6, position_quantity=3)
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        trace = result.qualification_trace
+        assert trace is not None
+        steps = trace["steps"]
+        max_step = next(s for s in steps if s["check"] == "Max Open Contracts")
+        assert "reduced qty: 2/3" in max_step["effect"]
+
+    def test_adjusted_quantity_in_to_dict(self, qualifier):
+        """adjusted_quantity appears in to_dict() when set."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(open_contracts=4, max_open_contracts=6, position_quantity=3)
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        d = result.to_dict()
+        assert d["adjusted_quantity"] == 2
+
+    def test_adjusted_quantity_absent_in_to_dict_when_none(self, qualifier):
+        """adjusted_quantity is NOT in to_dict() when not set."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+        ctx = _make_gating_context(open_contracts=0, max_open_contracts=6, position_quantity=3)
+
+        result = qualifier.process(
+            alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        d = result.to_dict()
+        assert "adjusted_quantity" not in d
 
 
 class TestStage12LastEntryTime:
@@ -633,8 +779,8 @@ class TestGatingOrder:
         # Both market hours AND max trades would fail
         ctx = _make_gating_context(
             current_time=saturday,
-            open_trade_count=5,
-            max_open_trades=3,
+            open_contracts=5,
+            max_open_contracts=3,
         )
 
         result = qualifier.process(
@@ -651,8 +797,8 @@ class TestGatingOrder:
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
         # Max trades reached AND last_entry_time_during_rth set
         ctx = _make_gating_context(
-            open_trade_count=3,
-            max_open_trades=3,
+            open_contracts=3,
+            max_open_contracts=3,
             last_entry_time_during_rth="12:50",
         )
 
@@ -662,7 +808,7 @@ class TestGatingOrder:
 
         # Should fail on max trades (skip), not last_entry_time
         assert result.action == "skip"
-        assert result.skip_reason == "max_trades_3_reached"
+        assert result.skip_reason == "max_contracts_3_reached"
 
 
 class TestGatingTraceOutput:
@@ -683,7 +829,8 @@ class TestGatingTraceOutput:
         steps_by_check = {s["check"]: s for s in result.qualification_trace["steps"]}
         assert steps_by_check["Market Hours"]["effect"] == "Open for MES"
         assert (
-            steps_by_check["Max Open Trades"]["effect"] == "Pass (0/3 same-direction, 0 opposing)"
+            steps_by_check["Max Open Contracts"]["effect"]
+            == "Pass (0/3 same-direction contracts, 0 opposing)"
         )
         assert steps_by_check["Last Entry Time (RTH)"]["effect"] == "N/A (not configured)"
 
@@ -718,3 +865,23 @@ class TestGatingTraceOutput:
 
         assert result.qualification_trace is not None
         assert result.qualification_trace["result"]["action"] == "disqualified"
+
+
+class TestAdjustedQuantityInitialValue:
+    """Kill mutant: `adjusted_quantity: Optional[int] = None` → `= ''` in process()."""
+
+    def test_no_gating_context_adjusted_quantity_is_none(self, qualifier):
+        """When no gating context, adjusted_quantity must be None (not empty string).
+
+        With `= ""`, the result would have a truthy non-None adjusted_quantity,
+        which downstream code (trade creation) would incorrectly treat as a
+        quantity override.
+        """
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 8, 0))
+        alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
+
+        result = qualifier.process(alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time)
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity is None

@@ -255,7 +255,7 @@ class TestResolveExitSettings:
                 "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {"initial": 10.0},
                     },
@@ -290,7 +290,7 @@ class TestResolveExitSettings:
                 "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {"initial": 15.0},
                     },
@@ -357,7 +357,7 @@ class TestResolveExitSettings:
                 "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {"initial": 10.0},
                     },
@@ -389,7 +389,7 @@ class TestResolveExitSettings:
                 "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {
                             "initial": 10.0,

@@ -70,6 +70,7 @@ class TradingEngineProtocol(Protocol):
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
+        max_open_contracts_overnight: Optional[int] = None,
     ) -> list["TradeRow"]: ...
     async def check_live_trades(self, ticker: str) -> list["TradeRow"]: ...
 
@@ -1028,7 +1029,7 @@ class BacktestParamsDict(TypedDict, total=False):
     trade_alert_qualification: JsonValue
 
     # Management config
-    max_open_trades: int
+    max_open_contracts_rth: int
     exit_on_loss_of_ema: JsonValue
     # Management settings
     allow_opening_trades_during_extended_hours: bool

@@ -106,7 +106,8 @@ export interface TradingProfileSettings {
     // All exit settings consolidated here
     exit_settings?: ExitSettings
     // Other settings
-    max_open_trades?: number
+    max_open_contracts_rth?: number
+    max_open_contracts_overnight?: number | null
     daily_loss_limit?: number | null
     allow_opening_trades_during_extended_hours?: boolean
     close_trades_at_end_of_rth?: boolean

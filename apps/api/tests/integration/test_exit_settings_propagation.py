@@ -61,7 +61,7 @@ class TestStopLossPriceResolution:
                         "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {
                                 "stop_loss": {"initial": 10.0},  # 10 pts against trade
                             },
@@ -254,7 +254,7 @@ class TestAllExitTypesPropagate:
                         "position": {"ticker": "MES", "quantity": 10},
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": complete_exit_settings,
                         },
                     }
@@ -410,7 +410,7 @@ class TestProfileToTradeFlow:
                         "position": {"ticker": "MES", "quantity": 1},
                         "qualification": {},
                         "management": {
-                            "max_open_trades": 3,
+                            "max_open_contracts_rth": 3,
                             "exit_settings": {
                                 "stop_loss": {"initial": 12.0},
                             },

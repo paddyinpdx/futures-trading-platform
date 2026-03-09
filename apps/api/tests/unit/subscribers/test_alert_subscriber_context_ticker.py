@@ -153,7 +153,7 @@ class TestAlertSubscriberUsesPositionTicker:
                     },
                 },
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {"points": 15.0},
                     },

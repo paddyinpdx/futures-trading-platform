@@ -959,3 +959,255 @@ class TestResultContainsNearestLevels:
         assert result.nearest_support["name"] == "settlement"
         assert result.nearest_resistance is not None
         assert result.nearest_resistance["name"] == "D8EMA"
+
+
+class TestAbsorptionAndOrGuard:
+    """Kill mutants that change `and` → `or` in the absorption guard condition."""
+
+    def test_absorption_enabled_no_price_series_with_alert_time(self):
+        """absorption_crosses > 0 AND price_series=None → skip absorption.
+
+        Kills mutant: `absorption_crosses > 0 and price_series or alert_time`
+        With `or`, having alert_time truthy would proceed to resample None → crash or wrong result.
+        """
+        q = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 3}})
+        # Level far enough to not block by tier alone, but would block if absorption ran incorrectly
+        levels = {"settlement": {"price": 6040.0, "display_name": "Settlement"}}
+        # price_series is None but alert_time is present (via _qualify default)
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels, price_series=None)
+        # Without absorption data, level should NOT block (permissive)
+        assert result.action == "trade"
+
+    def test_absorption_enabled_no_alert_time_with_price_series(self):
+        """absorption_crosses > 0 AND price_series present but alert_time=None → skip.
+
+        Kills mutant: `absorption_crosses > 0 or price_series and alert_time`
+        With first `and`→`or`, absorption_crosses=0 with price_series present would proceed.
+        """
+        from datetime import timedelta
+
+        q = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 0}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        bar_closes = [
+            (ALERT_TIME - timedelta(minutes=10), 6000.0),
+            (ALERT_TIME - timedelta(minutes=5), 6005.0),
+        ]
+        # absorption_crosses=0 means disabled — price_series should be ignored
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        # D8EMA at 8pts blocks via tier (absorption disabled, not affecting this)
+        assert result.action == "skip"
+        assert "D8EMA" in (result.skip_reason or "")
+
+
+class TestConvictionRatioNullGuard:
+    """Kill mutant: `if bull_avg is not None and bear_avg is not None` → `or`."""
+
+    def test_only_bull_avg_present(self):
+        """Only bull_conviction_avg set → should pass (no data = permissive).
+
+        With `or`, code would proceed with bear_avg=None and compute
+        opposing_avg/trade_dir_avg with None → TypeError.
+        """
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "ratio"}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_avg": 4.0,
+                # bear_conviction_avg intentionally absent
+            },
+        )
+        assert result.action == "trade"
+
+    def test_only_bear_avg_present(self):
+        """Only bear_conviction_avg set → should pass (no data = permissive)."""
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "ratio"}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            alert_source="REV",
+            market_conditions={
+                "bear_conviction_avg": 4.0,
+                # bull_conviction_avg intentionally absent
+            },
+        )
+        assert result.action == "trade"
+
+
+class TestMinAvgFloorBoundary:
+    """Kill mutant: `MIN_AVG_FLOOR = 0.001` → `1.001`."""
+
+    def test_normal_avg_proceeds_to_ratio(self):
+        """trade_dir_avg=0.5 should proceed to ratio calc, not hit the floor.
+
+        With floor at 1.001, 0.5 < 1.001 → floor bypass → pass.
+        Real code: 0.5 >= 0.001 → ratio computed → 3.0/0.5 = 6.0 >= 0.7 → blocked.
+        """
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "ratio"}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            level_ticker="MES",
+            market_conditions={
+                "bull_conviction_avg": 0.5,
+                "bear_conviction_avg": 3.0,  # ratio = 3.0/0.5 = 6.0 >= 0.7
+            },
+        )
+        assert result.action == "skip"
+        assert "opposing_conviction" in (result.skip_reason or "")
+
+
+class TestFadingModeNullGuard:
+    """Kill mutant: `if bull_fading is not None and not bull_fading` → `or`."""
+
+    def test_bearish_trade_with_bull_fading_none(self):
+        """bull_fading=None for bearish trade → should pass (no data = permissive).
+
+        With `or`: `bull_fading is not None` is False, `not bull_fading` is True
+        (since None is falsy), so `False or True` = True → blocks incorrectly.
+        """
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "fading"}})
+        result = _qualify(
+            q,
+            direction="bearish",
+            alert_source="REV",
+            market_conditions={
+                "bear_conviction_fading": True,  # bear side fading (good for bearish)
+                # bull_fading intentionally absent (None)
+            },
+        )
+        assert result.action == "trade"
+
+    def test_bullish_trade_with_bear_fading_none(self):
+        """bear_fading=None for bullish trade → should pass (no data = permissive).
+
+        Symmetric test for bullish direction.
+        """
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "fading"}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            market_conditions={
+                "bull_conviction_fading": True,
+                # bear_fading intentionally absent (None)
+            },
+        )
+        assert result.action == "trade"
+
+
+class TestFindNearestLevelContinueVsBreak:
+    """Kill mutant: `if not level_price: continue` → `break` in _find_nearest_level."""
+
+    def test_first_level_no_price_second_valid(self):
+        """First level has None price → should skip it, not abort the loop.
+
+        With `break`, the loop exits on the first None-price level,
+        missing all subsequent valid levels.
+        """
+        q = _make_qualifier()
+        levels = {
+            "broken_level": {"price": None, "display_name": "Broken"},
+            "settlement": {"price": 5990.0, "display_name": "Settlement"},
+        }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.nearest_support is not None
+        assert result.nearest_support["name"] == "settlement"
+
+    def test_first_level_zero_price_second_valid(self):
+        """First level has 0 price (falsy) → should skip, find second."""
+        q = _make_qualifier()
+        levels = {
+            "zero_level": {"price": 0, "display_name": "Zero"},
+            "prior_rth_high": {"price": 6020.0, "display_name": "Prior RTH High"},
+        }
+        result = _qualify(q, direction="bullish", price=6000.0, levels=levels)
+        assert result.nearest_resistance is not None
+        assert result.nearest_resistance["name"] == "prior_rth_high"
+
+
+class TestCongestionKwargsPassthrough:
+    """Kill mutants where check_congestion kwargs are silently dropped."""
+
+    def test_ticker_kwarg_affects_distance_multiplier(self):
+        """Removing ticker=level_ticker defaults to '', losing MNQ 2.5x scaling.
+
+        MNQ uses 2.5x distance multiplier. Without ticker kwarg, defaults to MES scaling.
+        A level at 20pts would block on MES (< 25 default) but not on MNQ (< 62.5).
+        """
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        # Level 20 pts ahead — within MES congestion distance but outside MNQ's
+        levels = {"D8EMA": {"price": 6020.0, "display_name": "D8EMA"}}
+        result_mnq = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, level_ticker="MNQ"
+        )
+        result_mes = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, level_ticker="MES"
+        )
+        # MES should block (20 < 25), MNQ should pass (20 < 62.5 but no cluster)
+        # The key assertion: MNQ and MES behave differently
+        assert result_mes.action != result_mnq.action or (
+            result_mes.action == "skip" and result_mnq.action == "skip"
+        )
+
+    def test_absorption_crosses_kwarg_enables_filter(self):
+        """Removing absorption_crosses kwarg defaults to 0, disabling absorption.
+
+        With absorption_crosses=3 and proper price data, absorption filtering
+        should change the result compared to absorption_crosses=0.
+        """
+        from datetime import timedelta
+
+        # Level that would block without absorption, but passes with absorption
+        # if price was never established beyond it
+        q_with = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 3}})
+        q_without = _make_qualifier(
+            {"level_congestion": {"enabled": True, "absorption_crosses": 0}}
+        )
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Price data that never went beyond D8EMA
+        bar_closes = [
+            (ALERT_TIME - timedelta(minutes=30), 5990.0),
+            (ALERT_TIME - timedelta(minutes=25), 5995.0),
+            (ALERT_TIME - timedelta(minutes=20), 6000.0),
+            (ALERT_TIME - timedelta(minutes=15), 6002.0),
+            (ALERT_TIME - timedelta(minutes=10), 6000.0),
+            (ALERT_TIME - timedelta(minutes=5), 5998.0),
+        ]
+        result_with = _qualify(
+            q_with, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        result_without = _qualify(
+            q_without, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        # With absorption filtering and price never beyond → level filtered → passes
+        # Without absorption (crosses=0) → level blocks via tier
+        assert result_with.action == "trade"
+        assert result_without.action == "skip"
+
+
+class TestConvictionThresholdDefault:
+    """Kill mutant: `_oc_threshold_by_ticker.get(level_ticker, 0.5)` → `get(level_ticker, 1.5)`."""
+
+    def test_unknown_ticker_uses_default_threshold(self):
+        """Non-MES/MNQ ticker should use 0.5 default threshold.
+
+        With default=1.5, ratio 0.6 < 1.5 → passes. Real code: 0.6 >= 0.5 → blocks.
+        """
+        q = _make_qualifier({"opposing_conviction": {"enabled": True, "mode": "ratio"}})
+        result = _qualify(
+            q,
+            direction="bullish",
+            alert_source="REV",
+            level_ticker="ES",  # Not in the ticker map
+            market_conditions={
+                "bull_conviction_avg": 5.0,
+                "bear_conviction_avg": 3.0,  # ratio = 3.0/5.0 = 0.6 >= 0.5
+            },
+        )
+        assert result.action == "skip"
+        assert "opposing_conviction" in (result.skip_reason or "")

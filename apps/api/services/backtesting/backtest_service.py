@@ -305,7 +305,9 @@ def _format_settings_summary(settings: "ProfileSettings") -> str:
     dll = f"${mgmt.daily_loss_limit:.0f}" if mgmt.daily_loss_limit is not None else "off"
 
     qty = settings.position.quantity
-    max_open = settings.management.max_open_trades
+    max_rth = settings.management.max_open_contracts_rth
+    max_on = settings.management.max_open_contracts_overnight
+    max_str = f"{max_rth}" + (f"/{max_on}on" if max_on else "")
 
     # Enabled alert types with window counts
     alert_types = settings.qualification.alert_types
@@ -316,7 +318,7 @@ def _format_settings_summary(settings: "ProfileSettings") -> str:
             wc = sum(1 for w in cfg.allowed_windows if w.enabled)
             type_parts.append(f"{name.upper()}: {wc}w")
 
-    return f"SL: {sl_str} | ETH: {eth} | EOD close: {eod} | DLL: {dll} | Qty: {qty} | Max Open: {max_open} | {' '.join(type_parts)}"
+    return f"SL: {sl_str} | ETH: {eth} | EOD close: {eod} | DLL: {dll} | Qty: {qty} | Max Contracts: {max_str} | {' '.join(type_parts)}"
 
 
 def _create_event_stream(

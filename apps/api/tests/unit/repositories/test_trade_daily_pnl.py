@@ -129,7 +129,7 @@ class TestGetDailyRealizedPnl:
         await db.execute(
             """
             INSERT INTO trading_profiles (name, settings, is_active, is_system)
-            VALUES ('TEST', '{"position":{"ticker":"MES","quantity":1},"qualification":{"alert_types":{"rev":true}},"management":{"max_open_trades":3,"exit_settings":{"stop_loss":{"initial":10}}}}'::jsonb, false, false)
+            VALUES ('TEST', '{"position":{"ticker":"MES","quantity":1},"qualification":{"alert_types":{"rev":true}},"management":{"max_open_contracts_rth":3,"exit_settings":{"stop_loss":{"initial":10}}}}'::jsonb, false, false)
             """
         )
         await db.execute(

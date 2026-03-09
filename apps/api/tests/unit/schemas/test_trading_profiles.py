@@ -227,7 +227,7 @@ class TestProfileSettingsIntegration:
                 },
             },
             management={
-                "max_open_trades": 3,
+                "max_open_contracts_rth": 3,
                 "exit_settings": {
                     "stop_loss": {"initial": 10.0},  # Points against trade
                 },
@@ -249,7 +249,7 @@ class TestProfileSettingsIntegration:
                 },
             },
             management={
-                "max_open_trades": 3,
+                "max_open_contracts_rth": 3,
                 "exit_settings": {
                     "stop_loss": {"initial": 10.0},  # Points against trade
                 },
@@ -268,7 +268,7 @@ class TestProfileSettingsIntegration:
                 },
             },
             management={
-                "max_open_trades": 3,
+                "max_open_contracts_rth": 3,
                 "exit_settings": {
                     "stop_loss": {"initial": 10.0},
                 },

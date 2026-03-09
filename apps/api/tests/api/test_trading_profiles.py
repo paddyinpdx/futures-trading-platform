@@ -9,7 +9,7 @@ import pytest
 
 
 def make_valid_profile_settings(
-    max_open_trades: int = 3,
+    max_open_contracts_rth: int = 3,
     ticker: str = "MES",
     quantity: int = 1,
 ) -> dict:
@@ -18,7 +18,7 @@ def make_valid_profile_settings(
         "position": {"ticker": ticker, "quantity": quantity},
         "qualification": {},
         "management": {
-            "max_open_trades": max_open_trades,
+            "max_open_contracts_rth": max_open_contracts_rth,
             "exit_settings": {
                 "stop_loss": {"initial": 10.0},
             },
@@ -90,7 +90,7 @@ class TestTradingProfilesCRUD:
         # CREATE
         create_data = {
             "name": profile_name,
-            "settings": make_valid_profile_settings(max_open_trades=3),
+            "settings": make_valid_profile_settings(max_open_contracts_rth=3),
             "description": "Test profile for API tests",
         }
 
@@ -106,12 +106,12 @@ class TestTradingProfilesCRUD:
         data = response.json()
         assert data["name"] == profile_name
         # UPDATE
-        update_data = {"settings": make_valid_profile_settings(max_open_trades=5)}
+        update_data = {"settings": make_valid_profile_settings(max_open_contracts_rth=5)}
 
         response = await client.patch(f"/trading-profiles/{profile_name}", json=update_data)
         assert response.status_code == 200
         data = response.json()
-        assert data["settings"]["management"]["max_open_trades"] == 5
+        assert data["settings"]["management"]["max_open_contracts_rth"] == 5
 
         # DELETE
         response = await client.delete(f"/trading-profiles/{profile_name}")
@@ -163,7 +163,7 @@ class TestTradingProfilesWithRestrictions:
                 "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {"initial": 10.0},
                     },

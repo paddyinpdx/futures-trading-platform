@@ -162,6 +162,7 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         "tp:remainder": "remainder take profit",
         "tp:custom": "custom take profit",
         "eod_close": "end of day",
+        "close_eod_due_to_margin_reqts": "overnight margin trim",
         "settlement": "settlement",
         "direction_change": "direction change",
         "manual": "manually closed",

@@ -167,12 +167,12 @@ def service_with_mocks(
     return _create
 
 
-def create_patches(market_hours=True, max_open_trades=3, last_entry_time_during_rth="12:30"):
+def create_patches(market_hours=True, max_open_contracts_rth=3, last_entry_time_during_rth="12:30"):
     """Create the common patches needed for each test."""
     # Mock profile config service to return management settings
     mock_profile_service = MagicMock()
     mock_management = MagicMock()
-    mock_management.max_open_trades = max_open_trades
+    mock_management.max_open_contracts_rth = max_open_contracts_rth
     mock_management.last_entry_time_during_rth = last_entry_time_during_rth
     mock_profile_service.get_management_settings = AsyncMock(return_value=mock_management)
 
@@ -480,7 +480,7 @@ class TestMaxOpenTrades:
                     patch.stopall()
 
         assert result.action == "skip"
-        assert "max_trades" in result.reason
+        assert "max_contracts" in result.reason
 
     @pytest.mark.asyncio
     async def test_accepts_when_under_max_trades(
@@ -677,10 +677,10 @@ class TestSkipReasonPersistence:
                     patch.stopall()
 
         assert result.action == "skip"
-        assert "max_trades" in result.reason
+        assert "max_contracts" in result.reason
 
         # Verify skip reason was persisted (mock repo still used — acceptable for
         # verifying the call happens; real DB version in test_trade_opening_invariant.py)
         mock_alert_repo.set_trade_skip_reason.assert_called_once()
         call_args = mock_alert_repo.set_trade_skip_reason.call_args
-        assert "max_trades" in call_args[0][1]
+        assert "max_contracts" in call_args[0][1]

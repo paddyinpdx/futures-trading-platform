@@ -20,7 +20,7 @@ import pytest
 
 def make_profile_with_exits(
     name: str,
-    max_open_trades: int = 3,
+    max_open_contracts_rth: int = 3,
     exit_settings: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Create valid profile data with exit_settings."""
@@ -30,7 +30,7 @@ def make_profile_with_exits(
             "position": {"ticker": "MES", "quantity": 1},
             "qualification": {},
             "management": {
-                "max_open_trades": max_open_trades,
+                "max_open_contracts_rth": max_open_contracts_rth,
                 "exit_settings": exit_settings
                 or {"stop_loss": {"initial": 10}},  # Points against trade
             },
@@ -173,7 +173,7 @@ class TestProfileWithExitSettings:
                 "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {"initial": 20.0},  # Changed
                         "take_profit": {
@@ -274,7 +274,7 @@ class TestExitSettingsIntegration:
         """Create profile with exit_settings, activate, verify in active endpoint."""
         profile_data = make_profile_with_exits(
             "test_workflow_exits",
-            max_open_trades=2,
+            max_open_contracts_rth=2,
             exit_settings={
                 "stop_loss": {
                     "initial": 12.0,
@@ -519,7 +519,7 @@ class TestShortPositionExitSettings:
                 "position": {"ticker": "MES", "quantity": 1},
                 "qualification": {},
                 "management": {
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                     "exit_settings": {
                         "stop_loss": {
                             "initial": 8.0,  # Tighter stop for shorts

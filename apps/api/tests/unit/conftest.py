@@ -388,13 +388,13 @@ def make_profile_settings(**overrides) -> ProfileSettings:
 
     Override any nested field via kwargs:
         make_profile_settings(daily_loss_limit=500.0)
-        make_profile_settings(ticker="MNQ", max_open_trades=5)
+        make_profile_settings(ticker="MNQ", max_open_contracts_rth=5)
     """
     # Extract known shorthand overrides
     ticker = overrides.pop("ticker", "MES")
     quantity = overrides.pop("quantity", 1)
     stop_loss_initial = overrides.pop("stop_loss_initial", 10.0)
-    max_open_trades = overrides.pop("max_open_trades", 3)
+    max_open_contracts_rth = overrides.pop("max_open_contracts_rth", 3)
     daily_loss_limit = overrides.pop("daily_loss_limit", None)
     last_entry_time_during_rth = overrides.pop("last_entry_time_during_rth", "12:50")
 
@@ -403,7 +403,7 @@ def make_profile_settings(**overrides) -> ProfileSettings:
         qualification=QualificationSettings(),
         management=ManagementSettings(
             exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=stop_loss_initial)),
-            max_open_trades=max_open_trades,
+            max_open_contracts_rth=max_open_contracts_rth,
             daily_loss_limit=daily_loss_limit,
             last_entry_time_during_rth=last_entry_time_during_rth,
         ),

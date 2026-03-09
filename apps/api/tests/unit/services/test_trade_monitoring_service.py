@@ -1409,5 +1409,214 @@ class TestRemainderTPWithQuantity:
             close_trades_at_end_of_rth=True,
         )
 
+        eod_exits = [e for e in result.exits if e.reason == "eod_close"]
+        assert len(eod_exits) == 1
+
+
+class TestEodMarginTrimming:
+    """EOD margin trimming: close excess contracts to meet overnight limit."""
+
+    @pytest.mark.asyncio
+    async def test_no_trimming_when_within_limit(self, db):
+        """No trades closed when contracts within overnight limit."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        exit_settings = json.dumps({"stop_loss": {"price": 6800.0}})
+        await insert_test_trade(
+            db, direction="long", entry_price=6900.0, exit_settings=exit_settings
+        )
+        await insert_test_trade(
+            db, direction="long", entry_price=6910.0, exit_settings=exit_settings
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 3, 4, 12, 59, 0)))
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6920.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=False,
+            max_open_contracts_overnight=3,
+        )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_trims_least_profitable_first(self, db):
+        """Closes least profitable trades first to meet overnight limit."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        exit_settings = json.dumps({"stop_loss": {"price": 6800.0}})
+        # Trade A: entry 6900, price 6920 → +20 pts (most profitable)
+        trade_a = await insert_test_trade(
+            db, direction="long", entry_price=6900.0, exit_settings=exit_settings
+        )
+        # Trade B: entry 6915, price 6920 → +5 pts (medium)
+        trade_b = await insert_test_trade(
+            db, direction="long", entry_price=6915.0, exit_settings=exit_settings
+        )
+        # Trade C: entry 6925, price 6920 → -5 pts (least profitable)
+        trade_c = await insert_test_trade(
+            db, direction="long", entry_price=6925.0, exit_settings=exit_settings
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 3, 4, 12, 59, 0)))
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6920.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=False,
+            max_open_contracts_overnight=1,
+        )
+
+        assert len(result.exits) == 2
+        closed_ids = {str(e.trade_id) for e in result.exits}
+        assert str(trade_a) not in closed_ids
+        assert str(trade_b) in closed_ids
+        assert str(trade_c) in closed_ids
+        assert all(e.reason == "close_eod_due_to_margin_reqts" for e in result.exits)
+
+    @pytest.mark.asyncio
+    async def test_no_trimming_when_overnight_limit_none(self, db):
+        """No trimming when max_open_contracts_overnight is None."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        exit_settings = json.dumps({"stop_loss": {"price": 6800.0}})
+        await insert_test_trade(
+            db, direction="long", entry_price=6900.0, exit_settings=exit_settings
+        )
+        await insert_test_trade(
+            db, direction="long", entry_price=6910.0, exit_settings=exit_settings
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 3, 4, 12, 59, 0)))
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6930.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=False,
+            max_open_contracts_overnight=None,
+        )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_eod_close_supersedes_margin_trim(self, db):
+        """When close_trades_at_end_of_rth=True, all close via eod_close, not margin trim."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        exit_settings = json.dumps({"stop_loss": {"price": 6800.0}})
+        await insert_test_trade(
+            db, direction="long", entry_price=6900.0, exit_settings=exit_settings
+        )
+        await insert_test_trade(
+            db, direction="long", entry_price=6910.0, exit_settings=exit_settings
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 3, 4, 12, 59, 0)))
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6920.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=True,
+            max_open_contracts_overnight=1,
+        )
+
+        assert len(result.exits) == 2
+        assert all(e.reason == "eod_close" for e in result.exits)
+
+    @pytest.mark.asyncio
+    async def test_margin_trim_with_multi_contract_trades(self, db):
+        """Trimming accounts for remaining_quantity per trade."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        exit_settings = json.dumps({"stop_loss": {"price": 6800.0}})
+        await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6900.0,
+            exit_settings=exit_settings,
+            quantity=3,
+            remaining_quantity=3,
+            initial_quantity=3,
+        )
+        trade_b = await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6925.0,
+            exit_settings=exit_settings,
+            quantity=2,
+            remaining_quantity=2,
+            initial_quantity=2,
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 3, 4, 12, 59, 0)))
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6920.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=False,
+            max_open_contracts_overnight=3,
+        )
+
+        # Total: 5 contracts, limit: 3 → close least profitable (B: 2 contracts)
         assert len(result.exits) == 1
-        assert result.exits[0].reason == "eod_close"
+        assert str(result.exits[0].trade_id) == str(trade_b)
+        assert result.exits[0].reason == "close_eod_due_to_margin_reqts"
+
+    @pytest.mark.asyncio
+    async def test_margin_trim_not_before_eod(self, db):
+        """Margin trimming only fires at EOD time, not during the day."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        exit_settings = json.dumps({"stop_loss": {"price": 6800.0}})
+        await insert_test_trade(
+            db, direction="long", entry_price=6900.0, exit_settings=exit_settings
+        )
+        await insert_test_trade(
+            db, direction="long", entry_price=6910.0, exit_settings=exit_settings
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 3, 4, 10, 0, 0)))
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6930.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=False,
+            max_open_contracts_overnight=1,
+        )
+
+        assert len(result.exits) == 0
+
+    @pytest.mark.asyncio
+    async def test_margin_trim_with_partial_close(self, db):
+        """Trade with partial closes counts remaining_quantity correctly."""
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        exit_settings = json.dumps({"stop_loss": {"price": 6800.0}})
+        await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6900.0,
+            exit_settings=exit_settings,
+            quantity=5,
+            remaining_quantity=2,
+            initial_quantity=5,
+        )
+
+        tc = TimeContext(ticker="MES", current_time=PT.localize(datetime(2026, 3, 4, 12, 59, 0)))
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6920.0,
+            time_context=tc,
+            close_trades_at_end_of_rth=False,
+            max_open_contracts_overnight=2,
+        )
+
+        assert len(result.exits) == 0

@@ -38,7 +38,7 @@ PROFILE_SETTINGS_NO_STOP = {
     },
     "management": {
         "exit_settings": {},
-        "max_open_trades": 1,
+        "max_open_contracts_rth": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
@@ -52,7 +52,7 @@ PROFILE_SETTINGS_STOP_5 = {
     },
     "management": {
         "exit_settings": {"stop_loss": {"initial": 5.0}},
-        "max_open_trades": 1,
+        "max_open_contracts_rth": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
@@ -66,7 +66,7 @@ PROFILE_SETTINGS_STOP_15 = {
     },
     "management": {
         "exit_settings": {"stop_loss": {"initial": 15.0}},
-        "max_open_trades": 1,
+        "max_open_contracts_rth": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
@@ -80,7 +80,7 @@ PROFILE_SETTINGS_STOP_20 = {
     },
     "management": {
         "exit_settings": {"stop_loss": {"initial": 20.0}},
-        "max_open_trades": 1,
+        "max_open_contracts_rth": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
@@ -95,7 +95,7 @@ PROFILE_SETTINGS_ALERT_STOP_10 = {
     },
     "management": {
         "exit_settings": {"stop_loss": {"initial": 10.0}, "use_alert_stop": True},
-        "max_open_trades": 1,
+        "max_open_contracts_rth": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
@@ -109,7 +109,7 @@ PROFILE_SETTINGS_NO_ALERT_STOP_10 = {
     },
     "management": {
         "exit_settings": {"stop_loss": {"initial": 10.0}},
-        "max_open_trades": 1,
+        "max_open_contracts_rth": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }
@@ -123,7 +123,7 @@ PROFILE_SETTINGS_ALERT_STOP_NO_PROFILE = {
     },
     "management": {
         "exit_settings": {"use_alert_stop": True},
-        "max_open_trades": 1,
+        "max_open_contracts_rth": 1,
         "last_entry_time_during_rth": "12:30",
     },
 }

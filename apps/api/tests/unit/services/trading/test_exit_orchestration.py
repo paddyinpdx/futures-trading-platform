@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from services.trading._exit_orchestration import (
     EMATransition,
+    evaluate_margin_trim,
     evaluate_trade,
     get_ema_config,
     parse_exit_settings_json,
@@ -933,3 +934,153 @@ class TestMissingKeyDefaults:
         assert ev.tighter_stop is not None
         _, new_stop = ev.tighter_stop
         assert new_stop == 5990.0  # 6000 - 10 = 5990, confirms stop_points=10 is used
+
+
+# =============================================================================
+# evaluate_margin_trim — Pure tests
+# =============================================================================
+
+
+class TestEvaluateMarginTrim:
+    """Pure tests for EOD margin trimming logic."""
+
+    def test_within_limit_returns_empty(self):
+        """No exits when total contracts within overnight limit."""
+        trades = [
+            _trade(entry_price=6000.0, remaining_quantity=2),
+            _trade(entry_price=6010.0, remaining_quantity=1),
+        ]
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
+        assert result == []
+
+    def test_exactly_at_limit_returns_empty(self):
+        """No exits when total contracts exactly equals overnight limit."""
+        trades = [
+            _trade(entry_price=6000.0, remaining_quantity=2),
+            _trade(entry_price=6010.0, remaining_quantity=1),
+        ]
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
+        assert result == []
+
+    def test_over_limit_closes_least_profitable(self):
+        """Closes least profitable trades first when over limit."""
+        t_best = _trade(entry_price=6000.0, remaining_quantity=1)  # +20 pts
+        t_mid = _trade(entry_price=6015.0, remaining_quantity=1)  # +5 pts
+        t_worst = _trade(entry_price=6025.0, remaining_quantity=1)  # -5 pts
+        trades = [t_best, t_mid, t_worst]
+
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+
+        assert len(result) == 2
+        closed_ids = {e.trade_id for e in result}
+        assert t_worst["id"] in closed_ids
+        assert t_mid["id"] in closed_ids
+        assert t_best["id"] not in closed_ids
+        assert all(e.reason == "close_eod_due_to_margin_reqts" for e in result)
+
+    def test_exit_underlying_is_current_price(self):
+        """Exit underlying uses the current price."""
+        trades = [
+            _trade(entry_price=6000.0, remaining_quantity=1),
+            _trade(entry_price=6010.0, remaining_quantity=1),
+        ]
+        result = evaluate_margin_trim(trades, set(), 6050.0, max_open_contracts_overnight=1)
+        assert len(result) == 1
+        assert result[0].exit_underlying == Decimal("6050.0")
+
+    def test_multi_contract_trades(self):
+        """Accounts for remaining_quantity when counting contracts."""
+        t_big = _trade(entry_price=6000.0, remaining_quantity=3)  # +20 pts, 3 contracts
+        t_small = _trade(entry_price=6025.0, remaining_quantity=2)  # -5 pts, 2 contracts
+        trades = [t_big, t_small]
+
+        # 5 total, limit 3 → need to close 2 contracts, t_small has 2 → close it
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=3)
+        assert len(result) == 1
+        assert result[0].trade_id == t_small["id"]
+
+    def test_already_closed_trades_excluded(self):
+        """Trades already scheduled for exit are not counted or closed."""
+        t_a = _trade(entry_price=6000.0, remaining_quantity=1)
+        t_b = _trade(entry_price=6010.0, remaining_quantity=1)
+        t_c = _trade(entry_price=6020.0, remaining_quantity=1)
+        trades = [t_a, t_b, t_c]
+
+        # t_c already closed, so surviving = 2, limit = 2 → no trim needed
+        result = evaluate_margin_trim(trades, {t_c["id"]}, 6015.0, max_open_contracts_overnight=2)
+        assert result == []
+
+    def test_already_closed_not_double_closed(self):
+        """Trades already closed are not selected for margin trim."""
+        t_a = _trade(entry_price=6000.0, remaining_quantity=1)  # +15
+        t_b = _trade(entry_price=6020.0, remaining_quantity=1)  # -5, already closed
+        t_c = _trade(entry_price=6010.0, remaining_quantity=1)  # +5
+        trades = [t_a, t_b, t_c]
+
+        # t_b already closed → surviving = t_a, t_c (2 contracts), limit 1 → close t_c
+        result = evaluate_margin_trim(trades, {t_b["id"]}, 6015.0, max_open_contracts_overnight=1)
+        assert len(result) == 1
+        assert result[0].trade_id == t_c["id"]
+
+    def test_short_direction_pnl_sorting(self):
+        """Short trades are sorted by P&L correctly (entry - price)."""
+        t_best = _trade(direction="short", entry_price=6040.0, remaining_quantity=1)  # +20
+        t_worst = _trade(direction="short", entry_price=6010.0, remaining_quantity=1)  # -10
+        trades = [t_best, t_worst]
+
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert len(result) == 1
+        assert result[0].trade_id == t_worst["id"]
+
+    def test_mixed_directions(self):
+        """Mixed long/short trades sorted correctly by P&L."""
+        t_long = _trade(direction="long", entry_price=6000.0, remaining_quantity=1)  # +20
+        t_short = _trade(direction="short", entry_price=6010.0, remaining_quantity=1)  # -10
+        trades = [t_long, t_short]
+
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert len(result) == 1
+        assert result[0].trade_id == t_short["id"]
+
+    def test_closes_enough_multi_contract_for_limit(self):
+        """Stops closing once enough contracts freed, even mid-loop."""
+        t1 = _trade(entry_price=6030.0, remaining_quantity=2)  # -10 pts (worst)
+        t2 = _trade(entry_price=6015.0, remaining_quantity=2)  # +5 pts
+        t3 = _trade(entry_price=6000.0, remaining_quantity=2)  # +20 pts (best)
+        trades = [t1, t2, t3]
+
+        # 6 total, limit 4 → need to shed 2, t1 has 2 → close just t1
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=4)
+        assert len(result) == 1
+        assert result[0].trade_id == t1["id"]
+
+    def test_remaining_quantity_fallback_to_quantity(self):
+        """Falls back to 'quantity' when 'remaining_quantity' is missing."""
+        trade = _trade(entry_price=6030.0, quantity=3)
+        del trade["remaining_quantity"]  # simulate old trade without remaining_quantity
+        trades = [trade]
+
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=2)
+        assert len(result) == 1  # 3 > 2 → close
+
+    def test_quantity_fallback_to_one(self):
+        """Falls back to 1 when both remaining_quantity and quantity are missing."""
+        trade = _trade(entry_price=6030.0)
+        del trade["remaining_quantity"]
+        del trade["quantity"]
+        trades = [trade, _trade(entry_price=6000.0)]
+        # Remove remaining_quantity from second too
+        del trades[1]["remaining_quantity"]
+        del trades[1]["quantity"]
+
+        # 2 contracts (1 each), limit 1 → close 1
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert len(result) == 1
+
+    def test_trade_reference_preserved(self):
+        """Exit decision contains reference to the original trade dict."""
+        t = _trade(entry_price=6030.0, remaining_quantity=1)
+        trades = [t, _trade(entry_price=6000.0, remaining_quantity=1)]
+
+        result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
+        assert result[0].trade is t

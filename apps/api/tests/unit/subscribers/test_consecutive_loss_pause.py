@@ -64,7 +64,7 @@ def _make_settings(
         ),
         management=ManagementSettings(
             exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
-            max_open_trades=3,
+            max_open_contracts_rth=3,
             last_entry_time_during_rth="12:50",
         ),
     )

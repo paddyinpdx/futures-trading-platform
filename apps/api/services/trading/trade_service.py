@@ -1114,6 +1114,7 @@ class TradeService:
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
+        max_open_contracts_overnight: Optional[int] = None,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
@@ -1127,6 +1128,7 @@ class TradeService:
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
+            max_open_contracts_overnight: Max contracts allowed overnight (None = no limit)
 
         Returns:
             TradeMonitoringResult with exit decisions
@@ -1138,6 +1140,7 @@ class TradeService:
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
+            max_open_contracts_overnight=max_open_contracts_overnight,
         )
 
     async def check_and_apply_exits(
@@ -1148,6 +1151,7 @@ class TradeService:
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
+        max_open_contracts_overnight: Optional[int] = None,
     ) -> list[TradeRow]:
         """
         Check open trades for exits and apply all resulting changes.
@@ -1177,6 +1181,7 @@ class TradeService:
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
+            max_open_contracts_overnight=max_open_contracts_overnight,
         )
 
         # Apply peak P&L updates (repo handles cache vs DB based on backtest mode)
@@ -1362,6 +1367,7 @@ class TradeService:
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
+        max_open_contracts_overnight: Optional[int] = None,
     ) -> list[TradeRow]:
         """
         Check open trades against current price for stop/target.
@@ -1376,6 +1382,7 @@ class TradeService:
             close_trades_at_end_of_rth: If True, auto-close trades at EOD
             daily_loss_limit: If set, close all trades when combined P&L exceeds limit
             backtest_run_id: Backtest run UUID (filters trades and circuit breaker P&L)
+            max_open_contracts_overnight: Max contracts allowed overnight (None = no limit)
 
         Returns:
             List of closed trades
@@ -1387,6 +1394,7 @@ class TradeService:
             close_trades_at_end_of_rth=close_trades_at_end_of_rth,
             daily_loss_limit=daily_loss_limit,
             backtest_run_id=backtest_run_id,
+            max_open_contracts_overnight=max_open_contracts_overnight,
         )
 
     async def get_open_trades_by_run_id(self, run_id: UUID) -> list[TradeRowWithContext]:
@@ -2091,6 +2099,10 @@ class TradeService:
         ticker = ticker or position_config.ticker or alert.get("ticker") or "MES"
         trade_quantity = position_config.quantity
 
+        # Reduce quantity if qualification determined partial room available
+        if qualification_result and qualification_result.adjusted_quantity is not None:
+            trade_quantity = min(trade_quantity, qualification_result.adjusted_quantity)
+
         direction = alert.get("direction") or "bullish"
 
         # Always use authoritative price, never alert price
@@ -2379,18 +2391,20 @@ class TradeService:
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)
-        # max_open_trades comes from profile settings, not system config
         profile_config_service = get_profile_config_service()
-        max_open_trades = 1  # Default if no profile service
+        max_open_contracts_rth = 1  # Default if no profile service
+        max_open_contracts_overnight = None
         if profile_config_service:
             try:
                 management = await profile_config_service.get_management_settings()
-                max_open_trades = management.max_open_trades
+                max_open_contracts_rth = management.max_open_contracts_rth
+                max_open_contracts_overnight = management.max_open_contracts_overnight
             except Exception:  # noqa: BLE001 - graceful fallback to default
                 pass  # Use default if profile lookup fails
 
         config_snapshot = {
-            "max_open_trades": max_open_trades,
+            "max_open_contracts_rth": max_open_contracts_rth,
+            "max_open_contracts_overnight": max_open_contracts_overnight,
             "exit_settings": exit_settings_resolved,
         }
 

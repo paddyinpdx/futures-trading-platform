@@ -448,7 +448,7 @@ export function TradingProfiles() {
                   >
                     {ALLOWED_TICKERS.map(t => <option key={t} value={t}>{t}</option>)}
                   </select>
-                  <span className='text-2xl text-muted-foreground self-center'>×</span>
+                  <span className='text-muted-foreground self-center'>up to</span>
                   <input
                     type='number'
                     value={editedSettings.position?.quantity || 1}
@@ -463,18 +463,6 @@ export function TradingProfiles() {
                     min={1}
                     max={100}
                   />
-                  <div className='flex items-center gap-2'>
-                    <Label path='management.max_open_trades'>Max Open Positions:</Label>
-                    <input
-                      type='number'
-                      value={editedSettings.management.max_open_trades || 3}
-                      onChange={(e) =>
-                        updateManagement({ max_open_trades: parseInt(e.target.value) || 3 })}
-                      className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
-                      min={1}
-                      max={20}
-                    />
-                  </div>
                   <div className='flex items-center gap-2'>
                     <Label path='management.daily_loss_limit'>Daily Loss Limit ($):</Label>
                     <input
@@ -551,6 +539,48 @@ export function TradingProfiles() {
                     >
                       Close trades at end of RTH
                     </Label>
+                  </div>
+                </div>
+              </Section>
+
+              {/* Contracts */}
+              <Section title='Contracts'>
+                <div className='flex items-end gap-6'>
+                  <div className='flex items-center gap-2'>
+                    <Label path='management.max_open_contracts_rth'>Max open (RTH):</Label>
+                    <input
+                      type='number'
+                      value={editedSettings.management.max_open_contracts_rth || 3}
+                      onChange={(e) =>
+                        updateManagement({
+                          max_open_contracts_rth: parseInt(e.target.value) || 3,
+                        })}
+                      className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
+                      min={1}
+                      max={20}
+                    />
+                  </div>
+                  <div
+                    className='flex items-center gap-2'
+                    title='Maximum contracts allowed overnight. At EOD, excess trades are closed (most profitable kept). Leave empty for no limit.'
+                  >
+                    <Label path='management.max_open_contracts_overnight'>
+                      Max open (overnight):
+                    </Label>
+                    <input
+                      type='number'
+                      value={editedSettings.management.max_open_contracts_overnight ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        updateManagement({
+                          max_open_contracts_overnight: val === '' ? null : parseInt(val) || null,
+                        })
+                      }}
+                      className='w-16 px-1 py-1 border rounded-md bg-background text-sm text-center'
+                      min={1}
+                      max={20}
+                      placeholder='Off'
+                    />
                   </div>
                 </div>
               </Section>

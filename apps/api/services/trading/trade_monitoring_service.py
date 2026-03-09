@@ -31,6 +31,7 @@ from ._exit_orchestration import (
     TradeExitDecision,
     TradeEvaluation,
     TradeMonitoringResult,
+    evaluate_margin_trim,
     evaluate_trade,
     get_ema_config,
     parse_exit_settings_json,
@@ -105,6 +106,7 @@ class TradeMonitoringService:
         close_trades_at_end_of_rth: bool = True,
         daily_loss_limit: Optional[float] = None,
         backtest_run_id: Optional[UUID] = None,
+        max_open_contracts_overnight: Optional[int] = None,
     ) -> TradeMonitoringResult:
         """
         Check all open trades for exit conditions.
@@ -262,6 +264,26 @@ class TradeMonitoringService:
             # Trade has no exit_settings and not EOD time - will exit at EOD
             if not trade.get("exit_settings") and not is_eod_close_time:
                 log_debug(f"Trade {trade['id']} has no exit_settings - will exit at EOD")
+
+        # =================================================================
+        # EOD MARGIN TRIMMING: Close excess trades to meet overnight limit.
+        # Runs at EOD regardless of close_trades_at_end_of_rth. If EOD close
+        # already closed all trades, this is a no-op.
+        # =================================================================
+        if is_eod and max_open_contracts_overnight is not None and not is_eod_close_time:
+            closed_ids = {e.trade_id for e in result.exits}
+            margin_exits = evaluate_margin_trim(
+                open_trades=open_trades,
+                already_closed_ids=closed_ids,
+                current_price=current_price,
+                max_open_contracts_overnight=max_open_contracts_overnight,
+            )
+            if margin_exits:
+                result.exits.extend(margin_exits)
+                log_info(
+                    f"EOD margin trim: closing {len(margin_exits)} trades "
+                    f"to meet overnight limit {max_open_contracts_overnight}"
+                )
 
         return result
 

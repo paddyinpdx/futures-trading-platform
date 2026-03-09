@@ -62,7 +62,7 @@ def profile_with_restrictions(base_exit_settings):
             "qualification": {},
             "management": {
                 "exit_settings": base_exit_settings,
-                "max_open_trades": 3,
+                "max_open_contracts_rth": 3,
                 "restrictions": [
                     {
                         "id": "r1",
@@ -95,7 +95,7 @@ def profile_without_restrictions(base_exit_settings):
             "qualification": {},
             "management": {
                 "exit_settings": base_exit_settings,
-                "max_open_trades": 3,
+                "max_open_contracts_rth": 3,
             },
         },
     }
@@ -206,7 +206,7 @@ class TestHasRestrictions:
                     "qualification": {},
                     "management": {
                         "exit_settings": base_exit_settings,
-                        "max_open_trades": 3,
+                        "max_open_contracts_rth": 3,
                         "restrictions": [],
                     },
                 },
@@ -280,7 +280,7 @@ class TestGetPositionSettings:
                     "qualification": {},
                     "management": {
                         "exit_settings": base_exit_settings,
-                        "max_open_trades": 3,
+                        "max_open_contracts_rth": 3,
                     },
                 },
             }
@@ -359,7 +359,7 @@ class TestProfileSettingsCache:
                 "qualification": {},
                 "management": {
                     "exit_settings": base_exit_settings,
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                 },
             },
         }
@@ -370,7 +370,7 @@ class TestProfileSettingsCache:
                 "qualification": {},
                 "management": {
                     "exit_settings": base_exit_settings,
-                    "max_open_trades": 3,
+                    "max_open_contracts_rth": 3,
                 },
             },
         }
@@ -412,7 +412,7 @@ class TestProfileSettingsCache:
             qualification=QualificationSettings(),
             management=ManagementSettings(
                 exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
-                max_open_trades=3,
+                max_open_contracts_rth=3,
             ),
         )
         service.set_backtest_override(override)
@@ -448,7 +448,7 @@ class TestProfileSettingsCache:
             qualification=QualificationSettings(),
             management=ManagementSettings(
                 exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
-                max_open_trades=3,
+                max_open_contracts_rth=3,
             ),
         )
         service.set_backtest_override(override)

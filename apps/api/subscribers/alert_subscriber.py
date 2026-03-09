@@ -26,6 +26,7 @@ import asyncpg
 import pytz
 
 from constants.market import TIMEZONE_PT
+from utils.instruments import is_market_open
 from domain.types import (
     ClosedTradeLossCheckRow,
     ExitSettingsDict,
@@ -457,12 +458,12 @@ class AlertQualifierSubscriber:
 
             # =======================================================================
             # SKIP QUALIFICATION FAST PATH (multi-day backtest optimization)
-            # Preserves: source/ticker validation (done above), max_open_trades gating,
+            # Preserves: source/ticker validation (done above), max_open_contracts gating,
             #            allowed_windows gating
             # Skips: level proximity scoring, zone scoring, momentum/conditions scoring
             # =======================================================================
             if event.skip_qualification:
-                # Minimal gating: check max_open_trades + allowed_windows
+                # Minimal gating: check max_open_contracts + allowed_windows
                 gating_context = await self._build_gating_context(
                     event=event,
                     settings=settings,
@@ -503,13 +504,14 @@ class AlertQualifierSubscriber:
                             "trade_alert_qualification_id": str(qual_id),
                         }
 
-                same_dir_count = (
-                    gating_context.open_trade_count - gating_context.opposing_trade_count
+                same_dir_contracts = (
+                    gating_context.open_contracts - gating_context.opposing_contracts
                 )
-                if same_dir_count >= gating_context.max_open_trades:
+                available_contracts = gating_context.max_open_contracts - same_dir_contracts
+                if available_contracts <= 0:
                     reason = (
-                        f"max_open_trades_reached: "
-                        f"{same_dir_count}/{gating_context.max_open_trades}"
+                        f"max_contracts_reached: "
+                        f"{same_dir_contracts}/{gating_context.max_open_contracts}"
                     )
                     alert_id = (
                         UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -530,6 +532,11 @@ class AlertQualifierSubscriber:
                         "trade_alert_qualification_id": str(qual_id),
                     }
 
+                # Compute adjusted quantity if partial room available
+                adjusted_quantity: int | None = None
+                if available_contracts < gating_context.position_quantity:
+                    adjusted_quantity = available_contracts
+
                 # Store minimal qualification record
                 alert_id = (
                     UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -539,6 +546,7 @@ class AlertQualifierSubscriber:
                 skip_result = TradeAlertQualificationResult(
                     action="trade",
                     tags=[],
+                    adjusted_quantity=adjusted_quantity,
                 )
                 qual_id = await alert_repo.store_qualification(
                     alert_id, skip_result, backtest_run_id=effective_backtest_run_id
@@ -923,10 +931,10 @@ class AlertQualifierSubscriber:
         else:
             current_time = datetime.now(tz)
 
-        # Fetch open trade count and compute opposing trades
+        # Fetch open contract count and compute opposing contracts
         # Uses effective state: backtest trades + post-backtest SIM trades.
-        open_trade_count = 0
-        opposing_trade_count = 0
+        open_contracts = 0
+        opposing_contracts = 0
         if db_pool:
             repos = Repositories(db_pool)
             backtest_run_uuid = (
@@ -935,10 +943,12 @@ class AlertQualifierSubscriber:
             open_trades = await repos.trades.get_open_trades_by_ticker(
                 backtest_run_id=backtest_run_uuid,
             )
-            open_trade_count = len(open_trades)
+            open_contracts = sum(
+                t.get("remaining_quantity", t.get("quantity", 1)) for t in open_trades
+            )
 
-            # Count trades opposing the alert direction that will actually be
-            # closed by direction_change before the new trade opens.
+            # Count contracts opposing the alert direction that will actually be
+            # freed by direction_change before the new trade opens.
             # When only_close_rev_on_dir_change is enabled, only same-source-family
             # opposing trades are closed — so only count those.
             if event.direction and open_trades:
@@ -948,8 +958,8 @@ class AlertQualifierSubscriber:
 
                 alert_trade_dir = _normalize_direction(event.direction)
                 only_close_rev = settings.management.only_close_rev_on_dir_change
-                opposing_trade_count = sum(
-                    1
+                opposing_contracts = sum(
+                    t.get("remaining_quantity", t.get("quantity", 1))
                     for t in open_trades
                     if t.get("direction") != alert_trade_dir
                     and (
@@ -979,13 +989,21 @@ class AlertQualifierSubscriber:
                         )
                     )
 
+        # During extended hours, use overnight limit if set (margin constraint)
+        max_open_contracts = settings.management.max_open_contracts_rth
+        if settings.management.allow_opening_trades_during_extended_hours:
+            in_rth = is_market_open(ticker, current_time, allow_extended_hours=False)
+            if not in_rth and settings.management.max_open_contracts_overnight is not None:
+                max_open_contracts = settings.management.max_open_contracts_overnight
+
         return TradeGatingContext(
             current_time=current_time,
-            open_trade_count=open_trade_count,
-            max_open_trades=settings.management.max_open_trades,
+            open_contracts=open_contracts,
+            max_open_contracts=max_open_contracts,
+            position_quantity=settings.position.quantity,
             last_entry_time_during_rth=last_entry_time_during_rth,
             system_timezone=timezone,
-            opposing_trade_count=opposing_trade_count,
+            opposing_contracts=opposing_contracts,
             allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,
             allowed_windows=allowed_windows_minutes,
         )

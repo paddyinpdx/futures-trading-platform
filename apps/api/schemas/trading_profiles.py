@@ -420,15 +420,33 @@ class ManagementSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_management(cls, data: Any) -> Any:
+        """Migrate legacy max_open_trades to max_open_contracts_rth."""
+        if isinstance(data, dict) and "max_open_trades" in data:
+            if "max_open_contracts_rth" not in data:
+                data["max_open_contracts_rth"] = data.pop("max_open_trades")
+            else:
+                data.pop("max_open_trades")
+        return data
+
     # All exit settings consolidated into single field
     exit_settings: ExitSettings = Field(
         ...,
         description="Exit configuration (stop loss required, others optional) - REQUIRED",
     )
 
-    # Other settings
-    max_open_trades: int = Field(
-        ..., ge=1, le=20, description="Maximum concurrent open trades - REQUIRED"
+    # Contract limits
+    max_open_contracts_rth: int = Field(
+        ..., ge=1, le=20, description="Maximum open contracts during RTH - REQUIRED"
+    )
+    max_open_contracts_overnight: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=20,
+        description="Maximum contracts allowed overnight. "
+        "At EOD, excess trades are closed (most profitable kept). None = no limit.",
     )
     last_entry_time_during_rth: Optional[str] = Field(
         default="12:50",

@@ -65,6 +65,9 @@ class TradeAlertQualificationResult:
     # Opposing conviction details (always included when gate runs with data)
     opposing_conviction_details: Optional[OpposingConvictionDetailsDict] = None
 
+    # When set, open with fewer contracts than profile quantity (contract limit constraint)
+    adjusted_quantity: Optional[int] = None
+
     def to_dict(self) -> dict[str, object]:
         result: dict[str, object] = {
             "action": self.action,
@@ -78,6 +81,8 @@ class TradeAlertQualificationResult:
             result["congestion_levels"] = self.congestion_levels
         if self.opposing_conviction_details is not None:
             result["opposing_conviction_details"] = self.opposing_conviction_details
+        if self.adjusted_quantity is not None:
+            result["adjusted_quantity"] = self.adjusted_quantity
         return result
 
 
@@ -91,11 +96,12 @@ class TradeGatingContext:
     """
 
     current_time: datetime  # For market hours + last entry time
-    open_trade_count: int  # Count of currently open trades
-    max_open_trades: int  # From profile.management.max_open_trades
+    open_contracts: int  # Sum of remaining_quantity across open trades
+    max_open_contracts: int  # Applicable limit (RTH or overnight, pre-resolved by caller)
+    position_quantity: int  # From profile.position.quantity (desired qty per trade)
     last_entry_time_during_rth: Optional[str]  # "HH:MM" from profile, None = skip check
     system_timezone: str  # For market hours check
-    opposing_trade_count: int = 0  # Open trades in opposite direction to alert
+    opposing_contracts: int = 0  # Contracts in opposite direction to alert
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
     allowed_windows: list[tuple[int, int]] = field(
         default_factory=list
@@ -162,6 +168,7 @@ class TradeAlertQualifier:
 
         direction = (alert.get("direction") or "").lower()
         tags: list[str] = []
+        adjusted_quantity: Optional[int] = None
 
         # Initialize trace builder
         trace = QualificationTrace(direction)
@@ -200,7 +207,7 @@ class TradeAlertQualifier:
 
         # === Operational Gates (Stages 8-12) ===
         if gating_context is not None:
-            op_result = self._apply_trade_gates(
+            op_result, adjusted_quantity = self._apply_trade_gates(
                 alert,
                 tags,
                 gating_context,
@@ -217,6 +224,7 @@ class TradeAlertQualifier:
             nearest_support=nearest_support,
             nearest_resistance=nearest_resistance,
             qualification_trace=trace.build("qualified"),
+            adjusted_quantity=adjusted_quantity,
         )
 
     def _trace_data_completeness(
@@ -559,7 +567,7 @@ class TradeAlertQualifier:
         trace: "QualificationTrace",
         nearest_support: Optional[NearestLevelDict],
         nearest_resistance: Optional[NearestLevelDict],
-    ) -> Optional[TradeAlertQualificationResult]:
+    ) -> tuple[Optional[TradeAlertQualificationResult], Optional[int]]:
         """
         Apply operational trade gating checks (Stages 8-12).
 
@@ -567,8 +575,9 @@ class TradeAlertQualifier:
         (market hours, open trades, etc.) that determine whether the trade can proceed.
 
         Returns:
-            TradeAlertQualificationResult if gated (skip),
-            None if all gates pass.
+            Tuple of (result, adjusted_quantity):
+            - (result, None) if gated (skip)
+            - (None, adjusted_quantity) if all gates pass (adjusted_quantity may be None for full qty)
         """
         ticker = alert.get("ticker") or ""
 
@@ -592,7 +601,7 @@ class TradeAlertQualifier:
         ):
             reason = "outside_market_hours"
             trace.add_blocker("Market Hours", f"Outside market hours for {ticker}")
-            return _make_result("skip", reason, "disqualified")
+            return _make_result("skip", reason, "disqualified"), None
 
         trace.add_step("Market Hours", f"Open for {ticker}")
 
@@ -614,29 +623,41 @@ class TradeAlertQualifier:
                     "Allowed Windows",
                     f"Time {hh:02d}:{mm:02d} PT not in allowed windows",
                 )
-                return _make_result("skip", reason, "disqualified")
+                return _make_result("skip", reason, "disqualified"), None
             trace.add_step("Allowed Windows", "In allowed window")
         else:
             trace.add_step("Allowed Windows", "N/A (no restrictions)")
 
-        # === Stage 9: Max open trades ===
-        # Use same-direction count: opposing trades will be closed by direction_change
+        # === Stage 9: Max open contracts ===
+        # Use same-direction contracts: opposing contracts will be freed by direction_change
         # logic before the new trade opens, so they don't count against the limit.
-        same_direction_count = ctx.open_trade_count - ctx.opposing_trade_count
-        if same_direction_count >= ctx.max_open_trades:
-            reason = f"max_trades_{ctx.max_open_trades}_reached"
+        same_dir_contracts = ctx.open_contracts - ctx.opposing_contracts
+        available_contracts = ctx.max_open_contracts - same_dir_contracts
+        if available_contracts <= 0:
+            reason = f"max_contracts_{ctx.max_open_contracts}_reached"
             trace.add_blocker(
-                "Max Open Trades",
-                f"{same_direction_count}/{ctx.max_open_trades} same-direction trades"
-                f" ({ctx.opposing_trade_count} opposing will close)",
+                "Max Open Contracts",
+                f"{same_dir_contracts}/{ctx.max_open_contracts} same-direction contracts"
+                f" ({ctx.opposing_contracts} opposing will close)",
             )
-            return _make_result("skip", reason, "disqualified")
+            return _make_result("skip", reason, "disqualified"), None
 
-        trace.add_step(
-            "Max Open Trades",
-            f"Pass ({same_direction_count}/{ctx.max_open_trades} same-direction"
-            f", {ctx.opposing_trade_count} opposing)",
-        )
+        # Determine adjusted quantity if we can't open the full position
+        adjusted_quantity: Optional[int] = None
+        if available_contracts < ctx.position_quantity:
+            adjusted_quantity = available_contracts
+            trace.add_step(
+                "Max Open Contracts",
+                f"Pass with reduced qty: {adjusted_quantity}/{ctx.position_quantity}"
+                f" ({same_dir_contracts}/{ctx.max_open_contracts} same-direction contracts"
+                f", {ctx.opposing_contracts} opposing)",
+            )
+        else:
+            trace.add_step(
+                "Max Open Contracts",
+                f"Pass ({same_dir_contracts}/{ctx.max_open_contracts} same-direction contracts"
+                f", {ctx.opposing_contracts} opposing)",
+            )
 
         # === Stage 11: Last entry time (RTH only) ===
         if ctx.last_entry_time_during_rth is not None:
@@ -652,7 +673,7 @@ class TradeAlertQualifier:
                         "Last Entry Time (RTH)",
                         f"Past {ctx.last_entry_time_during_rth} during RTH",
                     )
-                    return _make_result("skip", reason, "disqualified")
+                    return _make_result("skip", reason, "disqualified"), None
 
                 trace.add_step("Last Entry Time (RTH)", f"Before {ctx.last_entry_time_during_rth}")
             else:
@@ -661,4 +682,4 @@ class TradeAlertQualifier:
             trace.add_step("Last Entry Time (RTH)", "N/A (not configured)")
 
         # All gates passed
-        return None
+        return None, adjusted_quantity
