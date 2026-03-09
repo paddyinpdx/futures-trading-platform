@@ -165,7 +165,10 @@ def is_level_fresh_for_date(
         if level_date == trading_date:
             return True
         prev_day = get_most_recent_trading_day(ticker, trading_date - timedelta(days=1))
-        return level_date == prev_day
+        # Match directly, or map the level's date to its trading day first
+        # (handles weekend delivery: Sunday PT date → maps to Friday trading day)
+        level_trading_day = get_most_recent_trading_day(ticker, level_date)
+        return level_date == prev_day or level_trading_day == prev_day
 
     return level_date == trading_date
 

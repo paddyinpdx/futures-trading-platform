@@ -896,6 +896,10 @@ async def update_trade_price_profit_target(
     auto_targets = [
         t for t in existing_targets if isinstance(t, dict) and t.get("origin") == "auto"
     ]
+    manual_qty = sum(int(t.get("quantity", 0)) for t in new_manual if int(t.get("quantity", 0)) > 0)
+    # If manual targets cover all remaining contracts, drop auto targets
+    if manual_qty >= remaining_qty:
+        auto_targets = []
     merged: list[TargetDict] = auto_targets + new_manual
 
     # Sort by points ascending

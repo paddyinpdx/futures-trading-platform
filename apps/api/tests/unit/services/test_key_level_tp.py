@@ -2135,6 +2135,35 @@ class TestIsLevelFreshForDate:
         created = datetime(2026, 2, 20, 22, 0, 0, tzinfo=timezone.utc)
         assert is_level_fresh_for_date("settlement", created, date(2026, 2, 23), "MES")
 
+    def test_sunday_delivery_fresh_on_monday(self):
+        """Monday trading, levels delivered Sunday globex open → fresh.
+
+        TradingView fires end-of-session levels at Sunday globex open (3 PM PT),
+        not on Friday. The PT date is Sunday, but these describe Friday's session.
+        """
+        # Mar 8 (Sun) 22:05 UTC = Sun 15:05 PT, trading on Mar 9 (Mon)
+        created = datetime(2026, 3, 8, 22, 5, 0, tzinfo=timezone.utc)
+        assert is_level_fresh_for_date("prior_rth_high", created, date(2026, 3, 9), "MES")
+        assert is_level_fresh_for_date("settlement", created, date(2026, 3, 9), "MES")
+        assert is_level_fresh_for_date("vah", created, date(2026, 3, 9), "MES")
+        assert is_level_fresh_for_date("D8EMA", created, date(2026, 3, 9), "MES")
+
+    def test_saturday_delivery_fresh_on_monday(self):
+        """Monday trading, levels delivered Saturday → fresh.
+
+        Some TradingView scripts fire on Saturday. PT date is Saturday,
+        but these describe Friday's session.
+        """
+        # Mar 7 (Sat) 20:00 UTC = Sat 13:00 PT, trading on Mar 9 (Mon)
+        created = datetime(2026, 3, 7, 20, 0, 0, tzinfo=timezone.utc)
+        assert is_level_fresh_for_date("prior_rth_high", created, date(2026, 3, 9), "MES")
+        assert is_level_fresh_for_date("poc", created, date(2026, 3, 9), "MES")
+
+    def test_sunday_delivery_stale_on_tuesday(self):
+        """Tuesday trading, Sunday-delivered levels → stale (prev day is Monday)."""
+        created = datetime(2026, 3, 8, 22, 5, 0, tzinfo=timezone.utc)  # Sunday
+        assert not is_level_fresh_for_date("prior_rth_high", created, date(2026, 3, 10), "MES")
+
     def test_friday_rth_not_fresh_on_tuesday(self):
         """Tuesday trading, Friday's RTH levels → stale (Monday was prev day)."""
         created = datetime(2026, 2, 20, 22, 0, 0, tzinfo=timezone.utc)  # Friday
@@ -2384,6 +2413,55 @@ class TestKLTPWithDayShiftedLevels:
         )
         assert len(result) > 0
         assert result[0]["level_name"] == "prior_rth_high"
+
+    def test_sunday_delivered_levels_resolve_as_tp_on_monday(self):
+        """Levels delivered at Sunday globex open resolve as TP on Monday.
+
+        Regression: TradingView fires end-of-session levels at Sunday globex
+        open (3 PM PT = 22:00+ UTC). PT date is Sunday, not Friday. Without
+        the weekend-delivery fix, these are silently dropped as stale.
+        """
+        monday = date(2026, 3, 9)
+        # Sunday 22:05 UTC = Sunday 15:05 PT — real prod timestamps from 2026-03-08
+        sunday_delivery = datetime(2026, 3, 8, 22, 5, 0, tzinfo=timezone.utc)
+        levels = {
+            "prior_rth_high": _make_level(6780.25, dt=sunday_delivery),
+            "vah": _make_level(6774.25, dt=sunday_delivery),
+            "poc": _make_level(6761.00, dt=sunday_delivery),
+            "settlement": _make_level(6740.50, dt=sunday_delivery),
+            "D8EMA": _make_level(6796.02, dt=sunday_delivery),
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6723.25,
+            direction="long",
+            min_profit_points=20.0,
+            current_date=monday,
+            ticker="MES",
+        )
+        assert len(result) > 0, "Sunday-delivered levels should not be filtered as stale"
+        # Should pick structural levels, not be empty
+        level_names = [r["level_name"] for r in result]
+        assert any(
+            n in level_names for n in ("settlement", "poc", "vah", "prior_rth_high", "D8EMA")
+        ), f"Expected structural levels, got {level_names}"
+
+    def test_sunday_delivered_levels_not_fresh_on_tuesday(self):
+        """Sunday-delivered levels should be stale by Tuesday."""
+        tuesday = date(2026, 3, 10)
+        sunday_delivery = datetime(2026, 3, 8, 22, 5, 0, tzinfo=timezone.utc)
+        levels = {
+            "prior_rth_high": _make_level(6780.25, dt=sunday_delivery),
+        }
+        result = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6723.25,
+            direction="long",
+            min_profit_points=20.0,
+            current_date=tuesday,
+            ticker="MES",
+        )
+        assert result == [], "Sunday-delivered levels should be stale by Tuesday"
 
 
 # =============================================================================
