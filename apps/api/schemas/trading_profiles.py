@@ -439,12 +439,12 @@ class ManagementSettings(BaseModel):
 
     # Contract limits
     max_open_contracts_rth: int = Field(
-        ..., ge=1, le=20, description="Maximum open contracts during RTH - REQUIRED"
+        ..., ge=1, le=100, description="Maximum open contracts during RTH - REQUIRED"
     )
     max_open_contracts_overnight: Optional[int] = Field(
         default=None,
         ge=1,
-        le=20,
+        le=100,
         description="Maximum contracts allowed overnight. "
         "At EOD, excess trades are closed (most profitable kept). None = no limit.",
     )
