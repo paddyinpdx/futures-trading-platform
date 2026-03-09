@@ -209,7 +209,7 @@ class TestProfitTargetWithAutoTargets:
         self, test_data, db_pool, quantity: int = 3, auto_targets: list[dict] | None = None
     ) -> str:
         """Create a trade with pre-existing auto targets in exit_settings."""
-        trade_id = await test_data.create_trade(quantity=quantity, entry_price=6000.0)
+        trade_id: str = await test_data.create_trade(quantity=quantity, entry_price=6000.0)
 
         if auto_targets is None:
             auto_targets = [
