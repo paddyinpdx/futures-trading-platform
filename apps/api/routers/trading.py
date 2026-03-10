@@ -76,7 +76,7 @@ from utils.exceptions import (
     TradeNotFoundError,
     ValidationError,
 )
-from utils.logger import log_debug, log_error, log_info
+from utils.logger import log_debug, log_error, log_info, log_warning
 from services.prices import get_ticker_price
 from services.trading.trade_logger import TradeLogger
 from utils.transformers import transform_pending_trade
@@ -961,12 +961,35 @@ async def update_trade_price_stop_loss(
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)
+    now = datetime.now(pytz.UTC)
     await logger.log_stop_edited(
         trade_id=trade_uuid,
         old_price=old_value,
         new_price=new_price,
-        context_time=datetime.now(pytz.UTC),
+        context_time=now,
     )
+
+    # Modify broker stop order if IBKR connected
+    from main import _get_ibkr_client
+
+    ibkr = _get_ibkr_client()
+    if ibkr and ibkr.is_connected() and updated:
+        stop_oid = updated.get("stop_order_id")
+        if stop_oid:
+            modified = await ibkr.modify_stop_order(int(stop_oid), new_price)
+            if modified:
+                await logger.log_broker_stop_modified(
+                    trade_uuid, int(stop_oid), new_price, context_time=now
+                )
+            else:
+                log_warning(
+                    f"Failed to modify broker stop order {stop_oid} for manual edit on trade {trade_uuid}"
+                )
+                await logger.log_broker_error(
+                    trade_uuid,
+                    "modify stop (manual edit)",
+                    f"orderId={stop_oid}, target=${new_price:.2f}",
+                )
 
     # Publish trade update event (triggers WebSocket broadcast)
     if updated:
