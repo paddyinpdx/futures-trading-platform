@@ -699,14 +699,6 @@ async def _run_backtest_impl(
                 f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Win days: {win_rate} @@@@@@@@@@@@@@"
             )
 
-        # Log aggregated exit breakdown from summary
-        run_exit_breakdown = summary.get("exit_breakdown", {}) if summary else {}
-        if isinstance(run_exit_breakdown, dict) and run_exit_breakdown:
-            breakdown_parts = [
-                f"{reason}: {count}" for reason, count in sorted(run_exit_breakdown.items())
-            ]
-            log_info(f"Exits: {' | '.join(breakdown_parts)}")
-
         # Strip final_pnl from stored equity metrics — it must never be used for P&L reporting.
         # Equity curves provide peak/drawdown only. Trade P&L comes from the trades table.
         for _key, metrics in all_equity_metrics.items():
@@ -726,22 +718,16 @@ async def _run_backtest_impl(
         from repositories.trades import flush_backtest_trades
         from subscribers.alert_subscriber import flush_qual_batch, get_qual_batch_size
 
-        trade_count = await flush_backtest_trades(db_pool)
-        qual_count = 0
+        await flush_backtest_trades(db_pool)
         if get_qual_batch_size() > 0:
-            qual_count = await flush_qual_batch(db_pool)
+            await flush_qual_batch(db_pool)
 
         # Flush trade logs AFTER trades (foreign key dependency)
         from services.trading.trade_logger import disable_batch_mode, flush_batch, get_batch_size
 
-        log_count = 0
         if get_batch_size() > 0:
-            log_count = await flush_batch(db_pool)
+            await flush_batch(db_pool)
 
-        if trade_count or qual_count or log_count:
-            log_info(
-                f"Flushed {trade_count} trades, {qual_count} qualifications, {log_count} trade logs"
-            )
         disable_backtest_trade_cache()
         disable_qual_batch_mode()
         disable_batch_mode()

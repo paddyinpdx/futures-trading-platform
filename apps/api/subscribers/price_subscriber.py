@@ -302,9 +302,7 @@ class PositionReconciliationSubscriber:
                         f"POSITION MISMATCH: {m['ticker']} "
                         f"IBKR={m['ibkr_quantity']} Keryx={m['keryx_quantity']}"
                     )
-                log_info(
-                    f"Position mismatch: {len(mismatches)} ticker(s) diverge (UI warning only)"
-                )
+
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Position reconciliation check failed: {e}")
 
