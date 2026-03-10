@@ -3,7 +3,7 @@
  * Used by both Backtest results and Dashboard views.
  */
 
-import { LEVEL_DISPLAY_NAMES } from '@/lib/utils'
+import { LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
 
 export function formatExitReason(reason: string): string {
   if (!reason) return 'Manual'
@@ -33,9 +33,9 @@ export function formatExitReason(reason: string): string {
       const edge = parts[1] ? parts[1][0].toUpperCase() + parts[1].slice(1) : ''
       return `${dir} Zone ${edge}`.trim()
     }
-    return level.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
+    return toTitleCase(level)
   }
-  return reason.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())
+  return toTitleCase(reason)
 }
 
 const EXIT_REASON_COLORS: Record<string, string> = {

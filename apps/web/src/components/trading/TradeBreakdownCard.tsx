@@ -1,4 +1,5 @@
 import { Card, CardContent } from '@/components/ui/card'
+import { toTitleCase } from '@/lib/utils'
 import type { DisqualBreakdown } from '@/types/backtest'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
@@ -11,9 +12,7 @@ function pivotByReason(
   for (const [source, reasons] of Object.entries(bySAR)) {
     for (const [reason, count] of Object.entries(reasons)) {
       const category = reason.split(':')[0].trim()
-      const label = category
-        .replace(/_/g, ' ')
-        .replace(/\b\w/g, c => c.toUpperCase())
+      const label = toTitleCase(category)
         .replace(/Max Trades (\d+) Reached/, 'Max Trades of $1 Reached')
         .replace(/\bRth\b/g, 'RTH')
       if (!map[label]) map[label] = { total: 0, bySrc: {} }

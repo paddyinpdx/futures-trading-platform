@@ -24,6 +24,11 @@ export function formatPrice(value: number | null | undefined): string {
   return (value ?? 0).toFixed(2)
 }
 
+/** Convert snake_case to Title Case (e.g. "max_contracts_5_reached" → "Max Contracts 5 Reached") */
+export function toTitleCase(s: string): string {
+  return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
 // Display names for structural levels (maps stored DB names to human-readable names)
 export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   // KDL (Key Daily Levels)

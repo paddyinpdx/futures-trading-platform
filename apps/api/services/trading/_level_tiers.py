@@ -570,6 +570,8 @@ def check_congestion(
         enriched, direction, reference_price, current_date, ticker=ticker
     )
     if not candidates:
+        if qualification_logs is not None:
+            qualification_logs.append("LC gate: no opposing levels found")
         return None
 
     is_long = direction in ("long", "bullish")
@@ -586,6 +588,12 @@ def check_congestion(
             adjusted.append((name, price, tier, distance))
     candidates = adjusted
     position_word = "above" if is_long else "below"
+
+    if qualification_logs is not None:
+        for name, price, tier, distance in candidates:
+            qualification_logs.append(
+                f"LC gate: opposing T{tier} {name} at {price} ({distance:.1f} pts {position_word})"
+            )
 
     # Filter out absorbed levels before both checks
     if bar_closes and absorption_crosses > 0:
@@ -643,6 +651,8 @@ def check_congestion(
     for name, _price, tier, distance in candidates:
         if tier <= 2 and distance <= congestion_distance:
             reason = f"{name} is {distance:.1f} pts {position_word}"
+            if qualification_logs is not None:
+                qualification_logs.append(f"LC gate: BLOCKED — T{tier} {reason}")
             blocker = (name, _price, tier, distance)
             return CongestionResult(reason=reason, blocking_levels=[_blocking_level(blocker)])
 
@@ -657,9 +667,13 @@ def check_congestion(
                 f"{len(cluster_candidates)} opposing levels clustered "
                 f"({names}) {cluster_center_dist:.1f} pts {position_word}"
             )
+            if qualification_logs is not None:
+                qualification_logs.append(f"LC gate: BLOCKED — cluster {reason}")
             return CongestionResult(
                 reason=reason,
                 blocking_levels=[_blocking_level(c) for c in cluster_candidates],
             )
 
+    if qualification_logs is not None:
+        qualification_logs.append("LC gate: passed (no congestion within range)")
     return None

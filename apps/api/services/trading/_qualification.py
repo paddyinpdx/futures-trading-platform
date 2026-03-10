@@ -399,6 +399,8 @@ class TradeAlertQualifier:
             threshold = _oc_threshold_by_ticker.get(level_ticker, 0.5)
 
             if alert_source not in ("REV", "REVM"):
+                if qual_logs is not None:
+                    qual_logs.append(f"OC gate: skipped (source={alert_source}, REV/REVM only)")
                 trace.add_step(
                     "Opposing Conviction Gate",
                     f"N/A (source={alert_source}, REV/REVM only)",
@@ -439,6 +441,11 @@ class TradeAlertQualifier:
                                     against=f"{conditions_ticker}:conviction",
                                     reported_at=conditions_reported_at,
                                 )
+                                if qual_logs is not None:
+                                    qual_logs.append(
+                                        f"OC gate: BLOCKED — {side_label} ratio "
+                                        f"{ratio:.2f} >= {threshold}"
+                                    )
                                 blocked = _make_blocked(f"opposing_conviction:{tag_suffix}")
                                 blocked.opposing_conviction_details = oc_details
                                 return blocked
@@ -449,6 +456,11 @@ class TradeAlertQualifier:
                                     against=f"{conditions_ticker}:conviction",
                                     reported_at=conditions_reported_at,
                                 )
+                                if qual_logs is not None:
+                                    qual_logs.append(
+                                        f"OC gate: passed ({side_label} ratio "
+                                        f"{ratio:.2f} < {threshold})"
+                                    )
                     else:
                         trace.add_step(
                             "Opposing Conviction Gate",
@@ -470,6 +482,8 @@ class TradeAlertQualifier:
                                     against=f"{conditions_ticker}:conviction",
                                     reported_at=conditions_reported_at,
                                 )
+                                if qual_logs is not None:
+                                    qual_logs.append("OC gate: BLOCKED — bears still strong")
                                 blocked = _make_blocked("opposing_conviction:bears_still_strong")
                                 blocked.opposing_conviction_details = oc_details
                                 return blocked
@@ -480,6 +494,8 @@ class TradeAlertQualifier:
                                     against=f"{conditions_ticker}:conviction",
                                     reported_at=conditions_reported_at,
                                 )
+                                if qual_logs is not None:
+                                    qual_logs.append(f"OC gate: passed (bear_fading={bear_fading})")
                         elif direction == "bearish":
                             if bull_fading is not None and not bull_fading:
                                 tags.append("gate:opposing_conviction:blocked:bulls_still_strong")
@@ -489,6 +505,8 @@ class TradeAlertQualifier:
                                     against=f"{conditions_ticker}:conviction",
                                     reported_at=conditions_reported_at,
                                 )
+                                if qual_logs is not None:
+                                    qual_logs.append("OC gate: BLOCKED — bulls still strong")
                                 blocked = _make_blocked("opposing_conviction:bulls_still_strong")
                                 blocked.opposing_conviction_details = oc_details
                                 return blocked
@@ -499,6 +517,8 @@ class TradeAlertQualifier:
                                     against=f"{conditions_ticker}:conviction",
                                     reported_at=conditions_reported_at,
                                 )
+                                if qual_logs is not None:
+                                    qual_logs.append(f"OC gate: passed (bull_fading={bull_fading})")
                     else:
                         trace.add_step(
                             "Opposing Conviction Gate",

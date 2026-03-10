@@ -1,7 +1,7 @@
 import type { Alert } from '@/api/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn, LEVEL_DISPLAY_NAMES } from '@/lib/utils'
+import { cn, LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
@@ -180,13 +180,16 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
     return { text: 'No Price Available', color: 'text-zinc-400' }
   }
   if (reason.startsWith('trade_skipped:')) {
-    return { text: reason.replace('trade_skipped: ', ''), color: 'text-zinc-400' }
+    return {
+      text: toTitleCase(reason.replace('trade_skipped:', '').trim()),
+      color: 'text-zinc-400',
+    }
   }
   if (reason.startsWith('no_') || reason.startsWith('trade_open')) {
-    return { text: reason.replace(/_/g, ' '), color: 'text-zinc-400' }
+    return { text: toTitleCase(reason), color: 'text-zinc-400' }
   }
-  // Unknown reason — show unaltered in white
-  return { text: reason, color: 'text-white' }
+  // Unknown reason — title-case the snake_case string
+  return { text: toTitleCase(reason), color: 'text-white' }
 }
 
 function QualificationLogsDialog(
