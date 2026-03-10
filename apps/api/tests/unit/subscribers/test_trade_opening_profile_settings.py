@@ -80,7 +80,7 @@ class TestTradeOpeningProfileSettings:
         exit_config = call_kwargs.kwargs.get("exit_settings_config")
 
         assert exit_config is not None, "exit_settings_config must not be None for live trades"
-        assert exit_config["stop_loss"]["initial"] == 20.0
+        assert exit_config.stop_loss.initial == 20.0
 
     @pytest.mark.asyncio
     async def test_backtest_trade_uses_active_profile_exit_settings(self, db):
@@ -125,7 +125,7 @@ class TestTradeOpeningProfileSettings:
         exit_config = call_kwargs.kwargs.get("exit_settings_config")
 
         assert exit_config is not None
-        assert exit_config["stop_loss"]["initial"] == 15.0
+        assert exit_config.stop_loss.initial == 15.0
 
     @pytest.mark.asyncio
     async def test_live_trade_exit_settings_include_tighter_stop(self, db):
@@ -152,9 +152,9 @@ class TestTradeOpeningProfileSettings:
         call_kwargs = engine.open_trade_from_qualified_alert.call_args
         exit_config = call_kwargs.kwargs["exit_settings_config"]
 
-        assert exit_config["stop_loss"]["tighter"]["enabled"] is True
-        assert exit_config["stop_loss"]["tighter"]["trigger_points"] == 20.0
-        assert exit_config["stop_loss"]["tighter"]["stop_points"] == 5.0
+        assert exit_config.stop_loss.tighter.enabled is True
+        assert exit_config.stop_loss.tighter.trigger_points == 20.0
+        assert exit_config.stop_loss.tighter.stop_points == 5.0
 
     @pytest.mark.asyncio
     async def test_live_trade_position_config_from_active_profile(self, db):

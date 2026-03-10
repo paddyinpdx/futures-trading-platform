@@ -29,7 +29,6 @@ from constants.market import TIMEZONE_PT
 from utils.instruments import is_market_open
 from domain.types import (
     ClosedTradeLossCheckRow,
-    ExitSettingsDict,
     FVGZoneDict,
     JsonValue,
     MarketConditionsDict,
@@ -59,7 +58,7 @@ from events import (
 )
 from repositories.prices import PriceRepository
 from services.price_provider import PriceProvider
-from schemas.trading_profiles import PositionSettings, ProfileSettings
+from schemas.trading_profiles import ExitSettings, PositionSettings, ProfileSettings
 from services.data_availability import ALERT_TYPE_TO_SOURCES, _build_usable_alert_pairs
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
@@ -1155,15 +1154,12 @@ class TradeOpeningSubscriber:
 
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
-            effective_exit_settings: ExitSettingsDict | None = None
+            effective_exit_settings: ExitSettings | None = None
             if settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
                 if settings.management.exit_settings:
-                    effective_exit_settings = cast(
-                        ExitSettingsDict,
-                        settings.management.exit_settings.model_dump(),
-                    )
+                    effective_exit_settings = settings.management.exit_settings
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,

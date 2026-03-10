@@ -341,7 +341,7 @@ class TradeService:
         backtest_run_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-        exit_settings_config: Optional[ExitSettingsDict] = None,
+        exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
     ) -> TradeActionResultDict:
         """
         Open a trade from an already-qualified alert.
@@ -361,7 +361,7 @@ class TradeService:
             backtest_run_id: ID of backtest run if applicable
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings (fallback when exit_settings_config not provided).
-            exit_settings_config: Pre-resolved exit settings config (from active profile via subscriber).
+            exit_settings_config: Exit settings config to resolve (from active profile via subscriber).
 
         Returns:
             Result dict with action, trade info, etc.
@@ -1971,7 +1971,7 @@ class TradeService:
         backtest_run_id: Optional[str] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-        exit_settings_config: Optional[ExitSettingsDict] = None,
+        exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
     ) -> TradeRow:
         """
         Create and open a new trade (simulated or live).
@@ -1991,7 +1991,7 @@ class TradeService:
             backtest_run_id: UUID of the backtest run
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
-            exit_settings_config: Raw exit settings config to resolve (bypasses profile lookup)
+            exit_settings_config: Exit settings config to resolve (bypasses profile lookup)
         """
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
@@ -2703,13 +2703,38 @@ class TradeService:
         if not profile:
             raise ValueError(f"Profile '{profile_name}' not found")
 
-        # Validate through Pydantic for type safety
         validated = ProfileSettings.model_validate(profile["settings"])
-        exit_settings = validated.management.exit_settings
+        return self._resolve_exit_settings_from_config(
+            validated.management.exit_settings, entry_price, direction
+        )
+
+    def _resolve_exit_settings_from_config(
+        self,
+        exit_settings: ExitSettings | ExitSettingsDict | None,
+        entry_price: float,
+        direction: str,
+    ) -> ExitSettingsDict | None:
+        """
+        Get exit settings config for storage, resolving stop_loss.initial (points)
+        to stop_loss.price (absolute) using entry_price and direction.
+
+        Args:
+            exit_settings: ExitSettings model, raw dict (from config_snapshot JSONB), or None
+            entry_price: Trade entry price for stop price resolution
+            direction: Trade direction for stop price resolution
+
+        Returns:
+            Exit settings dict, or None if empty
+        """
+        if not exit_settings:
+            return None
+
+        # Normalize: always work with the typed model
+        if not isinstance(exit_settings, ExitSettings):
+            exit_settings = ExitSettings.model_validate(exit_settings)
 
         resolved: ExitSettingsDict = {}
 
-        # stop_loss: resolve initial (points) to absolute price at creation time
         if exit_settings.stop_loss:
             sl: StopLossSettingsDict = {}
             if exit_settings.stop_loss.initial is not None:
@@ -2725,93 +2750,14 @@ class TradeService:
                 )
             if sl:
                 resolved["stop_loss"] = sl
-
-        # Copy take_profit as-is (key_level will be resolved in _create_trade)
         if exit_settings.take_profit:
             resolved["take_profit"] = cast(
                 TakeProfitSettingsDict, exit_settings.take_profit.model_dump()
             )
-
         if exit_settings.ema_exit:
             resolved["ema_exit"] = cast(EMAExitSettingsDict, exit_settings.ema_exit.model_dump())
-
-        # Alert-based stop
         if exit_settings.use_alert_stop is not None:
             resolved["use_alert_stop"] = exit_settings.use_alert_stop
-
-        return resolved if resolved else None
-
-    def _resolve_exit_settings_from_config(
-        self,
-        exit_settings: ExitSettings | ExitSettingsDict,
-        entry_price: float,
-        direction: str,
-    ) -> ExitSettingsDict | None:
-        """
-        Get exit settings config for storage, resolving stop_loss.initial (points)
-        to stop_loss.price (absolute) using entry_price and direction.
-
-        Args:
-            exit_settings: ExitSettings model or raw dict (from config_snapshot)
-            entry_price: Trade entry price for stop price resolution
-            direction: Trade direction for stop price resolution
-
-        Returns:
-            Exit settings dict, or None if empty
-        """
-        if not exit_settings:
-            return None
-
-        resolved: ExitSettingsDict = {}
-
-        # Handle both typed ExitSettings and legacy dicts
-        if isinstance(exit_settings, ExitSettings):
-            # Typed model - use attribute access
-            if exit_settings.stop_loss:
-                sl: StopLossSettingsDict = {}
-                if exit_settings.stop_loss.initial is not None:
-                    is_long = direction in ("long", "bullish")
-                    sl["price"] = (
-                        entry_price - exit_settings.stop_loss.initial
-                        if is_long
-                        else entry_price + exit_settings.stop_loss.initial
-                    )
-                if exit_settings.stop_loss.tighter:
-                    sl["tighter"] = cast(
-                        TighterStopSettingsDict, exit_settings.stop_loss.tighter.model_dump()
-                    )
-                if sl:
-                    resolved["stop_loss"] = sl
-            if exit_settings.take_profit:
-                resolved["take_profit"] = cast(
-                    TakeProfitSettingsDict, exit_settings.take_profit.model_dump()
-                )
-            if exit_settings.ema_exit:
-                resolved["ema_exit"] = cast(
-                    EMAExitSettingsDict, exit_settings.ema_exit.model_dump()
-                )
-            if exit_settings.use_alert_stop is not None:
-                resolved["use_alert_stop"] = exit_settings.use_alert_stop
-        else:
-            # Raw dict from config_snapshot JSONB
-            sl_raw = exit_settings.get("stop_loss")
-            if isinstance(sl_raw, dict):
-                # If raw dict has initial but no price, resolve it now
-                sl_copy = dict(sl_raw)
-                if "price" not in sl_copy and "initial" in sl_copy:
-                    raw_pts = sl_copy["initial"]
-                    if raw_pts is not None and isinstance(raw_pts, (int, float)):
-                        is_long = direction in ("long", "bullish")
-                        sl_copy["price"] = (
-                            entry_price - raw_pts if is_long else entry_price + raw_pts
-                        )
-                resolved["stop_loss"] = cast(StopLossSettingsDict, sl_copy)
-            if exit_settings.get("take_profit"):
-                resolved["take_profit"] = exit_settings["take_profit"]
-            if exit_settings.get("ema_exit"):
-                resolved["ema_exit"] = exit_settings["ema_exit"]
-            if exit_settings.get("use_alert_stop") is not None:
-                resolved["use_alert_stop"] = exit_settings["use_alert_stop"]
 
         return resolved if resolved else None
 

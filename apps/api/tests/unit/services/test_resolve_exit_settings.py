@@ -51,7 +51,7 @@ class TestResolveExitSettingsFromConfig:
         )
 
     # =========================================================================
-    # TYPED ExitSettings MODEL TESTS
+    # ExitSettings MODEL INPUT
     # =========================================================================
 
     def test_typed_exit_settings_stop_loss_bullish(self, resolver):
@@ -155,7 +155,7 @@ class TestResolveExitSettingsFromConfig:
         assert "ema_exit" in result
 
     # =========================================================================
-    # RAW DICT FORMAT TESTS (from config_snapshot JSONB)
+    # RAW DICT INPUT (from config_snapshot JSONB)
     # =========================================================================
 
     def test_dict_stop_loss_float(self, resolver):
@@ -223,6 +223,26 @@ class TestResolveExitSettingsFromConfig:
         result = resolver({}, entry_price=100.0, direction="bullish")
         assert result is None
 
+    def test_dict_with_null_price_resolves_correctly(self, resolver):
+        """Test that model_dump()-style dict with price=None still resolves stop price.
+
+        Regression test: .model_dump() includes all fields (including price: None).
+        The old dict path checked 'price not in dict' which was True when the key
+        existed with a None value, silently skipping stop loss resolution.
+        """
+        exit_settings = {
+            "stop_loss": {
+                "initial": 20.0,
+                "price": None,
+                "tighter": {"enabled": True, "trigger_points": 20.0, "stop_points": 5.0},
+            },
+        }
+
+        result = resolver(exit_settings, entry_price=6805.75, direction="short")
+
+        assert result is not None
+        assert result["stop_loss"]["price"] == 6825.75
+
 
 class TestResolveExitSettings:
     """Test _resolve_exit_settings which fetches profile and resolves settings."""
@@ -241,6 +261,10 @@ class TestResolveExitSettings:
 
         service = MagicMock(spec=TradeService)
         service.repos = mock_repos
+        # Bind the real sync resolver so the async method can delegate to it
+        service._resolve_exit_settings_from_config = (
+            TradeService._resolve_exit_settings_from_config.__get__(service)
+        )
         return service
 
     @pytest.mark.asyncio
