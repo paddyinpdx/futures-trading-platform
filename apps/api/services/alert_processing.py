@@ -33,7 +33,6 @@ from domain.types import (
     MarketConditionsDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
-    ZoneRow,
 )
 from services.trading._qualification import (
     TradeAlertQualifier,
@@ -384,7 +383,14 @@ class TradeAlertProcessingService:
         if time_context:
             levels = time_context.get_levels(position_ticker)
             # Cast zones from TimeContext to FVGZoneDict - qualifier handles field differences
-            fvg_zones = cast(list[FVGZoneDict], time_context.get_active_zones(position_ticker))
+            from services.trading._zone_health_tracker import get_excluded_zone_ids
+
+            fvg_zones = cast(
+                list[FVGZoneDict],
+                time_context.get_active_zones(
+                    position_ticker, excluded_ids=get_excluded_zone_ids(position_ticker)
+                ),
+            )
         else:
             # Live mode - query database via repositories using position_ticker
             levels = await self.level_repo.get_levels_as_dict(position_ticker)
@@ -502,10 +508,6 @@ class TradeAlertProcessingService:
     ) -> None:
         """Store a zone (FVG, etc.)."""
         await self.alert_repo.store_zone(ticker, zone_type, top, bottom, source, tv_alert_message)
-
-    async def mark_filled_zones(self, ticker: str, price: float) -> list[ZoneRow]:
-        """Mark zones as filled when price enters them."""
-        return await self.alert_repo.mark_filled_zones(ticker, price)
 
     async def store_gap(
         self,

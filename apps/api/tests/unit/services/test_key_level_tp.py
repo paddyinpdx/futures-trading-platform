@@ -11,14 +11,15 @@ Tests:
 from datetime import date, datetime, timezone
 
 from domain.types import LevelLookupDict
+from services.trading._zone_health_tracker import ZoneHealthTracker, ZoneState
 from services.trading._key_level_tp import (
     compute_remainder_points,
     distribute_contracts,
     resolve_key_level_targets,
 )
 from services.trading._level_tiers import (
+    adjust_fvg_boundary_for_health,
     build_opposing_candidates,
-    calculate_zone_health,
     check_congestion,
     distance_multiplier_for_ticker,
     find_clusters,
@@ -30,6 +31,39 @@ from services.trading._level_tiers import (
     promote_clusters,
     was_price_established_beyond,
 )
+
+
+def calculate_zone_health(
+    zone_top: float,
+    zone_bottom: float,
+    zone_created_at: datetime,
+    bar_closes: list[tuple[datetime, float]],
+    ticker: str = "",
+) -> tuple[float, int]:
+    """Test helper — compute zone health via ZoneHealthTracker."""
+    depth = zone_top - zone_bottom
+    if depth <= 0:
+        return 1.0, 0
+
+    tracker = ZoneHealthTracker(db_pool=None, ticker=ticker, backtest_mode=True)
+    zone = ZoneState(
+        zone_id=1,
+        direction="demand",
+        top=zone_top,
+        bottom=zone_bottom,
+        created_at=zone_created_at,
+        current_hp=tracker._compute_starting_hp(depth),
+        starting_hp=tracker._compute_starting_hp(depth),
+    )
+    damage_bars = 0
+    for ts, close in bar_closes:
+        ts_aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=zone_created_at.tzinfo)
+        if ts_aware <= zone_created_at:
+            continue
+        if zone_bottom <= close <= zone_top:
+            tracker._apply_bar_damage(zone, close)
+            damage_bars += 1
+    return zone.health, damage_bars
 
 
 def _make_level(price: float, name: str = "", dt: datetime | None = None) -> LevelLookupDict:
@@ -4096,3 +4130,466 @@ class TestCheckCongestionGapKillers:
         )
         assert result is not None
         assert "clustered" in result["reason"]
+
+
+# =============================================================================
+# adjust_fvg_boundary_for_health — unit tests
+# =============================================================================
+
+
+def _make_enriched_fvg(
+    price: float,
+    health: float | None,
+    depth: float,
+    zone_dir: str,
+    edge: str,
+) -> dict:
+    """Build an enriched FVG level entry for testing adjust_fvg_boundary_for_health."""
+    d: dict = {
+        "price": price,
+        "display_name": f"FVG {zone_dir} {edge}",
+        "created_at": datetime(2026, 2, 18, 14, 0, 0, tzinfo=timezone.utc),
+        "ticker": "MES",
+        "fvg_zone_dir": zone_dir,
+        "fvg_edge": edge,
+        "fvg_zone_depth": depth,
+    }
+    if health is not None:
+        d["fvg_zone_health"] = health
+    return d
+
+
+class TestAdjustFvgBoundaryForHealth:
+    """Direct unit tests for adjust_fvg_boundary_for_health()."""
+
+    # --- Non-FVG names are no-ops ---
+
+    def test_non_fvg_name_returns_unchanged(self):
+        """Non-FVG level name -> no adjustment, health is None."""
+        enriched = {"D8EMA": {"price": 6010.0}}
+        price, health = adjust_fvg_boundary_for_health("D8EMA", 6010.0, enriched, is_long=True)
+        assert price == 6010.0
+        assert health is None
+
+    def test_regular_level_name_no_adjustment(self):
+        """Structural levels like prior_rth_high are never adjusted."""
+        enriched = {"prior_rth_high": {"price": 6050.0}}
+        price, health = adjust_fvg_boundary_for_health(
+            "prior_rth_high", 6050.0, enriched, is_long=True
+        )
+        assert price == 6050.0
+        assert health is None
+
+    # --- Missing enriched data ---
+
+    def test_missing_enriched_entry_returns_unchanged(self):
+        """FVG name not found in enriched dict -> no adjustment."""
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, {}, is_long=True
+        )
+        assert price == 6010.0
+        assert health is None
+
+    def test_enriched_entry_not_dict_returns_unchanged(self):
+        """Enriched entry is a bare float (no metadata) -> no adjustment."""
+        enriched = {"fvg_supply_bottom_6010.0": 6010.0}
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        assert price == 6010.0
+        assert health is None
+
+    def test_missing_health_key_no_adjustment(self):
+        """FVG entry without fvg_zone_health -> no adjustment."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": _make_enriched_fvg(
+                6010.0, health=None, depth=10.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        assert price == 6010.0
+        assert health is None
+
+    def test_missing_depth_key_no_adjustment(self):
+        """FVG entry with health but no depth -> no adjustment."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": {
+                "price": 6010.0,
+                "fvg_zone_health": 0.5,
+                # No fvg_zone_depth
+                "fvg_zone_dir": "supply",
+                "fvg_edge": "bottom",
+            }
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        assert price == 6010.0
+        assert health is None
+
+    # --- Full health (1.0) -> no adjustment ---
+
+    def test_full_health_no_adjustment(self):
+        """Zone at 100% health -> no adjustment even though it's opposing."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": _make_enriched_fvg(
+                6010.0, health=1.0, depth=10.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        assert price == 6010.0
+        assert health is None
+
+    # --- Long + supply zone (opposing) ---
+
+    def test_long_supply_bottom_50pct_health(self):
+        """Long trade, supply zone bottom at 50% -> shifts up by half depth."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": _make_enriched_fvg(
+                6010.0, health=0.5, depth=10.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        # adjustment = 10 * (1 - 0.5) = 5; long -> price + 5 = 6015
+        assert price == 6015.0
+        assert health == 0.5
+
+    def test_long_supply_bottom_zero_health(self):
+        """Long + supply bottom at 0% -> shifts full depth."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": _make_enriched_fvg(
+                6010.0, health=0.0, depth=10.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        # adjustment = 10 * 1.0 = 10; 6010 + 10 = 6020
+        assert price == 6020.0
+        assert health == 0.0
+
+    def test_long_supply_bottom_10pct_health(self):
+        """Long + supply bottom at 10% -> shifts 90% of depth."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": _make_enriched_fvg(
+                6010.0, health=0.1, depth=20.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        # adjustment = 20 * 0.9 = 18; 6010 + 18 = 6028
+        assert price == 6028.0
+        assert health == 0.1
+
+    def test_long_supply_top_no_adjustment(self):
+        """Long + supply TOP is the far edge -> no adjustment."""
+        enriched = {
+            "fvg_supply_top_6020.0": _make_enriched_fvg(
+                6020.0, health=0.3, depth=10.0, zone_dir="supply", edge="top"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_top_6020.0", 6020.0, enriched, is_long=True
+        )
+        assert price == 6020.0
+        assert health is None
+
+    # --- Short + demand zone (opposing) ---
+
+    def test_short_demand_top_50pct_health(self):
+        """Short trade, demand zone top at 50% -> shifts down by half depth."""
+        enriched = {
+            "fvg_demand_top_5990.0": _make_enriched_fvg(
+                5990.0, health=0.5, depth=10.0, zone_dir="demand", edge="top"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_demand_top_5990.0", 5990.0, enriched, is_long=False
+        )
+        # adjustment = 10 * 0.5 = 5; short -> price - 5 = 5985
+        assert price == 5985.0
+        assert health == 0.5
+
+    def test_short_demand_top_zero_health(self):
+        """Short + demand top at 0% -> shifts full depth down."""
+        enriched = {
+            "fvg_demand_top_5990.0": _make_enriched_fvg(
+                5990.0, health=0.0, depth=10.0, zone_dir="demand", edge="top"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_demand_top_5990.0", 5990.0, enriched, is_long=False
+        )
+        # adjustment = 10 * 1.0 = 10; 5990 - 10 = 5980
+        assert price == 5980.0
+        assert health == 0.0
+
+    def test_short_demand_bottom_no_adjustment(self):
+        """Short + demand BOTTOM is the far edge -> no adjustment."""
+        enriched = {
+            "fvg_demand_bottom_5980.0": _make_enriched_fvg(
+                5980.0, health=0.3, depth=10.0, zone_dir="demand", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_demand_bottom_5980.0", 5980.0, enriched, is_long=False
+        )
+        assert price == 5980.0
+        assert health is None
+
+    # --- Non-opposing zones -> no adjustment ---
+
+    def test_long_demand_zone_no_adjustment(self):
+        """Demand zone for long trade is not opposing -> no adjustment."""
+        enriched = {
+            "fvg_demand_top_6010.0": _make_enriched_fvg(
+                6010.0, health=0.3, depth=10.0, zone_dir="demand", edge="top"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_demand_top_6010.0", 6010.0, enriched, is_long=True
+        )
+        assert price == 6010.0
+        assert health is None
+
+    def test_short_supply_zone_no_adjustment(self):
+        """Supply zone for short trade is not opposing -> no adjustment."""
+        enriched = {
+            "fvg_supply_bottom_5990.0": _make_enriched_fvg(
+                5990.0, health=0.3, depth=10.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_5990.0", 5990.0, enriched, is_long=False
+        )
+        assert price == 5990.0
+        assert health is None
+
+    # --- Edge case: very small health ---
+
+    def test_tiny_health_nearly_full_adjustment(self):
+        """Health 0.01 -> 99% of depth as adjustment."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": _make_enriched_fvg(
+                6010.0, health=0.01, depth=10.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        # adjustment = 10 * 0.99 = 9.9; 6010 + 9.9 = 6019.9
+        assert abs(price - 6019.9) < 0.001
+        assert health == 0.01
+
+    def test_large_zone_depth_scales_adjustment(self):
+        """Larger zone depth produces larger absolute adjustment."""
+        enriched = {
+            "fvg_supply_bottom_6010.0": _make_enriched_fvg(
+                6010.0, health=0.5, depth=50.0, zone_dir="supply", edge="bottom"
+            )
+        }
+        price, health = adjust_fvg_boundary_for_health(
+            "fvg_supply_bottom_6010.0", 6010.0, enriched, is_long=True
+        )
+        # adjustment = 50 * 0.5 = 25; 6010 + 25 = 6035
+        assert price == 6035.0
+        assert health == 0.5
+
+
+# =============================================================================
+# Congestion with health-adjusted FVG boundaries
+# =============================================================================
+
+
+class TestCongestionWithHealthAdjustedFVG:
+    """Tests for check_congestion() with zone health adjustment.
+
+    When a damaged FVG zone boundary is within congestion range, the health
+    adjustment shifts it further away, potentially clearing the threshold.
+    """
+
+    def test_healthy_fvg_boundary_blocks(self):
+        """FVG zone at full health within 10pts -> blocks congestion."""
+        levels: dict[str, LevelLookupDict] = {}
+        zone = _make_zone("supply", top=6040.0, bottom=6035.0)
+        zone["health"] = 1.0  # Full health -> no shift
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Bottom at 6035 = 5pts above entry -> blocks
+        assert result is not None
+        assert "fvg_supply_bottom" in result["reason"]
+
+    def test_damaged_fvg_boundary_shifts_past_threshold(self):
+        """FVG zone at 0% health -> boundary shifts full depth, clearing congestion."""
+        levels: dict[str, LevelLookupDict] = {}
+        # Supply zone: bottom at 6035 (5pts from ref), depth=5
+        zone = _make_zone("supply", top=6040.0, bottom=6035.0)
+        zone["health"] = 0.0  # Dead zone -> shift full depth
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Bottom shifts: 6035 + 5*(1-0) = 6040 -> 10pts away
+        # Top stays at 6040, also 10pts (far edge, no adjustment)
+        # At exactly 10pts, it should still block (boundary condition)
+        assert result is not None
+
+    def test_damaged_fvg_boundary_clears_threshold(self):
+        """FVG bottom at 6038 with 0% health, depth 5 -> shifts to 6043 (13pts), clears."""
+        levels: dict[str, LevelLookupDict] = {}
+        zone = _make_zone("supply", top=6043.0, bottom=6038.0)
+        zone["health"] = 0.0  # Dead -> bottom shifts +5 to 6043
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Bottom: 6038 + 5 = 6043 (13pts away) -> clears
+        # Top: 6043 (13pts, far edge, no shift) -> clears
+        assert result is None
+
+    def test_half_health_narrows_gap(self):
+        """50% health shifts boundary halfway, may still block."""
+        levels: dict[str, LevelLookupDict] = {}
+        # Supply bottom at 6035, depth 10 -> at 50% health shifts to 6040
+        zone = _make_zone("supply", top=6045.0, bottom=6035.0)
+        zone["health"] = 0.5
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Bottom: 6035 + 10*0.5 = 6040 (10pts) -> blocks at boundary
+        assert result is not None
+
+    def test_half_health_clears_when_barely_outside(self):
+        """50% health shifts boundary just past congestion distance."""
+        levels: dict[str, LevelLookupDict] = {}
+        # Supply bottom at 6036, depth 10 -> at 50% shifts to 6041 (11pts)
+        zone = _make_zone("supply", top=6046.0, bottom=6036.0)
+        zone["health"] = 0.5
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Bottom: 6036 + 10*0.5 = 6041 (11pts) -> clears
+        # Top: 6046 (16pts, far edge) -> clears
+        assert result is None
+
+    def test_short_demand_zone_health_adjustment(self):
+        """Short direction + damaged demand zone -> top boundary shifts down."""
+        levels: dict[str, LevelLookupDict] = {}
+        # Demand zone top at 6025, depth 10 -> 5pts below ref at 6030
+        zone = _make_zone("demand", top=6025.0, bottom=6015.0)
+        zone["health"] = 0.0  # Dead -> top shifts -10 to 6015
+
+        result = check_congestion(
+            levels=levels,
+            direction="bearish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Top: 6025 - 10 = 6015 (15pts) -> clears
+        # Bottom: 6015 (15pts, far edge) -> clears
+        assert result is None
+
+    def test_short_demand_healthy_zone_blocks(self):
+        """Short + healthy demand zone within range -> blocks."""
+        levels: dict[str, LevelLookupDict] = {}
+        zone = _make_zone("demand", top=6025.0, bottom=6015.0)
+        zone["health"] = 1.0  # Full health -> no shift
+
+        result = check_congestion(
+            levels=levels,
+            direction="bearish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Top at 6025 = 5pts below -> blocks
+        assert result is not None
+        assert "fvg_demand_top" in result["reason"]
+
+    def test_no_health_key_no_adjustment(self):
+        """Zone without health key -> no adjustment, original boundary used."""
+        levels: dict[str, LevelLookupDict] = {}
+        zone = _make_zone("supply", top=6040.0, bottom=6035.0)
+        # No zone["health"] set
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # Bottom at 6035 = 5pts -> blocks with original boundary
+        assert result is not None
+
+    def test_fvg_plus_structural_level_both_present(self):
+        """FVG boundary adjusted + structural level: structural still blocks."""
+        levels: dict[str, LevelLookupDict] = {
+            "D8EMA": _make_level(6038.0),  # 8pts above, Tier 1
+        }
+        # Damaged FVG shifts past threshold, but D8EMA still blocks
+        zone = _make_zone("supply", top=6050.0, bottom=6036.0)
+        zone["health"] = 0.0  # bottom shifts 6036+14=6050
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # D8EMA at 8pts blocks regardless of FVG adjustment
+        assert result is not None
+        assert "D8EMA" in result["reason"]
+
+    def test_damaged_fvg_no_longer_forms_cluster(self):
+        """Damaged FVG boundary shifts away from a Tier 3 level, breaking cluster."""
+        levels: dict[str, LevelLookupDict] = {
+            "on_high": _make_level(6037.0),  # Tier 3, 7pts above
+        }
+        # Supply bottom at 6035 (5pts) with 0% health shifts to 6045 (15pts)
+        # Now on_high at 7pts and shifted FVG at 15pts are >5pts apart: no cluster
+        zone = _make_zone("supply", top=6045.0, bottom=6035.0)
+        zone["health"] = 0.0
+
+        result = check_congestion(
+            levels=levels,
+            direction="bullish",
+            reference_price=6030.0,
+            current_date=TODAY,
+            zones=[zone],
+        )
+        # on_high alone is Tier 3 -> doesn't block by itself
+        assert result is None

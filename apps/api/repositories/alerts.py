@@ -28,7 +28,6 @@ from domain.types import (
     TradeAlertForBacktest,
     TradeAlertGroupedRow,
     TradeAlertWithQualification,
-    ZoneRow,
 )
 from utils.logger import log_debug, log_info
 
@@ -806,7 +805,7 @@ class AlertRepository(BaseRepository):
         bottom: float,
         source: Optional[str] = None,
         tv_alert_message: Optional[str] = None,
-    ) -> None:
+    ) -> Optional[int]:
         """
         Store a new FVG zone if it doesn't already exist.
 
@@ -840,12 +839,13 @@ class AlertRepository(BaseRepository):
         )
 
         if existing:
-            return
+            return None
 
-        await self.execute(
+        zone_id: int = await self.fetchval(
             """
             INSERT INTO zones (ticker, name, top_price, bottom_price, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5)
+            RETURNING id
         """,
             ticker,
             zone_name,
@@ -853,32 +853,7 @@ class AlertRepository(BaseRepository):
             Decimal(str(bottom)),
             tv_alert_message,
         )
-
-    async def mark_filled_zones(self, ticker: str, price: float) -> list[ZoneRow]:
-        """
-        Mark zones as filled when price enters them.
-
-        Args:
-            ticker: Ticker symbol
-            price: Current price
-
-        Returns:
-            List of filled zone records
-        """
-        filled_zones = await self.fetch(
-            """
-            UPDATE zones
-            SET invalidated_at = NOW()
-            WHERE ticker = $1
-              AND invalidated_at IS NULL
-              AND $2 BETWEEN bottom_price AND top_price
-            RETURNING *
-        """,
-            ticker,
-            Decimal(str(price)),
-        )
-
-        return cast(list[ZoneRow], [dict(z) for z in filled_zones])
+        return zone_id
 
     async def store_gap(
         self,

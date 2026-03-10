@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Vs2MpPJkVa3AWAieSvlKgUqmFFyrIm9JYHQLRwJry59WqibKMKVXGh8K3PheCxZ
+\restrict zpuzfaTIOA5fUNhf047HEOt6ZUyiEVAn57EQn0BygDP8GpsufHPALJNzpFmhD8k
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -991,11 +991,19 @@ CREATE TABLE public.zones (
     top_price numeric(10,2) NOT NULL,
     bottom_price numeric(10,2) NOT NULL,
     invalidated_at timestamp with time zone,
-    tv_alert_message text
+    tv_alert_message text,
+    health numeric(5,4) DEFAULT 1.0 NOT NULL
 );
 
 
 ALTER TABLE public.zones OWNER TO keryx;
+
+--
+-- Name: COLUMN zones.health; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.zones.health IS 'Zone health ratio 0.0-1.0. Updated on each 5m bar close. 0 = fully depleted.';
+
 
 --
 -- Name: zones_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
@@ -1630,5 +1638,5 @@ ALTER TABLE ONLY public.trades
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Vs2MpPJkVa3AWAieSvlKgUqmFFyrIm9JYHQLRwJry59WqibKMKVXGh8K3PheCxZ
+\unrestrict zpuzfaTIOA5fUNhf047HEOt6ZUyiEVAn57EQn0BygDP8GpsufHPALJNzpFmhD8k
 

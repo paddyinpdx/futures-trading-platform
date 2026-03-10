@@ -701,33 +701,6 @@ class TestStoreZone:
         assert len(rows) == 1
 
 
-class TestMarkFilledZones:
-    """Tests for mark_filled_zones method."""
-
-    @pytest.mark.asyncio
-    async def test_fills_zone_when_price_in_range(self, db):
-        """Should mark zone as filled when price enters zone."""
-        repo = AlertRepository(db)
-
-        await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.00, bottom=6000.00)
-
-        filled = await repo.mark_filled_zones("SPX", 6005.00)
-
-        assert len(filled) == 1
-        assert filled[0]["name"] == "demand"
-
-    @pytest.mark.asyncio
-    async def test_no_fill_when_price_outside(self, db):
-        """Should not fill zone when price is outside."""
-        repo = AlertRepository(db)
-
-        await repo.store_zone(ticker="SPX", zone_type="demand", top=6010.00, bottom=6000.00)
-
-        filled = await repo.mark_filled_zones("SPX", 6020.00)
-
-        assert len(filled) == 0
-
-
 class TestStoreGap:
     """Tests for store_gap method."""
 

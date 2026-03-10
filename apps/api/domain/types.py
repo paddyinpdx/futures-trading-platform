@@ -742,6 +742,7 @@ class ZoneSummaryRow(TypedDict):
     bottom: Decimal
     timestamp: datetime
     source: str
+    health: NotRequired[Decimal]
 
 
 class ZoneAtTimeRow(TypedDict):

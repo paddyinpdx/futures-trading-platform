@@ -1298,6 +1298,7 @@ class ZoneItem(BaseModel):
     timestamp: Any = Field(description="When zone was recorded")
     source: str = Field(description="Source of the zone data")
     ticker: Optional[str] = Field(default=None, description="Ticker symbol")
+    health: float = Field(default=1.0, description="Zone health ratio 0.0-1.0")
 
 
 class ZonesResponse(BaseModel):

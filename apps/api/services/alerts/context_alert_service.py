@@ -172,7 +172,7 @@ class ContextAlertService:
         Returns:
             Response dict with status
         """
-        await self.alert_repo.store_zone(
+        zone_id = await self.alert_repo.store_zone(
             ticker,
             zone_type,
             top_price,
@@ -181,29 +181,15 @@ class ContextAlertService:
             message,
         )
         log_info(f"Zone new: {ticker} | {zone_type} {bottom_price} - {top_price}")
+
+        # Notify zone health tracker of new zone
+        if zone_id is not None:
+            from services.trading._zone_health_tracker import get_zone_health_tracker
+
+            tracker = get_zone_health_tracker(ticker)
+            if tracker:
+                tracker.on_new_zone(
+                    zone_id, zone_type, top_price, bottom_price, datetime.now(pytz.UTC)
+                )
+
         return {"status": "ok", "type": "zone_new", "zone_type": zone_type}
-
-    async def invalidate_zone(
-        self,
-        ticker: str,
-        zone_type: str,
-        top_price: float,
-        bottom_price: float,
-    ) -> ContextAlertResult:
-        """
-        Invalidate a zone (FVGFILL).
-
-        Args:
-            ticker: Ticker symbol
-            zone_type: Zone type (e.g., "demand", "supply")
-            top_price: Top of zone
-            bottom_price: Bottom of zone
-
-        Returns:
-            Response dict with status
-        """
-        await self.zone_repo.invalidate_zone_by_details(
-            ticker, str(zone_type), float(top_price), float(bottom_price)
-        )
-        log_info(f"Zone filled: {ticker} | {zone_type} {bottom_price} - {top_price}")
-        return {"status": "ok", "type": "zone_fill", "zone_type": zone_type}

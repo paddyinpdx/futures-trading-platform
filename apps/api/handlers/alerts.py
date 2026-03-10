@@ -23,7 +23,6 @@ from domain.types import (
     ContextAlertResult,
     ParsedLevelsAlertDict,
     ParsedSingleLevelAlertDict,
-    ParsedZoneFillAlertDict,
     ParsedZoneNewAlertDict,
     ProximityAlertResultDict,
 )
@@ -112,18 +111,10 @@ async def handle_context_alert(
             message=message,
         )
 
-    # Handle zone fill notifications (FVGFILL)
+    # FVGFILL alerts are ignored — zone invalidation is handled by ZoneHealthTracker
     if parsed["type"] == "zone_fill":
-        fill_parsed = cast(ParsedZoneFillAlertDict, parsed)
-        zone_type = fill_parsed.get("zone_type")
-        top_price = fill_parsed.get("top_price")
-        bottom_price = fill_parsed.get("bottom_price")
-
-        if zone_type and top_price is not None and bottom_price is not None:
-            return await context_service.invalidate_zone(
-                ticker, zone_type, float(top_price), float(bottom_price)
-            )
-        return {"status": "ok", "type": "zone_fill", "zone_type": zone_type or "unknown"}
+        log_debug(f"Ignoring FVGFILL alert (health tracker manages invalidation): {message}")
+        return {"status": "ok", "type": "zone_fill", "zone_type": "ignored"}
 
     # Handle batch level updates (KDL/MPL)
     if parsed["type"] == "levels":

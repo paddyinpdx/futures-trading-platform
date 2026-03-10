@@ -6,4 +6,5 @@ export interface Zone {
   timestamp: string
   source: string
   ticker?: string
+  health?: number
 }

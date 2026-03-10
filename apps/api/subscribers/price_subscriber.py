@@ -749,6 +749,13 @@ def register_subscribers(
     price_updated = PriceUpdatedSubscriber()
     event_bus.subscribe("PriceUpdatedEvent", price_updated.handle, skip_during_backtest=True)
 
+    # Zone health tracking — runs in both live and backtest
+    if get_db_pool is not None:
+        from services.trading._zone_health_tracker import ZoneHealthSubscriber
+
+        zone_health = ZoneHealthSubscriber(get_db_pool=get_db_pool)
+        event_bus.subscribe("PriceUpdatedEvent", zone_health.handle)  # Both live and backtest
+
     if get_trading_engine is not None:
         monitoring = TradeMonitoringSubscriber(
             get_trading_engine=get_trading_engine,

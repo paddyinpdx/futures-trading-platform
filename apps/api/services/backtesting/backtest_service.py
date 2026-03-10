@@ -735,6 +735,9 @@ async def _run_backtest_impl(
         from context.time import clear_warmup_cache
 
         clear_warmup_cache()
+        from services.trading._zone_health_tracker import _clear_trackers
+
+        _clear_trackers()
         pcs = get_profile_config_service()
         if pcs:
             pcs.clear_backtest_override()

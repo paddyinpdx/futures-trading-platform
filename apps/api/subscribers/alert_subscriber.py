@@ -572,7 +572,11 @@ class AlertQualifierSubscriber:
 
             if event.time_context:
                 levels = event.time_context.get_levels(context_ticker)
-                fvg_zones = event.time_context.get_active_zones(context_ticker)
+                from services.trading._zone_health_tracker import get_excluded_zone_ids
+
+                fvg_zones = event.time_context.get_active_zones(
+                    context_ticker, excluded_ids=get_excluded_zone_ids(context_ticker)
+                )
                 price_series = event.time_context.prices
                 alert_time_val = event.time_context.current_time
 

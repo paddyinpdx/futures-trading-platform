@@ -8,13 +8,12 @@ which are then stored in exit_settings JSONB for monitoring.
 import math
 from collections.abc import Mapping, Sequence
 from datetime import date
-from typing import Optional, cast
 
-from domain.types import EnrichedLevelDict, LevelsDict, ResolvedTargetDict, ZoneLikeDict
+from domain.types import LevelsDict, ResolvedTargetDict, ZoneLikeDict
 
 from ._level_tiers import (
-    FVG_LEVEL_PREFIX,
     TIER_OVERRIDE_DISTANCE,
+    adjust_fvg_boundary_for_health,
     build_opposing_candidates,
     distance_multiplier_for_ticker,
     inject_fvg_boundaries,
@@ -112,35 +111,9 @@ def _resolve_single_target(
 
     # Zone health adjustment for FVG boundaries: damaged zones offer less
     # resistance, so move the target deeper through the zone.
-    result_health: Optional[float] = None
-    if name.startswith(FVG_LEVEL_PREFIX):
-        entry = enriched.get(name)
-        if isinstance(entry, dict):
-            enriched_entry = cast(EnrichedLevelDict, entry)
-            zone_health = enriched_entry.get("fvg_zone_health")
-            zone_depth = enriched_entry.get("fvg_zone_depth")
-            zone_dir = enriched_entry.get("fvg_zone_dir")
-            fvg_edge = enriched_entry.get("fvg_edge")
-
-            # Near edge of opposing zone:
-            #   Long + supply zone → bottom boundary (price enters from below)
-            #   Short + demand zone → top boundary (price enters from above)
-            is_near_opposing = (is_long and zone_dir == "supply" and fvg_edge == "bottom") or (
-                not is_long and zone_dir == "demand" and fvg_edge == "top"
-            )
-
-            if (
-                is_near_opposing
-                and zone_health is not None
-                and zone_depth is not None
-                and zone_health < 1.0
-            ):
-                adjustment = zone_depth * (1.0 - zone_health)
-                if is_long:
-                    level_price += adjustment
-                else:
-                    level_price -= adjustment
-                result_health = zone_health
+    level_price, result_health = adjust_fvg_boundary_for_health(
+        name, level_price, enriched, is_long
+    )
 
     target_price = level_price
     if is_long:

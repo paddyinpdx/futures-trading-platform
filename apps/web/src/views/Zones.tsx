@@ -126,6 +126,45 @@ export function Zones() {
     }
   }
 
+  const getHealthColor = (health: number) => {
+    if (health >= 0.7) return 'bg-green-500'
+    if (health >= 0.4) return 'bg-yellow-500'
+    return 'bg-red-500'
+  }
+
+  const getHealthTextColor = (health: number) => {
+    if (health >= 0.7) return 'text-green-400'
+    if (health >= 0.4) return 'text-yellow-400'
+    return 'text-red-400'
+  }
+
+  const renderHealthBar = (zone: Zone) => {
+    const health = zone.health ?? 1.0
+    const pct = Math.round(health * 100)
+    return (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className='flex items-center gap-1.5'>
+              <div className='w-12 h-1.5 bg-muted rounded-full overflow-hidden'>
+                <div
+                  className={cn('h-full rounded-full', getHealthColor(health))}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <span className={cn('text-xs font-mono font-bold', getHealthTextColor(health))}>
+                {pct}%
+              </span>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent className='bg-blue-600 text-white border-blue-600'>
+            Zone health: {pct}% — degraded by price action closing inside the zone.
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    )
+  }
+
   const getTickerStyle = (ticker: string) => {
     switch (ticker) {
       case 'MES':
@@ -137,35 +176,6 @@ export function Zones() {
       default:
         return 'bg-slate-500/20 text-slate-300 border-slate-500/30'
     }
-  }
-
-  const shouldShowMagnet = (zone: Zone): boolean => {
-    const zoneType = zone.zone_type.toLowerCase()
-    const zoneSize = zone.top - zone.bottom
-    const isSupply = zoneType === 'supply' || zoneType.includes('bear')
-      || zoneType.includes('supply')
-    const isDemand = zoneType === 'demand' || zoneType.includes('bull')
-      || zoneType.includes('demand')
-    const isRes = zoneType === 'resistance'
-    const isSup = zoneType === 'support'
-
-    // Show magnet for any zone > 4 points
-    if (zoneSize > 4) {
-      return true
-    }
-
-    // Show magnet for zones near current price (within 20 points)
-    if (!currentPrice || zone.ticker !== 'SPX') return false
-
-    if (isSupply || isRes) {
-      // Above price: check if bottom is within 20 points
-      return Math.abs(zone.bottom - currentPrice) <= 20
-    } else if (isDemand || isSup) {
-      // Below price: check if top is within 20 points
-      return Math.abs(zone.top - currentPrice) <= 20
-    }
-
-    return false
   }
 
   // Filter zones (API already handles date filtering)
@@ -375,7 +385,6 @@ export function Zones() {
                     hour: 'numeric',
                     minute: '2-digit',
                   })
-                  const showMagnet = shouldShowMagnet(zone)
 
                   return (
                     <div
@@ -405,22 +414,9 @@ export function Zones() {
                       >
                         {style.badge.icon} {style.badge.label}
                       </span>
-                      {showMagnet && (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='text-lg cursor-pointer'>&#129522;</span>
-                            </TooltipTrigger>
-                            <TooltipContent className='bg-blue-600 text-white border-blue-600'>
-                              All zones can act as a price magnet, but this one is noteworthy
-                              because it is at least 4 points tall or within 20 points of current
-                              price.
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )}
                       <span className='flex-1 min-w-0'></span>
                       <div className='flex items-center gap-2'>
+                        {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{(zone.top - zone.bottom).toFixed(2)}
                         </span>
@@ -497,7 +493,6 @@ export function Zones() {
                     hour: 'numeric',
                     minute: '2-digit',
                   })
-                  const showMagnet = shouldShowMagnet(zone)
 
                   return (
                     <div
@@ -533,27 +528,11 @@ export function Zones() {
                         {style.badge.icon} {style.badge.label}
                       </span>
 
-                      {/* Magnet Indicator */}
-                      {showMagnet && (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='text-lg cursor-pointer'>&#129522;</span>
-                            </TooltipTrigger>
-                            <TooltipContent className='bg-blue-600 text-white border-blue-600'>
-                              All zones can act as a price magnet, but this one is noteworthy
-                              because it is at least 4 points tall or within 20 points of current
-                              price.
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )}
-
-                      {/* Spacer */}
                       <span className='flex-1 min-w-0'></span>
 
                       {/* Zone Size and Range */}
                       <div className='flex items-center gap-2'>
+                        {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{(zone.top - zone.bottom).toFixed(2)}
                         </span>
@@ -630,7 +609,6 @@ export function Zones() {
                     hour: 'numeric',
                     minute: '2-digit',
                   })
-                  const showMagnet = shouldShowMagnet(zone)
 
                   return (
                     <div
@@ -666,27 +644,11 @@ export function Zones() {
                         {style.badge.icon} {style.badge.label}
                       </span>
 
-                      {/* Magnet Indicator */}
-                      {showMagnet && (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='text-lg cursor-pointer'>&#129522;</span>
-                            </TooltipTrigger>
-                            <TooltipContent className='bg-blue-600 text-white border-blue-600'>
-                              All zones can act as a price magnet, but this one is noteworthy
-                              because it is at least 4 points tall or within 20 points of current
-                              price.
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )}
-
-                      {/* Spacer */}
                       <span className='flex-1 min-w-0'></span>
 
                       {/* Zone Size and Range */}
                       <div className='flex items-center gap-2'>
+                        {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{zone.top && zone.bottom ? (zone.top - zone.bottom).toFixed(2) : '?'}
                         </span>
@@ -763,7 +725,6 @@ export function Zones() {
                     hour: 'numeric',
                     minute: '2-digit',
                   })
-                  const showMagnet = shouldShowMagnet(zone)
 
                   return (
                     <div
@@ -793,22 +754,9 @@ export function Zones() {
                       >
                         {style.badge.icon} {style.badge.label}
                       </span>
-                      {showMagnet && (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='text-lg cursor-pointer'>&#129522;</span>
-                            </TooltipTrigger>
-                            <TooltipContent className='bg-blue-600 text-white border-blue-600'>
-                              All zones can act as a price magnet, but this one is noteworthy
-                              because it is at least 4 points tall or within 20 points of current
-                              price.
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )}
                       <span className='flex-1 min-w-0'></span>
                       <div className='flex items-center gap-2'>
+                        {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{(zone.top - zone.bottom).toFixed(2)}
                         </span>

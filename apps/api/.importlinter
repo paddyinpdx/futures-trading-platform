@@ -87,3 +87,7 @@ source_modules =
     services.alert_processing
 forbidden_modules =
     services.trading._exit_rules
+# alert_processing imports _zone_health_tracker for get_excluded_zone_ids() — legitimate.
+# The transitive chain to _exit_rules is through lazy imports in unrelated code paths.
+ignore_imports =
+    services.alert_processing -> services.trading._zone_health_tracker

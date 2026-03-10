@@ -71,7 +71,6 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "2DVW": "levels",
     # Zones
     "FVGNEW": "zones",
-    "FVGFILL": "zones",
     "SUP": "zones",
     "RES": "zones",
     "SUPFILL": "zones",
@@ -393,27 +392,9 @@ def parse_row_by_type(
                     tv_alert_message=tv_alert_message,
                 )
 
-            # FVGFILL: zone invalidation
-            # Format: FVGFILL|ticker|demand|top|bottom
+            # FVGFILL: ignored — zone invalidation handled by ZoneHealthTracker
             if source == "FVGFILL":
-                if len(zone_parts) < 5:
-                    raise ValueError(f"FVGFILL needs 5 fields: {tv_alert_message}")
-                ticker = normalize_ticker(zone_parts[1])
-                zone_name = zone_parts[2].lower()  # demand or supply
-                try:
-                    top_price = _clean_price(zone_parts[3])
-                    bottom_price = _clean_price(zone_parts[4])
-                except InvalidOperation as e:
-                    raise ValueError(f"Invalid price: {e}")
-                return BackfillZoneRow(
-                    created_at=timestamp,
-                    ticker=ticker,
-                    name=zone_name,
-                    top_price=top_price,
-                    bottom_price=bottom_price,
-                    source="FVGFILL",
-                    tv_alert_message=tv_alert_message,
-                )
+                return None
 
             # SUP/RES: consolidation S/R zones
             # Format: SUP|ticker|top|bottom or RES|ticker|top|bottom
@@ -459,8 +440,12 @@ def parse_row_by_type(
                     tv_alert_message=tv_alert_message,
                 )
 
+            # Fill alerts ignored — zone invalidation handled by ZoneHealthTracker
+            if source in ("FVGFILL", "SUPFILL", "RESFILL"):
+                return None
+
             # Skip non-zone sources (e.g., FVGREV trade alerts mixed in zone CSV)
-            if source not in ("FVGNEW", "FVGFILL", "SUP", "RES", "SUPFILL", "RESFILL"):
+            if source not in ("FVGNEW", "SUP", "RES"):
                 return None
 
             # Other zone formats: source|ticker|zone_name|top_price|bottom_price
@@ -753,33 +738,23 @@ async def insert_rows_by_type(
 
     elif row_type == "zones":
         for zone_row in cast(list[BackfillZoneRow], rows):
-            if zone_row["source"] in ("FVGFILL", "SUPFILL", "RESFILL"):
-                # FVGFILL invalidates a zone rather than inserting one
-                await repos.zones.invalidate_zone_by_details(
-                    zone_row["ticker"],
-                    zone_row["name"],
-                    float(zone_row["top_price"]),
-                    float(zone_row["bottom_price"]),
-                )
+            result = await repos.db.execute(
+                """
+                INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT DO NOTHING
+                """,
+                zone_row["created_at"],
+                zone_row["ticker"],
+                zone_row["name"],
+                zone_row["top_price"],
+                zone_row["bottom_price"],
+                zone_row["tv_alert_message"],
+            )
+            if "INSERT 0 1" in result:
                 inserted += 1
             else:
-                result = await repos.db.execute(
-                    """
-                    INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
-                    VALUES ($1, $2, $3, $4, $5, $6)
-                    ON CONFLICT DO NOTHING
-                    """,
-                    zone_row["created_at"],
-                    zone_row["ticker"],
-                    zone_row["name"],
-                    zone_row["top_price"],
-                    zone_row["bottom_price"],
-                    zone_row["tv_alert_message"],
-                )
-                if "INSERT 0 1" in result:
-                    inserted += 1
-                else:
-                    skipped_duplicates += 1
+                skipped_duplicates += 1
 
     elif row_type == "level_alerts":
         for la_row in cast(list[BackfillLevelAlertRow], rows):

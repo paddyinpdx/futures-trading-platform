@@ -16,9 +16,44 @@ pydantic = pytest.importorskip(
 
 from constants.market import PT_TZ
 from services.trading._level_tiers import (
-    calculate_zone_health,
     resample_to_5m_closes,
 )
+from services.trading._zone_health_tracker import ZoneHealthTracker, ZoneState
+
+
+def calculate_zone_health(
+    zone_top: float,
+    zone_bottom: float,
+    zone_created_at: datetime,
+    bar_closes: list[tuple[datetime, float]],
+    ticker: str = "",
+) -> tuple[float, int]:
+    """Test helper — compute zone health via ZoneHealthTracker."""
+    depth = zone_top - zone_bottom
+    if depth <= 0:
+        return 1.0, 0
+
+    tracker = ZoneHealthTracker(db_pool=None, ticker=ticker, backtest_mode=True)
+    zone = ZoneState(
+        zone_id=1,
+        direction="demand",
+        top=zone_top,
+        bottom=zone_bottom,
+        created_at=zone_created_at,
+        current_hp=tracker._compute_starting_hp(depth),
+        starting_hp=tracker._compute_starting_hp(depth),
+    )
+    damage_bars = 0
+    for ts, close in bar_closes:
+        ts_aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=zone_created_at.tzinfo)
+        if ts_aware <= zone_created_at:
+            continue
+        if zone_bottom <= close <= zone_top:
+            tracker._apply_bar_damage(zone, close)
+            damage_bars += 1
+    return zone.health, damage_bars
+
+
 from services.trading._qualification import (
     TradeAlertQualificationResult,
     TradeAlertQualifier,

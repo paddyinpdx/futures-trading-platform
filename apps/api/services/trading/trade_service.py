@@ -84,7 +84,7 @@ from services.trading.trade_logger import TradeLogger
 
 # Import private modules (internal use only)
 from ._key_level_tp import compute_remainder_points, distribute_contracts, resolve_key_level_targets
-from ._level_tiers import calculate_zone_health, resample_to_5m_closes
+from ._zone_health_tracker import get_zone_health_tracker
 from ._qualification import TradeAlertQualificationResult, TradeAlertQualifier
 from ._exit_orchestration import TradeMonitoringResult
 from .trade_monitoring_service import TradeMonitoringService
@@ -2179,8 +2179,13 @@ class TradeService:
                 # Get levels and zones: TimeContext for backtest, repository for live
                 if time_context:
                     kl_levels = time_context.get_levels(ticker)
+                    from ._zone_health_tracker import get_excluded_zone_ids
+
                     kl_zones: list[ZoneLikeDict] = [
-                        cast(ZoneLikeDict, z) for z in time_context.get_active_zones(ticker)
+                        cast(ZoneLikeDict, z)
+                        for z in time_context.get_active_zones(
+                            ticker, excluded_ids=get_excluded_zone_ids(ticker)
+                        )
                     ]
                 else:
                     kl_levels = await self.repos.levels.get_levels_as_dict(ticker)
@@ -2189,18 +2194,16 @@ class TradeService:
                         for z in await self.repos.zones.get_current_zones(ticker)
                     ]
 
-                # Pre-compute zone health for KL TP health adjustment
-                if time_context and time_context.current_time and time_context.prices:
-                    bar_closes = resample_to_5m_closes(
-                        time_context.prices, time_context.current_time
-                    )
+                # Read zone health from tracker (works in both live and backtest)
+                tracker = get_zone_health_tracker(ticker)
+                if tracker:
+                    health_map = tracker.get_health_map()
                     for zone in kl_zones:
                         zt = float(zone.get("top", zone.get("top_price", 0)))
                         zb = float(zone.get("bottom", zone.get("bottom_price", 0)))
-                        zc = zone.get("created_at", zone.get("timestamp"))
-                        if zt > 0 and zb > 0 and zc:
-                            health, _ = calculate_zone_health(zt, zb, zc, bar_closes, ticker=ticker)
-                            zone["health"] = health
+                        key = (zt, zb)
+                        if key in health_map:
+                            zone["health"] = health_map[key]
 
                 min_distance = float(tp_settings.get("min_level_distance_points", 20.0))
                 kl_max_targets = int(kl_config.get("max_targets", 1))

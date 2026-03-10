@@ -13,8 +13,9 @@ Tier 4: Daily VWAP (rvw_d, rvw_dalt) — individually weaker
 Clustering: if 2+ Tier 3/4 levels are within CLUSTER_DISTANCE pts of each
 other, the cluster is promoted to Tier 2.
 
-Zone Health: FVG zones degrade as price bars penetrate them. Health is used
-by the KL TP resolver (to adjust targets deeper through damaged zones).
+Zone Health: FVG zones degrade as price bars penetrate them. Damaged zone
+boundaries are shifted deeper into the zone proportional to damage. This
+adjustment is shared between KL TP resolution and LC gate congestion checks.
 """
 
 from collections.abc import Mapping, Sequence
@@ -101,6 +102,66 @@ def distance_multiplier_for_ticker(ticker: str) -> float:
 
 
 # =============================================================================
+# Zone Health Boundary Adjustment (shared by KL TP + LC gate)
+# =============================================================================
+
+
+def adjust_fvg_boundary_for_health(
+    name: str,
+    level_price: float,
+    enriched: Mapping[str, object],
+    is_long: bool,
+) -> tuple[float, float | None]:
+    """Adjust an FVG boundary price based on zone health.
+
+    Damaged zones offer less resistance/support, so the effective boundary
+    shifts deeper into the zone proportional to damage.
+
+    Args:
+        name: Level name (must start with FVG_LEVEL_PREFIX for adjustment)
+        level_price: Original boundary price
+        enriched: Enriched levels dict with fvg_zone_* metadata
+        is_long: Trade direction (True = long/bullish)
+
+    Returns:
+        (adjusted_price, zone_health) — health is None if no adjustment was made
+    """
+    if not name.startswith(FVG_LEVEL_PREFIX):
+        return level_price, None
+
+    entry = enriched.get(name)
+    if not isinstance(entry, dict):
+        return level_price, None
+
+    zone_health = entry.get("fvg_zone_health")
+    zone_depth = entry.get("fvg_zone_depth")
+    zone_dir = entry.get("fvg_zone_dir")
+    fvg_edge = entry.get("fvg_edge")
+
+    # Near edge of opposing zone:
+    #   Long + supply zone → bottom boundary (price enters from below)
+    #   Short + demand zone → top boundary (price enters from above)
+    is_near_opposing = (is_long and zone_dir == "supply" and fvg_edge == "bottom") or (
+        not is_long and zone_dir == "demand" and fvg_edge == "top"
+    )
+
+    if (
+        is_near_opposing
+        and zone_health is not None
+        and zone_depth is not None
+        and zone_health < 1.0
+    ):
+        adjustment = zone_depth * (1.0 - zone_health)
+        if is_long:
+            level_price += adjustment
+        else:
+            level_price -= adjustment
+        return level_price, zone_health
+
+    return level_price, None
+
+
+# =============================================================================
 # Candidate: (name, price, tier, distance_from_reference)
 # =============================================================================
 
@@ -181,6 +242,9 @@ def resample_to_5m_closes(
 
     Groups prices by 5-minute floor, takes the last price in each bucket.
     Only includes bars that complete before up_to.
+
+    Used by the Level Congestion gate for absorption analysis.
+    Zone health computation has moved to ZoneHealthTracker.
     """
     if not prices:
         return []
@@ -197,50 +261,6 @@ def resample_to_5m_closes(
         buckets[bucket_key] = (ts, price)
 
     return [(ts, price) for _, (ts, price) in sorted(buckets.items())]
-
-
-def calculate_zone_health(
-    zone_top: float,
-    zone_bottom: float,
-    zone_created_at: datetime,
-    bar_closes: list[tuple[datetime, float]],
-    ticker: str = "",
-) -> tuple[float, int]:
-    """Calculate zone health ratio (0.0-1.0) based on 5m bar damage.
-
-    Starting HP is proportional to zone depth. Each 5m bar close inside
-    the zone deals damage proportional to penetration depth from nearest edge.
-
-    The depth baseline is scaled for the instrument (MNQ zones are naturally
-    wider in points than MES zones).
-
-    Returns (health_ratio, damage_bar_count).
-    """
-    zone_depth = zone_top - zone_bottom
-    if zone_depth <= 0:
-        return 1.0, 0
-
-    baseline = ZONE_HEALTH_DEPTH_BASELINE * distance_multiplier_for_ticker(ticker)
-    starting_hp = min((zone_depth / baseline) * 100, 200)
-    hp = starting_hp
-    damage_bars = 0
-
-    for ts, close in bar_closes:
-        ts_aware = ts if ts.tzinfo is not None else ts.replace(tzinfo=zone_created_at.tzinfo)
-        if ts_aware <= zone_created_at:
-            continue
-
-        if zone_bottom <= close <= zone_top:
-            dist_from_top = zone_top - close
-            dist_from_bottom = close - zone_bottom
-            penetration = min(dist_from_top, dist_from_bottom)
-            damage = (penetration / zone_depth) * 100
-            hp = max(0, hp - damage)
-            damage_bars += 1
-
-    if starting_hp <= 0:
-        return 1.0, 0
-    return hp / starting_hp, damage_bars
 
 
 def inject_fvg_boundaries(
@@ -553,6 +573,18 @@ def check_congestion(
         return None
 
     is_long = direction in ("long", "bullish")
+
+    # Adjust FVG boundary prices for zone health — damaged zones shift deeper
+    adjusted: list[Candidate] = []
+    for name, price, tier, distance in candidates:
+        adj_price, _health = adjust_fvg_boundary_for_health(name, price, enriched, is_long)
+        if adj_price != price:
+            # Recalculate distance from reference after adjustment
+            new_dist = abs(adj_price - reference_price)
+            adjusted.append((name, adj_price, tier, new_dist))
+        else:
+            adjusted.append((name, price, tier, distance))
+    candidates = adjusted
     position_word = "above" if is_long else "below"
 
     # Filter out absorbed levels before both checks

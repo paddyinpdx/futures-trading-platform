@@ -367,16 +367,20 @@ class TimeContext:
                 )
         return result
 
-    def get_active_zones(self, ticker: str) -> list[ActiveZoneDict]:
+    def get_active_zones(
+        self, ticker: str, excluded_ids: set[int] | None = None
+    ) -> list[ActiveZoneDict]:
         """
         Get active FVG zones at current simulation time.
 
         A zone is active if:
         - It was created before current_time
         - It has not been invalidated, OR was invalidated after current_time
+        - It is not in the excluded_ids set (for backtest tracker kills)
 
         Args:
             ticker: Ticker symbol
+            excluded_ids: Optional set of zone IDs to exclude (from ZoneHealthTracker)
 
         Returns:
             List of active zone dicts with direction, top, bottom
@@ -395,6 +399,10 @@ class TimeContext:
             zone = self.zones[i]
             invalidated = zone["invalidated_at"]
             if not invalidated or invalidated > self.current_time:
+                # Skip zones killed by the health tracker during backtest replay
+                zone_id = zone.get("id")
+                if excluded_ids and zone_id and zone_id in excluded_ids:
+                    continue
                 active.append(
                     ActiveZoneDict(
                         direction=zone["direction"],
