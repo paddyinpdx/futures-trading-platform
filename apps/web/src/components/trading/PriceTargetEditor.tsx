@@ -141,7 +141,6 @@ export function PriceTargetEditor({
   const [togglingEma, setTogglingEma] = useState(false)
   const levelsScrollRef = useRef<HTMLDivElement>(null)
   const [levelsCanScroll, setLevelsCanScroll] = useState(false)
-  const [, setSelectedLevelName] = useState<string | null>(null)
 
   // Multi-select state for target mode
   const [selections, setSelections] = useState<SelectedTarget[]>([])
@@ -773,7 +772,6 @@ export function PriceTargetEditor({
                               return
                             }
                             setSelectedValue(level.price)
-                            setSelectedLevelName(level.name)
                           }
                         }}
                         disabled={atMax}
@@ -919,7 +917,6 @@ export function PriceTargetEditor({
                           return
                         }
                         setSelectedValue(relevantPrice)
-                        setSelectedLevelName(zoneLevelName)
                       }
                     }}
                     disabled={atMax}
@@ -983,7 +980,6 @@ export function PriceTargetEditor({
                           return
                         }
                         setSelectedValue(price)
-                        setSelectedLevelName(null)
                       }
                     }
                   }}
@@ -999,7 +995,6 @@ export function PriceTargetEditor({
                         return
                       }
                       setSelectedValue(price)
-                      setSelectedLevelName(null)
                     }
                   }}
                   disabled={!customPrice}

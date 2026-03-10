@@ -76,11 +76,9 @@ class TestPendingOrderLogs:
 
         service._create_trade = AsyncMock()
         mock_logger = _make_mock_logger()
+        service._trade_logger = mock_logger
 
-        with patch("services.trading.trade_service.TradeLogger", return_value=mock_logger):
-            await service.trigger_pending_orders(
-                ticker="MES", current_price=6950.0, time_context=None
-            )
+        await service.trigger_pending_orders(ticker="MES", current_price=6950.0, time_context=None)
 
         # Verify log was called with PENDING EXPIRED message
         mock_logger.log.assert_called_once()
@@ -106,11 +104,9 @@ class TestPendingOrderLogs:
 
         service._create_trade = AsyncMock()
         mock_logger = _make_mock_logger()
+        service._trade_logger = mock_logger
 
-        with patch("services.trading.trade_service.TradeLogger", return_value=mock_logger):
-            await service.trigger_pending_orders(
-                ticker="MES", current_price=6925.0, time_context=None
-            )
+        await service.trigger_pending_orders(ticker="MES", current_price=6925.0, time_context=None)
 
         mock_logger.log.assert_called_once()
         call_args = mock_logger.log.call_args
@@ -136,11 +132,9 @@ class TestPendingOrderLogs:
 
         service._create_trade = AsyncMock(return_value={"id": "new", "status": "open"})
         mock_logger = _make_mock_logger()
+        service._trade_logger = mock_logger
 
-        with (
-            patch("services.trading.trade_service.get_event_bus") as mock_bus,
-            patch("services.trading.trade_service.TradeLogger", return_value=mock_logger),
-        ):
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
             mock_bus.return_value = AsyncMock()
             await service.trigger_pending_orders(
                 ticker="MES", current_price=6940.0, time_context=None
@@ -177,11 +171,9 @@ class TestPendingOrderLogs:
 
         service._create_trade = AsyncMock()
         mock_logger = _make_mock_logger()
+        service._trade_logger = mock_logger
 
-        with patch("services.trading.trade_service.TradeLogger", return_value=mock_logger):
-            await service.trigger_pending_orders(
-                ticker="MES", current_price=6950.0, time_context=None
-            )
+        await service.trigger_pending_orders(ticker="MES", current_price=6950.0, time_context=None)
 
         mock_logger.log.assert_not_called()
 
@@ -236,19 +228,16 @@ class TestCircuitBreakerLogs:
         )
 
         mock_logger = _make_mock_logger()
+        monitoring._trade_logger = mock_logger
 
-        with patch(
-            "services.trading.trade_monitoring_service.TradeLogger",
-            return_value=mock_logger,
-        ):
-            time_context = MagicMock(spec=TimeContext)
-            time_context.current_time = now
-            result = await monitoring.check_exits(
-                ticker="MES",
-                current_price=5990.0,
-                time_context=time_context,
-                daily_loss_limit=100.0,
-            )
+        time_context = MagicMock(spec=TimeContext)
+        time_context.current_time = now
+        result = await monitoring.check_exits(
+            ticker="MES",
+            current_price=5990.0,
+            time_context=time_context,
+            daily_loss_limit=100.0,
+        )
 
         assert result.circuit_breaker_triggered is True
 
@@ -284,19 +273,16 @@ class TestCircuitBreakerLogs:
         )
 
         mock_logger = _make_mock_logger()
+        monitoring._trade_logger = mock_logger
 
-        with patch(
-            "services.trading.trade_monitoring_service.TradeLogger",
-            return_value=mock_logger,
-        ):
-            time_context = MagicMock(spec=TimeContext)
-            time_context.current_time = now
-            result = await monitoring.check_exits(
-                ticker="MES",
-                current_price=6005.0,
-                time_context=time_context,
-                daily_loss_limit=1000.0,
-            )
+        time_context = MagicMock(spec=TimeContext)
+        time_context.current_time = now
+        result = await monitoring.check_exits(
+            ticker="MES",
+            current_price=6005.0,
+            time_context=time_context,
+            daily_loss_limit=1000.0,
+        )
 
         assert result.circuit_breaker_triggered is False
         cb_calls = [

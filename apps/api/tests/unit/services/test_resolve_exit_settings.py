@@ -592,6 +592,7 @@ class TestProfileNameRequired:
             return_value=PositionSettings(ticker="MES", quantity=1)
         )
 
+        mock_trade_service._trade_logger = AsyncMock()
         real_method = TradeService.create_pending_trade
 
         with (
@@ -600,7 +601,6 @@ class TestProfileNameRequired:
                 return_value=mock_config_svc,
             ),
             patch("services.trading.trade_service.get_trading_account_label", return_value="Paper"),
-            patch("services.trading.trade_service.TradeLogger", return_value=AsyncMock()),
         ):
             await real_method(
                 mock_trade_service,

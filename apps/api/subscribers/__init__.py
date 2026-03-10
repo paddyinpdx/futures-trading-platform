@@ -37,7 +37,6 @@ from .price_subscriber import (
     TradeSettingsChangedSubscriber,
     # Alert handlers (TTS and WebSocket broadcast)
     TradeAlertTTSSubscriber,
-    TradeAlertQualifiedSubscriber,
     TradeAlertDisqualifiedSubscriber,
     # Config handlers
     ProfileConfigChangedSubscriber,
@@ -64,7 +63,6 @@ __all__ = [
     # Alert TTS handler
     "TradeAlertTTSSubscriber",
     # Alert WebSocket broadcast handlers
-    "TradeAlertQualifiedSubscriber",
     "TradeAlertDisqualifiedSubscriber",
     # Config handlers
     "ProfileConfigChangedSubscriber",

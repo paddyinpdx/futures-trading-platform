@@ -66,7 +66,7 @@ async def health(
         "status": "running",
         "tts_available": getattr(request.app.state, "polly_client", None) is not None,
         "database_connected": repos is not None,
-        "trading_enabled": engine.is_trading_enabled() if engine else False,
+        "trading_enabled": engine is not None,
         "connected_clients": websocket_count(),
         "ibkr_connected": ibkr_connected,
         "ibkr": ibkr_health,

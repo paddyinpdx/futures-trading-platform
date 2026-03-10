@@ -2,19 +2,10 @@
  * Integration tests for trades (open/closed positions)
  * Tests hit the real test backend at localhost:8100
  */
-import { beforeAll, describe, expect, it } from 'vitest'
-import { checkTestBackend, TEST_API_BASE } from '../utils'
+import { expect, it } from 'vitest'
+import { describeIntegration, TEST_API_BASE } from '../utils'
 
-describe('Trades API - Open Trades', () => {
-  beforeAll(async () => {
-    const isAvailable = await checkTestBackend()
-    if (!isAvailable) {
-      throw new Error(
-        'Test backend not available. Start it with: docker-compose -f docker-compose.test.yml up -d',
-      )
-    }
-  })
-
+describeIntegration('Trades API - Open Trades', () => {
   it('should return open trades response structure', async () => {
     const response = await fetch(`${TEST_API_BASE}/trades/open`)
     // May return error if no SPX price in test DB - that's acceptable
@@ -43,14 +34,7 @@ describe('Trades API - Open Trades', () => {
   })
 })
 
-describe('Trades API - Pending', () => {
-  beforeAll(async () => {
-    const isAvailable = await checkTestBackend()
-    if (!isAvailable) {
-      throw new Error('Test backend not available')
-    }
-  })
-
+describeIntegration('Trades API - Pending', () => {
   it('should return pending orders list', async () => {
     const response = await fetch(`${TEST_API_BASE}/trades/pending`)
     expect(response.ok).toBe(true)

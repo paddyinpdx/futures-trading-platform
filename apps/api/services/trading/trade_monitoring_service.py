@@ -73,6 +73,7 @@ class TradeMonitoringService:
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
+        self._trade_logger = TradeLogger(self.repos)
 
         # Track trades that have had initial EMA state logged (to avoid re-logging)
         self._ema_initial_logged: set[UUID] = set()
@@ -191,7 +192,7 @@ class TradeMonitoringService:
                 )
                 result.circuit_breaker_triggered = True
                 # Log circuit breaker on each affected trade
-                cb_logger = TradeLogger(self.repos)
+                cb_logger = self._trade_logger
                 for trade in open_trades:
                     await cb_logger.log(
                         trade["id"],
@@ -316,7 +317,7 @@ class TradeMonitoringService:
     ) -> None:
         """Log exit-related events based on the exit reason."""
         assert evaluation.exit is not None
-        trade_logger = TradeLogger(self.repos)
+        trade_logger = self._trade_logger
         reason = evaluation.exit.reason
 
         if reason in ("stop_loss", "tighter_stop"):
@@ -359,7 +360,7 @@ class TradeMonitoringService:
         """Log tighter stop trigger."""
         assert evaluation.tighter_stop is not None
         _, new_stop_price = evaluation.tighter_stop
-        trade_logger = TradeLogger(self.repos)
+        trade_logger = self._trade_logger
 
         es_dict = parse_exit_settings_json(trade)
         if es_dict:
@@ -396,7 +397,7 @@ class TradeMonitoringService:
             return
 
         direction = trade.get("direction", "long")
-        trade_logger = TradeLogger(self.repos)
+        trade_logger = self._trade_logger
 
         if transition == EMATransition.RECLAIM_STARTED:
             log_debug(
@@ -649,46 +650,6 @@ class TradeMonitoringService:
             self._ema_cache[cache_key] = (result, now + ttl)
 
         return result
-
-    async def _get_vwap_level(
-        self,
-        ticker: str,
-        level_name: str,
-        time_context: Optional[TimeContext] = None,
-    ) -> Optional[float]:
-        """
-        Get current VWAP level value.
-
-        Priority order:
-        1. Backtest: time_context.get_level() (returns computed VWAP via fallback)
-        2. Live DB: query levels table (TV-sourced values)
-        3. Live compute: compute from today's price+volume data in DB
-
-        Args:
-            ticker: Ticker symbol
-            level_name: VWAP level name (e.g., "rvw_d", "rvw_dalt", "2dvw")
-            time_context: For backtesting
-
-        Returns:
-            VWAP level value or None if not found
-        """
-        # Backtest path — get_level() handles computed VWAP fallback
-        if time_context and time_context.levels:
-            value = time_context.get_level(ticker, level_name)
-            if value is not None:
-                log_debug(f"VWAP check using {ticker} {level_name}: {value:.2f}")
-                return value
-            return None
-
-        # Live mode — query DB for TV-sourced value
-        level = await self.repos.levels.get_level_by_name(ticker, level_name)
-        if level:
-            value = float(level["price"])
-            log_debug(f"VWAP check using DB {ticker} {level_name}: {value:.2f}")
-            return value
-
-        log_debug(f"No VWAP level found for {ticker} {level_name}")
-        return None
 
     def _parse_time(self, time_str: str) -> time:
         """Parse time string (HH:MM) to time object."""

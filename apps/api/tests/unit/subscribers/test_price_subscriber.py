@@ -75,9 +75,9 @@ class TestTradeMonitoringSubscriberFailure:
         await subscriber.handle(event)
 
         # Trade engine should NOT have been called at all — tick was skipped
-        mock_engine.check_pending_trades.assert_not_called()
+        mock_engine.trigger_pending_orders.assert_not_called()
         mock_engine.check_open_trades.assert_not_called()
-        mock_engine.check_live_trades.assert_not_called()
+        mock_engine.check_live_orders.assert_not_called()
 
     @pytest.mark.asyncio
     @patch("subscribers.price_subscriber.is_market_open", return_value=True)
@@ -91,9 +91,9 @@ class TestTradeMonitoringSubscriberFailure:
         from subscribers.price_subscriber import TradeMonitoringSubscriber
 
         mock_engine = MagicMock()
-        mock_engine.check_pending_trades = AsyncMock()
+        mock_engine.trigger_pending_orders = AsyncMock()
         mock_engine.check_open_trades = AsyncMock(return_value=[])
-        mock_engine.check_live_trades = AsyncMock(return_value=[])
+        mock_engine.check_live_orders = AsyncMock(return_value=[])
 
         mock_pcs = MagicMock()
         mock_pcs.get_management_settings = AsyncMock(side_effect=Exception("DB timeout"))
@@ -116,9 +116,9 @@ class TestTradeMonitoringSubscriberFailure:
         from subscribers.price_subscriber import TradeMonitoringSubscriber
 
         mock_engine = MagicMock()
-        mock_engine.check_pending_trades = AsyncMock()
+        mock_engine.trigger_pending_orders = AsyncMock()
         mock_engine.check_open_trades = AsyncMock(return_value=[])
-        mock_engine.check_live_trades = AsyncMock(return_value=[])
+        mock_engine.check_live_orders = AsyncMock(return_value=[])
 
         mock_mgmt = MagicMock()
         mock_mgmt.allow_opening_trades_during_extended_hours = False
@@ -147,9 +147,9 @@ class TestTradeMonitoringSubscriberFailure:
         from subscribers.price_subscriber import TradeMonitoringSubscriber
 
         mock_engine = MagicMock()
-        mock_engine.check_pending_trades = AsyncMock()
+        mock_engine.trigger_pending_orders = AsyncMock()
         mock_engine.check_open_trades = AsyncMock(return_value=[])
-        mock_engine.check_live_trades = AsyncMock(return_value=[])
+        mock_engine.check_live_orders = AsyncMock(return_value=[])
 
         subscriber = TradeMonitoringSubscriber(
             get_trading_engine=lambda: mock_engine,

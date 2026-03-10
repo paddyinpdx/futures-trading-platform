@@ -180,8 +180,8 @@ class TradeAlertQualifier:
         self._trace_data_completeness(levels, market_conditions, fvg_zones, level_ticker, trace)
 
         # Find nearest support/resistance for result metadata
-        nearest_support = self._find_nearest_level(level_price, levels, "support", direction)
-        nearest_resistance = self._find_nearest_level(level_price, levels, "resistance", direction)
+        nearest_support = self._find_nearest_level(level_price, levels, "support")
+        nearest_resistance = self._find_nearest_level(level_price, levels, "resistance")
 
         # === Qualification Gates (toggleable binary checks) ===
         gates_config: TradeGatesConfigDict = config.get("gates") or {}
@@ -510,7 +510,6 @@ class TradeAlertQualifier:
         price: float,
         levels: LevelsDict,
         level_type: str,
-        direction: str,
     ) -> Optional[NearestLevelDict]:
         """
         Find the nearest support or resistance level using dynamic classification.
@@ -523,7 +522,6 @@ class TradeAlertQualifier:
             price: Current price
             levels: Levels dict
             level_type: "support" or "resistance"
-            direction: Trade direction (unused - kept for API compatibility)
 
         Returns:
             Dict with name, price, distance, side, or None if not found

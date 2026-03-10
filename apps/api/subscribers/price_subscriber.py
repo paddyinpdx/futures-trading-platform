@@ -36,7 +36,6 @@ from events import (
     PriceUpdatedEvent,
     ProfileConfigChangedEvent,
     TradeAlertDisqualifiedEvent,
-    TradeAlertQualifiedEvent,
     TradeAlertStoredEvent,
     TradeClosedEvent,
     TradeOpenedEvent,
@@ -183,7 +182,7 @@ class TradeMonitoringSubscriber:
 
         try:
             # Trigger pending limit orders that hit their price
-            await trading_engine.check_pending_trades(
+            await trading_engine.trigger_pending_orders(
                 event.ticker, event.price, time_context=event.time_context
             )
 
@@ -210,7 +209,7 @@ class TradeMonitoringSubscriber:
 
             # Check live trades (broker order status) - skip during backtest
             if not is_backtest:
-                live_closed = await trading_engine.check_live_trades(event.ticker)
+                live_closed = await trading_engine.check_live_orders(event.ticker)
                 closed_trades.extend(live_closed)
 
                 # Check for trades stuck in closing state (awaiting IBKR fill)
@@ -554,21 +553,6 @@ class TradeSettingsChangedSubscriber:
 # =============================================================================
 
 
-class TradeAlertQualifiedSubscriber:
-    """No-op for frontend: alert data is piggybacked onto TradeOpenedEvent instead.
-
-    The internal event bus still routes TradeAlertQualifiedEvent to
-    TradeOpeningSubscriber for trade execution. This subscriber previously
-    broadcast to the frontend, but that caused alerts to appear with
-    has_trade=false (trade hadn't opened yet). Now the frontend learns about
-    qualified alerts via TradeOpenedEvent.alert_metadata.
-    """
-
-    async def handle(self, event: TradeAlertQualifiedEvent) -> None:
-        """No-op — frontend broadcast moved to TradeOpenedSubscriber."""
-        pass
-
-
 class TradeAlertDisqualifiedSubscriber:
     """Forwards disqualified trade alert events to frontend and TTS."""
 
@@ -828,12 +812,6 @@ def register_subscribers(
         get_profile_config_service=get_profile_config_service,
     )
     event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle, skip_during_backtest=True)
-
-    # Alert event subscribers - WebSocket broadcast (skip_during_backtest — always no-op anyway)
-    alert_qualified = TradeAlertQualifiedSubscriber()
-    event_bus.subscribe(
-        "TradeAlertQualifiedEvent", alert_qualified.handle, skip_during_backtest=True
-    )
 
     alert_disqualified = TradeAlertDisqualifiedSubscriber()
     event_bus.subscribe(

@@ -13,6 +13,34 @@ import { PnLDisplay } from './PnLDisplay'
 import { PriceTargetEditor } from './PriceTargetEditor'
 import { TradeLogsDialog } from './TradeLogsDialog'
 
+function ExitRow({ exit }: { exit: PartialExit }) {
+  return (
+    <div className='flex items-center justify-between text-xs'>
+      <div className='flex items-center gap-2'>
+        <span className='text-muted-foreground'>{exit.quantity}×</span>
+        <span>${formatPrice(exit.exit_price)}</span>
+        {exit.exit_reason?.startsWith('tp:')
+          && exit.exit_reason !== 'tp:custom'
+          && exit.exit_reason !== 'tp:remainder' && (
+          <span className='text-muted-foreground'>fill for</span>
+        )}
+        <span className={getExitReasonColor(exit.exit_reason)}>
+          {formatExitReason(exit.exit_reason)}
+        </span>
+      </div>
+      <div className='flex items-center gap-2'>
+        <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
+          {exit.points >= 0 ? '+' : ''}
+          {exit.points.toFixed(2)} pts
+        </span>
+        <span className={exit.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
+          {exit.pnl_dollars >= 0 ? '+' : ''}${exit.pnl_dollars.toFixed(2)}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 // Check if trade has partial close data
 function hasPartialCloses(position: Position): boolean {
   const hasPartialExits = (position.partial_exits?.length ?? 0) > 0
@@ -290,34 +318,7 @@ export function PositionCard({
                 ? (
                   <div className='space-y-1'>
                     {position.partial_exits.map((exit: PartialExit) => (
-                      <div
-                        key={exit.sequence}
-                        className='flex items-center justify-between text-xs'
-                      >
-                        <div className='flex items-center gap-2'>
-                          <span className='text-muted-foreground'>{exit.quantity}×</span>
-                          <span>${formatPrice(exit.exit_price)}</span>
-                          {exit.exit_reason?.startsWith('tp:')
-                            && exit.exit_reason !== 'tp:custom'
-                            && exit.exit_reason !== 'tp:remainder' && (
-                            <span className='text-muted-foreground'>fill for</span>
-                          )}
-                          <span className={getExitReasonColor(exit.exit_reason)}>
-                            {formatExitReason(exit.exit_reason)}
-                          </span>
-                        </div>
-                        <div className='flex items-center gap-2'>
-                          <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                            {exit.points >= 0 ? '+' : ''}
-                            {exit.points.toFixed(2)} pts
-                          </span>
-                          <span
-                            className={exit.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}
-                          >
-                            {exit.pnl_dollars >= 0 ? '+' : ''}${exit.pnl_dollars.toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
+                      <ExitRow key={exit.sequence} exit={exit} />
                     ))}
                   </div>
                 )
@@ -370,29 +371,7 @@ export function PositionCard({
               </div>
               <div className='space-y-1'>
                 {position.exits.map((exit: PartialExit) => (
-                  <div key={exit.sequence} className='flex items-center justify-between text-xs'>
-                    <div className='flex items-center gap-2'>
-                      <span className='text-muted-foreground'>{exit.quantity}×</span>
-                      <span>${formatPrice(exit.exit_price)}</span>
-                      {exit.exit_reason?.startsWith('tp:')
-                        && exit.exit_reason !== 'tp:custom'
-                        && exit.exit_reason !== 'tp:remainder' && (
-                        <span className='text-muted-foreground'>fill for</span>
-                      )}
-                      <span className={getExitReasonColor(exit.exit_reason)}>
-                        {formatExitReason(exit.exit_reason)}
-                      </span>
-                    </div>
-                    <div className='flex items-center gap-2'>
-                      <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
-                        {exit.points >= 0 ? '+' : ''}
-                        {exit.points.toFixed(2)} pts
-                      </span>
-                      <span className={exit.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
-                        {exit.pnl_dollars >= 0 ? '+' : ''}${exit.pnl_dollars.toFixed(2)}
-                      </span>
-                    </div>
-                  </div>
+                  <ExitRow key={exit.sequence} exit={exit} />
                 ))}
               </div>
             </div>

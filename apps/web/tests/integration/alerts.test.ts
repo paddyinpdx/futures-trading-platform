@@ -2,19 +2,10 @@
  * Integration tests for alerts API
  * Tests hit the real test backend at localhost:8100
  */
-import { beforeAll, describe, expect, it } from 'vitest'
-import { checkTestBackend, TEST_API_BASE } from '../utils'
+import { expect, it } from 'vitest'
+import { describeIntegration, TEST_API_BASE } from '../utils'
 
-describe('Alerts API', () => {
-  beforeAll(async () => {
-    const isAvailable = await checkTestBackend()
-    if (!isAvailable) {
-      throw new Error(
-        'Test backend not available. Start it with: docker-compose -f docker-compose.test.yml up -d',
-      )
-    }
-  })
-
+describeIntegration('Alerts API', () => {
   it('should return alerts with pagination', async () => {
     const response = await fetch(`${TEST_API_BASE}/alerts?limit=10&offset=0`)
     expect(response.ok).toBe(true)

@@ -30,7 +30,7 @@ class TestCollectTargetsBasic:
                 },
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert len(targets) == 1
         t = targets[0]
         assert t.points == 38.0
@@ -64,7 +64,7 @@ class TestCollectTargetsBasic:
                 },
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert len(targets) == 3
         assert targets[0].exit_reason == "tp:POC"
         assert targets[1].exit_reason == "tp:custom"
@@ -72,16 +72,16 @@ class TestCollectTargetsBasic:
 
     def test_empty_targets_list_returns_empty(self):
         exit_settings = {"targets": []}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets == []
 
     def test_no_targets_key_returns_empty(self):
         exit_settings = {"stop_loss": {"initial": 50.0}}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets == []
 
     def test_empty_exit_settings_returns_empty(self):
-        targets = collect_targets({}, initial_qty=12, remaining_qty=12)
+        targets = collect_targets({}, remaining_qty=12)
         assert targets == []
 
 
@@ -112,7 +112,7 @@ class TestCollectTargetsStatusFiltering:
                 },
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert len(targets) == 1
         assert targets[0].level == "custom"
 
@@ -135,7 +135,7 @@ class TestCollectTargetsStatusFiltering:
                 },
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets == []
 
     def test_mixed_filled_and_pending(self):
@@ -147,7 +147,7 @@ class TestCollectTargetsStatusFiltering:
                 {"points": 100.0, "quantity": 0, "level": "remainder", "status": "pending"},
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=6)
+        targets = collect_targets(exit_settings, remaining_qty=6)
         assert len(targets) == 2
         assert targets[0].level == "custom"
         assert targets[1].level == "remainder"
@@ -173,7 +173,7 @@ class TestCollectTargetsRemainder:
                 },
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=9)
+        targets = collect_targets(exit_settings, remaining_qty=9)
         assert len(targets) == 1
         assert targets[0].quantity == 9
         assert targets[0].exit_reason == "tp:remainder"
@@ -190,7 +190,7 @@ class TestCollectTargetsRemainder:
                 },
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets[0].quantity == 12
 
 
@@ -208,7 +208,7 @@ class TestCollectTargetsExitReasons:
                 {"points": 30.0, "quantity": 3, "level": "rvw_w", "status": "pending"},
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets[0].exit_reason == "tp:rvw_w"
 
     def test_custom_exit_reason(self):
@@ -217,7 +217,7 @@ class TestCollectTargetsExitReasons:
                 {"points": 30.0, "quantity": 3, "level": "custom", "status": "pending"},
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets[0].exit_reason == "tp:custom"
 
     def test_remainder_exit_reason(self):
@@ -226,7 +226,7 @@ class TestCollectTargetsExitReasons:
                 {"points": 100.0, "quantity": 0, "level": "remainder", "status": "pending"},
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets[0].exit_reason == "tp:remainder"
 
     def test_fvg_level_exit_reason(self):
@@ -235,7 +235,7 @@ class TestCollectTargetsExitReasons:
                 {"points": 20.0, "quantity": 3, "level": "fvg_bull", "status": "pending"},
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=6, remaining_qty=6)
+        targets = collect_targets(exit_settings, remaining_qty=6)
         assert targets[0].exit_reason == "tp:fvg_bull"
 
     def test_defaults_level_to_custom(self):
@@ -245,7 +245,7 @@ class TestCollectTargetsExitReasons:
                 {"points": 30.0, "quantity": 3, "status": "pending"},
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets[0].exit_reason == "tp:custom"
         assert targets[0].level == "custom"
 
@@ -260,34 +260,34 @@ class TestCollectTargetsEdgeCases:
 
     def test_targets_not_a_list(self):
         exit_settings = {"targets": "invalid"}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets == []
 
     def test_target_not_a_dict(self):
         exit_settings = {"targets": ["not_a_dict", 42]}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets == []
 
     def test_target_missing_points(self):
         exit_settings = {"targets": [{"quantity": 3, "level": "custom", "status": "pending"}]}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets == []
 
     def test_target_non_numeric_points(self):
         exit_settings = {"targets": [{"points": "bad", "quantity": 3, "status": "pending"}]}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets == []
 
     def test_target_defaults_quantity_to_zero(self):
         """Missing quantity defaults to 0 (= all remaining)."""
         exit_settings = {"targets": [{"points": 30.0, "level": "custom", "status": "pending"}]}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert targets[0].quantity == 12  # 0 → remaining_qty
 
     def test_target_without_status_treated_as_pending(self):
         """Target without explicit status is not skipped (only 'filled' is skipped)."""
         exit_settings = {"targets": [{"points": 30.0, "quantity": 3, "level": "custom"}]}
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert len(targets) == 1
 
     def test_skips_invalid_keeps_valid(self):
@@ -300,6 +300,6 @@ class TestCollectTargetsEdgeCases:
                 {"points": 50.0, "quantity": 3, "level": "custom", "status": "pending"},
             ]
         }
-        targets = collect_targets(exit_settings, initial_qty=12, remaining_qty=12)
+        targets = collect_targets(exit_settings, remaining_qty=12)
         assert len(targets) == 1
         assert targets[0].points == 50.0

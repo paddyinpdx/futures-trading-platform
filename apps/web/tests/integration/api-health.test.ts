@@ -2,20 +2,10 @@
  * Integration tests for API health and system status
  * Tests hit the real test backend at localhost:8100
  */
-import { beforeAll, describe, expect, it } from 'vitest'
-import { checkTestBackend, TEST_API_BASE } from '../utils'
+import { expect, it } from 'vitest'
+import { describeIntegration, TEST_API_BASE } from '../utils'
 
-describe('API Health', () => {
-  beforeAll(async () => {
-    const isAvailable = await checkTestBackend()
-    if (!isAvailable) {
-      throw new Error(
-        'Test backend not available at ' + TEST_API_BASE
-          + '. Start it with: docker-compose -f docker-compose.test.yml up -d',
-      )
-    }
-  })
-
+describeIntegration('API Health', () => {
   it('should return healthy status', async () => {
     const response = await fetch(`${TEST_API_BASE}/health`)
     expect(response.ok).toBe(true)

@@ -40,3 +40,30 @@ export async function checkTestBackend(): Promise<boolean> {
     return false
   }
 }
+
+// Cached backend availability (resolved once, shared across all test files)
+let _backendAvailable: boolean | null = null
+async function isBackendAvailable(): Promise<boolean> {
+  if (_backendAvailable === null) {
+    _backendAvailable = await checkTestBackend()
+  }
+  return _backendAvailable
+}
+
+/**
+ * Wrapper for integration test suites that require the test backend.
+ * Skips all tests in the suite if the backend is not available,
+ * instead of throwing errors.
+ */
+export function describeIntegration(name: string, fn: () => void) {
+  describe(name, () => {
+    let available = false
+    beforeAll(async () => {
+      available = await isBackendAvailable()
+    })
+    beforeEach((ctx) => {
+      if (!available) ctx.skip()
+    })
+    fn()
+  })
+}

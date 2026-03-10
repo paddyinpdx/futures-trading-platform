@@ -59,8 +59,8 @@ class TradingEngineProtocol(Protocol):
     trade_repo: "TradeRepository"
 
     # Methods for trade management
-    async def check_pending_trades(
-        self, ticker: str, price: float, time_context: Optional["TimeContext"] = None
+    async def trigger_pending_orders(
+        self, ticker: str, current_price: float, time_context: Optional["TimeContext"] = None
     ) -> list["TradeRow"]: ...
     async def check_open_trades(
         self,
@@ -72,7 +72,7 @@ class TradingEngineProtocol(Protocol):
         backtest_run_id: Optional[UUID] = None,
         max_open_contracts_overnight: Optional[int] = None,
     ) -> list["TradeRow"]: ...
-    async def check_live_trades(self, ticker: str) -> list["TradeRow"]: ...
+    async def check_live_orders(self, ticker: str) -> list["TradeRow"]: ...
 
     # Methods for backtest safety net (force-close leaked trades between days)
     async def get_open_trades_by_run_id(self, run_id: UUID) -> list["TradeRowWithContext"]: ...
@@ -357,10 +357,6 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     zone_high: float  # FVG zone upper boundary (FVGREV only)
 
 
-# Keep old name as alias for backward compatibility in existing code
-ParsedFVGRevAlertDict = TradeAlertMetadataDict
-
-
 class ParsedTradeAlertDict(TypedDict, total=False):
     """
     Parsed trade alert from TradingView message.
@@ -385,7 +381,7 @@ class ParsedTradeAlertDict(TypedDict, total=False):
     source: Optional[str]  # "REV", "MAC", "ORB", "FVGREV", etc.
     icons: Optional[str]  # Display icons for the alert
     metadata: Optional[
-        ParsedFVGRevAlertDict
+        TradeAlertMetadataDict
     ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)
 
     # Added when alert is stored/retrieved from DB
@@ -552,7 +548,7 @@ class TradeAlertRow(TypedDict, total=False):
     tv_alert_message: str
     icons: Optional[str]
     metadata: Optional[
-        ParsedFVGRevAlertDict
+        TradeAlertMetadataDict
     ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)
 
 
@@ -581,7 +577,7 @@ class TradeAlertWithQualification(TypedDict, total=False):
     tv_alert_message: str
     icons: Optional[str]
     metadata: Optional[
-        ParsedFVGRevAlertDict
+        TradeAlertMetadataDict
     ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)
 
     # From trade_alert_qualifications (joined)

@@ -24,7 +24,7 @@ import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Dict, List, Optional, cast
+from typing import TYPE_CHECKING, List, Optional, cast
 from uuid import UUID
 
 import asyncpg
@@ -32,13 +32,11 @@ import pytz
 
 from constants.market import same_source_family
 from context import TimeContext
-from domain import Trade, TradeAlert
+from domain import Trade
 from domain.types import (
     EMAExitSettingsDict,
     ExitSettingsDict,
-    FVGZoneDict,
     JsonValue,
-    MarketConditionsDict,
     ParsedTradeAlertDict,
     PartialCloseResultDict,
     PositionPnlUpdateEntryDict,
@@ -59,7 +57,7 @@ from domain.types import (
 )
 from repositories import Repositories
 from repositories.alerts import AlertRepository
-from repositories.trades import TradeRepository, PartialExitInput
+from repositories.trades import PartialExitInput
 from schemas.system_config import SystemConfig
 from schemas.trading_profiles import (
     ExitSettings,
@@ -161,8 +159,11 @@ class TradeService:
 
         # Initialize repositories
         self.repos = Repositories(db_pool)
-        self.trade_repo = TradeRepository(db_pool)
+        self.trade_repo = self.repos.trades
         self.alert_repo = AlertRepository(db_pool)
+
+        # Shared trade logger (avoids re-creating Repositories per log call)
+        self._trade_logger = TradeLogger(self.repos)
 
         # Price provider for alert qualification and exit checks
         self.price_provider = price_provider
@@ -438,44 +439,6 @@ class TradeService:
             "trade": trade,
         }
 
-    async def process_trade_alert(
-        self,
-        alert: ParsedTradeAlertDict,
-        time_context: TimeContext,
-        account_name: Optional[str] = None,
-        backtest_run_id: Optional[str] = None,
-        existing_alert_id: Optional[str] = None,
-        position_config: Optional[PositionSettings] = None,
-        profile_name: Optional[str] = None,
-    ) -> TradeActionResultDict:
-        """
-        Process incoming trade alert and potentially open trade.
-
-        This is an alias for open_trade() for backward compatibility
-        with code that used TradeManager.process_trade_alert().
-
-        Args:
-            alert: Alert data dictionary
-            time_context: TimeContext for time-aware operations (required)
-            account_name: Account to use (e.g., "Backtest")
-            backtest_run_id: ID of backtest run if applicable
-            existing_alert_id: Existing alert ID to link to
-            position_config: Position settings (ticker, quantity) - validated Pydantic model
-            profile_name: Profile to use for exit settings. If None, uses system default.
-
-        Returns:
-            Result dict with action, trade info, etc.
-        """
-        return await self.open_trade(
-            alert=alert,
-            time_context=time_context,
-            account_name=account_name,
-            backtest_run_id=backtest_run_id,
-            existing_alert_id=existing_alert_id,
-            position_config=position_config,
-            profile_name=profile_name,
-        )
-
     async def create_pending_trade(
         self,
         alert_id: UUID,
@@ -596,7 +559,7 @@ class TradeService:
         )
 
         # Log to trade_logs
-        pending_logger = TradeLogger(Repositories(self.db))
+        pending_logger = self._trade_logger
         pending_context_time = simulation_timestamp or datetime.now(pytz.UTC)
         await pending_logger.log(
             trade["id"],
@@ -933,7 +896,7 @@ class TradeService:
 
         # Log to trade_logs table for debugging
         context_time = simulation_timestamp or datetime.now(pytz.UTC)
-        logger = TradeLogger(Repositories(self.db))
+        logger = self._trade_logger
         await logger.log_trade_closed(
             trade_id=trade_id,
             exit_price=exit_price_float,
@@ -1083,7 +1046,7 @@ class TradeService:
         )
 
         # Log to trade_logs
-        logger = TradeLogger(Repositories(self.db))
+        logger = self._trade_logger
         await logger.log(
             trade_id=trade_id,
             message=f"Partial exit: {exit_reason} - {quantity} @ ${exit_price:.2f} "
@@ -1216,7 +1179,7 @@ class TradeService:
                     stop_oid = ts_trade.get("stop_order_id")
                     if stop_oid:
                         modified = await self._ibkr.modify_stop_order(int(stop_oid), stop_price)
-                        ts_logger = TradeLogger(Repositories(self.db))
+                        ts_logger = self._trade_logger
                         if modified:
                             await ts_logger.log_broker_stop_modified(
                                 trade_id, int(stop_oid), stop_price
@@ -1248,7 +1211,7 @@ class TradeService:
                 so_trade_id = pc_decision.trade_id
                 so_dir = so_trade["direction"]
                 so_exit_action = "SELL" if so_dir in ("bullish", "long") else "BUY"
-                so_logger = TradeLogger(Repositories(self.db))
+                so_logger = self._trade_logger
                 so_exit_oid = await self._ibkr.place_market_order(
                     so_trade["ticker"],
                     so_exit_action,
@@ -1477,7 +1440,7 @@ class TradeService:
                         f"Pending {direction} order expired: expires_at={expires_at.isoformat()}",
                         "⏰",
                     )
-                    exp_logger = TradeLogger(Repositories(self.db))
+                    exp_logger = self._trade_logger
                     await exp_logger.log(
                         pending["id"],
                         f"PENDING EXPIRED: time limit reached ({expires_at.isoformat()})",
@@ -1508,7 +1471,7 @@ class TradeService:
                         if time_context and time_context.current_time
                         else datetime.now(pytz.UTC)
                     )
-                    inv_logger = TradeLogger(Repositories(self.db))
+                    inv_logger = self._trade_logger
                     await inv_logger.log(
                         pending["id"],
                         f"PENDING INVALIDATED: price ${current_price:.2f} "
@@ -1546,7 +1509,7 @@ class TradeService:
                     if time_context and time_context.current_time
                     else datetime.now(pytz.UTC)
                 )
-                trig_logger = TradeLogger(Repositories(self.db))
+                trig_logger = self._trade_logger
                 await trig_logger.log(
                     pending["id"],
                     f"PENDING TRIGGERED: price ${current_price:.2f} hit limit ${limit_price:.2f}",
@@ -1643,7 +1606,7 @@ class TradeService:
         if not self._ibkr:
             return []
 
-        logger = TradeLogger(Repositories(self.db))
+        logger = self._trade_logger
         open_trades = await self.trade_repo.get_open_trades_by_ticker(ticker)
         updated: List[TradeRow] = []
         for trade in open_trades:
@@ -1751,7 +1714,7 @@ class TradeService:
                             f"IBKR stop order {stop_oid} filled @ ${float(stop_fill_price):.2f} "
                             f"for trade {trade['id']} — closing DB trade"
                         )
-                        stop_logger = TradeLogger(Repositories(self.db))
+                        stop_logger = self._trade_logger
                         await stop_logger.log(
                             trade["id"],
                             f"IBKR STOP FILLED: orderId={stop_oid} "
@@ -1909,69 +1872,8 @@ class TradeService:
         )
 
     # =========================================================================
-    # PUBLIC API - Qualification
-    # =========================================================================
-
-    async def qualify_alert(
-        self,
-        alert: TradeAlert,
-        levels: Dict[str, float],
-        current_price: float,
-        zones: Optional[List[FVGZoneDict]] = None,
-        market_conditions: Optional[MarketConditionsDict] = None,
-    ) -> TradeAlertQualificationResult:
-        """
-        Qualify a trade alert through the rules pipeline.
-
-        Args:
-            alert: The trade alert to qualify
-            levels: Dict of level_name -> price
-            current_price: Current price for the ticker
-            zones: List of active zones
-            market_conditions: Current market conditions
-
-        Returns:
-            TradeAlertQualificationResult with confidence and action
-        """
-        # Convert TradeAlert to ParsedTradeAlertDict for qualifier
-        alert_dict = cast(
-            ParsedTradeAlertDict,
-            {
-                "ticker": alert.ticker,
-                "direction": alert.direction,
-                "price": float(alert.price),
-                "source": alert.source,
-            },
-        )
-        return self.qualifier.process(
-            alert=alert_dict,
-            levels=levels,
-            current_price=current_price,
-            level_ticker=alert.ticker,
-            fvg_zones=zones,
-            market_conditions=market_conditions,
-        )
-
-    # =========================================================================
     # PUBLIC API - Utilities
     # =========================================================================
-
-    def is_trading_enabled(self) -> bool:
-        """Trading is always enabled (config option removed)."""
-        return True
-
-    def is_market_hours(self, check_time: Optional[time] = None) -> bool:
-        """
-        Check if within market hours.
-
-        Args:
-            check_time: Time to check (default: current time)
-
-        Returns:
-            True if within market hours
-        """
-        current = check_time if check_time else self._current_time()
-        return self.market_open <= current < self.market_close
 
     async def check_restrictions(self) -> bool:
         """
@@ -2550,7 +2452,7 @@ class TradeService:
 
         # Log to trade_logs table for debugging
         context_time = simulation_timestamp or datetime.now(pytz.UTC)
-        logger = TradeLogger(Repositories(self.db))
+        logger = self._trade_logger
 
         # Log qualification summary first (if qualification data available)
         if qualification_result:
@@ -2672,7 +2574,7 @@ class TradeService:
         entry_action = "BUY" if direction in ("bullish", "long") else "SELL"
         stop_action = "SELL" if direction in ("bullish", "long") else "BUY"
 
-        logger = TradeLogger(Repositories(self.db))
+        logger = self._trade_logger
         trade_id = trade["id"]
 
         # Place entry market order
@@ -2735,7 +2637,7 @@ class TradeService:
         if not trade.get("entry_order_id"):
             return True
 
-        logger = TradeLogger(Repositories(self.db))
+        logger = self._trade_logger
         trade_id = trade["id"]
         ticker = trade["ticker"]
         direction = trade["direction"]
@@ -2925,16 +2827,6 @@ class TradeService:
     def _current_time(self) -> time:
         """Get current time (just time component)."""
         return self._now().time()
-
-    # =========================================================================
-    # Method Aliases (for backward compatibility with TradeManager API)
-    # =========================================================================
-
-    # Callers use check_pending_trades, TradeService uses trigger_pending_orders
-    check_pending_trades = trigger_pending_orders
-
-    # Callers use check_live_trades, TradeService uses check_live_orders
-    check_live_trades = check_live_orders
 
     # =========================================================================
     # PUBLIC API - Positions Snapshot (merged from PositionsService)

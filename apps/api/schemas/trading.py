@@ -105,9 +105,3 @@ class ExitConditionsUpdate(BaseModel):
     """
 
     conditions: list[str]
-
-
-class TradeModeUpdate(BaseModel):
-    """Update trade management mode."""
-
-    mode: str

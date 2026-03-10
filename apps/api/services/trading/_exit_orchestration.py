@@ -245,15 +245,11 @@ def evaluate_trade(
     # Parse exit settings
     exit_settings_dict = parse_exit_settings_json(trade)
     remaining_qty = trade.get("remaining_quantity", trade.get("quantity", 1))
-    initial_qty = trade.get("initial_quantity", trade.get("quantity", 1))
-
     # =================================================================
     # TAKE PROFIT TARGETS
     # =================================================================
     if exit_settings_dict and remaining_qty > 0:
-        tp_targets = collect_targets(
-            cast(ExitSettingsDict, exit_settings_dict), initial_qty, remaining_qty
-        )
+        tp_targets = collect_targets(cast(ExitSettingsDict, exit_settings_dict), remaining_qty)
         for tp_target in tp_targets:
             if remaining_qty <= 0:
                 break

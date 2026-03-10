@@ -2,19 +2,10 @@
  * Integration tests for Backtester API and UI simplification
  * Tests verify the simplified date configuration and profile selection
  */
-import { beforeAll, describe, expect, it } from 'vitest'
-import { checkTestBackend, TEST_API_BASE } from '../utils'
+import { describe, expect, it } from 'vitest'
+import { describeIntegration, TEST_API_BASE } from '../utils'
 
-describe('Backtester API', () => {
-  beforeAll(async () => {
-    const isAvailable = await checkTestBackend()
-    if (!isAvailable) {
-      throw new Error(
-        'Test backend not available. Start it with: docker-compose -f docker-compose.test.yml up -d',
-      )
-    }
-  })
-
+describeIntegration('Backtester API', () => {
   describe('Trading Profiles', () => {
     it('should return trading profiles including BACKTEST', async () => {
       const response = await fetch(`${TEST_API_BASE}/trading-profiles`)

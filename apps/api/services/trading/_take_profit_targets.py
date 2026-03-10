@@ -24,7 +24,6 @@ class NormalizedTarget:
 
 def collect_targets(
     exit_settings: ExitSettingsDict,
-    initial_qty: int,  # noqa: ARG001 - kept for API compat
     remaining_qty: int,
 ) -> list[NormalizedTarget]:
     """
@@ -35,7 +34,6 @@ def collect_targets(
 
     Args:
         exit_settings: The trade's exit_settings dict
-        initial_qty: Trade's initial quantity (unused, kept for API compat)
         remaining_qty: Trade's current remaining quantity
 
     Returns:

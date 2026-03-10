@@ -37,7 +37,7 @@ class TestDynamicSupportResistanceClassification:
         }
         current_price = 6120.0
 
-        result = qualifier._find_nearest_level(current_price, levels, "support", "bullish")
+        result = qualifier._find_nearest_level(current_price, levels, "support")
 
         assert result is not None
         assert result["name"] == "settlement"  # Nearest below is at 6100
@@ -54,7 +54,7 @@ class TestDynamicSupportResistanceClassification:
         }
         current_price = 6120.0
 
-        result = qualifier._find_nearest_level(current_price, levels, "resistance", "bullish")
+        result = qualifier._find_nearest_level(current_price, levels, "resistance")
 
         assert result is not None
         assert result["name"] == "prior_rth_high"  # Nearest above is at 6150
@@ -70,7 +70,7 @@ class TestDynamicSupportResistanceClassification:
         }
         current_price = 6100.0  # All levels are above
 
-        result = qualifier._find_nearest_level(current_price, levels, "support", "bullish")
+        result = qualifier._find_nearest_level(current_price, levels, "support")
 
         assert result is None
 
@@ -82,7 +82,7 @@ class TestDynamicSupportResistanceClassification:
         }
         current_price = 6100.0  # All levels are below
 
-        result = qualifier._find_nearest_level(current_price, levels, "resistance", "bullish")
+        result = qualifier._find_nearest_level(current_price, levels, "resistance")
 
         assert result is None
 
@@ -94,8 +94,8 @@ class TestDynamicSupportResistanceClassification:
         current_price = 6120.0
 
         # Both bullish and bearish should return the same support level
-        bullish_result = qualifier._find_nearest_level(current_price, levels, "support", "bullish")
-        bearish_result = qualifier._find_nearest_level(current_price, levels, "support", "bearish")
+        bullish_result = qualifier._find_nearest_level(current_price, levels, "support")
+        bearish_result = qualifier._find_nearest_level(current_price, levels, "support")
 
         assert bullish_result == bearish_result
 
@@ -107,8 +107,8 @@ class TestDynamicSupportResistanceClassification:
         }
         current_price = 6120.0
 
-        support = qualifier._find_nearest_level(current_price, levels, "support", "bullish")
-        resistance = qualifier._find_nearest_level(current_price, levels, "resistance", "bullish")
+        support = qualifier._find_nearest_level(current_price, levels, "support")
+        resistance = qualifier._find_nearest_level(current_price, levels, "resistance")
 
         assert support is not None
         assert support["name"] == "settlement"

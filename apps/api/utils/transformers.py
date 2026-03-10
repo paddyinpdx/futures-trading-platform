@@ -131,8 +131,6 @@ def format_tags(tags: Any) -> str:
     if isinstance(tags, str):
         # Try to parse as JSON array
         try:
-            import json
-
             parsed = json.loads(tags)
             if isinstance(parsed, list):
                 return ",".join(str(t) for t in parsed)
@@ -304,8 +302,6 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     if exit_settings:
         # Handle JSON string from database
         if isinstance(exit_settings, str):
-            import json
-
             try:
                 exit_settings = json.loads(exit_settings)
             except json.JSONDecodeError:
@@ -352,8 +348,6 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                     price_profit_target = safe_float(targets[0]["price"])
 
     return {
-        "profit_target": None,  # Legacy field removed
-        "stop_loss": None,  # Legacy field removed
         "price_profit_target": price_profit_target,
         "price_stop_loss": price_stop_loss,
         "targets": targets,

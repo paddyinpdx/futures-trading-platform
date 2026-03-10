@@ -85,6 +85,18 @@ from utils.validation import parse_uuid
 router = APIRouter(prefix="/trades", tags=["Trades"])
 
 
+def _parse_date(date_str: str) -> date:
+    """Parse YYYY-MM-DD string or raise ValidationError."""
+    try:
+        return datetime.strptime(date_str, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValidationError(
+            "Invalid date format. Use YYYY-MM-DD",
+            code="INVALID_DATE_FORMAT",
+            details={"field": "date", "value": date_str},
+        )
+
+
 @router.get(
     "/market-status",
     response_model=MarketStatusResponse | MarketDateCheckResponse,
@@ -328,20 +340,7 @@ async def get_trade_stats(
         compute_equity_metrics,
     )
 
-    # Parse date or default to today
-    if date:
-        try:
-            target_date = datetime.strptime(date, "%Y-%m-%d").date()
-        except ValueError:
-            from utils.exceptions import ValidationError
-
-            raise ValidationError(
-                "Invalid date format. Use YYYY-MM-DD",
-                code="INVALID_DATE_FORMAT",
-                details={"field": "date", "value": date},
-            )
-    else:
-        target_date = datetime.now(engine.tz).date()
+    target_date = _parse_date(date) if date else datetime.now(engine.tz).date()
 
     parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
     ctx = await _fetch_categorized_trades(
@@ -641,19 +640,7 @@ async def get_closed_trades(
         transform_target_fields,
     )
 
-    if date:
-        try:
-            target_date = datetime.strptime(date, "%Y-%m-%d").date()
-        except ValueError:
-            from utils.exceptions import ValidationError
-
-            raise ValidationError(
-                "Invalid date format. Use YYYY-MM-DD",
-                code="INVALID_DATE_FORMAT",
-                details={"field": "date", "value": date},
-            )
-    else:
-        target_date = datetime.now(engine.tz).date()
+    target_date = _parse_date(date) if date else datetime.now(engine.tz).date()
 
     parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
     ctx = await _fetch_categorized_trades(

@@ -4,11 +4,9 @@ Pydantic models for API responses.
 These provide OpenAPI documentation and type safety for response data.
 """
 
-from typing import Any, Generic, Literal, Optional, TypeVar
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
-
-T = TypeVar("T")
 
 
 # --- Health/System Responses ---
@@ -202,19 +200,6 @@ class ErrorResponse(BaseModel):
     details: Optional[dict[str, Any]] = None
 
 
-# --- List/Collection Responses ---
-
-
-class ListResponse(BaseModel, Generic[T]):
-    """Generic paginated list response."""
-
-    items: list[Any] = Field(description="List of items")
-    count: int = Field(description="Number of items in this response")
-    total: Optional[int] = Field(default=None, description="Total items available (for pagination)")
-    limit: Optional[int] = Field(default=None, description="Limit used for this request")
-    offset: Optional[int] = Field(default=None, description="Offset used for this request")
-
-
 # --- Trade Responses ---
 
 
@@ -235,18 +220,6 @@ class TradeUpdateResponse(BaseModel):
                 "new_value": 6110.00,
             }
         }
-
-
-class TradeOpenedResponse(BaseModel):
-    """Response when a trade is opened."""
-
-    status: str
-    trade_id: str
-    direction: str
-    entry_price: float
-    ticker: Optional[str] = None
-    price_profit_target: Optional[float] = None
-    price_stop_loss: Optional[float] = None
 
 
 class PendingTradeResponse(BaseModel):
@@ -363,15 +336,6 @@ class CloseAllResponse(BaseModel):
                 ],
             }
         }
-
-
-class TradeModeResponse(BaseModel):
-    """Response from mode update."""
-
-    status: str
-    trade_id: str
-    previous_mode: Optional[str] = None
-    new_mode: str
 
 
 # --- Partial Exit Models ---

@@ -251,7 +251,7 @@ class TestFindNearestLevel:
 
     def test_finds_nearest_support_level(self, qualifier, sample_levels):
         """Should find the nearest support level."""
-        result = qualifier._find_nearest_level(6000.0, sample_levels, "support", "bullish")
+        result = qualifier._find_nearest_level(6000.0, sample_levels, "support")
 
         assert result is not None
         # Prior RTH low at 5950 is 50 points away
@@ -261,7 +261,7 @@ class TestFindNearestLevel:
 
     def test_finds_nearest_resistance_level(self, qualifier, sample_levels):
         """Should find the nearest resistance level."""
-        result = qualifier._find_nearest_level(6000.0, sample_levels, "resistance", "bullish")
+        result = qualifier._find_nearest_level(6000.0, sample_levels, "resistance")
 
         assert result is not None
         # POC at 6010, Prior RTH high at 6050
@@ -270,13 +270,13 @@ class TestFindNearestLevel:
 
     def test_returns_none_when_no_levels(self, qualifier):
         """Should return None when no matching levels exist."""
-        result = qualifier._find_nearest_level(6000.0, {}, "support", "bullish")
+        result = qualifier._find_nearest_level(6000.0, {}, "support")
 
         assert result is None
 
     def test_indicates_side_correctly(self, qualifier, sample_levels):
         """Should indicate if level is above or below price."""
-        result = qualifier._find_nearest_level(6000.0, sample_levels, "support", "bullish")
+        result = qualifier._find_nearest_level(6000.0, sample_levels, "support")
 
         # Settlement at 5990 is below price
         assert result["side"] == "above"  # Price is above the level
@@ -288,7 +288,7 @@ class TestFindNearestLevel:
             "settlement": {"price": 5998.0, "display_name": "Settlement"},  # Dict format
         }
 
-        result = qualifier._find_nearest_level(6000.0, levels, "support", "bullish")
+        result = qualifier._find_nearest_level(6000.0, levels, "support")
 
         # Settlement is closest (2 pts vs 5 pts)
         assert result["name"] == "settlement"
