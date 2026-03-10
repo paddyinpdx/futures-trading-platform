@@ -400,7 +400,7 @@ export function PriceTargetEditor({
   }
 
   // Show nearby levels filtered by direction
-  const maxDistance = openPrice > 0 ? Math.round(openPrice * 0.01) : 9999
+  const maxDistance = openPrice > 0 ? Math.round(openPrice * 0.02) : 9999
 
   // Build set of prices from initialTargets so edited targets always appear
   const initialTargetPrices = useRef(new Set<number>())
@@ -620,6 +620,15 @@ export function PriceTargetEditor({
     }
   }
 
+  // Cluster detection: levels within threshold are "same level"
+  const CLUSTER_THRESHOLD = ticker.startsWith('MNQ') ? 7.5 : 3 // 3 pts MES, 7.5 pts MNQ
+  /** For each level index, true if it clusters with the NEXT level in the sorted list */
+  const levelClustersWithNext = relevantLevels.map((level, idx) => {
+    if (idx >= relevantLevels.length - 1) return false
+    const next = relevantLevels[idx + 1]
+    return Math.abs(level.price - next.price) <= CLUSTER_THRESHOLD
+  })
+
   // Total qty used by level targets
   const totalLevelQty = quantities.reduce((a, b) => a + b, 0)
   const totalQtyWithRemainder = totalLevelQty + (remainderEnabled ? remainderQty : 0)
@@ -672,7 +681,7 @@ export function PriceTargetEditor({
                 onScroll={checkLevelsScroll}
                 className='space-y-2 max-h-[470px] overflow-y-auto'
               >
-                {relevantLevels.map((level) => {
+                {relevantLevels.map((level, idx) => {
                   const selected = mode === 'target'
                     ? isLevelSelected(level.name, level.price)
                     : selectedValue === level.price
@@ -682,63 +691,84 @@ export function PriceTargetEditor({
                   const distance = level.price - livePrice
                   const stale = level.timestamp ? isLevelStale(level) : false
                   const atMax = mode === 'target' && selections.length >= 3 && !selected
+                  const clustersWithPrev = idx > 0 && levelClustersWithNext[idx - 1]
+                  const clustersWithNext = levelClustersWithNext[idx]
+                  const inCluster = clustersWithPrev || clustersWithNext
                   return (
-                    <button
+                    <div
                       key={`${level.name}:${level.price}`}
-                      onClick={() => {
-                        if (mode === 'target') {
-                          toggleSelection(level.price, level.name, level.display_name || level.name)
-                        } else {
-                          const validationError = validatePrice(level.price)
-                          if (validationError) {
-                            alert(validationError)
-                            return
-                          }
-                          setSelectedValue(level.price)
-                          setSelectedLevelName(level.name)
-                        }
-                      }}
-                      disabled={atMax}
-                      className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all ${
-                        atMax
-                          ? 'border-border opacity-40 cursor-not-allowed'
-                          : selected
-                          ? 'border-primary bg-primary/5'
-                          : 'border-border hover:border-primary/50 hover:bg-muted/50'
-                      }`}
+                      className='flex gap-0'
+                      style={clustersWithPrev ? { marginTop: -4 } : undefined}
                     >
-                      <div className='flex items-center gap-3'>
-                        {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
-                        <div className='text-left'>
-                          <div className='font-medium'>{level.display_name || level.name}</div>
+                      {/* Cluster bar */}
+                      <div className='w-1 shrink-0' style={{ marginTop: -1, marginBottom: -1 }}>
+                        {inCluster && (
                           <div
-                            className={`text-xs flex items-center gap-1 ${
-                              stale ? 'text-yellow-500' : 'text-muted-foreground'
-                            }`}
-                          >
-                            {stale && <AlertTriangle size={12} />}
-                            {level.timestamp
-                              ? new Date(level.timestamp).toLocaleDateString('en-US', {
-                                month: 'short',
-                                day: 'numeric',
-                              })
-                                + ' '
-                                + new Date(level.timestamp).toLocaleTimeString('en-US', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                  hour12: false,
+                            className='w-full h-full rounded-full'
+                            style={{ backgroundColor: '#f59e0b' }}
+                          />
+                        )}
+                      </div>
+                      <button
+                        onClick={() => {
+                          if (mode === 'target') {
+                            toggleSelection(
+                              level.price,
+                              level.name,
+                              level.display_name || level.name,
+                            )
+                          } else {
+                            const validationError = validatePrice(level.price)
+                            if (validationError) {
+                              alert(validationError)
+                              return
+                            }
+                            setSelectedValue(level.price)
+                            setSelectedLevelName(level.name)
+                          }
+                        }}
+                        disabled={atMax}
+                        className={`flex-1 flex items-center justify-between p-3 rounded-lg border-2 transition-all ${
+                          atMax
+                            ? 'border-border opacity-40 cursor-not-allowed'
+                            : selected
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border hover:border-primary/50 hover:bg-muted/50'
+                        }`}
+                      >
+                        <div className='flex items-center gap-3'>
+                          {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
+                          <div className='text-left'>
+                            <div className='font-medium'>{level.display_name || level.name}</div>
+                            <div
+                              className={`text-xs flex items-center gap-1 ${
+                                stale ? 'text-yellow-500' : 'text-muted-foreground'
+                              }`}
+                            >
+                              {stale && <AlertTriangle size={12} />}
+                              {level.timestamp
+                                ? new Date(level.timestamp).toLocaleDateString('en-US', {
+                                  month: 'short',
+                                  day: 'numeric',
                                 })
-                              : level.source}
+                                  + ' '
+                                  + new Date(level.timestamp).toLocaleTimeString('en-US', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    hour12: false,
+                                  })
+                                : level.source}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <div className='text-right'>
-                        <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
-                        <div className='text-xs text-green-600'>
-                          {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
+                        <div className='text-right'>
+                          <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
+                          <div className='text-xs text-green-600'>
+                            {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
+                          </div>
                         </div>
-                      </div>
-                    </button>
+                      </button>
+                    </div>
                   )
                 })}
               </div>

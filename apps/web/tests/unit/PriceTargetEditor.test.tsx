@@ -43,6 +43,20 @@ const MOCK_LEVELS = [
     source: 'MA',
     timestamp: new Date().toISOString(),
   },
+  {
+    name: 'D50EMA',
+    display_name: 'D 50 EMA',
+    price: 5850,
+    source: 'MA',
+    timestamp: new Date().toISOString(),
+  },
+  {
+    name: 'weekly_high',
+    display_name: 'Weekly High',
+    price: 6150,
+    source: 'KDL',
+    timestamp: new Date().toISOString(),
+  },
 ]
 
 function installHandlers(levels = MOCK_LEVELS) {
@@ -125,16 +139,18 @@ describe('PriceTargetEditor level filtering', () => {
     // Levels above price should be filtered out
     expect(screen.queryByText('Prior RTH High')).not.toBeInTheDocument()
     expect(screen.queryByText('D 8 EMA')).not.toBeInTheDocument()
-    // D 200 EMA is below price but outside 75pt range
-    expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
-    expect(screen.getByText('Levels (2)')).toBeInTheDocument()
+    // D 200 EMA is 100 pts below — within 2% window (120 pts)
+    expect(screen.getByText('D 200 EMA')).toBeInTheDocument()
+    // D 50 EMA is 150 pts below — outside 2% window
+    expect(screen.queryByText('D 50 EMA')).not.toBeInTheDocument()
+    expect(screen.getByText('Levels (3)')).toBeInTheDocument()
   })
 
   it('stop mode shows only stop-side levels for long', async () => {
     installHandlers()
     renderEditor({ direction: 'long', initialMode: 'stop' })
 
-    // Long stop: only levels below price (Prior RTH Low -30, Daily VWAP -10)
+    // Long stop: only levels below price (Prior RTH Low -30, Daily VWAP -10, D 200 EMA -100)
     await waitFor(() => {
       expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
       expect(screen.getByText('Daily VWAP')).toBeInTheDocument()
@@ -142,7 +158,10 @@ describe('PriceTargetEditor level filtering', () => {
 
     expect(screen.queryByText('Prior RTH High')).not.toBeInTheDocument()
     expect(screen.queryByText('D 8 EMA')).not.toBeInTheDocument()
-    expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
+    // D 200 EMA is 100 pts below — within 2% window
+    expect(screen.getByText('D 200 EMA')).toBeInTheDocument()
+    // D 50 EMA is 150 pts below — outside 2% window
+    expect(screen.queryByText('D 50 EMA')).not.toBeInTheDocument()
   })
 
   it('stop mode shows only stop-side levels for short', async () => {
@@ -160,7 +179,7 @@ describe('PriceTargetEditor level filtering', () => {
     expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
   })
 
-  it('excludes levels beyond 75 pts from open price', async () => {
+  it('excludes levels beyond 2% window from open price', async () => {
     installHandlers()
     renderEditor({ direction: 'long', initialMode: 'target' })
 
@@ -168,8 +187,8 @@ describe('PriceTargetEditor level filtering', () => {
       expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
     })
 
-    // D 200 EMA is 100 pts away — excluded by distance
-    expect(screen.queryByText('D 200 EMA')).not.toBeInTheDocument()
+    // Weekly High is 150 pts above — excluded by 2% window (120 pts at $6000)
+    expect(screen.queryByText('Weekly High')).not.toBeInTheDocument()
   })
 })
 
