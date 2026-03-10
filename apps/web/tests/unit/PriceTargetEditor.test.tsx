@@ -53,6 +53,25 @@ function installHandlers(levels = MOCK_LEVELS) {
       '*/trades/open*',
       () => HttpResponse.json({ trades: [], count: 0, total_pnl_pct: 0, total_pnl_dollars: 0 }),
     ),
+    http.get('*/trading-profiles/active', () =>
+      HttpResponse.json({
+        name: 'test',
+        settings: {
+          management: {
+            exit_settings: {
+              take_profit: {
+                key_level: { enabled: true, max_targets: 2, distribution: [30, 70] },
+                remainder: { enabled: true, points: 40 },
+              },
+            },
+          },
+        },
+        is_active: true,
+        is_system: false,
+        description: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })),
   )
 }
 
@@ -155,34 +174,34 @@ describe('PriceTargetEditor level filtering', () => {
 })
 
 describe('PriceTargetEditor price validation', () => {
-  it('validates custom price entry for long target', async () => {
+  it('validates custom price entry for long stop', async () => {
     installHandlers()
 
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
 
-    renderEditor({ direction: 'long', initialMode: 'target', currentPrice: OPEN_PRICE })
+    // Use stop mode — custom price entry with "Use" button only exists in stop mode
+    renderEditor({ direction: 'long', initialMode: 'stop', currentPrice: OPEN_PRICE })
 
     await waitFor(() => {
-      expect(screen.getByText('Prior RTH High')).toBeInTheDocument()
+      expect(screen.getByText('Prior RTH Low')).toBeInTheDocument()
     })
 
-    // Enter a custom price below current — should trigger validation
+    // Enter a custom price above current — should trigger validation for long stop
     const input = screen.getByRole('spinbutton')
     const useButton = screen.getByText('Use')
 
     await input.focus()
-    await (input as HTMLInputElement).setAttribute('value', '5950')
+    await (input as HTMLInputElement).setAttribute('value', '6050')
     input.dispatchEvent(new Event('input', { bubbles: true }))
 
-    // Simulate typing by firing change
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '5950')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '6050')
     input.dispatchEvent(new Event('change', { bubbles: true }))
     input.dispatchEvent(new Event('input', { bubbles: true }))
 
     useButton.click()
 
     expect(alertSpy).toHaveBeenCalledWith(
-      expect.stringContaining('Target must be above current price'),
+      expect.stringContaining('Stop must be below current price'),
     )
 
     alertSpy.mockRestore()

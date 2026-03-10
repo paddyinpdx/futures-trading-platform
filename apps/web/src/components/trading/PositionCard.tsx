@@ -619,27 +619,29 @@ export function PositionCard({
                 onConfirm={handleClose}
                 loading={closing}
               />
-
-              <PriceTargetEditor
-                isOpen={showPriceEditor}
-                onClose={() => setShowPriceEditor(false)}
-                tradeId={position.id}
-                ticker={position.ticker}
-                currentPrice={position.current_price || position.entry_price}
-                direction={direction}
-                currentTarget={position.price_profit_target}
-                currentStop={position.price_stop_loss}
-                initialMode={priceEditorMode}
-                emaLevel={position.ema_level}
-                emaExitEnabled={position.ema_exit_enabled}
-                entryPrice={position.entry_price}
-                remainingQuantity={position.remaining_quantity ?? position.quantity}
-                initialQuantity={position.initial_quantity ?? position.quantity}
-                onUpdate={() => onClose?.()}
-                initialTargets={position.targets
-                  ?.map(t => ({ points: t.points, quantity: t.quantity }))}
-              />
             </>
+          )}
+
+          {!isClosed && (
+            <PriceTargetEditor
+              isOpen={showPriceEditor}
+              onClose={() => setShowPriceEditor(false)}
+              tradeId={position.id}
+              ticker={position.ticker}
+              currentPrice={position.current_price || position.entry_price}
+              direction={direction}
+              currentTarget={position.price_profit_target}
+              currentStop={position.price_stop_loss}
+              initialMode={priceEditorMode}
+              emaLevel={position.ema_level}
+              emaExitEnabled={position.ema_exit_enabled}
+              entryPrice={position.entry_price}
+              remainingQuantity={position.remaining_quantity ?? position.quantity}
+              initialQuantity={position.initial_quantity ?? position.quantity}
+              onUpdate={() => onClose?.()}
+              initialTargets={position.targets
+                ?.map(t => ({ points: t.points, quantity: t.quantity, level: t.level }))}
+            />
           )}
         </div>
       </CardContent>

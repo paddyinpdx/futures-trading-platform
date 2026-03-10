@@ -4,7 +4,7 @@ import type { Zone } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { AlertTriangle, Check, Loader2 } from 'lucide-react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** Prior-day levels: stored on day N but relevant for trading on day N+1.
@@ -42,6 +42,49 @@ function isLevelStale(level: { name: string; timestamp: string }): boolean {
   return diffDays > 0
 }
 
+/** Badge colors for TP target numbers (1-indexed) */
+const TARGET_COLORS = ['#22c55e', '#3b82f6', '#f59e0b'] as const
+
+function TargetBadge({ number, size = 20 }: { number: number; size?: number }) {
+  const color = TARGET_COLORS[number - 1] ?? TARGET_COLORS[0]
+  return (
+    <span
+      className='inline-flex items-center justify-center rounded-full text-white font-bold shrink-0'
+      style={{
+        backgroundColor: color,
+        width: size,
+        height: size,
+        fontSize: size * 0.55,
+        lineHeight: 1,
+      }}
+    >
+      {number}
+    </span>
+  )
+}
+
+/** Distribute contracts using ceil-then-reduce (mirrors backend _key_level_tp.py) */
+function distributeContracts(
+  totalQty: number,
+  distribution: number[],
+  numTargets: number,
+): number[] {
+  if (numTargets <= 0 || totalQty <= 0) return []
+  const pcts = distribution.slice(0, numTargets)
+  const result = pcts.map(p => Math.ceil((p / 100) * totalQty))
+  while (result.reduce((a, b) => a + b, 0) > totalQty) {
+    const maxIdx = result.indexOf(Math.max(...result))
+    result[maxIdx] -= 1
+  }
+  return result.filter(q => q > 0)
+}
+
+interface SelectedTarget {
+  price: number
+  level: string // level name, 'fvg_bull'/'fvg_bear', or 'custom'
+  displayName: string
+}
+
 interface PriceTargetEditorProps {
   isOpen: boolean
   onClose: () => void
@@ -63,7 +106,7 @@ interface PriceTargetEditorProps {
     config: { targets?: { points: number; quantity: number }[]; stopPrice?: number } | null,
   ) => void
   /** Pre-populate target editor with existing take-profit targets */
-  initialTargets?: { points: number; quantity: number }[]
+  initialTargets?: { points: number; quantity: number; level?: string }[]
 }
 
 export function PriceTargetEditor({
@@ -73,7 +116,6 @@ export function PriceTargetEditor({
   ticker,
   currentPrice,
   direction,
-  currentTarget,
   currentStop,
   initialMode = 'target',
   emaLevel,
@@ -86,6 +128,7 @@ export function PriceTargetEditor({
   initialTargets,
 }: PriceTargetEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
+  // Stop mode still uses single-select
   const [selectedValue, setSelectedValue] = useState<number | null>(null)
   const [customPrice, setCustomPrice] = useState('')
   const [levels, setLevels] = useState<Level[]>([])
@@ -98,14 +141,18 @@ export function PriceTargetEditor({
   const [togglingEma, setTogglingEma] = useState(false)
   const levelsScrollRef = useRef<HTMLDivElement>(null)
   const [levelsCanScroll, setLevelsCanScroll] = useState(false)
-  const [selectedLevelName, setSelectedLevelName] = useState<string | null>(null)
+  const [, setSelectedLevelName] = useState<string | null>(null)
 
-  // Take profit quantity state (target mode only)
-  const posQty = remainingQuantity ?? initialQuantity ?? 1
-  const [firstQty, setFirstQty] = useState(posQty)
+  // Multi-select state for target mode
+  const [selections, setSelections] = useState<SelectedTarget[]>([])
+  const [customSelected, setCustomSelected] = useState(false)
+  const [quantities, setQuantities] = useState<number[]>([])
+  const [distribution, setDistribution] = useState<number[]>([100])
   const [remainderEnabled, setRemainderEnabled] = useState(false)
   const [remainderQty, setRemainderQty] = useState(1)
   const [remainderPts, setRemainderPts] = useState(40)
+
+  const posQty = remainingQuantity ?? initialQuantity ?? 1
 
   const checkLevelsScroll = useCallback(() => {
     const el = levelsScrollRef.current
@@ -113,7 +160,35 @@ export function PriceTargetEditor({
     setLevelsCanScroll(el.scrollHeight - el.scrollTop - el.clientHeight > 8)
   }, [])
 
-  // Load levels and zones — snapshot price at open time so levels don't shift
+  /** Sort selections by proximity (nearest to entry first for trade direction) */
+  const sortSelections = useCallback((sels: SelectedTarget[]): SelectedTarget[] => {
+    if (sels.length <= 1) return sels
+    const entry = entryPrice ?? openPrice
+    return [...sels].sort((a, b) => {
+      const distA = Math.abs(a.price - entry)
+      const distB = Math.abs(b.price - entry)
+      return distA - distB
+    })
+  }, [entryPrice, openPrice])
+
+  /** Get the target number (1-based) for a given level/price in current selections */
+  const getTargetNumber = useCallback((level: string, price: number): number | null => {
+    const sorted = sortSelections(selections)
+    const idx = sorted.findIndex(s => s.level === level && s.price === price)
+    return idx >= 0 ? idx + 1 : null
+  }, [selections, sortSelections])
+
+  /** Recalculate quantities when selections change */
+  const recalcQuantities = useCallback((sels: SelectedTarget[], dist: number[]) => {
+    if (sels.length === 0) {
+      setQuantities([])
+      return
+    }
+    const distributed = distributeContracts(posQty, dist, sels.length)
+    setQuantities(distributed)
+  }, [posQty])
+
+  // Load levels, zones, and profile on open
   useEffect(() => {
     if (isOpen) {
       const storePrice = useSystemStore.getState().tickerPrices[ticker]?.current
@@ -121,7 +196,7 @@ export function PriceTargetEditor({
       setOpenPrice(effectivePrice)
       setLivePrice(effectivePrice)
       setMode(initialMode)
-      loadData()
+      loadData(effectivePrice)
       setEmaEnabled(emaExitEnabled)
       // Pre-populate stop value when editing an existing stop
       if (initialMode === 'stop' && currentStop) {
@@ -131,41 +206,21 @@ export function PriceTargetEditor({
         setSelectedValue(null)
         setCustomPrice('')
       }
-      // Reset TP quantity state — pre-populate from initialTargets if provided
-      const qty = remainingQuantity ?? initialQuantity ?? 1
-      if (initialTargets && initialTargets.length > 0) {
-        setFirstQty(initialTargets[0].quantity)
-        if (initialTargets.length > 1) {
-          setRemainderEnabled(true)
-          setRemainderQty(initialTargets[1].quantity)
-          setRemainderPts(initialTargets[1].points)
-        } else {
-          setRemainderEnabled(false)
-          setRemainderQty(1)
-          setRemainderPts(40)
-        }
-        // Pre-select the price from the first target (only in target mode)
-        if (initialMode === 'target') {
-          const entry = entryPrice ?? effectivePrice
-          const targetPrice = direction === 'long'
-            ? entry + initialTargets[0].points
-            : entry - initialTargets[0].points
-          setSelectedValue(targetPrice)
-        }
-      } else {
-        setFirstQty(qty)
-        setRemainderEnabled(false)
-        setRemainderQty(1)
-        setRemainderPts(40)
-      }
+      // Reset multi-select state — will be populated after data loads
+      setSelections([])
+      setCustomSelected(false)
+      setQuantities([])
+      setRemainderEnabled(false)
+      setRemainderQty(1)
+      setRemainderPts(40)
     }
-  }, [isOpen, initialMode, emaExitEnabled]) // eslint-disable-line react-hooks/exhaustive-deps -- loadData is stable (no reactive deps)
+  }, [isOpen, initialMode, emaExitEnabled]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     checkLevelsScroll()
   }, [levels, checkLevelsScroll])
 
-  // Reload data when mode changes (but not on initial open with pre-populated targets)
+  // Reload data when mode changes (but not on initial open)
   const initialOpenRef = useRef(false)
   useEffect(() => {
     if (isOpen) {
@@ -173,6 +228,8 @@ export function PriceTargetEditor({
         // Mode changed after dialog was already open — reset selection
         setSelectedValue(null)
         setCustomPrice('')
+        setSelections([])
+        setCustomSelected(false)
       }
       initialOpenRef.current = true
     } else {
@@ -191,7 +248,6 @@ export function PriceTargetEditor({
         if (storePrice) {
           setLivePrice(storePrice)
         } else {
-          // Fallback: fetch from API if store has no price
           try {
             const data = await api.getTickerPrice(ticker)
             if (data.price) setLivePrice(data.price)
@@ -217,31 +273,124 @@ export function PriceTargetEditor({
       }
     }
 
-    // Fetch immediately
     fetchLivePrice()
-
-    // Then poll every 5 seconds
     const interval = setInterval(fetchLivePrice, 5000)
-
     return () => clearInterval(interval)
   }, [isOpen, tradeId, ticker])
 
-  const loadData = async () => {
+  const loadData = async (effectivePrice?: number) => {
     setLoading(true)
     try {
-      // If no price available, fetch directly from API
       const needsPrice = !openPrice && !useSystemStore.getState().tickerPrices[ticker]?.current
       const globalDate = useSystemStore.getState().globalDate
-      const [levelsData, zonesData, priceData] = await Promise.all([
+      const [levelsData, zonesData, priceData, profileData] = await Promise.all([
         api.getLevels(ticker, globalDate),
         api.getZones(ticker),
         needsPrice ? api.getTickerPrice(ticker).catch(() => null) : null,
+        api.getActiveProfile().catch(() => null),
       ])
       setLevels(levelsData)
       setZones(zonesData)
       if (priceData?.price) {
         setOpenPrice(priceData.price)
         setLivePrice(priceData.price)
+      }
+
+      // Extract profile distribution and remainder defaults
+      const klSettings = profileData?.settings?.management?.exit_settings?.take_profit?.key_level
+      const remSettings = profileData?.settings?.management?.exit_settings?.take_profit?.remainder
+      const dist = klSettings?.distribution ?? [100]
+      setDistribution(dist)
+      if (remSettings?.points) {
+        setRemainderPts(Math.floor(remSettings.points))
+      }
+
+      // Hydrate from initialTargets if editing existing trade
+      if (initialTargets && initialTargets.length > 0 && initialMode === 'target') {
+        const entry = entryPrice ?? effectivePrice ?? openPrice
+        const hydratedSelections: SelectedTarget[] = []
+        const hydratedQtys: number[] = []
+        let hasRemainder = false
+
+        for (const t of initialTargets) {
+          const computedPrice = direction === 'long' ? entry + t.points : entry - t.points
+          const fallbackPrice = Math.round(computedPrice * 100) / 100
+          const level = t.level ?? 'custom'
+
+          if (level === 'remainder') {
+            hasRemainder = true
+            setRemainderEnabled(true)
+            setRemainderQty(t.quantity)
+            setRemainderPts(Math.floor(t.points))
+            continue
+          }
+
+          // Match to actual fetched data so prices align exactly with card rendering
+          let displayName = level
+          let price = fallbackPrice
+          if (level === 'custom') {
+            displayName = 'Custom'
+          } else {
+            const matchedLevel = levelsData.find(l => l.name === level)
+            if (matchedLevel) {
+              displayName = matchedLevel.display_name || matchedLevel.name
+              price = matchedLevel.price // Use exact price from API
+            } else if (level.startsWith('fvg_')) {
+              // Backend stores zone levels as fvg_{direction}_{edge}_{price}
+              // e.g. "fvg_demand_top_25063.5" or just "fvg_demand"
+              const fvgParts = level.slice(4).split('_') // ["demand","top","25063.5"] or ["demand"]
+              const zoneDir = fvgParts[0] // "demand" or "supply"
+              const edge = fvgParts[1] as 'top' | 'bottom' | undefined
+              displayName = `${zoneDir.charAt(0).toUpperCase() + zoneDir.slice(1)} Zone`
+              // Match zone card by direction name
+              const matchedZone = zonesData.find(z => z.direction === zoneDir)
+              if (matchedZone) {
+                // Use the specific edge if known, otherwise nearest
+                if (edge === 'top') {
+                  price = matchedZone.top
+                } else if (edge === 'bottom') {
+                  price = matchedZone.bottom
+                } else {
+                  const ep = effectivePrice ?? openPrice
+                  price = Math.abs(matchedZone.top - ep) < Math.abs(matchedZone.bottom - ep)
+                    ? matchedZone.top
+                    : matchedZone.bottom
+                }
+                // Normalize level to match zone card key (fvg_{direction})
+                hydratedSelections.push({ price, level: `fvg_${zoneDir}`, displayName })
+                hydratedQtys.push(t.quantity)
+                continue
+              }
+            }
+          }
+
+          hydratedSelections.push({ price, level, displayName })
+          hydratedQtys.push(t.quantity)
+        }
+
+        if (hydratedSelections.length > 0) {
+          // Sort by proximity
+          const entry2 = entryPrice ?? effectivePrice ?? openPrice
+          const sorted = [...hydratedSelections].sort((a, b) =>
+            Math.abs(a.price - entry2) - Math.abs(b.price - entry2)
+          )
+          // Reorder qtys to match sorted order
+          const sortedQtys = sorted.map(s => {
+            const origIdx = hydratedSelections.indexOf(s)
+            return hydratedQtys[origIdx]
+          })
+          setSelections(sorted)
+          setQuantities(sortedQtys)
+          // Check if any is custom
+          setCustomSelected(sorted.some(s => s.level === 'custom'))
+          if (sorted.some(s => s.level === 'custom')) {
+            const customSel = sorted.find(s => s.level === 'custom')
+            if (customSel) setCustomPrice(String(customSel.price))
+          }
+        }
+        if (!hasRemainder) {
+          setRemainderEnabled(false)
+        }
       }
     } catch (error) {
       console.error('Failed to load levels and zones:', error)
@@ -250,8 +399,7 @@ export function PriceTargetEditor({
     }
   }
 
-  // Show nearby levels filtered by direction: stops show only wrong-side levels, targets show only profit-side
-  // Use openPrice (snapshotted at dialog open) for filtering so levels don't shift as price ticks
+  // Show nearby levels filtered by direction
   const maxDistance = openPrice > 0 ? Math.round(openPrice * 0.01) : 9999
 
   // Build set of prices from initialTargets so edited targets always appear
@@ -270,23 +418,18 @@ export function PriceTargetEditor({
   }, [isOpen, initialTargets, entryPrice, direction])
 
   const getRelevantLevels = () => {
-    // Exclude intraday moving averages (e.g. 5m8EMA, 1m50SMA, 15m150SMA) — only show daily+ MAs
     const INTRADAY_MA_PATTERN = /^\d+m\d+/i
     const editPrices = initialTargetPrices.current
     return levels.filter(l => {
       if (l.name === 'prior_rth_close') return false
       if (INTRADAY_MA_PATTERN.test(l.name)) return false
-      // Always include levels matching existing targets being edited
       const rounded = Math.round(l.price * 100) / 100
       if (editPrices.size > 0 && editPrices.has(rounded)) return true
       const distance = Math.abs(l.price - openPrice)
       if (distance > maxDistance) return false
-      // Filter by directional validity
       if (mode === 'stop') {
-        // Stops: longs need below price, shorts need above price
         return direction === 'long' ? l.price < openPrice : l.price > openPrice
       }
-      // Targets: longs need above price, shorts need below price
       return direction === 'long' ? l.price > openPrice : l.price < openPrice
     }).sort((a, b) => b.price - a.price)
   }
@@ -296,7 +439,6 @@ export function PriceTargetEditor({
       const midpoint = (z.top + z.bottom) / 2
       const distance = Math.abs(midpoint - openPrice)
       if (distance > maxDistance) return false
-      // Filter by directional validity using the relevant edge price
       const relevantPrice = Math.abs(z.top - openPrice) < Math.abs(z.bottom - openPrice)
         ? z.top
         : z.bottom
@@ -312,7 +454,6 @@ export function PriceTargetEditor({
 
   const validatePrice = (price: number): string | null => {
     if (mode === 'target') {
-      // For targets: longs want prices above, shorts want prices below
       if (direction === 'long' && price <= livePrice) {
         return `Target must be above current price ($${livePrice.toFixed(2)})`
       }
@@ -320,7 +461,6 @@ export function PriceTargetEditor({
         return `Target must be below current price ($${livePrice.toFixed(2)})`
       }
     } else {
-      // For stops: longs want prices below, shorts want prices above
       if (direction === 'long' && price >= livePrice) {
         return `Stop must be below current price ($${livePrice.toFixed(2)})`
       }
@@ -330,6 +470,83 @@ export function PriceTargetEditor({
     }
     return null
   }
+
+  /** Toggle a level/zone selection in target mode */
+  const toggleSelection = (price: number, level: string, displayName: string) => {
+    const validationError = validatePrice(price)
+    if (validationError) {
+      alert(validationError)
+      return
+    }
+
+    setSelections(prev => {
+      const existing = prev.findIndex(s => s.level === level && s.price === price)
+      let next: SelectedTarget[]
+      if (existing >= 0) {
+        // Deselect
+        next = prev.filter((_, i) => i !== existing)
+      } else if (prev.length >= 3) {
+        // Max 3 selections
+        return prev
+      } else {
+        // Add and sort
+        next = sortSelections([...prev, { price, level, displayName }])
+      }
+      // Recalc quantities for new selection count
+      recalcQuantities(next, distribution)
+      return next
+    })
+  }
+
+  /** Toggle custom target selection */
+  const toggleCustom = () => {
+    const price = parseFloat(customPrice)
+    if (customSelected) {
+      // Deselect custom
+      setCustomSelected(false)
+      setSelections(prev => {
+        const next = prev.filter(s => s.level !== 'custom')
+        recalcQuantities(next, distribution)
+        return next
+      })
+    } else {
+      if (isNaN(price) || !customPrice) return
+      const validationError = validatePrice(price)
+      if (validationError) {
+        alert(validationError)
+        return
+      }
+      if (selections.length >= 3) return
+      setCustomSelected(true)
+      setSelections(prev => {
+        const next = sortSelections([...prev, { price, level: 'custom', displayName: 'Custom' }])
+        recalcQuantities(next, distribution)
+        return next
+      })
+    }
+  }
+
+  /** Update custom price and re-sort if selected */
+  const handleCustomPriceChange = (newPrice: string) => {
+    setCustomPrice(newPrice)
+    if (customSelected) {
+      const price = parseFloat(newPrice)
+      if (!isNaN(price) && price > 0) {
+        setSelections(prev => {
+          const next = sortSelections(
+            prev.map(s => s.level === 'custom' ? { ...s, price } : s),
+          )
+          return next
+        })
+      }
+    }
+  }
+
+  const orderedSelections = sortSelections(selections)
+
+  // Check if a level is selected (by level name and price)
+  const isLevelSelected = (level: string, price: number) =>
+    selections.some(s => s.level === level && s.price === price)
 
   const handleToggleEma = async () => {
     setTogglingEma(true)
@@ -348,49 +565,52 @@ export function PriceTargetEditor({
   const handleSave = async () => {
     setSaving(true)
     try {
-      const price: number | null = selectedValue
-      if (price === null) return
-
-      const validationError = validatePrice(price)
-      if (validationError) {
-        alert(validationError)
-        return
-      }
-
-      // Selection mode: return structured config without calling trade APIs
-      if (onSelect) {
-        if (mode === 'target') {
-          const entry = entryPrice ?? openPrice
-          const firstPoints = direction === 'long' ? price - entry : entry - price
-          const targets: { points: number; quantity: number }[] = [
-            { points: firstPoints, quantity: firstQty },
-          ]
-          if (remainderEnabled && remainderQty > 0) {
-            targets.push({ points: remainderPts, quantity: remainderQty })
-          }
-          onSelect({ targets })
-        } else {
-          onSelect({ stopPrice: price })
+      // Stop mode — single select (unchanged)
+      if (mode === 'stop') {
+        const price = selectedValue
+        if (price === null) return
+        const validationError = validatePrice(price)
+        if (validationError) {
+          alert(validationError)
+          return
         }
+        if (onSelect) {
+          onSelect({ stopPrice: price })
+          onClose()
+          return
+        }
+        await api.updatePriceStopLoss(tradeId!, price)
+        onUpdate?.()
         onClose()
         return
       }
 
-      if (mode === 'target') {
-        // Build targets array with level identifier
-        const entry = entryPrice ?? openPrice
-        const firstPoints = direction === 'long' ? price - entry : entry - price
-        const level = selectedLevelName ?? 'custom'
-        const targets: { points: number; quantity: number; level: string }[] = [
-          { points: firstPoints, quantity: firstQty, level },
-        ]
-        if (remainderEnabled && remainderQty > 0) {
-          targets.push({ points: remainderPts, quantity: remainderQty, level: 'custom' })
-        }
-        await api.updateTargets(tradeId!, targets)
-      } else {
-        await api.updatePriceStopLoss(tradeId!, price)
+      // Target mode — multi-select
+      if (orderedSelections.length === 0) return
+      const entry = entryPrice ?? openPrice
+
+      const targets: { points: number; quantity: number; level?: string }[] = orderedSelections.map(
+        (sel, idx) => ({
+          points: direction === 'long' ? sel.price - entry : entry - sel.price,
+          quantity: quantities[idx] ?? 1,
+          level: sel.level,
+        }),
+      )
+
+      if (remainderEnabled && remainderQty > 0 && orderedSelections.length < 3) {
+        targets.push({ points: remainderPts, quantity: remainderQty, level: 'remainder' })
       }
+
+      if (onSelect) {
+        onSelect({ targets: targets.map(t => ({ points: t.points, quantity: t.quantity })) })
+        onClose()
+        return
+      }
+
+      await api.updateTargets(
+        tradeId!,
+        targets as { points: number; quantity: number; level: string }[],
+      )
       onUpdate?.()
       onClose()
     } catch (error) {
@@ -400,36 +620,15 @@ export function PriceTargetEditor({
     }
   }
 
-  const handleRemoveTarget = async () => {
-    setSaving(true)
-    try {
-      if (onSelect) {
-        onSelect(null) // Signal removal
-        onClose()
-        return
-      }
-      await api.updatePriceProfitTarget(tradeId!, null)
-      onUpdate?.()
-      onClose()
-    } catch (error) {
-      console.error('Failed to remove target:', error)
-    } finally {
-      setSaving(false)
-    }
-  }
+  // Total qty used by level targets
+  const totalLevelQty = quantities.reduce((a, b) => a + b, 0)
+  const totalQtyWithRemainder = totalLevelQty + (remainderEnabled ? remainderQty : 0)
+  const runners = posQty - totalQtyWithRemainder
 
-  const handleCustomSubmit = () => {
-    const price = parseFloat(customPrice)
-    if (!isNaN(price)) {
-      const validationError = validatePrice(price)
-      if (validationError) {
-        alert(validationError)
-        return
-      }
-      setSelectedValue(price)
-      setSelectedLevelName(null) // Custom price, no named level
-    }
-  }
+  // Can save? For target mode, need at least 1 selection; for stop mode, need selectedValue
+  const canSave = mode === 'stop'
+    ? selectedValue !== null
+    : orderedSelections.length > 0
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -474,29 +673,42 @@ export function PriceTargetEditor({
                 className='space-y-2 max-h-[470px] overflow-y-auto'
               >
                 {relevantLevels.map((level) => {
-                  const isSelected = selectedValue === level.price
+                  const selected = mode === 'target'
+                    ? isLevelSelected(level.name, level.price)
+                    : selectedValue === level.price
+                  const targetNum = mode === 'target'
+                    ? getTargetNumber(level.name, level.price)
+                    : null
                   const distance = level.price - livePrice
                   const stale = level.timestamp ? isLevelStale(level) : false
+                  const atMax = mode === 'target' && selections.length >= 3 && !selected
                   return (
                     <button
                       key={`${level.name}:${level.price}`}
                       onClick={() => {
-                        const validationError = validatePrice(level.price)
-                        if (validationError) {
-                          alert(validationError)
-                          return
+                        if (mode === 'target') {
+                          toggleSelection(level.price, level.name, level.display_name || level.name)
+                        } else {
+                          const validationError = validatePrice(level.price)
+                          if (validationError) {
+                            alert(validationError)
+                            return
+                          }
+                          setSelectedValue(level.price)
+                          setSelectedLevelName(level.name)
                         }
-                        setSelectedValue(level.price)
-                        setSelectedLevelName(level.name)
                       }}
-                      className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
-                        isSelected
+                      disabled={atMax}
+                      className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all ${
+                        atMax
+                          ? 'border-border opacity-40 cursor-not-allowed'
+                          : selected
                           ? 'border-primary bg-primary/5'
-                          : 'border-border hover:bg-muted/50'
+                          : 'border-border hover:border-primary/50 hover:bg-muted/50'
                       }`}
                     >
                       <div className='flex items-center gap-3'>
-                        {isSelected && <Check size={18} className='text-primary' />}
+                        {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
                         <div className='text-left'>
                           <div className='font-medium'>{level.display_name || level.name}</div>
                           <div
@@ -536,6 +748,58 @@ export function PriceTargetEditor({
             </div>
           </div>
 
+          {/* Custom Target Card (target mode only) */}
+          {mode === 'target' && (
+            <div>
+              <h3 className='text-sm font-semibold mb-3'>Custom Target</h3>
+              <button
+                onClick={() => {
+                  if (customSelected) {
+                    toggleCustom()
+                  } else if (customPrice) {
+                    toggleCustom()
+                  }
+                }}
+                disabled={!customSelected && (selections.length >= 3 || !customPrice)}
+                className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all ${
+                  customSelected
+                    ? 'border-primary bg-primary/5'
+                    : !customPrice || selections.length >= 3
+                    ? 'border-border opacity-40 cursor-not-allowed'
+                    : 'border-border hover:border-primary/50 hover:bg-muted/50'
+                }`}
+              >
+                <div className='flex items-center gap-3'>
+                  {customSelected && (() => {
+                    const num = getTargetNumber('custom', parseFloat(customPrice) || 0)
+                    return num ? <TargetBadge number={num} /> : null
+                  })()}
+                  <div className='text-left'>
+                    <div className='font-medium'>Custom Price</div>
+                    <div className='text-xs text-muted-foreground'>
+                      Enter a specific price target
+                    </div>
+                  </div>
+                </div>
+                <div className='flex items-center gap-2' onClick={e => e.stopPropagation()}>
+                  <input
+                    type='number'
+                    step='0.25'
+                    value={customPrice}
+                    onChange={(e) => handleCustomPriceChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && customPrice && !customSelected) {
+                        toggleCustom()
+                      }
+                    }}
+                    placeholder='Price'
+                    className='w-28 px-2 py-1.5 border rounded bg-background text-sm text-right'
+                  />
+                </div>
+              </button>
+            </div>
+          )}
+
           {/* Zones Section */}
           <div>
             <h3 className='text-sm font-semibold mb-3'>
@@ -547,34 +811,49 @@ export function PriceTargetEditor({
             </h3>
             <div className='space-y-2'>
               {relevantZones.map((zone) => {
-                // Use the zone edge nearest to current price
                 const relevantPrice =
                   Math.abs(zone.top - openPrice) < Math.abs(zone.bottom - openPrice)
                     ? zone.top
                     : zone.bottom
-                const isSelected = selectedValue === relevantPrice
+                const zoneLevelName = `fvg_${zone.direction}`
+                const selected = mode === 'target'
+                  ? isLevelSelected(zoneLevelName, relevantPrice)
+                  : selectedValue === relevantPrice
+                const targetNum = mode === 'target'
+                  ? getTargetNumber(zoneLevelName, relevantPrice)
+                  : null
                 const distance = relevantPrice - livePrice
+                const atMax = mode === 'target' && selections.length >= 3 && !selected
                 return (
                   <button
                     key={`${zone.zone_type}:${zone.top}:${zone.bottom}`}
                     onClick={() => {
-                      const validationError = validatePrice(relevantPrice)
-                      if (validationError) {
-                        alert(validationError)
-                        return
+                      if (mode === 'target') {
+                        const displayName = `${
+                          zone.direction.charAt(0).toUpperCase() + zone.direction.slice(1)
+                        } Zone`
+                        toggleSelection(relevantPrice, zoneLevelName, displayName)
+                      } else {
+                        const validationError = validatePrice(relevantPrice)
+                        if (validationError) {
+                          alert(validationError)
+                          return
+                        }
+                        setSelectedValue(relevantPrice)
+                        setSelectedLevelName(zoneLevelName)
                       }
-                      setSelectedValue(relevantPrice)
-                      // Build zone level name (e.g., "fvg_bull")
-                      setSelectedLevelName(`fvg_${zone.direction}`)
                     }}
-                    className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all hover:border-primary/50 ${
-                      isSelected
+                    disabled={atMax}
+                    className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all ${
+                      atMax
+                        ? 'border-border opacity-40 cursor-not-allowed'
+                        : selected
                         ? 'border-primary bg-primary/5'
-                        : 'border-border hover:bg-muted/50'
+                        : 'border-border hover:border-primary/50 hover:bg-muted/50'
                     }`}
                   >
                     <div className='flex items-center gap-3'>
-                      {isSelected && <Check size={18} className='text-primary' />}
+                      {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
                       <div className='text-left'>
                         <div className='font-medium capitalize'>{zone.direction} Zone</div>
                         <div className='text-xs text-muted-foreground'>
@@ -605,90 +884,131 @@ export function PriceTargetEditor({
             )}
           </div>
 
-          {/* Custom Price Entry */}
-          <div className='border rounded-lg p-4 bg-card'>
-            <label className='text-sm font-semibold mb-2 block'>
-              Custom {mode === 'target' ? 'Target' : 'Stop'}
-            </label>
-            <div className='flex gap-2 items-center'>
-              <input
-                type='number'
-                step='0.25'
-                value={customPrice}
-                onChange={(e) => setCustomPrice(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleCustomSubmit()}
-                className='w-32 px-3 py-2 border border-border rounded-md bg-background'
-              />
-              <Button
-                onClick={handleCustomSubmit}
-                disabled={!customPrice}
-                className='h-10 bg-blue-500 hover:bg-blue-600 text-white'
-              >
-                Use
-              </Button>
-            </div>
-            {selectedValue !== null && customPrice && parseFloat(customPrice) === selectedValue
-              && (
-                <div className='mt-2 text-sm text-green-600 flex items-center gap-1'>
-                  <Check size={16} /> Selected: ${selectedValue.toFixed(2)}
-                </div>
-              )}
-          </div>
-
-          {/* Take Profit Quantities (target mode only, when position has multiple contracts) */}
-          {mode === 'target' && posQty > 1 && selectedValue !== null && (
-            <div className='border rounded-lg p-4 bg-card space-y-3'>
-              <label className='text-sm font-semibold block'>Take Profit Configuration</label>
-              {/* First target line */}
-              <div className='flex items-center gap-2 text-sm'>
-                <span className='text-muted-foreground'>Sell</span>
+          {/* Stop mode: Custom Price Entry (unchanged) */}
+          {mode === 'stop' && (
+            <div className='border rounded-lg p-4 bg-card'>
+              <label className='text-sm font-semibold mb-2 block'>Custom Stop</label>
+              <div className='flex gap-2 items-center'>
                 <input
                   type='number'
-                  min='1'
-                  max={posQty}
-                  step='1'
-                  value={firstQty}
-                  onChange={(e) =>
-                    setFirstQty(Math.max(1, Math.min(posQty, parseInt(e.target.value) || 1)))}
-                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
-                />
-                <span className='text-muted-foreground'>at ${selectedValue.toFixed(2)}</span>
-              </div>
-              {/* Remainder line */}
-              <div className='flex items-center gap-2 text-sm'>
-                <input
-                  type='checkbox'
-                  checked={remainderEnabled}
-                  onChange={(e) => {
-                    setRemainderEnabled(e.target.checked)
-                    if (e.target.checked) {
-                      setRemainderQty(Math.max(1, posQty - firstQty))
+                  step='0.25'
+                  value={customPrice}
+                  onChange={(e) => setCustomPrice(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const price = parseFloat(customPrice)
+                      if (!isNaN(price)) {
+                        const err = validatePrice(price)
+                        if (err) {
+                          alert(err)
+                          return
+                        }
+                        setSelectedValue(price)
+                        setSelectedLevelName(null)
+                      }
                     }
                   }}
+                  className='w-32 px-3 py-2 border border-border rounded-md bg-background'
+                />
+                <Button
+                  onClick={() => {
+                    const price = parseFloat(customPrice)
+                    if (!isNaN(price)) {
+                      const err = validatePrice(price)
+                      if (err) {
+                        alert(err)
+                        return
+                      }
+                      setSelectedValue(price)
+                      setSelectedLevelName(null)
+                    }
+                  }}
+                  disabled={!customPrice}
+                  className='h-10 bg-blue-500 hover:bg-blue-600 text-white'
+                >
+                  Use
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Take Profit Configuration (target mode, multi-contract) */}
+          {mode === 'target' && posQty > 1 && orderedSelections.length > 0 && (
+            <div className='border rounded-lg p-4 bg-card space-y-3'>
+              <label className='text-sm font-semibold block'>Take Profit Configuration</label>
+              {/* One line per selected target */}
+              {orderedSelections.map((sel, idx) => (
+                <div key={`${sel.level}:${sel.price}`} className='flex items-center gap-2 text-sm'>
+                  <TargetBadge number={idx + 1} size={22} />
+                  <span className='text-muted-foreground'>Sell</span>
+                  <input
+                    type='number'
+                    min='1'
+                    max={posQty}
+                    step='1'
+                    value={quantities[idx] ?? 1}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(posQty, parseInt(e.target.value) || 1))
+                      setQuantities(prev => {
+                        const next = [...prev]
+                        next[idx] = val
+                        return next
+                      })
+                    }}
+                    className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                  />
+                  <span className='text-muted-foreground'>
+                    at ${sel.price.toFixed(2)}
+                  </span>
+                  <span className='text-xs text-muted-foreground/60 truncate'>
+                    ({sel.displayName})
+                  </span>
+                </div>
+              ))}
+              {/* Remainder line — disabled when 3 levels selected */}
+              <div
+                className={`flex items-center text-sm ${
+                  orderedSelections.length >= 3 ? 'opacity-30' : ''
+                }`}
+                style={{ marginLeft: 5, gap: 9 }}
+              >
+                <input
+                  type='checkbox'
+                  checked={remainderEnabled && orderedSelections.length < 3}
+                  onChange={(e) => {
+                    if (orderedSelections.length >= 3) return
+                    setRemainderEnabled(e.target.checked)
+                    if (e.target.checked) {
+                      setRemainderQty(Math.max(1, posQty - totalLevelQty))
+                    }
+                  }}
+                  disabled={orderedSelections.length >= 3}
                   className='h-4 w-4'
                 />
-                {remainderEnabled
+                {remainderEnabled && orderedSelections.length < 3
                   ? (
                     <>
                       <span className='text-muted-foreground'>Sell</span>
                       <input
                         type='number'
                         min='1'
-                        max={posQty - firstQty}
+                        max={posQty - totalLevelQty}
                         step='1'
                         value={remainderQty}
                         onChange={(e) =>
                           setRemainderQty(Math.max(1, parseInt(e.target.value) || 1))}
                         className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
                       />
-                      <span className='text-muted-foreground'>more at an additional</span>
+                      <span className='text-muted-foreground'>more at +</span>
                       <input
                         type='number'
                         min='1'
                         step='1'
                         value={remainderPts}
                         onChange={(e) =>
-                          setRemainderPts(Math.max(1, parseFloat(e.target.value) || 40))}
+                          setRemainderPts(
+                            Math.max(1, Math.floor(parseFloat(e.target.value) || 40)),
+                          )}
                         className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
                       />
                       <span className='text-muted-foreground'>pts</span>
@@ -696,26 +1016,20 @@ export function PriceTargetEditor({
                   )
                   : (
                     <span className='text-muted-foreground/50'>
-                      Sell more at an additional fixed points
+                      Sell more at fixed points
                     </span>
                   )}
               </div>
               {/* Runner note */}
-              {remainderEnabled && (() => {
-                const runners = posQty - firstQty - remainderQty
-                if (runners > 0) {
-                  return (
-                    <div className='text-xs text-muted-foreground ml-6'>
-                      This may leave {runners} runner{runners !== 1 ? 's' : ''}
-                    </div>
-                  )
-                }
-                return null
-              })()}
+              {runners > 0 && (
+                <div className='text-xs text-muted-foreground ml-6'>
+                  This may leave {runners} runner{runners !== 1 ? 's' : ''}
+                </div>
+              )}
               {/* Validation */}
-              {remainderEnabled && firstQty + remainderQty > posQty && (
+              {totalQtyWithRemainder > posQty && (
                 <div className='text-xs text-red-500 font-medium'>
-                  Total quantity ({firstQty + remainderQty}) exceeds remaining contracts ({posQty})
+                  Total quantity ({totalQtyWithRemainder}) exceeds remaining contracts ({posQty})
                 </div>
               )}
             </div>
@@ -755,23 +1069,13 @@ export function PriceTargetEditor({
 
         {/* Actions */}
         <div className='flex gap-2 pt-4 border-t mt-4'>
-          {mode === 'target' && currentTarget && (
-            <Button
-              variant='outline'
-              onClick={handleRemoveTarget}
-              disabled={saving}
-              className='text-red-500 hover:text-red-600'
-            >
-              Remove Target
-            </Button>
-          )}
           <div className='flex-1' />
           <Button variant='outline' onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button
             onClick={handleSave}
-            disabled={saving || selectedValue === null}
+            disabled={saving || !canSave}
           >
             {saving ? 'Saving...' : `Set ${mode === 'target' ? 'Target' : 'Stop'}`}
           </Button>
