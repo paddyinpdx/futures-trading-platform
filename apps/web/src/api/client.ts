@@ -363,6 +363,7 @@ class KeryxAPI {
     ticker: string
     direction: string
     price: number
+    quantity?: number
     targets?: { points: number; quantity: number }[]
     price_stop_loss?: number
   }): Promise<Trade> {

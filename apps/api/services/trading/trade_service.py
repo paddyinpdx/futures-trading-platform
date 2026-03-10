@@ -99,7 +99,7 @@ _closing_alerted: set[UUID] = set()
 
 
 def _strip_fvg_price_suffix(level_name: str) -> str:
-    """Strip trailing price from FVG names: 'fvg_bull_25000.50' -> 'fvg_bull'."""
+    """Strip trailing price from FVG names: 'fvg_supply_bottom_6050.0' -> 'fvg_supply_bottom'."""
     if not level_name.startswith("fvg_"):
         return level_name
     parts = level_name.rsplit("_", 1)
@@ -456,6 +456,7 @@ class TradeService:
         cancel_pending_price: Optional[float] = None,
         expires_at: Optional[datetime] = None,
         backtest_run_id: Optional[str] = None,
+        quantity_override: Optional[int] = None,
     ) -> TradeRow:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -474,6 +475,7 @@ class TradeService:
             profile_name: Profile to use for exit settings. If None, uses active profile.
             cancel_pending_price: Price that invalidates the pending order (e.g., signal candle extreme)
             expires_at: When this pending order expires (None = no time-based expiration)
+            quantity_override: Explicit quantity override (e.g., from manual trade UI)
         """
         # Get position config from profile or use provided override
         if position_config is None:
@@ -491,7 +493,9 @@ class TradeService:
             )
 
         ticker = ticker or position_config.ticker or alert.get("ticker") or "MES"
-        trade_quantity = position_config.quantity
+        trade_quantity = (
+            quantity_override if quantity_override is not None else position_config.quantity
+        )
         direction = alert.get("direction") or "bullish"
 
         # Extract timestamp from historical context if provided
@@ -590,6 +594,7 @@ class TradeService:
         price: float,
         targets: Optional[list[TargetDict]] = None,
         price_stop_loss: Optional[float] = None,
+        quantity_override: Optional[int] = None,
     ) -> TradeRow:
         """
         Open a manual trade without an alert.
@@ -662,6 +667,7 @@ class TradeService:
             ticker=ticker,
             exit_settings_config=exit_settings_resolved,
             profile_name=profile_name,
+            quantity_override=quantity_override,
         )
 
         return trade
@@ -1947,6 +1953,7 @@ class TradeService:
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
         exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
+        quantity_override: Optional[int] = None,
     ) -> TradeRow:
         """
         Create and open a new trade (simulated or live).
@@ -1967,6 +1974,7 @@ class TradeService:
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses system default.
             exit_settings_config: Exit settings config to resolve (bypasses profile lookup)
+            quantity_override: Explicit quantity override (e.g., from manual trade UI)
         """
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
@@ -1987,7 +1995,9 @@ class TradeService:
             )
 
         ticker = ticker or position_config.ticker or alert.get("ticker") or "MES"
-        trade_quantity = position_config.quantity
+        trade_quantity = (
+            quantity_override if quantity_override is not None else position_config.quantity
+        )
 
         # Reduce quantity if qualification determined partial room available
         if qualification_result and qualification_result.adjusted_quantity is not None:

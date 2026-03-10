@@ -1220,6 +1220,7 @@ async def open_manual_trade(
             if body.targets
             else None,
             price_stop_loss=body.price_stop_loss,
+            quantity_override=body.quantity,
         )
 
         return PendingTradeResponse(
@@ -1245,6 +1246,7 @@ async def open_manual_trade(
             if body.targets
             else None,
             price_stop_loss=body.price_stop_loss,
+            quantity_override=body.quantity,
         )
     except ValueError as e:
         raise ValidationError(

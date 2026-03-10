@@ -664,7 +664,7 @@ class TradeAlertQualifier:
         same_dir_contracts = ctx.open_contracts - ctx.opposing_contracts
         available_contracts = ctx.max_open_contracts - same_dir_contracts
         if available_contracts <= 0:
-            reason = f"max_contracts_{ctx.max_open_contracts}_reached"
+            reason = "max_contracts_reached"
             trace.add_blocker(
                 "Max Open Contracts",
                 f"{same_dir_contracts}/{ctx.max_open_contracts} same-direction contracts"

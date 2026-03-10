@@ -291,7 +291,7 @@ class TradeAlertProcessingService:
                 t.get("remaining_quantity", t.get("quantity", 1)) for t in open_trades
             )
             if open_contracts >= max_contracts:
-                skip_reason = f"max_contracts_{max_contracts}_reached"
+                skip_reason = "max_contracts_reached"
                 if trade_alert_qualification_id:
                     await self.alert_repo.set_trade_skip_reason(alert_id, skip_reason)
                 return TradeAlertProcessingResult(

@@ -29,20 +29,19 @@ interface ManualTradeDialogProps {
   editingOrder?: PendingOrderValues | null
 }
 
-const SUPPORTED_TICKERS = ['MES', 'MNQ'] as const
-type SupportedTicker = typeof SUPPORTED_TICKERS[number]
+// Fallback prices when price feed is not running (e.g., localhost)
+const FALLBACK_PRICES: Record<string, number> = { MES: 6900, MNQ: 25000 }
 
 export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
   const { tickerPrices, activeProfileTicker } = useSystemStore()
   const [direction, setDirection] = useState<'long' | 'short'>('long')
   const [limitPrice, setLimitPrice] = useState<string>('')
+  const [quantity, setQuantity] = useState<number>(1)
   const [submitting, setSubmitting] = useState(false)
   const [showConfirmation, setShowConfirmation] = useState(false)
 
-  // Ticker and account — default to active profile ticker
-  const [ticker, setTicker] = useState<SupportedTicker>(
-    (activeProfileTicker as SupportedTicker) || 'MES',
-  )
+  // Use active profile ticker — no manual ticker selection
+  const ticker = activeProfileTicker || 'MES'
   // Exit settings
   const [profitTargets, setProfitTargets] = useState<
     { points: number; quantity: number }[] | null
@@ -51,23 +50,29 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   const [showTargetEditor, setShowTargetEditor] = useState(false)
   const [showStopEditor, setShowStopEditor] = useState(false)
 
-  // Get current price for selected ticker
-  const currentPrice = tickerPrices?.[ticker]?.current || null
+  // Get current price for selected ticker (with fallback for no price feed)
+  const currentPrice = tickerPrices?.[ticker]?.current || FALLBACK_PRICES[ticker] || null
 
-  // Sync ticker with active profile when dialog opens (not editing)
+  // Fetch profile defaults and pre-populate price when dialog opens
   useEffect(() => {
-    if (open && !editingOrder && activeProfileTicker) {
-      setTicker(activeProfileTicker as SupportedTicker)
+    if (open && !editingOrder) {
+      api.getActiveProfile().then((profile) => {
+        const profileQty = profile.settings?.position?.quantity
+        if (profileQty && profileQty > 0) {
+          setQuantity(profileQty)
+        }
+      }).catch(() => {})
+      // Pre-populate limit price from current price (already includes fallback)
+      if (currentPrice && currentPrice > 0) {
+        setLimitPrice(currentPrice.toFixed(2))
+      }
     }
-  }, [open, editingOrder, activeProfileTicker])
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pre-populate form when editing a pending order
   useEffect(() => {
     if (editingOrder && open) {
       setDirection(editingOrder.direction)
-      if (SUPPORTED_TICKERS.includes(editingOrder.ticker as SupportedTicker)) {
-        setTicker(editingOrder.ticker as SupportedTicker)
-      }
       setLimitPrice(editingOrder.limit_price.toString())
       setStopLossPrice(editingOrder.price_stop_loss ?? null)
       setProfitTargets(null) // TODO: pre-populate from pending order if needed
@@ -121,6 +126,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           ticker,
           direction,
           price,
+          quantity,
           targets: profitTargets ?? undefined,
           price_stop_loss: stopLossPrice ?? undefined,
         })
@@ -134,7 +140,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setShowConfirmation(false)
       // Reset form
       setDirection('long')
-      setTicker('MES')
+      setQuantity(1)
       setProfitTargets(null)
       setStopLossPrice(null)
       setLimitPrice('')
@@ -153,6 +159,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
     if (!open) {
       setShowConfirmation(false)
       setLimitPrice('')
+      setQuantity(1)
       setProfitTargets(null)
       setStopLossPrice(null)
     }
@@ -180,6 +187,10 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                 <div className='flex justify-between'>
                   <span className='text-muted-foreground'>Ticker</span>
                   <span className='font-mono font-medium'>{ticker}</span>
+                </div>
+                <div className='flex justify-between'>
+                  <span className='text-muted-foreground'>Quantity</span>
+                  <span className='font-mono font-medium'>{quantity}</span>
                 </div>
                 <div className='flex justify-between'>
                   <span className='text-muted-foreground'>Direction</span>
@@ -241,33 +252,14 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
 
   return (
     <Dialog open={open} onOpenChange={handleDialogClose}>
-      <DialogContent>
+      <DialogContent className='min-w-[480px]'>
         <DialogHeader>
-          <DialogTitle>{editingOrder ? 'Edit Pending Order' : 'Open Position'}</DialogTitle>
+          <DialogTitle>
+            {editingOrder ? 'Edit Pending Order' : `Open ${ticker} Position`}
+          </DialogTitle>
         </DialogHeader>
 
         <div className='space-y-6 py-4'>
-          {/* Ticker Selection */}
-          <div>
-            <label className='text-sm font-medium mb-2 block'>Ticker</label>
-            <div className='grid grid-cols-4 gap-2'>
-              {SUPPORTED_TICKERS.map((t) => (
-                <button
-                  key={t}
-                  type='button'
-                  onClick={() => setTicker(t)}
-                  className={`py-2 px-3 rounded-md border-2 font-medium transition-all text-sm ${
-                    ticker === t
-                      ? 'border-blue-500 bg-blue-500/20 text-blue-400'
-                      : 'border-border bg-background hover:bg-muted text-muted-foreground'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {/* Direction Selection */}
           <div>
             <label className='text-sm font-medium mb-2 block'>Direction</label>
@@ -297,24 +289,32 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
             </div>
           </div>
 
-          {/* Entry Price */}
-          <div>
-            <div className='flex items-center justify-between mb-2'>
-              <label className='text-sm font-medium'>Limit Price</label>
-              <span className='text-xs text-muted-foreground'>
-                Current: ${currentPrice?.toFixed(2) ?? '—'}
-              </span>
-            </div>
-            <div className='flex items-center gap-2'>
-              <span className='text-sm'>$</span>
+          {/* Quantity & Limit Price */}
+          <div className='flex items-end justify-between'>
+            <div>
+              <label className='text-sm font-medium mb-2 block'>Quantity</label>
               <input
                 type='number'
-                step='0.25'
-                value={limitPrice}
-                onChange={(e) => setLimitPrice(e.target.value)}
-                placeholder={currentPrice ? `Current: ${currentPrice.toFixed(2)}` : 'Enter price'}
-                className='flex-1 px-3 py-2 bg-background border rounded-md text-sm font-mono'
+                min='1'
+                step='1'
+                value={quantity}
+                onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
+                className='w-20 px-3 py-2 bg-background border rounded-md text-sm font-mono'
               />
+            </div>
+            <div>
+              <label className='text-sm font-medium mb-2 block'>Limit Price</label>
+              <div className='flex items-center gap-2'>
+                <span className='text-sm'>$</span>
+                <input
+                  type='number'
+                  step='0.25'
+                  value={limitPrice}
+                  onChange={(e) => setLimitPrice(e.target.value)}
+                  placeholder={currentPrice ? `${currentPrice.toFixed(2)}` : 'Price'}
+                  className='w-28 px-3 py-2 bg-background border rounded-md text-sm font-mono'
+                />
+              </div>
             </div>
           </div>
 
@@ -332,6 +332,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         type='button'
                         onClick={() => hasPrice && setShowTargetEditor(true)}
                         disabled={!hasPrice}
+                        title={hasPrice ? undefined : 'An entry price is required'}
                         className={`px-2 py-0.5 rounded text-[10px] border font-medium whitespace-nowrap ${
                           hasPrice
                             ? 'bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border-blue-500/20'
@@ -350,7 +351,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         ))
                         : (
                           <span className='text-muted-foreground'>
-                            {hasPrice ? 'None' : 'Enter price first'}
+                            {hasPrice ? 'None' : 'An entry price is required'}
                           </span>
                         )}
                     </div>
@@ -362,6 +363,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         type='button'
                         onClick={() => hasPrice && setShowStopEditor(true)}
                         disabled={!hasPrice}
+                        title={hasPrice ? undefined : 'An entry price is required'}
                         className={`px-2 py-0.5 rounded text-[10px] border font-medium whitespace-nowrap ${
                           hasPrice
                             ? 'bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border-blue-500/20'
@@ -376,7 +378,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         ? <span className='font-medium'>${stopLossPrice.toFixed(2)}</span>
                         : (
                           <span className='text-muted-foreground'>
-                            {hasPrice ? 'None' : 'Enter price first'}
+                            {hasPrice ? 'None' : 'An entry price is required'}
                           </span>
                         )}
                     </div>
@@ -392,6 +394,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                   direction={direction}
                   entryPrice={entryPrice}
                   initialMode='target'
+                  initialQuantity={quantity}
                   initialTargets={profitTargets ?? undefined}
                   onSelect={(config) => setProfitTargets(config?.targets ?? null)}
                 />
@@ -402,6 +405,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                   currentPrice={entryPrice}
                   direction={direction}
                   initialMode='stop'
+                  currentStop={stopLossPrice}
                   onSelect={(config) => setStopLossPrice(config?.stopPrice ?? null)}
                 />
               </>

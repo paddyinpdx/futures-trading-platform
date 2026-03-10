@@ -24,7 +24,7 @@ export function formatPrice(value: number | null | undefined): string {
   return (value ?? 0).toFixed(2)
 }
 
-/** Convert snake_case to Title Case (e.g. "max_contracts_5_reached" → "Max Contracts 5 Reached") */
+/** Convert snake_case to Title Case (e.g. "max_contracts_reached" → "Max Contracts Reached") */
 export function toTitleCase(s: string): string {
   return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
@@ -65,6 +65,14 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   // Take profit targets
   custom: 'Custom TP',
   remainder: 'Remainder TP',
+}
+
+/** Format FVG level name: "fvg_supply_bottom" → "Supply Zone Bottom" */
+export function formatFvgLevelName(name: string): string {
+  const parts = name.slice(4).split('_') // ["supply","bottom"] or ["demand","top"]
+  const dir = parts[0] ? parts[0][0].toUpperCase() + parts[0].slice(1) : 'FVG'
+  const edge = parts[1] ? parts[1][0].toUpperCase() + parts[1].slice(1) : ''
+  return `${dir} Zone ${edge}`.trim()
 }
 
 /**

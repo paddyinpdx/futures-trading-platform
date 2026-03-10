@@ -3,7 +3,7 @@
  * Used by both Backtest results and Dashboard views.
  */
 
-import { LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
+import { formatFvgLevelName, LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
 
 export function formatExitReason(reason: string): string {
   if (!reason) return 'Manual'
@@ -26,13 +26,7 @@ export function formatExitReason(reason: string): string {
     if (level === 'custom') return 'Custom TP'
     if (level === 'remainder') return 'Remainder TP'
     if (LEVEL_DISPLAY_NAMES[level]) return LEVEL_DISPLAY_NAMES[level]
-    if (level.startsWith('fvg_')) {
-      // fvg_supply_bottom_6050.25 → "Supply Zone Bottom"
-      const parts = level.slice(4).split('_')
-      const dir = parts[0] ? parts[0][0].toUpperCase() + parts[0].slice(1) : 'FVG'
-      const edge = parts[1] ? parts[1][0].toUpperCase() + parts[1].slice(1) : ''
-      return `${dir} Zone ${edge}`.trim()
-    }
+    if (level.startsWith('fvg_')) return formatFvgLevelName(level)
     return toTitleCase(level)
   }
   return toTitleCase(reason)

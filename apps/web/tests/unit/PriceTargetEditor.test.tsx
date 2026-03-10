@@ -198,7 +198,7 @@ describe('PriceTargetEditor price validation', () => {
 
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
 
-    // Use stop mode — custom price entry with "Use" button only exists in stop mode
+    // Use stop mode — custom stop is now a card-style button
     renderEditor({ direction: 'long', initialMode: 'stop', currentPrice: OPEN_PRICE })
 
     await waitFor(() => {
@@ -207,17 +207,14 @@ describe('PriceTargetEditor price validation', () => {
 
     // Enter a custom price above current — should trigger validation for long stop
     const input = screen.getByRole('spinbutton')
-    const useButton = screen.getByText('Use')
-
-    await input.focus()
-    await (input as HTMLInputElement).setAttribute('value', '6050')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
 
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '6050')
     input.dispatchEvent(new Event('change', { bubbles: true }))
     input.dispatchEvent(new Event('input', { bubbles: true }))
 
-    useButton.click()
+    // Click the Custom Price card button to attempt selection
+    const customCard = screen.getByText('Custom Price').closest('button')!
+    customCard.click()
 
     expect(alertSpy).toHaveBeenCalledWith(
       expect.stringContaining('Stop must be below current price'),

@@ -460,7 +460,7 @@ class TestStage10MaxOpenTrades:
         )
 
         assert result.action == "skip"
-        assert result.skip_reason == "max_contracts_3_reached"
+        assert result.skip_reason == "max_contracts_reached"
 
     def test_below_max_trades_passes(self, qualifier):
         """Alert when below max trades should pass."""
@@ -513,7 +513,7 @@ class TestStage10MaxOpenTrades:
         )
 
         assert result.action == "skip"
-        assert result.skip_reason == "max_contracts_3_reached"
+        assert result.skip_reason == "max_contracts_reached"
 
     def test_mixed_directions_below_max_allows(self, qualifier):
         """Long alert with 2 longs + 1 short (max=3) should pass — only 2 same-direction."""
@@ -540,7 +540,7 @@ class TestStage10MaxOpenTrades:
         )
 
         assert result.action == "skip"
-        assert result.skip_reason == "max_contracts_3_reached"
+        assert result.skip_reason == "max_contracts_reached"
 
 
 class TestStage10AdjustedQuantity:
@@ -808,7 +808,7 @@ class TestGatingOrder:
 
         # Should fail on max trades (skip), not last_entry_time
         assert result.action == "skip"
-        assert result.skip_reason == "max_contracts_3_reached"
+        assert result.skip_reason == "max_contracts_reached"
 
 
 class TestGatingTraceOutput:

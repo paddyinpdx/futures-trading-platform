@@ -68,6 +68,9 @@ class ManualTradeRequest(BaseModel):
     ticker: str
     direction: Literal["long", "short"]
     price: float
+    quantity: Optional[int] = Field(
+        default=None, ge=1, description="Number of contracts (defaults to profile quantity)"
+    )
     targets: Optional[list[TargetInput]] = Field(
         default=None, description="Tiered take profit targets [{points, quantity}]"
     )

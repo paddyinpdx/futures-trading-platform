@@ -1,7 +1,7 @@
 import type { Alert } from '@/api/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn, LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
+import { cn, formatFvgLevelName, LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
@@ -15,13 +15,7 @@ const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'FVGREV'])
 
 function formatLevelName(name: string): string {
   if (LEVEL_DISPLAY_NAMES[name]) return LEVEL_DISPLAY_NAMES[name]
-  // FVG boundaries: "fvg_bearish_top_6850.25" → "FVG Bear Top"
-  const fvgMatch = name.match(/^fvg_(bullish|bearish)_(top|bottom)_/)
-  if (fvgMatch) {
-    const dir = fvgMatch[1] === 'bullish' ? 'Bull' : 'Bear'
-    const edge = fvgMatch[2] === 'top' ? 'Top' : 'Bottom'
-    return `FVG ${dir} ${edge}`
-  }
+  if (name.startsWith('fvg_')) return formatFvgLevelName(name)
   return name
 }
 

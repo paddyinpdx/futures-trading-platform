@@ -19,6 +19,7 @@ _SOURCE_NAMES: dict[str, str] = {
 # Full colon-separated reasons are checked first, then base reason as fallback
 _SKIP_REASON_SPEECH: dict[str, str] = {
     "outside_allowed_window": "outside its allowed trading window",
+    "max_contracts_reached": "maximum open contracts reached",
     "max_trades": "maximum open trades reached",
     "level_congestion": "level congestion ahead",
     "opposing_conviction:bulls_still_strong": "bulls still strong",
