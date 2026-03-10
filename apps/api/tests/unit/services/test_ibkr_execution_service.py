@@ -134,6 +134,8 @@ class TestReconcileExitFillClosed:
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6034.00)
 
+        # VWAP query must be scoped by trade_id (IBKR Paper reuses order IDs)
+        service._exec_repo.get_order_vwap.assert_called_once_with(101, trade_id)
         # Should use VWAP (6035.25) not avg_price (6034.00) or fill_price (6035.00)
         service._trade_repo.reconcile_exit_by_order_id.assert_called_once_with(
             trade_id, "101", 6035.25

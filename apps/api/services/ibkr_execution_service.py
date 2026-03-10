@@ -202,8 +202,8 @@ class IBKRExecutionService:
             if not (is_stop or is_exit):
                 return
 
-            # Compute VWAP from ALL stored fills for this order (handles partial fills)
-            vwap = await self._compute_order_vwap(order_id)
+            # Compute VWAP from stored fills for this order+trade (handles partial fills)
+            vwap = await self._compute_order_vwap(order_id, trade_id=trade_id)
             if vwap is None:
                 vwap = avg_price if avg_price > 0 else fill_price
 
@@ -247,9 +247,9 @@ class IBKRExecutionService:
         except Exception as e:  # noqa: BLE001 - reconciliation failure is non-fatal
             log_error(f"Failed to reconcile exit fill for trade {trade_id}: {e}")
 
-    async def _compute_order_vwap(self, order_id: int) -> Optional[float]:
-        """Compute VWAP from all stored fills for an IBKR order."""
-        result = await self._exec_repo.get_order_vwap(order_id)
+    async def _compute_order_vwap(self, order_id: int, trade_id: UUID) -> Optional[float]:
+        """Compute VWAP from stored fills for an IBKR order, scoped by trade."""
+        result = await self._exec_repo.get_order_vwap(order_id, trade_id)
         if result:
             return result["vwap"]
         return None

@@ -1037,7 +1037,7 @@ class TestGetOrderVwap:
             )
         )
 
-        result = await repo.get_order_vwap(251)
+        result = await repo.get_order_vwap(251, trade_id)
         assert result is not None
         assert result["vwap"] == pytest.approx(24920.75)
         assert result["total_qty"] == pytest.approx(2.0)
@@ -1080,7 +1080,7 @@ class TestGetOrderVwap:
             )
         )
 
-        result = await repo.get_order_vwap(251)
+        result = await repo.get_order_vwap(251, trade_id)
         assert result is not None
         assert result["total_qty"] == pytest.approx(9.0)
         # VWAP = (2*24920.75 + 6*24896 + 1*24896) / 9 = 224417.50 / 9 ≈ 24935.28
@@ -1092,8 +1092,49 @@ class TestGetOrderVwap:
     async def test_no_fills_returns_none(self, db):
         """No fills for order → returns None."""
         repo = TradeExecutionIBKRRepository(db)
-        result = await repo.get_order_vwap(99999)
+        result = await repo.get_order_vwap(99999, uuid4())
         assert result is None
+
+    @pytest.mark.asyncio
+    async def test_reused_order_id_scoped_by_trade(self, db):
+        """IBKR Paper reuses order IDs — VWAP must be scoped to the correct trade."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_a = UUID(await insert_test_trade(db))
+        trade_b = UUID(await insert_test_trade(db))
+
+        # Same order_id (53) used by two different trades on different dates
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_a,
+                exec_id="old-fill-53",
+                order_id=53,
+                price=6938.00,
+                quantity=2.0,
+                executed_at=datetime(2026, 2, 25, 15, 6, 4, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_b,
+                exec_id="new-fill-53",
+                order_id=53,
+                price=6809.50,
+                quantity=3.0,
+                executed_at=datetime(2026, 3, 10, 18, 14, 44, tzinfo=timezone.utc),
+            )
+        )
+
+        # trade_b's VWAP should be 6809.50, not contaminated by trade_a's fill
+        result = await repo.get_order_vwap(53, trade_b)
+        assert result is not None
+        assert result["vwap"] == pytest.approx(6809.50)
+        assert result["total_qty"] == pytest.approx(3.0)
+
+        # trade_a's VWAP should be 6938.00
+        result_a = await repo.get_order_vwap(53, trade_a)
+        assert result_a is not None
+        assert result_a["vwap"] == pytest.approx(6938.00)
+        assert result_a["total_qty"] == pytest.approx(2.0)
 
 
 # =============================================================================
@@ -1545,8 +1586,8 @@ class TestMultiFillReconciliationScenario:
         )
 
         # Step 1: Compute VWAPs
-        vwap_251 = await exec_repo.get_order_vwap(251)
-        vwap_252 = await exec_repo.get_order_vwap(252)
+        vwap_251 = await exec_repo.get_order_vwap(251, trade_uuid)
+        vwap_252 = await exec_repo.get_order_vwap(252, trade_uuid)
 
         assert vwap_251 is not None
         expected_vwap_251 = (2 * 24920.75 + 6 * 24896.00 + 1 * 24896.00) / 9

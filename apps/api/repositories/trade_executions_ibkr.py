@@ -183,9 +183,12 @@ class TradeExecutionIBKRRepository(BaseRepository):
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
-    async def get_order_vwap(self, order_id: int) -> Optional[dict[str, float]]:
+    async def get_order_vwap(self, order_id: int, trade_id: UUID) -> Optional[dict[str, float]]:
         """
-        Compute VWAP and total quantity from all fills for an IBKR order.
+        Compute VWAP and total quantity from fills for an IBKR order+trade.
+
+        Scoped by trade_id to avoid VWAP corruption from IBKR Paper's
+        order ID reuse across gateway restarts.
 
         Returns:
             Dict with 'vwap' and 'total_qty', or None if no fills found.
@@ -193,8 +196,9 @@ class TradeExecutionIBKRRepository(BaseRepository):
         row = await self.fetchrow(
             "SELECT SUM(price * quantity) / NULLIF(SUM(quantity), 0) AS vwap, "
             "SUM(quantity) AS total_qty "
-            "FROM trade_executions_ibkr WHERE order_id = $1",
+            "FROM trade_executions_ibkr WHERE order_id = $1 AND trade_id = $2",
             order_id,
+            trade_id,
         )
         if row and row["total_qty"] and row["total_qty"] > 0:
             return {"vwap": float(row["vwap"]), "total_qty": float(row["total_qty"])}
