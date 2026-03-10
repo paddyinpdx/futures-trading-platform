@@ -498,7 +498,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
 
         await service.check_and_apply_exits(ticker="MES", current_price=6055.0)
 
-        mock_ibkr.modify_stop_order.assert_called_once_with(200, 6045.0)
+        mock_ibkr.modify_stop_order.assert_called_once_with(200, 6045.0, new_quantity=None)
 
     @pytest.mark.asyncio
     async def test_tighter_stop_short_direction(
@@ -520,7 +520,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
 
         await service.check_and_apply_exits(ticker="MES", current_price=6045.0)
 
-        mock_ibkr.modify_stop_order.assert_called_once_with(201, 6053.0)
+        mock_ibkr.modify_stop_order.assert_called_once_with(201, 6053.0, new_quantity=None)
 
     @pytest.mark.asyncio
     async def test_tighter_stop_skipped_when_paper(
@@ -607,7 +607,7 @@ class TestCheckLiveOrders:
         await service.check_live_orders("MES")
 
         # Stop shifted by +0.50 (same delta as entry): 6040.0 + 0.50 = 6040.50
-        mock_ibkr.modify_stop_order.assert_called_once_with(501, 6040.50)
+        mock_ibkr.modify_stop_order.assert_called_once_with(501, 6040.50, new_quantity=None)
 
     @pytest.mark.asyncio
     async def test_no_update_when_fill_matches_entry(self, service, mock_repos, mock_ibkr):

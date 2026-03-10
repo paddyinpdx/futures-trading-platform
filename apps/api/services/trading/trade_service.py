@@ -1178,22 +1178,9 @@ class TradeService:
                 if ts_trade:
                     stop_oid = ts_trade.get("stop_order_id")
                     if stop_oid:
-                        modified = await self._ibkr.modify_stop_order(int(stop_oid), stop_price)
-                        ts_logger = self._trade_logger
-                        if modified:
-                            await ts_logger.log_broker_stop_modified(
-                                trade_id, int(stop_oid), stop_price
-                            )
-                        else:
-                            log_warning(
-                                f"Failed to modify broker stop order {stop_oid} "
-                                f"for tighter stop on trade {trade_id}"
-                            )
-                            await ts_logger.log_broker_error(
-                                trade_id,
-                                "modify stop (tighter)",
-                                f"orderId={stop_oid}, target=${stop_price:.2f}",
-                            )
+                        await self._trade_logger.modify_broker_stop(
+                            self._ibkr, trade_id, int(stop_oid), stop_price, "tighter"
+                        )
 
         # Execute partial close exits
         for pc_decision in result.partial_close_exits:
@@ -1260,24 +1247,14 @@ class TradeService:
                             else:
                                 so_stop_price = so_entry + float(so_stop_pts)
                             so_remaining = partial_result["remaining_quantity"]
-                            so_modified = await self._ibkr.modify_stop_order(
+                            await so_logger.modify_broker_stop(
+                                self._ibkr,
+                                so_trade_id,
                                 int(so_stop_oid),
                                 so_stop_price,
+                                "partial close",
                                 new_quantity=so_remaining,
                             )
-                            if so_modified:
-                                await so_logger.log_broker_stop_modified(
-                                    so_trade_id,
-                                    int(so_stop_oid),
-                                    so_stop_price,
-                                    new_quantity=so_remaining,
-                                )
-                            else:
-                                await so_logger.log_broker_error(
-                                    so_trade_id,
-                                    "modify stop (partial close)",
-                                    f"orderId={so_stop_oid}, qty={so_remaining}",
-                                )
 
             # Publish partial close event (subscriber handles WebSocket + TTS)
             trade = pc_decision.trade
@@ -1650,11 +1627,9 @@ class TradeService:
                             new_stop = float(current_stop) + price_delta
                             # Update DB with corrected stop
                             await self.trade_repo.update_trade_stop_price(trade["id"], new_stop)
-                            modified = await self._ibkr.modify_stop_order(int(stop_oid), new_stop)
-                            if modified:
-                                await logger.log_broker_stop_modified(
-                                    trade["id"], int(stop_oid), new_stop
-                                )
+                            await logger.modify_broker_stop(
+                                self._ibkr, trade["id"], int(stop_oid), new_stop, "fill correction"
+                            )
 
                     # Recalculate KL TP target_points based on corrected entry
                     if updated_trade:

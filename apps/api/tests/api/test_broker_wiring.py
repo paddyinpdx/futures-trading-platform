@@ -237,7 +237,7 @@ class TestCheckLiveOrdersDB:
         await svc.check_live_orders("MES")
 
         # exit_settings has stop_loss.initial=15.0; new stop = 6050.50 - 15 = 6035.50
-        ibkr.modify_stop_order.assert_called_once_with(501, 6035.50)
+        ibkr.modify_stop_order.assert_called_once_with(501, 6035.50, new_quantity=None)
 
     @pytest.mark.asyncio
     async def test_stop_filled_puts_trade_in_closing(self, db_pool, test_data):
