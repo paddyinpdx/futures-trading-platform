@@ -1114,13 +1114,12 @@ class TradeOpeningSubscriber:
             # Load settings (position, exit) — ProfileConfigService handles both
             # live (DB lookup) and backtest (override set by backtest_service).
             settings: Optional[ProfileSettings] = None
-            if is_backtest:
-                profile_config_service = self.get_profile_config_service()
-                if profile_config_service:
-                    try:
-                        settings = await profile_config_service.get_profile_settings()
-                    except ProfileValidationError as e:
-                        log_warning(f"Failed to load profile settings for trade opening: {e}")
+            profile_config_service = self.get_profile_config_service()
+            if profile_config_service:
+                try:
+                    settings = await profile_config_service.get_profile_settings()
+                except ProfileValidationError as e:
+                    log_warning(f"Failed to load profile settings for trade opening: {e}")
 
             alert_data: ParsedTradeAlertDict = {
                 "ticker": ticker,
@@ -1157,7 +1156,7 @@ class TradeOpeningSubscriber:
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
             effective_exit_settings: ExitSettingsDict | None = None
-            if is_backtest and settings:
+            if settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
                 if settings.management.exit_settings:

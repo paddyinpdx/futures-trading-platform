@@ -359,8 +359,8 @@ class TradeService:
             time_context: For backtesting
             backtest_run_id: ID of backtest run if applicable
             position_config: Position settings (ticker, quantity) - validated Pydantic model
-            profile_name: Profile to use for exit settings. If None, uses system default.
-            exit_settings_config: Raw exit settings config (for backtests, from config_snapshot)
+            profile_name: Profile to use for exit settings (fallback when exit_settings_config not provided).
+            exit_settings_config: Pre-resolved exit settings config (from active profile via subscriber).
 
         Returns:
             Result dict with action, trade info, etc.
@@ -508,7 +508,7 @@ class TradeService:
             price_stop_loss: Absolute stop loss price
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
-            profile_name: Profile to use for exit settings. If None, uses system default.
+            profile_name: Profile to use for exit settings. If None, uses active profile.
             cancel_pending_price: Price that invalidates the pending order (e.g., signal candle extreme)
             expires_at: When this pending order expires (None = no time-based expiration)
         """
@@ -556,6 +556,11 @@ class TradeService:
                 exit_settings["targets"] = unified
         else:
             # No explicit exit params - resolve from profile
+            if not profile_name:
+                active_profile = await self.repos.trading_profiles.get_active()
+                if not active_profile:
+                    raise ValueError("No active trading profile configured")
+                profile_name = active_profile["name"]
             resolved = await self._resolve_exit_settings(limit_price, direction, profile_name)
             if resolved:
                 exit_settings = resolved
@@ -673,10 +678,17 @@ class TradeService:
             unified.sort(key=lambda x: x["points"])
             exit_settings_dict["targets"] = unified
 
-        # If no exit settings specified, use None to trigger profile-based lookup
+        # If no exit settings specified, resolve from active profile
         exit_settings_resolved: Optional[ExitSettingsDict] = (
             exit_settings_dict if exit_settings_dict else None
         )
+        if not exit_settings_resolved:
+            active_profile = await self.repos.trading_profiles.get_active()
+            if not active_profile:
+                raise ValueError("No active trading profile configured")
+            profile_name = active_profile["name"]
+        else:
+            profile_name = None
 
         # Create the trade (no alert_id, no qualification)
         trade = await self._create_trade(
@@ -686,6 +698,7 @@ class TradeService:
             qualification_tags=["manual"],
             ticker=ticker,
             exit_settings_config=exit_settings_resolved,
+            profile_name=profile_name,
         )
 
         return trade
@@ -2125,8 +2138,8 @@ class TradeService:
         # Get exit_settings and resolve to static prices BEFORE closing opposing trades.
         # The alert stop check may reject the trade (AlertStopExceedsProfileError),
         # and we must not close opposing trades for a trade that won't open.
-        # For backtests: use exit_settings_config from config_snapshot (bypasses profile lookup)
-        # For live trades: look up from profile
+        # Both live and backtest: exit_settings_config from active profile via subscriber
+        # Fallback to profile_name lookup only for manual trades
         if exit_settings_config:
             exit_settings_resolved = self._resolve_exit_settings_from_config(
                 exit_settings_config, float(entry_price), direction
@@ -2135,6 +2148,10 @@ class TradeService:
                 f"_create_trade: Using exit_settings_config, resolved={exit_settings_resolved is not None}"
             )
         else:
+            if not profile_name:
+                raise ValueError(
+                    "profile_name is required when exit_settings_config is not provided"
+                )
             exit_settings_resolved = await self._resolve_exit_settings(
                 float(entry_price), direction, profile_name
             )
@@ -2772,7 +2789,7 @@ class TradeService:
     # =========================================================================
 
     async def _resolve_exit_settings(
-        self, entry_price: float, direction: str, profile_name: Optional[str] = None
+        self, entry_price: float, direction: str, profile_name: str
     ) -> ExitSettingsDict | None:
         """
         Get exit settings from profile, resolving stop_loss.initial (points)
@@ -2781,20 +2798,14 @@ class TradeService:
         Args:
             entry_price: Trade entry price for stop price resolution
             direction: Trade direction for stop price resolution
-            profile_name: Profile name to use. If None, uses system default.
+            profile_name: Profile name to use (required).
 
         Returns:
             Exit settings dict, or None if not configured
         """
-        # Query profile directly - no global singleton
-        if profile_name:
-            profile = await self.repos.trading_profiles.get_by_name(profile_name)
-            if not profile:
-                raise ValueError(f"Profile '{profile_name}' not found")
-        else:
-            profile = await self.repos.trading_profiles.get_system_default()
-            if not profile:
-                raise ValueError("No system default profile configured")
+        profile = await self.repos.trading_profiles.get_by_name(profile_name)
+        if not profile:
+            raise ValueError(f"Profile '{profile_name}' not found")
 
         # Validate through Pydantic for type safety
         validated = ProfileSettings.model_validate(profile["settings"])
