@@ -2473,11 +2473,11 @@ class TradeService:
             sl_for_broker: StopLossSettingsDict | None = (
                 exit_settings_resolved.get("stop_loss") if exit_settings_resolved else None
             )
-            stop_loss_pts_for_broker = (
-                sl_for_broker.get("initial") if isinstance(sl_for_broker, dict) else None
+            stop_price_for_broker = (
+                sl_for_broker.get("price") if isinstance(sl_for_broker, dict) else None
             )
             entry_oid, stop_oid = await self._place_broker_orders_for_trade(
-                trade, stop_loss_pts_for_broker
+                trade, stop_price_for_broker
             )
             if entry_oid is None:
                 # Entry order failed — cancel the DB trade to avoid orphaned state
@@ -2646,7 +2646,7 @@ class TradeService:
     async def _place_broker_orders_for_trade(
         self,
         trade: TradeRow,
-        stop_loss_points: Optional[float],
+        stop_price: Optional[float],
     ) -> tuple[Optional[int], Optional[int]]:
         """
         Place entry market order + stop order for a live trade.
@@ -2663,7 +2663,6 @@ class TradeService:
 
         ticker = trade["ticker"]
         direction = trade["direction"]
-        entry_price = float(trade["entry_price"])
         # IMPORTANT: Use remaining_quantity for triggered pending orders that
         # may have been partially filled; use initial_quantity for new trades
         qty_val = trade.get("remaining_quantity")
@@ -2689,12 +2688,7 @@ class TradeService:
 
         # Place stop order (if stop loss configured)
         stop_order_id: Optional[int] = None
-        if stop_loss_points is not None and stop_loss_points > 0:
-            if direction in ("bullish", "long"):
-                stop_price = entry_price - stop_loss_points
-            else:
-                stop_price = entry_price + stop_loss_points
-
+        if stop_price is not None and stop_price > 0:
             stop_order_id = await self._ibkr.place_stop_order(
                 ticker, stop_action, quantity, stop_price
             )

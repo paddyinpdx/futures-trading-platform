@@ -128,7 +128,7 @@ class TestPlaceBrokerOrdersForTrade:
     async def test_places_entry_and_stop_for_long(self, service, mock_ibkr):
         """Long trade → BUY entry + SELL stop."""
         trade = make_trade(direction="long", entry_price=6050.0)
-        entry_oid, stop_oid = await service._place_broker_orders_for_trade(trade, 10.0)
+        entry_oid, stop_oid = await service._place_broker_orders_for_trade(trade, 6040.0)
 
         assert entry_oid == 100
         assert stop_oid == 101
@@ -139,7 +139,7 @@ class TestPlaceBrokerOrdersForTrade:
     async def test_places_entry_and_stop_for_short(self, service, mock_ibkr):
         """Short trade → SELL entry + BUY stop."""
         trade = make_trade(direction="short", entry_price=6050.0)
-        entry_oid, stop_oid = await service._place_broker_orders_for_trade(trade, 10.0)
+        entry_oid, stop_oid = await service._place_broker_orders_for_trade(trade, 6060.0)
 
         assert entry_oid == 100
         assert stop_oid == 101
@@ -147,8 +147,8 @@ class TestPlaceBrokerOrdersForTrade:
         mock_ibkr.place_stop_order.assert_called_once_with("MES", "BUY", 1, 6060.0)
 
     @pytest.mark.asyncio
-    async def test_no_stop_when_no_stop_loss_points(self, service, mock_ibkr):
-        """No stop_loss_points → entry only, no stop order."""
+    async def test_no_stop_when_no_stop_price(self, service, mock_ibkr):
+        """No stop_price → entry only, no stop order."""
         trade = make_trade(direction="long")
         entry_oid, stop_oid = await service._place_broker_orders_for_trade(trade, None)
 
@@ -165,7 +165,7 @@ class TestPlaceBrokerOrdersForTrade:
         svc.trade_repo = mock_repos.trades
 
         trade = make_trade(direction="long")
-        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 10.0)
+        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 6040.0)
 
         assert entry_oid is None
         assert stop_oid is None
@@ -184,7 +184,7 @@ class TestPlaceBrokerOrdersForTrade:
         svc.trade_repo = mock_repos.trades
 
         trade = make_trade(direction="long")
-        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 10.0)
+        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 6040.0)
 
         assert entry_oid == 100
         assert stop_oid is None
@@ -207,7 +207,7 @@ class TestPlaceBrokerOrdersForTrade:
         svc.trade_repo = mock_repos.trades
 
         trade = make_trade(direction="long")
-        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 10.0)
+        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 6040.0)
 
         assert entry_oid == 100
         assert stop_oid == 201
@@ -224,7 +224,7 @@ class TestPlaceBrokerOrdersForTrade:
         svc.trade_repo = mock_repos.trades
 
         trade = make_trade(direction="long")
-        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 10.0)
+        entry_oid, stop_oid = await svc._place_broker_orders_for_trade(trade, 6040.0)
 
         assert entry_oid is None
         assert stop_oid is None
