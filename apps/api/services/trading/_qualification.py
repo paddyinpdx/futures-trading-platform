@@ -68,6 +68,9 @@ class TradeAlertQualificationResult:
     # When set, open with fewer contracts than profile quantity (contract limit constraint)
     adjusted_quantity: Optional[int] = None
 
+    # Qualification gate logs (LC gate filter messages, etc.)
+    qualification_logs: Optional[list[str]] = None
+
     def to_dict(self) -> dict[str, object]:
         result: dict[str, object] = {
             "action": self.action,
@@ -83,6 +86,8 @@ class TradeAlertQualificationResult:
             result["opposing_conviction_details"] = self.opposing_conviction_details
         if self.adjusted_quantity is not None:
             result["adjusted_quantity"] = self.adjusted_quantity
+        if self.qualification_logs:
+            result["qualification_logs"] = self.qualification_logs
         return result
 
 
@@ -186,6 +191,7 @@ class TradeAlertQualifier:
         # === Qualification Gates (toggleable binary checks) ===
         gates_config: TradeGatesConfigDict = config.get("gates") or {}
         alert_source = (alert.get("source") or "").upper()
+        qual_logs: list[str] = []
         gate_result = self._apply_qualification_gates(
             direction=direction,
             tags=tags,
@@ -201,8 +207,10 @@ class TradeAlertQualifier:
             alert_source=alert_source,
             alert_time=alert_time,
             price_series=price_series,
+            qual_logs=qual_logs,
         )
         if gate_result is not None:
+            gate_result.qualification_logs = qual_logs or None
             return gate_result
 
         # === Operational Gates (Stages 8-12) ===
@@ -216,6 +224,7 @@ class TradeAlertQualifier:
                 nearest_resistance,
             )
             if op_result is not None:
+                op_result.qualification_logs = qual_logs or None
                 return op_result
 
         return TradeAlertQualificationResult(
@@ -225,6 +234,7 @@ class TradeAlertQualifier:
             nearest_resistance=nearest_resistance,
             qualification_trace=trace.build("qualified"),
             adjusted_quantity=adjusted_quantity,
+            qualification_logs=qual_logs or None,
         )
 
     def _trace_data_completeness(
@@ -290,6 +300,7 @@ class TradeAlertQualifier:
         alert_source: str,
         alert_time: Optional[datetime],
         price_series: Optional[list[tuple[datetime, float]]] = None,
+        qual_logs: list[str] | None = None,
     ) -> Optional[TradeAlertQualificationResult]:
         """
         Apply qualification gates (toggleable binary checks).
@@ -356,6 +367,7 @@ class TradeAlertQualifier:
                 cluster_distance=clust_dist,
                 established_lookback_bars=est_lookback,
                 established_distance=est_dist,
+                qualification_logs=qual_logs,
             )
             if congestion_result:
                 congestion_reason = congestion_result["reason"]

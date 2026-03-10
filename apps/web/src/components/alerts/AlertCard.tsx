@@ -1,7 +1,9 @@
 import type { Alert } from '@/api/types'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
+import { FileText } from 'lucide-react'
 import { useState } from 'react'
 import { QualificationTable } from './QualificationTable'
 
@@ -187,6 +189,45 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   return { text: reason, color: 'text-white' }
 }
 
+function QualificationLogsDialog(
+  { logs, isOpen, onClose, ticker, direction }: {
+    logs: string[]
+    isOpen: boolean
+    onClose: () => void
+    ticker: string
+    direction: string | null
+  },
+) {
+  const directionLabel = direction === 'long' || direction === 'bullish' ? 'LONG' : 'SHORT'
+  const directionColor = direction === 'long' || direction === 'bullish'
+    ? 'text-green-500'
+    : 'text-red-500'
+
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className='max-w-2xl max-h-[80vh] overflow-hidden flex flex-col'>
+        <DialogHeader>
+          <DialogTitle className='flex items-center gap-2 text-base'>
+            <span>Qualification Logs</span>
+            <span className='text-muted-foreground'>{ticker}</span>
+            <span className={directionColor}>{directionLabel}</span>
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className='flex-1 overflow-y-auto max-h-[55vh]'>
+          <div className='space-y-1 font-mono text-sm'>
+            {logs.map((log, i) => (
+              <div key={i} className='flex gap-3 py-1 border-b border-border/50'>
+                <span className='text-muted-foreground'>{log}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 interface AlertStyle {
   badge?: { icon: string; label: string; color: string }
   borderColor: string
@@ -195,6 +236,7 @@ interface AlertStyle {
 
 export function AlertCard({ alert }: AlertCardProps) {
   const [showQualification, setShowQualification] = useState(false)
+  const [showQualLogs, setShowQualLogs] = useState(false)
 
   const date = new Date(alert.timestamp)
   const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -451,6 +493,28 @@ export function AlertCard({ alert }: AlertCardProps) {
           ticker={alert.ticker}
         />
       )}
+
+      {/* Qualification Logs Icon + Dialog */}
+      {qualificationDetails?.qualification_logs
+        && (qualificationDetails.qualification_logs as string[]).length > 0
+        && (
+          <>
+            <button
+              onClick={() => setShowQualLogs(true)}
+              className='text-muted-foreground/60 hover:text-muted-foreground transition-colors'
+              title='View qualification logs'
+            >
+              <FileText className='h-3.5 w-3.5' />
+            </button>
+            <QualificationLogsDialog
+              logs={qualificationDetails.qualification_logs as string[]}
+              isOpen={showQualLogs}
+              onClose={() => setShowQualLogs(false)}
+              ticker={alert.ticker}
+              direction={alert.direction}
+            />
+          </>
+        )}
 
       {/* Trade Badge - shows trade status for qualified alerts */}
       {/* Priority: 1. Skipped (skip reason), 2. Pending approval, 3. Traded, 4. Error (qualified but no outcome) */}

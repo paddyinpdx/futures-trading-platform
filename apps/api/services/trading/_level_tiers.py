@@ -32,7 +32,7 @@ from constants.levels import (
     TIER_4_LEVELS,
 )
 from utils.instruments import get_most_recent_trading_day
-from utils.logger import log_info
+from utils.logger import log_debug
 from domain.types import EnrichedLevelDict, LevelValue, LevelsDict, ZoneLikeDict
 
 # FVG zone boundaries injected as synthetic levels use this prefix
@@ -523,6 +523,7 @@ def check_congestion(
     cluster_distance: float = CLUSTER_DISTANCE,
     established_lookback_bars: int = 0,
     established_distance: float = DEFAULT_ESTABLISHED_DISTANCE,
+    qualification_logs: list[str] | None = None,
 ) -> CongestionResult | None:
     """Check opposing levels for structural congestion.
 
@@ -559,10 +560,13 @@ def check_congestion(
         filtered: list[Candidate] = []
         for name, price, tier, distance in candidates:
             if is_level_absorbed(price, bar_closes, absorption_crosses):
-                log_info(
+                msg = (
                     f"LC gate: {name} at {price} absorbed "
                     f"(price crossed {absorption_crosses}+ times), skipping"
                 )
+                log_debug(msg)
+                if qualification_logs is not None:
+                    qualification_logs.append(msg)
                 continue
             filtered.append((name, price, tier, distance))
         candidates = filtered
@@ -576,11 +580,14 @@ def check_congestion(
             if not was_price_established_beyond(
                 price, bar_closes, is_long, established_lookback_bars, established_distance
             ):
-                log_info(
+                msg = (
                     f"LC gate: {name} at {price} skipped "
                     f"(price never established {established_distance:.1f}+ pts beyond "
                     f"in last {established_lookback_bars} bars)"
                 )
+                log_debug(msg)
+                if qualification_logs is not None:
+                    qualification_logs.append(msg)
                 continue
             filtered2.append((name, price, tier, distance))
         candidates = filtered2
