@@ -572,6 +572,36 @@ class KeryxAPI {
     return this.request(`/trading-profiles/${encodeURIComponent(name)}`)
   }
 
+  async previewTPTargets(
+    profileName: string,
+    direction: 'long' | 'short',
+    entryPrice: number,
+  ): Promise<{
+    targets: Array<{
+      level_name: string
+      level_price: number
+      target_price: number
+      target_points: number
+      tier: number
+      quantity: number
+      zone_health?: number
+    }>
+    remainder?: { points: number; quantity: number; level: string }
+    entry_price: number
+    direction: string
+    ticker: string
+    distribution: number[]
+    initial_quantity: number
+  }> {
+    const params = new URLSearchParams({
+      direction,
+      entry_price: String(entryPrice),
+    })
+    return this.request(
+      `/trading-profiles/${encodeURIComponent(profileName)}/tp-preview?${params}`,
+    )
+  }
+
   async createTradingProfile(profile: TradingProfileCreate): Promise<TradingProfile> {
     const result = await this.request<TradingProfile>('/trading-profiles', {
       method: 'POST',

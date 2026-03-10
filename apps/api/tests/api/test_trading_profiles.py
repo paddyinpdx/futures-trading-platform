@@ -252,6 +252,186 @@ class TestTradingProfilesActivation:
         assert response.status_code == 404
 
 
+class TestTPPreview:
+    """Tests for the TP preview endpoint."""
+
+    @pytest.fixture
+    def tp_profile_name(self):
+        return "TEST_TP_PREVIEW"
+
+    def _make_tp_profile_settings(self, kl_enabled: bool = True) -> dict:
+        """Profile settings with KL TP configured."""
+        return {
+            "position": {"ticker": "MES", "quantity": 10},
+            "qualification": {},
+            "management": {
+                "max_open_contracts_rth": 3,
+                "exit_settings": {
+                    "stop_loss": {"initial": 10.0},
+                    "take_profit": {
+                        "min_level_distance_points": 5.0,
+                        "key_level": {
+                            "enabled": kl_enabled,
+                            "max_targets": 3,
+                            "distribution": [30, 60, 10],
+                            "min_target_spacing": 15.0,
+                        },
+                        "remainder": {
+                            "enabled": True,
+                            "points": 40.0,
+                        },
+                    },
+                },
+            },
+        }
+
+    @pytest.mark.asyncio
+    async def test_preview_nonexistent_profile_returns_404(self, client):
+        """GET /trading-profiles/{name}/tp-preview - returns 404 for unknown profile"""
+        response = await client.get(
+            "/trading-profiles/NONEXISTENT_12345/tp-preview",  # pragma: allowlist secret
+            params={"direction": "long", "entry_price": 6000.0},
+        )
+        assert response.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_preview_missing_params_returns_422(self, client, tp_profile_name):
+        """GET /trading-profiles/{name}/tp-preview - requires direction and entry_price"""
+        # Create profile first
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+        await client.post(
+            "/trading-profiles",
+            json={
+                "name": tp_profile_name,
+                "settings": self._make_tp_profile_settings(),
+            },
+        )
+
+        # Missing direction
+        response = await client.get(
+            f"/trading-profiles/{tp_profile_name}/tp-preview",
+            params={"entry_price": 6000.0},
+        )
+        assert response.status_code == 422
+
+        # Missing entry_price
+        response = await client.get(
+            f"/trading-profiles/{tp_profile_name}/tp-preview",
+            params={"direction": "long"},
+        )
+        assert response.status_code == 422
+
+        # Invalid direction
+        response = await client.get(
+            f"/trading-profiles/{tp_profile_name}/tp-preview",
+            params={"direction": "sideways", "entry_price": 6000.0},
+        )
+        assert response.status_code == 422
+
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+
+    @pytest.mark.asyncio
+    async def test_preview_kl_disabled_returns_empty(self, client, tp_profile_name):
+        """Preview returns empty targets when KL TP is disabled."""
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+        await client.post(
+            "/trading-profiles",
+            json={
+                "name": tp_profile_name,
+                "settings": self._make_tp_profile_settings(kl_enabled=False),
+            },
+        )
+
+        response = await client.get(
+            f"/trading-profiles/{tp_profile_name}/tp-preview",
+            params={"direction": "long", "entry_price": 6000.0},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["targets"] == []
+        assert data["ticker"] == "MES"
+        assert data["direction"] == "long"
+        assert data["entry_price"] == 6000.0
+        assert data["initial_quantity"] == 10
+
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+
+    @pytest.mark.asyncio
+    async def test_preview_returns_response_shape(self, client, tp_profile_name):
+        """Preview returns correct response structure with all fields."""
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+        await client.post(
+            "/trading-profiles",
+            json={
+                "name": tp_profile_name,
+                "settings": self._make_tp_profile_settings(),
+            },
+        )
+
+        # Seed data has MES rvw_d at 7015.06 — entry below it makes it a long target
+        response = await client.get(
+            f"/trading-profiles/{tp_profile_name}/tp-preview",
+            params={"direction": "long", "entry_price": 6990.0},
+        )
+        assert response.status_code == 200
+        data = response.json()
+
+        # Verify response shape
+        assert "targets" in data
+        assert "remainder" in data
+        assert "entry_price" in data
+        assert "direction" in data
+        assert "ticker" in data
+        assert "distribution" in data
+        assert "initial_quantity" in data
+
+        assert data["entry_price"] == 6990.0
+        assert data["direction"] == "long"
+        assert data["ticker"] == "MES"
+        assert data["distribution"] == [30, 60, 10]
+        assert data["initial_quantity"] == 10
+
+        # If targets were resolved, verify each target's structure
+        for target in data["targets"]:
+            assert "level_name" in target
+            assert "level_price" in target
+            assert "target_price" in target
+            assert "target_points" in target
+            assert "tier" in target
+            assert "quantity" in target
+            assert target["target_points"] > 0
+            assert target["quantity"] > 0
+
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+
+    @pytest.mark.asyncio
+    async def test_preview_remainder_included(self, client, tp_profile_name):
+        """Preview includes remainder when enabled in profile."""
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+        await client.post(
+            "/trading-profiles",
+            json={
+                "name": tp_profile_name,
+                "settings": self._make_tp_profile_settings(),
+            },
+        )
+
+        response = await client.get(
+            f"/trading-profiles/{tp_profile_name}/tp-preview",
+            params={"direction": "long", "entry_price": 6990.0},
+        )
+        assert response.status_code == 200
+        data = response.json()
+
+        # Remainder should be present since it's enabled in the profile
+        assert data["remainder"] is not None
+        assert data["remainder"]["level"] == "remainder"
+        assert data["remainder"]["quantity"] == 0
+        assert data["remainder"]["points"] > 0
+
+        await client.delete(f"/trading-profiles/{tp_profile_name}")
+
+
 class TestTradingProfilesDuplication:
     """Tests for profile duplication."""
 

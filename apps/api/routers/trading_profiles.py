@@ -4,15 +4,20 @@ Trading Profiles Router
 Handles CRUD operations for trading profiles.
 """
 
+from typing import Literal, cast
+
 from asyncpg.exceptions import UniqueViolationError
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
 
 from datetime import datetime, timezone
 
+import pytz
+
+from domain.types import ZoneLikeDict
 from events import ProfileConfigChangedEvent, get_event_bus
 from repositories import Repositories
-from schemas.responses import ProfileValidationResult
+from schemas.responses import ProfileValidationResult, ResolvedTargetPreview, TPPreviewResponse
 from schemas.trading_profiles import (
     ProfileSettings,
     TradingProfileCreate,
@@ -20,6 +25,11 @@ from schemas.trading_profiles import (
     TradingProfileListResponse,
     TradingProfileResponse,
     TradingProfileUpdate,
+)
+from services.trading._key_level_tp import (
+    compute_remainder_points,
+    distribute_contracts,
+    resolve_key_level_targets,
 )
 from utils.dependencies import get_repositories
 from utils.logger import log_debug, log_info
@@ -51,6 +61,114 @@ async def get_active_profile(repos: Repositories = Depends(get_repositories)):
     if not profile:
         raise HTTPException(status_code=404, detail="No active profile found")
     return profile
+
+
+@router.get("/{name}/tp-preview", response_model=TPPreviewResponse, summary="TP Preview")
+async def preview_tp_targets(
+    name: str,
+    direction: Literal["long", "short"] = Query(..., description="Trade direction"),
+    entry_price: float = Query(..., gt=0, description="Entry price"),
+    repos: Repositories = Depends(get_repositories),
+) -> TPPreviewResponse:
+    """
+    Preview resolved take profit targets for a profile.
+
+    Runs the same key level TP resolution pipeline used during trade creation,
+    returning the targets that would be auto-assigned to a new trade.
+    """
+    profile = await repos.trading_profiles.get_by_name(name)
+    if not profile:
+        raise HTTPException(status_code=404, detail=f"Profile '{name}' not found")
+
+    settings = ProfileSettings.model_validate(profile["settings"])
+    ticker = settings.position.ticker
+    quantity = settings.position.quantity
+
+    tp_settings = settings.management.exit_settings.take_profit
+    kl = tp_settings.key_level if tp_settings else None
+
+    if not tp_settings or not kl or not kl.enabled:
+        return TPPreviewResponse(
+            targets=[],
+            entry_price=entry_price,
+            direction=direction,
+            ticker=ticker,
+            distribution=kl.distribution if kl else [100],
+            initial_quantity=quantity,
+        )
+
+    levels = await repos.levels.get_levels_as_dict(ticker)
+    zones_raw = await repos.zones.get_current_zones(ticker)
+    zones: list[ZoneLikeDict] = [cast(ZoneLikeDict, dict(z)) for z in zones_raw]
+
+    trading_date = datetime.now(pytz.timezone("US/Eastern")).date()
+
+    resolved = resolve_key_level_targets(
+        levels=levels,
+        entry_price=entry_price,
+        direction=direction,
+        min_profit_points=tp_settings.min_level_distance_points,
+        current_date=trading_date,
+        zones=zones,
+        ticker=ticker,
+        max_targets=kl.max_targets,
+        min_target_spacing=kl.min_target_spacing,
+    )
+
+    quantities = (
+        distribute_contracts(
+            initial_qty=quantity,
+            distribution=kl.distribution,
+            num_found=len(resolved),
+        )
+        if resolved
+        else []
+    )
+
+    targets = []
+    for rt, qty in zip(resolved, quantities, strict=False):
+        level_name = rt.get("level_name", "key_level")
+        # Strip trailing price suffix from FVG names: 'fvg_bull_25000.50' -> 'fvg_bull'
+        if level_name.startswith("fvg_"):
+            parts = level_name.rsplit("_", 1)
+            if len(parts) == 2:
+                try:
+                    float(parts[1])
+                    level_name = parts[0]
+                except ValueError:
+                    pass
+
+        targets.append(
+            ResolvedTargetPreview(
+                level_name=level_name,
+                level_price=float(rt.get("level_price", rt["target_price"])),
+                target_price=float(rt["target_price"]),
+                target_points=round(float(rt["target_points"]), 2),
+                tier=rt.get("tier", 4),
+                quantity=qty,
+                zone_health=rt.get("zone_health"),
+            )
+        )
+
+    remainder = None
+    rem_settings = tp_settings.remainder
+    if rem_settings and rem_settings.enabled:
+        kl_distances = [t.target_points for t in targets]
+        remainder = {
+            "points": compute_remainder_points(rem_settings.points, kl_distances),
+            "quantity": 0,
+            "level": "remainder",
+        }
+
+    return TPPreviewResponse(
+        targets=targets,
+        remainder=remainder,
+        entry_price=entry_price,
+        direction=direction,
+        ticker=ticker,
+        distribution=kl.distribution,
+        initial_quantity=quantity,
+    )
 
 
 @router.get("/{name}", response_model=TradingProfileResponse, summary="Profile")

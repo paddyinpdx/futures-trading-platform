@@ -1462,6 +1462,37 @@ class ProfileValidationResult(BaseModel):
     errors: list[str] = Field(default_factory=list, description="Validation error messages")
 
 
+# --- TP Preview Responses ---
+
+
+class ResolvedTargetPreview(BaseModel):
+    """A single resolved take profit target from the key level resolver."""
+
+    level_name: str = Field(description="Level key, e.g. 'prior_rth_high' or 'fvg_demand'")
+    level_price: float = Field(description="Structural level price")
+    target_price: float = Field(description="After zone health adjustment")
+    target_points: float = Field(description="Distance from entry in points")
+    tier: int = Field(description="Level tier (1=strongest, 4=weakest)")
+    quantity: int = Field(description="Contracts allocated to this target")
+    zone_health: Optional[float] = Field(None, description="Zone health if FVG boundary")
+
+
+class TPPreviewResponse(BaseModel):
+    """Preview of resolved take profit targets for a profile + direction."""
+
+    targets: list[ResolvedTargetPreview] = Field(
+        description="Resolved KL TP targets with quantities"
+    )
+    remainder: Optional[dict[str, object]] = Field(
+        None, description="Remainder target config if enabled"
+    )
+    entry_price: float
+    direction: str
+    ticker: str
+    distribution: list[int] = Field(description="Profile distribution percentages used")
+    initial_quantity: int = Field(description="Position quantity from profile")
+
+
 # Rebuild models with forward references
 OpenPosition.model_rebuild()
 ClosedPosition.model_rebuild()

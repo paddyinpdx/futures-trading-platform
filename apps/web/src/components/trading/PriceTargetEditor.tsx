@@ -391,6 +391,55 @@ export function PriceTargetEditor({
         if (!hasRemainder) {
           setRemainderEnabled(false)
         }
+      } else if (onSelect && initialMode === 'target' && profileData?.name) {
+        // Preview mode: pre-populate with resolver suggestions for new trades
+        const entry = entryPrice ?? effectivePrice ?? openPrice
+        if (entry > 0) {
+          try {
+            const preview = await api.previewTPTargets(profileData.name, direction, entry)
+            if (preview.targets.length > 0) {
+              const previewSelections: SelectedTarget[] = []
+              const previewQtys: number[] = []
+
+              for (const t of preview.targets) {
+                let displayName = t.level_name
+                let price = t.target_price
+
+                // Match to fetched levels/zones for display name and exact price
+                const matchedLevel = levelsData.find(l => l.name === t.level_name)
+                if (matchedLevel) {
+                  displayName = matchedLevel.display_name || matchedLevel.name
+                  price = matchedLevel.price
+                } else if (t.level_name.startsWith('fvg_')) {
+                  const zoneDir = t.level_name.replace('fvg_', '')
+                  displayName = `${zoneDir.charAt(0).toUpperCase() + zoneDir.slice(1)} Zone`
+                  const matchedZone = zonesData.find(z => z.direction === zoneDir)
+                  if (matchedZone) {
+                    // Use the edge nearest to entry
+                    price = Math.abs(matchedZone.top - entry) < Math.abs(matchedZone.bottom - entry)
+                      ? matchedZone.top
+                      : matchedZone.bottom
+                  }
+                }
+
+                previewSelections.push({ price, level: t.level_name, displayName })
+                previewQtys.push(t.quantity)
+              }
+
+              setSelections(previewSelections)
+              setQuantities(previewQtys)
+            }
+
+            // Pre-populate remainder from preview
+            if (preview.remainder) {
+              setRemainderEnabled(true)
+              setRemainderQty(preview.remainder.quantity)
+              setRemainderPts(Math.floor(preview.remainder.points))
+            }
+          } catch {
+            // Preview failed — fall through to empty state (user selects manually)
+          }
+        }
       }
     } catch (error) {
       console.error('Failed to load levels and zones:', error)
