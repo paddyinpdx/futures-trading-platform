@@ -292,6 +292,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         maxDrawdownPoints={stats?.max_drawdown_points}
         openCount={stats?.open_count ?? 0}
         carriedOverCount={stats?.carried_over_count ?? 0}
+        backtestOpenWarning={!excludeBacktest && (stats?.open_count ?? 0) > 0}
       />
 
       {/* Trade Alert Types + Exit Breakdown */}

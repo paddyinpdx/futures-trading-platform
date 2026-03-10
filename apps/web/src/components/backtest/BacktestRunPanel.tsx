@@ -530,7 +530,7 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         )
       })() : (
         <Button
-          onClick={() => onNavigateToDay(result.date_range?.start || '')}
+          onClick={() => onNavigateToDay(result.date_range?.start || result.daily_results?.[0]?.date || new Date().toISOString().slice(0, 10))}
           className="w-full bg-green-600 hover:bg-green-700"
           size="lg"
         >

@@ -199,7 +199,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
   },
 
   setGlobalDate: (date) => {
-    set({ globalDate: date, backtestProfileName: null })
+    set({ globalDate: date || getTodayDate(), backtestProfileName: null })
   },
 
   resetGlobalDate: () => {
@@ -244,7 +244,7 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
 
   enterHistoricalMode: (date, profileName, pnl) => {
     set({
-      globalDate: date,
+      globalDate: date || getTodayDate(),
       backtestProfileName: profileName ?? null,
       historicalPrices: {}, // Will be fetched by Header
       historicalPnL: pnl ?? null, // Use provided P&L or fetch later

@@ -1,5 +1,7 @@
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { Info } from 'lucide-react'
 
 interface CircuitBreakerDisplay {
   triggered: boolean
@@ -23,6 +25,8 @@ interface StatsGridProps {
   carriedOverCount?: number
   circuitBreaker?: CircuitBreakerDisplay | null
   days?: number
+  /** Show info icon indicating values only reflect closed positions */
+  backtestOpenWarning?: boolean
 }
 
 export function StatsGrid({
@@ -37,6 +41,7 @@ export function StatsGrid({
   openCount,
   circuitBreaker,
   days,
+  backtestOpenWarning,
 }: StatsGridProps) {
   const showDrawdown = maxDrawdown != null && maxDrawdown < 0
   const hasDrawdownPoints = showDrawdown && maxDrawdownPoints != null
@@ -106,7 +111,24 @@ export function StatsGrid({
 
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-          <CardTitle className='text-sm font-medium'>Total Points</CardTitle>
+          <CardTitle className='text-sm font-medium flex items-center gap-1'>
+            Total Points
+            {backtestOpenWarning && (
+              <TooltipProvider delayDuration={200}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Info className='w-3.5 h-3.5 text-yellow-500 cursor-help' />
+                  </TooltipTrigger>
+                  <TooltipContent side='bottom' className='bg-zinc-700 text-white border-zinc-600'>
+                    <p className='text-xs'>
+                      By design in Backtest mode, Total Points and Trade P&L only reflect closed
+                      positions.
+                    </p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <div className='text-2xl font-bold'>
@@ -120,7 +142,24 @@ export function StatsGrid({
 
       <Card>
         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
-          <CardTitle className='text-sm font-medium'>Trade P&L</CardTitle>
+          <CardTitle className='text-sm font-medium flex items-center gap-1'>
+            Trade P&L
+            {backtestOpenWarning && (
+              <TooltipProvider delayDuration={200}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Info className='w-3.5 h-3.5 text-yellow-500 cursor-help' />
+                  </TooltipTrigger>
+                  <TooltipContent side='bottom' className='bg-zinc-700 text-white border-zinc-600'>
+                    <p className='text-xs'>
+                      By design in Backtest mode, Total Points and Trade P&L only reflect closed
+                      positions.
+                    </p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <div className='text-2xl font-bold'>
