@@ -555,7 +555,7 @@ export function PriceTargetEditor({
       if (editPrices.size > 0 && editPrices.has(rounded)) return true
       const distance = Math.abs(l.price - openPrice)
       if (distance > maxDistance) return false
-      if (mode === 'stop') {
+      if (initialMode === 'stop') {
         return direction === 'long' ? l.price < openPrice : l.price > openPrice
       }
       return direction === 'long' ? l.price > openPrice : l.price < openPrice
@@ -568,7 +568,7 @@ export function PriceTargetEditor({
       const distance = Math.abs(midpoint - openPrice)
       if (distance > maxDistance) return false
       const { price: rp } = nearestZoneEdge(z, openPrice)
-      if (mode === 'stop') {
+      if (initialMode === 'stop') {
         return direction === 'long' ? rp < openPrice : rp > openPrice
       }
       return direction === 'long' ? rp > openPrice : rp < openPrice
@@ -938,7 +938,12 @@ export function PriceTargetEditor({
                         </div>
                         <div className='text-right'>
                           <div className='font-semibold text-lg'>${level.price.toFixed(2)}</div>
-                          <div className='text-xs text-green-600' style={{ marginTop: 8 }}>
+                          <div
+                            className={`text-xs ${
+                              distance > 0 ? 'text-green-600' : 'text-red-600'
+                            }`}
+                            style={{ marginTop: 8 }}
+                          >
                             {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
                           </div>
                         </div>
@@ -1203,7 +1208,12 @@ export function PriceTargetEditor({
                         </div>
                         <div className='text-right'>
                           <div className='font-semibold text-lg'>${relevantPrice.toFixed(2)}</div>
-                          <div className='text-xs text-green-600' style={{ marginTop: 8 }}>
+                          <div
+                            className={`text-xs ${
+                              distance > 0 ? 'text-green-600' : 'text-red-600'
+                            }`}
+                            style={{ marginTop: 8 }}
+                          >
                             {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
                           </div>
                         </div>
