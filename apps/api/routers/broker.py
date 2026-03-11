@@ -4,6 +4,7 @@ Broker Router
 Endpoints for IBKR broker data (executions, fills).
 """
 
+import asyncio
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query
@@ -112,45 +113,47 @@ async def get_broker_daily_pnl(
 
 @router.get(
     "/open-position-fills",
-    summary="Fills Contributing to IBKR Open Position",
+    summary="Open Position Fills",
     response_model=OpenPositionFillsResponse,
 )
 async def get_open_position_fills(
-    ticker: str = Query(..., description="Ticker to query"),
     repos: Repositories = Depends(get_repositories),
 ) -> OpenPositionFillsResponse:
-    """Identify which historical fills make up the current IBKR open position."""
+    """Get fills from open Keryx trades alongside IBKR position summaries."""
     from main import _get_ibkr_client
 
     ibkr_client = _get_ibkr_client()
     if ibkr_client is None or not ibkr_client.is_connected():
-        return OpenPositionFillsResponse(
-            ticker=ticker,
-            ibkr_quantity=0,
-            ibkr_avg_cost=0,
-            ibkr_unrealized_pnl=0,
-            fills=[],
-            connected=False,
+        return OpenPositionFillsResponse(positions=[], fills=[], connected=False)
+
+    # Fetch IBKR positions, open trade fills, and Keryx quantities in parallel
+    ibkr_positions, fills, keryx_qty_by_ticker = await asyncio.gather(
+        ibkr_client.get_positions(),
+        repos.trade_executions_ibkr.get_open_trade_fills(),
+        repos.trades.get_aggregate_position_by_ticker(),
+    )
+
+    # Build per-ticker position summaries
+    position_summaries = []
+    for pos in ibkr_positions:
+        if pos["quantity"] == 0:
+            continue
+        pos_ticker = pos["ticker"]
+        multiplier = get_contract_multiplier(pos_ticker)
+        avg_cost = pos["avg_cost"] / multiplier if multiplier else pos["avg_cost"]
+        keryx_qty = keryx_qty_by_ticker.get(pos_ticker, 0)
+        position_summaries.append(
+            {
+                "ticker": pos_ticker,
+                "ibkr_quantity": pos["quantity"],
+                "ibkr_avg_cost": round(avg_cost, 2),
+                "ibkr_unrealized_pnl": round(pos["unrealized_pnl"], 2),
+                "keryx_quantity": keryx_qty,
+                "mismatch": pos["quantity"] != keryx_qty,
+            }
         )
 
-    positions = await ibkr_client.get_positions()
-    pos = next((p for p in positions if p["ticker"] == ticker), None)
-    if not pos or pos["quantity"] == 0:
-        return OpenPositionFillsResponse(
-            ticker=ticker,
-            ibkr_quantity=0,
-            ibkr_avg_cost=0,
-            ibkr_unrealized_pnl=0,
-            fills=[],
-            connected=True,
-        )
-
-    net_qty = pos["quantity"]
-    multiplier = get_contract_multiplier(ticker)
-    avg_cost = pos["avg_cost"] / multiplier if multiplier else pos["avg_cost"]
-
-    fills = await repos.trade_executions_ibkr.get_open_position_fills(ticker, net_qty)
-
+    # Serialize fills
     items = []
     for f in fills:
         trade_id_val = f["trade_id"]
@@ -164,7 +167,6 @@ async def get_open_position_fills(
                 "ticker": f["ticker"],
                 "side": f["side"],
                 "quantity": float(f["quantity"]),
-                "contributing_qty": f["contributing_qty"],
                 "price": float(f["price"]),
                 "executed_at": f["executed_at"].isoformat(),
                 "trade_direction": f["trade_direction"],
@@ -174,10 +176,7 @@ async def get_open_position_fills(
         )
 
     return OpenPositionFillsResponse(
-        ticker=ticker,
-        ibkr_quantity=net_qty,
-        ibkr_avg_cost=round(avg_cost, 2),
-        ibkr_unrealized_pnl=round(pos["unrealized_pnl"], 2),
+        positions=position_summaries,
         fills=items,
         connected=True,
     )

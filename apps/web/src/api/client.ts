@@ -790,11 +790,15 @@ class KeryxAPI {
     return this.request('/broker/positions', undefined, false, true)
   }
 
-  async getOpenPositionFills(ticker: string): Promise<{
-    ticker: string
-    ibkr_quantity: number
-    ibkr_avg_cost: number
-    ibkr_unrealized_pnl: number
+  async getOpenPositionFills(): Promise<{
+    positions: Array<{
+      ticker: string
+      ibkr_quantity: number
+      ibkr_avg_cost: number
+      ibkr_unrealized_pnl: number
+      keryx_quantity: number
+      mismatch: boolean
+    }>
     fills: Array<{
       id: string
       exec_id: string
@@ -803,7 +807,6 @@ class KeryxAPI {
       ticker: string
       side: string
       quantity: number
-      contributing_qty: number
       price: number
       executed_at: string
       trade_direction: string | null
@@ -812,7 +815,7 @@ class KeryxAPI {
     }>
     connected: boolean
   }> {
-    return this.request(`/broker/open-position-fills?ticker=${ticker}`, undefined, false, true)
+    return this.request('/broker/open-position-fills', undefined, false, true)
   }
 
   async getPositionReconciliation(): Promise<{

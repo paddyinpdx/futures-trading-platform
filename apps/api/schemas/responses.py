@@ -699,7 +699,7 @@ class PositionReconciliationResponse(BaseModel):
 
 
 class OpenPositionFillItem(BaseModel):
-    """A fill contributing to the current IBKR open position."""
+    """A fill linked to an open/closing Keryx trade."""
 
     id: str = Field(description="Execution record UUID")
     exec_id: str = Field(description="IBKR execution ID")
@@ -708,7 +708,6 @@ class OpenPositionFillItem(BaseModel):
     ticker: str
     side: str = Field(description="BOT or SLD")
     quantity: float = Field(description="Contracts filled")
-    contributing_qty: float = Field(description="Contracts contributing to open position")
     price: float = Field(description="Fill price")
     executed_at: str = Field(description="Fill timestamp (ISO 8601)")
     # Linked Keryx trade context
@@ -717,13 +716,23 @@ class OpenPositionFillItem(BaseModel):
     trade_status: Optional[str] = Field(default=None, description="Keryx trade status")
 
 
-class OpenPositionFillsResponse(BaseModel):
-    """Fills contributing to the current IBKR open position."""
+class OpenPositionSummaryItem(BaseModel):
+    """Per-ticker IBKR position summary with mismatch detection."""
 
     ticker: str
     ibkr_quantity: int = Field(description="Net IBKR position (positive=long, negative=short)")
     ibkr_avg_cost: float = Field(description="IBKR average cost per contract")
     ibkr_unrealized_pnl: float = Field(description="IBKR unrealized P&L")
+    keryx_quantity: int = Field(description="Net quantity from open Keryx trade fills")
+    mismatch: bool = Field(description="True when IBKR and Keryx quantities disagree")
+
+
+class OpenPositionFillsResponse(BaseModel):
+    """All IBKR open positions with fills from open Keryx trades."""
+
+    positions: list[OpenPositionSummaryItem] = Field(
+        description="Per-ticker IBKR position summaries"
+    )
     fills: list[OpenPositionFillItem]
     connected: bool = Field(description="Whether IBKR Gateway is connected")
 

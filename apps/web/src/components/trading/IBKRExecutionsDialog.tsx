@@ -1,5 +1,6 @@
 import { api } from '@/api/client'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { AlertTriangle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 interface IBKRExecution {
@@ -26,7 +27,6 @@ interface OpenPositionFill {
   ticker: string
   side: string
   quantity: number
-  contributing_qty: number
   price: number
   executed_at: string
   trade_direction: string | null
@@ -34,10 +34,17 @@ interface OpenPositionFill {
   trade_status: string | null
 }
 
-interface OpenPositionData {
+interface OpenPositionSummary {
+  ticker: string
   ibkr_quantity: number
   ibkr_avg_cost: number
   ibkr_unrealized_pnl: number
+  keryx_quantity: number
+  mismatch: boolean
+}
+
+interface OpenPositionData {
+  positions: OpenPositionSummary[]
   fills: OpenPositionFill[]
 }
 
@@ -76,12 +83,6 @@ function formatDateTime(timestamp: string): string {
 function TradeLink({ fill }: { fill: OpenPositionFill }) {
   if (!fill.trade_id) return <span className='text-muted-foreground'>-</span>
 
-  const statusColor = fill.trade_status === 'closed'
-    ? 'text-red-400'
-    : fill.trade_status === 'open'
-    ? 'text-green-400'
-    : 'text-amber-400'
-
   const dir = fill.trade_direction === 'long' || fill.trade_direction === 'bullish'
     ? 'LONG'
     : fill.trade_direction === 'short' || fill.trade_direction === 'bearish'
@@ -100,7 +101,7 @@ function TradeLink({ fill }: { fill: OpenPositionFill }) {
       </span>
       {fill.trade_entry_price != null && (
         <span className='text-muted-foreground'>@ ${fill.trade_entry_price.toFixed(2)}</span>
-      )} <span className={statusColor}>({fill.trade_status})</span>
+      )}
     </span>
   )
 }
@@ -124,15 +125,13 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
         await api.syncBrokerExecutions(ticker).catch(() => {})
         const [execResponse, posResponse] = await Promise.all([
           api.getBrokerExecutions(date, ticker),
-          api.getOpenPositionFills(ticker).catch(() => null),
+          api.getOpenPositionFills().catch(() => null),
         ])
         if (!cancelled) {
           setExecutions(execResponse.executions)
-          if (posResponse && posResponse.ibkr_quantity !== 0) {
+          if (posResponse && posResponse.positions.length > 0) {
             setOpenPosition({
-              ibkr_quantity: posResponse.ibkr_quantity,
-              ibkr_avg_cost: posResponse.ibkr_avg_cost,
-              ibkr_unrealized_pnl: posResponse.ibkr_unrealized_pnl,
+              positions: posResponse.positions,
               fills: posResponse.fills,
             })
           } else {
@@ -170,87 +169,97 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className='max-w-3xl max-h-[80vh] overflow-hidden flex flex-col'>
         <DialogHeader>
-          <DialogTitle>IBKR Fills ({date})</DialogTitle>
+          <DialogTitle>IBKR Fills</DialogTitle>
         </DialogHeader>
 
         <div className='flex-1 overflow-y-auto'>
           {/* Currently Open on IBKR */}
           {openPosition && (
-            <div className='mb-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3'>
-              <div className='flex items-center gap-2 mb-2'>
-                <span className='text-amber-400 font-semibold text-sm'>Currently Open on IBKR</span>
+            <div className='mb-4'>
+              <div className='text-sm font-semibold text-muted-foreground mb-2'>
+                Currently Open on IBKR
               </div>
-              <div className='flex items-baseline gap-3 mb-3 font-mono text-sm'>
-                <span className='text-white font-semibold'>{ticker}</span>
-                <span
-                  className={openPosition.ibkr_quantity > 0 ? 'text-green-400' : 'text-red-400'}
-                >
-                  {openPosition.ibkr_quantity > 0 ? 'LONG' : 'SHORT'}{' '}
-                  {Math.abs(openPosition.ibkr_quantity)}
-                </span>
-                <span className='text-muted-foreground'>
-                  Avg ${openPosition.ibkr_avg_cost.toFixed(2)}
-                </span>
-                <span
-                  className={openPosition.ibkr_unrealized_pnl >= 0
-                    ? 'text-green-400'
-                    : 'text-red-400'}
-                >
-                  {openPosition.ibkr_unrealized_pnl >= 0 ? '+' : ''}
-                  ${openPosition.ibkr_unrealized_pnl.toFixed(2)}
-                </span>
+              {/* Position summary lines */}
+              <div className='flex flex-col gap-1 mb-3'>
+                {openPosition.positions.map((pos) => (
+                  <div key={pos.ticker} className='flex items-baseline gap-3 font-mono text-sm'>
+                    <span className='text-white font-semibold'>{pos.ticker}</span>
+                    <span
+                      className={pos.ibkr_quantity > 0 ? 'text-green-400' : 'text-red-400'}
+                    >
+                      {pos.ibkr_quantity > 0 ? 'LONG' : 'SHORT'} {Math.abs(pos.ibkr_quantity)}
+                    </span>
+                    <span className='text-muted-foreground'>
+                      Avg ${pos.ibkr_avg_cost.toFixed(2)}
+                    </span>
+                    <span
+                      className={pos.ibkr_unrealized_pnl >= 0
+                        ? 'text-green-400'
+                        : 'text-red-400'}
+                    >
+                      ${pos.ibkr_unrealized_pnl.toFixed(2)}
+                    </span>
+                    {pos.mismatch && (
+                      <span className='relative group cursor-help'>
+                        <AlertTriangle className='h-3.5 w-3.5 text-amber-400 inline' />
+                        <span className='invisible group-hover:visible absolute bottom-full left-1/2 -translate-x-1/2 mb-1 px-2 py-1 text-xs bg-popover border rounded shadow-lg whitespace-nowrap z-50'>
+                          IBKR: {Math.abs(pos.ibkr_quantity)} · Keryx open trades:{' '}
+                          {Math.abs(pos.keryx_quantity)}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
+              {/* Fills from open trades */}
               {openPosition.fills.length > 0 && (
-                <table className='w-full text-xs font-mono'>
-                  <thead>
-                    <tr className='text-left text-muted-foreground'>
-                      <th className='py-1 pr-2'>Date/Time</th>
-                      <th className='py-1 pr-2'>Side</th>
-                      <th className='py-1 pr-2 text-right'>Qty</th>
-                      <th className='py-1 pr-2 text-right'>Price</th>
-                      <th className='py-1'>Trade</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {openPosition.fills.map((fill) => (
-                      <tr key={fill.id} className='border-t border-border/30'>
-                        <td className='py-1 pr-2 text-muted-foreground whitespace-nowrap'>
-                          {formatDateTime(fill.executed_at)}
-                        </td>
-                        <td
-                          className={`py-1 pr-2 ${
-                            fill.side === 'BOT' ? 'text-green-400' : 'text-red-400'
-                          }`}
-                        >
-                          {fill.side}
-                        </td>
-                        <td className='py-1 pr-2 text-right'>
-                          {fill.contributing_qty !== fill.quantity
-                            ? (
-                              <>
-                                {fill.contributing_qty}
-                                <span className='text-muted-foreground'>/{fill.quantity}</span>
-                              </>
-                            )
-                            : fill.quantity}
-                        </td>
-                        <td className='py-1 pr-2 text-right'>${fill.price.toFixed(2)}</td>
-                        <td className='py-1'>
-                          <TradeLink fill={fill} />
-                        </td>
+                <div className='overflow-x-auto'>
+                  <table className='w-full text-sm'>
+                    <thead>
+                      <tr className='border-b text-left text-muted-foreground'>
+                        <th className='py-2 pr-3'>Ticker</th>
+                        <th className='py-2 pr-3'>Date/Time</th>
+                        <th className='py-2 pr-3'>Side</th>
+                        <th className='py-2 pr-3 text-right'>Qty</th>
+                        <th className='py-2 pr-3 text-right'>Price</th>
+                        <th className='py-2'>Trade</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className='font-mono'>
+                      {openPosition.fills.map((fill) => (
+                        <tr key={fill.id} className='border-b border-border/50'>
+                          <td className='py-1.5 pr-3 text-muted-foreground'>{fill.ticker}</td>
+                          <td className='py-1.5 pr-3 text-muted-foreground whitespace-nowrap'>
+                            {formatDateTime(fill.executed_at)}
+                          </td>
+                          <td
+                            className={`py-1.5 pr-3 ${
+                              fill.side === 'BOT' ? 'text-green-400' : 'text-red-400'
+                            }`}
+                          >
+                            {fill.side}
+                          </td>
+                          <td className='py-1.5 pr-3 text-right'>{fill.quantity}</td>
+                          <td className='py-1.5 pr-3 text-right'>${fill.price.toFixed(2)}</td>
+                          <td className='py-1.5'>
+                            <TradeLink fill={fill} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
               {openPosition.fills.length === 0 && (
                 <div className='text-xs text-muted-foreground'>
-                  Could not determine contributing fills
+                  No Keryx trade fills for open positions
                 </div>
               )}
+              <div className='border-b border-border mt-4' />
             </div>
           )}
 
+          {/* Daily fills section */}
           {loading
             ? (
               <div className='flex items-center justify-center py-8 gap-2'>
@@ -287,6 +296,9 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
             )
             : (
               <div className='overflow-x-auto'>
+                <div className='text-sm font-semibold text-muted-foreground mb-2'>
+                  Fills for {date}
+                </div>
                 <table className='w-full text-sm'>
                   <thead>
                     <tr className='border-b text-left text-muted-foreground'>

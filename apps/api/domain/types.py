@@ -841,7 +841,7 @@ class TradeExecutionIBKRRow(TypedDict, total=False):
 
 
 class OpenPositionFillDict(TypedDict):
-    """An IBKR fill contributing to the current open position, enriched with trade context."""
+    """An IBKR fill linked to an open/closing Keryx trade, enriched with trade context."""
 
     id: UUID
     trade_id: Optional[UUID]
@@ -855,7 +855,6 @@ class OpenPositionFillDict(TypedDict):
     trade_direction: Optional[str]
     trade_entry_price: Optional[Decimal]
     trade_status: Optional[str]
-    contributing_qty: float
 
 
 class PositionMismatchDict(TypedDict):
