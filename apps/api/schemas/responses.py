@@ -6,6 +6,8 @@ These provide OpenAPI documentation and type safety for response data.
 
 from typing import Any, Literal, Optional
 
+TradeDirection = Literal["long", "short"]
+
 from pydantic import BaseModel, Field
 
 
@@ -623,6 +625,9 @@ class TradeExecutionItem(BaseModel):
     commission: Optional[float] = Field(default=None, description="Commission charged")
     realized_pnl: Optional[float] = Field(default=None, description="Realized P&L")
     executed_at: str = Field(description="Fill timestamp (ISO 8601)")
+    trade_direction: Optional[TradeDirection] = Field(
+        default=None, description="Linked trade direction (long/short), null if unlinked"
+    )
 
 
 class TradeExecutionsResponse(BaseModel):

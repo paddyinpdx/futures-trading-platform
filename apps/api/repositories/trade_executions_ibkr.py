@@ -169,14 +169,16 @@ class TradeExecutionIBKRRepository(BaseRepository):
         """Get all executions for a date (in PT), filtered by ticker."""
         rows = await self.fetch(
             f"""
-            SELECT id, trade_id, exec_id, order_id, perm_id, acct_number,
-                   ticker, side, quantity, price, avg_price, cum_qty,
-                   exchange, order_ref, commission, commission_currency,
-                   realized_pnl, executed_at, created_at
-            FROM trade_executions_ibkr
-            WHERE DATE(executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
-              AND ticker = $2
-            ORDER BY executed_at ASC
+            SELECT e.id, e.trade_id, e.exec_id, e.order_id, e.perm_id, e.acct_number,
+                   e.ticker, e.side, e.quantity, e.price, e.avg_price, e.cum_qty,
+                   e.exchange, e.order_ref, e.commission, e.commission_currency,
+                   e.realized_pnl, e.executed_at, e.created_at,
+                   t.direction AS trade_direction
+            FROM trade_executions_ibkr e
+            LEFT JOIN trades t ON e.trade_id = t.id
+            WHERE DATE(e.executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
+              AND e.ticker = $2
+            ORDER BY e.executed_at ASC
             """,
             target_date,
             ticker,

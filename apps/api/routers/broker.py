@@ -215,6 +215,7 @@ async def get_broker_executions(
                 "commission": float(commission) if commission is not None else None,
                 "realized_pnl": float(realized_pnl) if realized_pnl is not None else None,
                 "executed_at": ex["executed_at"].isoformat(),
+                "trade_direction": ex.get("trade_direction"),
             }
         )
 

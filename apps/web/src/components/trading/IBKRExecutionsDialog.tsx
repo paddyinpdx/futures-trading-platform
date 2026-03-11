@@ -17,6 +17,7 @@ interface IBKRExecution {
   commission: number | null
   realized_pnl: number | null
   executed_at: string
+  trade_direction: string | null
 }
 
 interface OpenPositionFill {
@@ -78,6 +79,12 @@ function formatDateTime(timestamp: string): string {
     hour12: true,
   })
   return `${date} ${time}`
+}
+
+function isEntryFill(ex: IBKRExecution): boolean {
+  if (!ex.trade_direction) return ex.side === 'BOT'
+  const isLong = ex.trade_direction === 'long' || ex.trade_direction === 'bullish'
+  return isLong ? ex.side === 'BOT' : ex.side === 'SLD'
 }
 
 function TradeLink({ fill }: { fill: OpenPositionFill }) {
@@ -335,14 +342,14 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
                         </td>
                         <td
                           className={`py-1.5 pr-3 text-right ${
-                            ex.side === 'BOT'
+                            isEntryFill(ex)
                               ? 'text-muted-foreground'
                               : ex.realized_pnl != null
                               ? ex.realized_pnl >= 0 ? 'text-green-400' : 'text-red-400'
                               : ''
                           }`}
                         >
-                          {ex.side === 'BOT'
+                          {isEntryFill(ex)
                             ? 'N/A'
                             : ex.realized_pnl != null
                             ? `$${ex.realized_pnl.toFixed(2)}`

@@ -767,6 +767,7 @@ class KeryxAPI {
       commission: number | null
       realized_pnl: number | null
       executed_at: string
+      trade_direction: string | null
     }>
     count: number
   }> {
