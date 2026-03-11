@@ -458,7 +458,7 @@ export function PositionCard({
                     </div>
                     {position.stop_level && (
                       <div className='text-xs text-right'>
-                        <span className='text-green-600'>
+                        <span className='text-red-500'>
                           {formatLevelDisplayName(position.stop_level)}
                         </span>
                       </div>
@@ -540,9 +540,9 @@ export function PositionCard({
                         </button>
                       )}
                     </div>
-                    {!isClosed && position.stop_level && (
+                    {position.stop_level && (
                       <div className='text-sm text-right'>
-                        <span className='text-green-600'>
+                        <span className='text-red-500'>
                           {formatLevelDisplayName(position.stop_level)}
                         </span>
                       </div>

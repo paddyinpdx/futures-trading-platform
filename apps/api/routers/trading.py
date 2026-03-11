@@ -957,7 +957,7 @@ async def update_trade_price_stop_loss(
     old_price = sl_dict.get("price") if isinstance(sl_dict, dict) else None
     old_value: Optional[float] = float(old_price) if isinstance(old_price, (int, float)) else None
 
-    updated = await repos.trades.update_trade_stop_price(trade_uuid, new_price)
+    updated = await repos.trades.update_trade_stop_price(trade_uuid, new_price, body.stop_level)
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)

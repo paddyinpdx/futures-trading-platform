@@ -1,7 +1,8 @@
 """
 Unit tests for TradeExecutionIBKRRepository.
 
-Tests upsert, update_commission, get_by_trade_id, and get_by_date
+Tests upsert, update_commission, get_by_trade_id, get_by_date,
+get_open_position_fills, and related TradeRepository methods
 using testcontainers with auto-rollback transactions.
 """
 
@@ -1632,3 +1633,368 @@ class TestMultiFillReconciliationScenario:
         expected_total_pnl_dollars = (pnl_251 * 2 * 9) + (pnl_252 * 2 * 3)
         expected_pnl_points = expected_total_pnl_dollars / (2 * 12)
         assert float(result["pnl_points"]) == pytest.approx(expected_pnl_points, abs=0.01)
+
+
+# =============================================================================
+# Tests: get_open_position_fills
+# =============================================================================
+
+
+class TestGetOpenPositionFills:
+    """Tests for TradeExecutionIBKRRepository.get_open_position_fills().
+
+    This method identifies which historical fills contribute to the current
+    IBKR open position by walking backward through all fills for a ticker.
+    """
+
+    @pytest.mark.asyncio
+    async def test_simple_long_position(self, db):
+        """Single BOT fill → returns it as the contributing fill."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="bot-001",
+                order_id=10,
+                ticker="MES",
+                side="BOT",
+                quantity=2.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 2)
+
+        assert len(fills) == 1
+        assert fills[0]["side"] == "BOT"
+        assert float(fills[0]["quantity"]) == 2.0
+        assert fills[0]["contributing_qty"] == 2.0
+        assert fills[0]["trade_direction"] == "long"
+        assert fills[0]["trade_status"] == "open"
+
+    @pytest.mark.asyncio
+    async def test_simple_short_position(self, db):
+        """Single SLD fill → returns it for a short position."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db, direction="short"))
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="sld-001",
+                order_id=20,
+                ticker="MES",
+                side="SLD",
+                quantity=3.0,
+                price=6100.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", -3)
+
+        assert len(fills) == 1
+        assert fills[0]["side"] == "SLD"
+        assert fills[0]["contributing_qty"] == 3.0
+
+    @pytest.mark.asyncio
+    async def test_mixed_fills_long_position(self, db):
+        """BOT 5, SLD 2 → net long 3, BOT fill contributes all 5 (covers the 2 closed + 3 open)."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+
+        # BOT 5
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="bot-mix-1",
+                order_id=30,
+                ticker="MES",
+                side="BOT",
+                quantity=5.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 14, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+        # SLD 2
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="sld-mix-1",
+                order_id=31,
+                ticker="MES",
+                side="SLD",
+                quantity=2.0,
+                price=6010.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 3)
+
+        assert len(fills) == 1
+        assert fills[0]["side"] == "BOT"
+        # contributing_qty = 5 because the backward walk accounts for the
+        # SLD 2 by requiring 5 BOT contracts (3 net + 2 closed)
+        assert fills[0]["contributing_qty"] == 5.0
+
+    @pytest.mark.asyncio
+    async def test_multiple_bot_fills_contributing(self, db):
+        """Two BOT fills with no SLD → both contribute fully."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(await insert_test_trade(db))
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="bot-multi-1",
+                order_id=40,
+                ticker="MES",
+                side="BOT",
+                quantity=2.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 14, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="bot-multi-2",
+                order_id=41,
+                ticker="MES",
+                side="BOT",
+                quantity=1.0,
+                price=6005.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 3)
+
+        assert len(fills) == 2
+        # Returned in chronological order
+        assert fills[0]["contributing_qty"] == 2.0
+        assert fills[1]["contributing_qty"] == 1.0
+
+    @pytest.mark.asyncio
+    async def test_partial_fill_attribution(self, db):
+        """BOT 5, SLD 3 → net long 2, BOT contributes all 5 (covers 3 closed + 2 open)."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="bot-partial-1",
+                order_id=50,
+                ticker="MES",
+                side="BOT",
+                quantity=5.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 14, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="sld-partial-1",
+                order_id=51,
+                ticker="MES",
+                side="SLD",
+                quantity=3.0,
+                price=6010.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 2)
+
+        assert len(fills) == 1
+        # contributing_qty = 5 because backward walk needs 2 net + 3 SLD = 5 BOT
+        assert fills[0]["contributing_qty"] == 5.0
+        assert float(fills[0]["quantity"]) == 5.0
+
+    @pytest.mark.asyncio
+    async def test_zero_net_position_returns_empty(self, db):
+        """ibkr_net_qty=0 → returns empty list without querying."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        fills = await repo.get_open_position_fills("MES", 0)
+        assert fills == []
+
+    @pytest.mark.asyncio
+    async def test_no_fills_returns_empty(self, db):
+        """No fills for ticker → returns empty list."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        fills = await repo.get_open_position_fills("MES", 2)
+        assert fills == []
+
+    @pytest.mark.asyncio
+    async def test_fills_enriched_with_trade_context(self, db):
+        """Fills include trade_direction, trade_entry_price, trade_status from linked trade."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(
+            await insert_test_trade(db, direction="long", entry_price=6000.0, status="open")
+        )
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="ctx-001",
+                order_id=60,
+                ticker="MES",
+                side="BOT",
+                quantity=1.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 1)
+
+        assert len(fills) == 1
+        assert fills[0]["trade_direction"] == "long"
+        assert float(fills[0]["trade_entry_price"]) == 6000.0
+        assert fills[0]["trade_status"] == "open"
+
+    @pytest.mark.asyncio
+    async def test_orphaned_fill_has_null_trade_context(self, db):
+        """Fill with no trade_id → trade context fields are None."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=None,
+                exec_id="orphan-pos-1",
+                order_id=70,
+                ticker="MES",
+                side="BOT",
+                quantity=1.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 1)
+
+        assert len(fills) == 1
+        assert fills[0]["trade_direction"] is None
+        assert fills[0]["trade_entry_price"] is None
+        assert fills[0]["trade_status"] is None
+
+    @pytest.mark.asyncio
+    async def test_filters_by_ticker(self, db):
+        """Only fills for the requested ticker are considered."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        # MES fill
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="mes-fill",
+                order_id=80,
+                ticker="MES",
+                side="BOT",
+                quantity=2.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+        # MNQ fill — should not appear in MES query
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="mnq-fill",
+                order_id=81,
+                ticker="MNQ",
+                side="BOT",
+                quantity=3.0,
+                price=24900.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        mes_fills = await repo.get_open_position_fills("MES", 2)
+        assert len(mes_fills) == 1
+        assert mes_fills[0]["ticker"] == "MES"
+
+        mnq_fills = await repo.get_open_position_fills("MNQ", 3)
+        assert len(mnq_fills) == 1
+        assert mnq_fills[0]["ticker"] == "MNQ"
+
+    @pytest.mark.asyncio
+    async def test_complex_sequence_bot_sld_bot(self, db):
+        """BOT 3, SLD 3, BOT 2 → net long 2, only last BOT contributes."""
+        repo = TradeExecutionIBKRRepository(db)
+
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="seq-bot-1",
+                order_id=90,
+                ticker="MES",
+                side="BOT",
+                quantity=3.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 14, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="seq-sld-1",
+                order_id=91,
+                ticker="MES",
+                side="SLD",
+                quantity=3.0,
+                price=6010.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+        await repo.upsert(
+            _make_execution_data(
+                exec_id="seq-bot-2",
+                order_id=92,
+                ticker="MES",
+                side="BOT",
+                quantity=2.0,
+                price=5990.00,
+                executed_at=datetime(2026, 3, 10, 16, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 2)
+
+        assert len(fills) == 1
+        assert fills[0]["exec_id"] == "seq-bot-2"
+        assert fills[0]["contributing_qty"] == 2.0
+
+    @pytest.mark.asyncio
+    async def test_closed_trade_fill_still_returned(self, db):
+        """Fill linked to a closed trade still shows with trade_status='closed'."""
+        repo = TradeExecutionIBKRRepository(db)
+        trade_id = UUID(
+            await insert_test_trade(
+                db,
+                direction="long",
+                entry_price=6000.0,
+                status="closed",
+                pnl_points=10.0,
+                closed_at=datetime(2026, 3, 10, 16, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        await repo.upsert(
+            _make_execution_data(
+                trade_id=trade_id,
+                exec_id="closed-fill",
+                order_id=100,
+                ticker="MES",
+                side="BOT",
+                quantity=1.0,
+                price=6000.00,
+                executed_at=datetime(2026, 3, 10, 15, 0, 0, tzinfo=timezone.utc),
+            )
+        )
+
+        fills = await repo.get_open_position_fills("MES", 1)
+
+        assert len(fills) == 1
+        assert fills[0]["trade_status"] == "closed"

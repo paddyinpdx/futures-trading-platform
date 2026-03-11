@@ -698,6 +698,36 @@ class PositionReconciliationResponse(BaseModel):
     connected: bool = Field(description="Whether IBKR Gateway is connected")
 
 
+class OpenPositionFillItem(BaseModel):
+    """A fill contributing to the current IBKR open position."""
+
+    id: str = Field(description="Execution record UUID")
+    exec_id: str = Field(description="IBKR execution ID")
+    order_id: int = Field(description="IBKR order ID")
+    trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
+    ticker: str
+    side: str = Field(description="BOT or SLD")
+    quantity: float = Field(description="Contracts filled")
+    contributing_qty: float = Field(description="Contracts contributing to open position")
+    price: float = Field(description="Fill price")
+    executed_at: str = Field(description="Fill timestamp (ISO 8601)")
+    # Linked Keryx trade context
+    trade_direction: Optional[str] = Field(default=None, description="Keryx trade direction")
+    trade_entry_price: Optional[float] = Field(default=None, description="Keryx trade entry price")
+    trade_status: Optional[str] = Field(default=None, description="Keryx trade status")
+
+
+class OpenPositionFillsResponse(BaseModel):
+    """Fills contributing to the current IBKR open position."""
+
+    ticker: str
+    ibkr_quantity: int = Field(description="Net IBKR position (positive=long, negative=short)")
+    ibkr_avg_cost: float = Field(description="IBKR average cost per contract")
+    ibkr_unrealized_pnl: float = Field(description="IBKR unrealized P&L")
+    fills: list[OpenPositionFillItem]
+    connected: bool = Field(description="Whether IBKR Gateway is connected")
+
+
 # --- Position Responses ---
 
 

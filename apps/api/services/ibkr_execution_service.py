@@ -234,6 +234,10 @@ class IBKRExecutionService:
                             f"Stop fill on open trade {trade_id} (race): "
                             f"cumQty={cum_qty}/{remaining}, vwap={vwap:.2f}"
                         )
+                        # Stash exit reason before finalize_close reads it
+                        await self._trade_repo.set_closing(
+                            trade_id, datetime.now(timezone.utc), "stop_loss"
+                        )
                         await self._finalize_callback(trade_id, vwap)
                 elif is_exit:
                     # Partial close fill — reconcile using order VWAP

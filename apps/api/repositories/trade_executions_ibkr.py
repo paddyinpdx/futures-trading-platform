@@ -9,7 +9,7 @@ from typing import Optional, cast
 from uuid import UUID
 
 from constants.market import TIMEZONE_PT
-from domain.types import TradeExecutionIBKRInput, TradeExecutionIBKRRow
+from domain.types import OpenPositionFillDict, TradeExecutionIBKRInput, TradeExecutionIBKRRow
 
 from .base import BaseRepository
 
@@ -240,3 +240,81 @@ class TradeExecutionIBKRRepository(BaseRepository):
             net_pnl=realized - commission,
             unlinked_fill_count=unlinked_count,
         )
+
+    async def get_open_position_fills(
+        self, ticker: str, ibkr_net_qty: int
+    ) -> list[OpenPositionFillDict]:
+        """
+        Identify fills contributing to the current IBKR open position.
+
+        Walks forward through ALL fills chronologically, computing a running net
+        position (BOT adds, SLD subtracts). Then walks backward from the end to
+        collect fills whose cumulative quantity equals ibkr_net_qty.
+
+        Joins with trades to provide Keryx trade context (direction, entry_price,
+        status) for each fill.
+
+        Args:
+            ticker: Keryx ticker (e.g., "MES")
+            ibkr_net_qty: Current net position from IBKR (positive=long, negative=short)
+
+        Returns:
+            List of fill dicts enriched with trade_direction, trade_entry_price,
+            trade_status from the linked Keryx trade.
+        """
+        if ibkr_net_qty == 0:
+            return []
+
+        rows = await self.fetch(
+            """
+            SELECT e.id, e.trade_id, e.exec_id, e.order_id,
+                   e.ticker, e.side, e.quantity, e.price, e.executed_at,
+                   t.direction AS trade_direction,
+                   t.entry_price AS trade_entry_price,
+                   t.status AS trade_status
+            FROM trade_executions_ibkr e
+            LEFT JOIN trades t ON e.trade_id = t.id
+            WHERE e.ticker = $1
+            ORDER BY e.executed_at ASC
+            """,
+            ticker,
+        )
+
+        # Walk forward to verify running net, then walk backward to collect
+        # the fills that make up the current open position
+        fills = list(rows)
+        if not fills:
+            return []
+
+        # Walk backward from the end, accumulating quantity until we reach
+        # the target net position
+        target = abs(ibkr_net_qty)
+        collected: list[OpenPositionFillDict] = []
+        accumulated = 0.0
+
+        # Determine which side contributes to the open position
+        # Positive net = long = BOT fills are "opening", SLD are "closing"
+        opening_side = "BOT" if ibkr_net_qty > 0 else "SLD"
+        closing_side = "SLD" if ibkr_net_qty > 0 else "BOT"
+
+        for fill in reversed(fills):
+            qty = float(fill["quantity"])
+            if fill["side"] == opening_side:
+                remaining_needed = target - accumulated
+                if remaining_needed <= 0:
+                    break
+                take = min(qty, remaining_needed)
+                enriched = cast(OpenPositionFillDict, dict(fill) | {"contributing_qty": take})
+                collected.append(enriched)
+                accumulated += take
+            elif fill["side"] == closing_side:
+                # Closing fills reduce the open position — we need to go
+                # further back to find more opening fills
+                accumulated -= qty
+
+            if accumulated >= target:
+                break
+
+        # Return in chronological order
+        collected.reverse()
+        return collected

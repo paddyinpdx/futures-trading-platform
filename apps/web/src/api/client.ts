@@ -343,10 +343,14 @@ class KeryxAPI {
     toast.success('Exit conditions updated')
   }
 
-  async updatePriceStopLoss(tradeId: string, priceStopLoss: number | null): Promise<void> {
+  async updatePriceStopLoss(
+    tradeId: string,
+    priceStopLoss: number | null,
+    stopLevel?: string,
+  ): Promise<void> {
     await this.request(`/trades/${tradeId}/price-stop-loss`, {
       method: 'PATCH',
-      body: JSON.stringify({ price_stop_loss: priceStopLoss }),
+      body: JSON.stringify({ price_stop_loss: priceStopLoss, stop_level: stopLevel ?? null }),
     }, true)
     if (priceStopLoss !== null) {
       toast.success(`Stop loss set to $${priceStopLoss.toFixed(2)}`)
@@ -784,6 +788,31 @@ class KeryxAPI {
     connected: boolean
   }> {
     return this.request('/broker/positions', undefined, false, true)
+  }
+
+  async getOpenPositionFills(ticker: string): Promise<{
+    ticker: string
+    ibkr_quantity: number
+    ibkr_avg_cost: number
+    ibkr_unrealized_pnl: number
+    fills: Array<{
+      id: string
+      exec_id: string
+      order_id: number
+      trade_id: string | null
+      ticker: string
+      side: string
+      quantity: number
+      contributing_qty: number
+      price: number
+      executed_at: string
+      trade_direction: string | null
+      trade_entry_price: number | null
+      trade_status: string | null
+    }>
+    connected: boolean
+  }> {
+    return this.request(`/broker/open-position-fills?ticker=${ticker}`, undefined, false, true)
   }
 
   async getPositionReconciliation(): Promise<{

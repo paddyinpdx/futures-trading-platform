@@ -840,6 +840,24 @@ class TradeExecutionIBKRRow(TypedDict, total=False):
     created_at: Optional[datetime]
 
 
+class OpenPositionFillDict(TypedDict):
+    """An IBKR fill contributing to the current open position, enriched with trade context."""
+
+    id: UUID
+    trade_id: Optional[UUID]
+    exec_id: str
+    order_id: int
+    ticker: str
+    side: str
+    quantity: Decimal
+    price: Decimal
+    executed_at: datetime
+    trade_direction: Optional[str]
+    trade_entry_price: Optional[Decimal]
+    trade_status: Optional[str]
+    contributing_qty: float
+
+
 class PositionMismatchDict(TypedDict):
     """A mismatch between IBKR and Keryx position for a ticker."""
 

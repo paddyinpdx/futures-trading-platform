@@ -922,10 +922,10 @@ class TradeRepository(BaseRepository):
         return cast(TradeRow, row) if row else None
 
     async def update_trade_stop_price(
-        self, trade_id: UUID, stop_price: float
+        self, trade_id: UUID, stop_price: float, stop_level: Optional[str] = None
     ) -> Optional[TradeRow]:
         """
-        Update a trade's stop_loss.price in exit_settings JSONB.
+        Update a trade's stop_loss.price and optional level in exit_settings JSONB.
 
         Does NOT reset tighter_stop_triggered — if tighter stop already fired
         and the trade is still in profit past the trigger threshold, resetting
@@ -935,25 +935,47 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID
             stop_price: Absolute stop loss price
+            stop_level: Optional level/zone name (e.g., 'D21EMA')
 
         Returns:
             Updated trade row
         """
-        query = """
-            UPDATE trades
-            SET exit_settings = jsonb_set(
-                jsonb_set(
-                    COALESCE(exit_settings, '{}'),
-                    '{stop_loss}',
-                    COALESCE(exit_settings->'stop_loss', '{}')
-                ),
-                '{stop_loss,price}',
-                to_jsonb($1::numeric)
-            )
-            WHERE id = $2
-            RETURNING *
-        """
-        row = await self.fetchrow(query, stop_price, trade_id)
+        if stop_level:
+            query = """
+                UPDATE trades
+                SET exit_settings = jsonb_set(
+                    jsonb_set(
+                        jsonb_set(
+                            COALESCE(exit_settings, '{}'),
+                            '{stop_loss}',
+                            COALESCE(exit_settings->'stop_loss', '{}')
+                        ),
+                        '{stop_loss,price}',
+                        to_jsonb($1::numeric)
+                    ),
+                    '{stop_loss,level}',
+                    to_jsonb($3::text)
+                )
+                WHERE id = $2
+                RETURNING *
+            """
+            row = await self.fetchrow(query, stop_price, trade_id, stop_level)
+        else:
+            query = """
+                UPDATE trades
+                SET exit_settings = jsonb_set(
+                    jsonb_set(
+                        COALESCE(exit_settings, '{}'),
+                        '{stop_loss}',
+                        COALESCE(exit_settings->'stop_loss', '{}') - 'level'
+                    ),
+                    '{stop_loss,price}',
+                    to_jsonb($1::numeric)
+                )
+                WHERE id = $2
+                RETURNING *
+            """
+            row = await self.fetchrow(query, stop_price, trade_id)
         return cast(TradeRow, row) if row else None
 
     async def update_broker_order_ids(
@@ -1456,8 +1478,12 @@ class TradeRepository(BaseRepository):
                     sl = exit_settings.get("stop_loss")
                     if isinstance(sl, dict):
                         sl["price"] = stop_price
+                        sl["level"] = "auto_tightened"
                     else:
-                        exit_settings["stop_loss"] = {"price": stop_price}
+                        exit_settings["stop_loss"] = {
+                            "price": stop_price,
+                            "level": "auto_tightened",
+                        }
             return
 
         await self.execute(
@@ -1466,12 +1492,16 @@ class TradeRepository(BaseRepository):
             SET tighter_stop_triggered = TRUE,
                 exit_settings = jsonb_set(
                     jsonb_set(
-                        COALESCE(exit_settings, '{}'),
-                        '{stop_loss}',
-                        COALESCE(exit_settings->'stop_loss', '{}')
+                        jsonb_set(
+                            COALESCE(exit_settings, '{}'),
+                            '{stop_loss}',
+                            COALESCE(exit_settings->'stop_loss', '{}')
+                        ),
+                        '{stop_loss,price}',
+                        to_jsonb($2::numeric)
                     ),
-                    '{stop_loss,price}',
-                    to_jsonb($2::numeric)
+                    '{stop_loss,level}',
+                    '"auto_tightened"'::jsonb
                 )
             WHERE id = $1
             """,

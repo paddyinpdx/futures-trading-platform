@@ -47,6 +47,9 @@ class PriceStopLossUpdate(BaseModel):
     """Update price-based stop loss."""
 
     price_stop_loss: Decimal
+    stop_level: Optional[str] = Field(
+        default=None, description="Level/zone name for the stop loss (e.g., 'D21EMA')"
+    )
 
 
 class PendingTradeUpdate(BaseModel):

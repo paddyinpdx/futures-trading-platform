@@ -45,6 +45,7 @@ def service(mock_db):
     svc._trade_repo.get_trade_by_id = AsyncMock()
     svc._trade_repo.reconcile_exit_by_order_id = AsyncMock()
     svc._trade_repo.recalculate_trade_pnl = AsyncMock()
+    svc._trade_repo.set_closing = AsyncMock()
     # Keep old methods as mocks for assert_not_called checks
     svc._trade_repo.reconcile_exit_price = AsyncMock()
     svc._trade_repo.reconcile_latest_partial_exit = AsyncMock()
@@ -388,12 +389,13 @@ class TestReconcileOpenStop:
 
     @pytest.mark.asyncio
     async def test_stop_fill_finalizes(self, service):
-        """Open trade with stop fill → finalize called with VWAP."""
+        """Open trade with stop fill → set_closing('stop_loss') then finalize with VWAP."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+
         service._exec_repo.get_order_vwap = AsyncMock(
             return_value={"vwap": 6035.25, "total_qty": 1.0}
         )
@@ -402,6 +404,10 @@ class TestReconcileOpenStop:
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
 
+        # set_closing stashes exit reason before finalize reads it
+        service._trade_repo.set_closing.assert_called_once()
+        assert service._trade_repo.set_closing.call_args[0][0] == trade_id
+        assert service._trade_repo.set_closing.call_args[0][2] == "stop_loss"
         finalize.assert_called_once_with(trade_id, 6035.25)
         service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
 
@@ -413,6 +419,7 @@ class TestReconcileOpenStop:
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+
         service._exec_repo.get_order_vwap = AsyncMock(return_value=None)
         finalize = AsyncMock()
         service.set_finalize_callback(finalize)
@@ -423,7 +430,7 @@ class TestReconcileOpenStop:
 
     @pytest.mark.asyncio
     async def test_stop_partial_fill_does_not_finalize(self, service):
-        """Open trade, cumQty < remaining → no finalize."""
+        """Open trade, cumQty < remaining → no set_closing, no finalize."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=3
@@ -434,16 +441,18 @@ class TestReconcileOpenStop:
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
 
+        service._trade_repo.set_closing.assert_not_called()
         finalize.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_stop_fill_multi_contract(self, service):
-        """Open trade, cumQty=3, remaining=3 → finalize."""
+        """Open trade, cumQty=3, remaining=3 → set_closing then finalize."""
         trade_id = uuid4()
         trade = make_trade_row(
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=3
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+
         service._exec_repo.get_order_vwap = AsyncMock(
             return_value={"vwap": 6035.50, "total_qty": 3.0}
         )
@@ -452,6 +461,8 @@ class TestReconcileOpenStop:
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=3.0, avg_price=6035.50)
 
+        service._trade_repo.set_closing.assert_called_once()
+        assert service._trade_repo.set_closing.call_args[0][2] == "stop_loss"
         finalize.assert_called_once_with(trade_id, 6035.50)
 
     @pytest.mark.asyncio
@@ -462,6 +473,7 @@ class TestReconcileOpenStop:
             trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
         )
         service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+
         # No finalize callback set
 
         await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.00)
@@ -876,3 +888,65 @@ class TestReconcileExitFillEdgeCases:
 
         finalize.assert_not_called()
         service._trade_repo.reconcile_exit_by_order_id.assert_not_called()
+
+
+# =============================================================================
+# Open trades — stop fill race condition: set_closing before finalize
+# =============================================================================
+
+
+class TestReconcileOpenStopSetClosing:
+    """Additional set_closing tests for the stop fill race condition fix.
+
+    Regression: IBKR stop fills arrive before TradeMonitoringService calls
+    set_closing(), leaving closing_exit_reason NULL → 'Unknown' exit reason.
+    The fix stashes the exit reason via set_closing before finalize_close reads it.
+
+    Core set_closing assertions are merged into TestReconcileOpenStop above.
+    These tests cover timestamp correctness and exit-order exclusion.
+    """
+
+    @pytest.mark.asyncio
+    async def test_set_closing_called_with_utc_timestamp(self, service):
+        """set_closing receives a UTC datetime (not naive)."""
+        trade_id = uuid4()
+        trade = make_trade_row(
+            trade_id=trade_id, status="open", stop_order_id="101", remaining_quantity=1
+        )
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6035.25, "total_qty": 1.0}
+        )
+        finalize = AsyncMock()
+        service.set_finalize_callback(finalize)
+
+        await service._reconcile_exit_fill(trade_id, 101, 6035.00, cum_qty=1.0, avg_price=6035.25)
+
+        call_args = service._trade_repo.set_closing.call_args
+        ts = call_args[0][1]
+        from datetime import timezone
+
+        assert ts.tzinfo is not None
+        assert ts.tzinfo == timezone.utc
+
+    @pytest.mark.asyncio
+    async def test_set_closing_not_called_for_exit_order(self, service):
+        """Exit order fill on open trade → reconcile, not set_closing/finalize."""
+        trade_id = uuid4()
+        trade = make_trade_row(
+            trade_id=trade_id, status="open", exit_order_ids=["200"], remaining_quantity=1
+        )
+        service._trade_repo.get_trade_by_id = AsyncMock(return_value=trade)
+
+        service._exec_repo.get_order_vwap = AsyncMock(
+            return_value={"vwap": 6764.25, "total_qty": 2.0}
+        )
+        service._trade_repo.reconcile_exit_by_order_id = AsyncMock(return_value=Decimal("6764.00"))
+        finalize = AsyncMock()
+        service.set_finalize_callback(finalize)
+
+        await service._reconcile_exit_fill(trade_id, 200, 6764.25, cum_qty=2.0, avg_price=6764.25)
+
+        service._trade_repo.set_closing.assert_not_called()
+        finalize.assert_not_called()

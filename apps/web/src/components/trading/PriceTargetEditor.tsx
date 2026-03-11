@@ -190,8 +190,9 @@ export function PriceTargetEditor({
   initialTargets,
 }: PriceTargetEditorProps) {
   const [mode, setMode] = useState<'target' | 'stop'>(initialMode)
-  // Stop mode still uses single-select
+  // Stop mode still uses single-select; track source to avoid dual green dots
   const [selectedValue, setSelectedValue] = useState<number | null>(null)
+  const [selectedSource, setSelectedSource] = useState<'level' | 'custom' | null>(null)
   const [customPrice, setCustomPrice] = useState('')
   const [levels, setLevels] = useState<Level[]>([])
   const [zones, setZones] = useState<Zone[]>([])
@@ -703,29 +704,29 @@ export function PriceTargetEditor({
           alert(validationError)
           return
         }
+        // Resolve the level/zone name for the selected stop price
+        const matchedLevel = relevantLevels.find(l => l.price === price)
+        const matchedZone = !matchedLevel
+          ? relevantZones.find(z => nearestZoneEdge(z, openPrice).price === price)
+          : undefined
+        let stopLevel: string | undefined
+        let stopDisplayName: string | undefined
+        if (matchedLevel) {
+          stopLevel = matchedLevel.name
+          stopDisplayName = matchedLevel.display_name || matchedLevel.name
+        } else if (matchedZone) {
+          const { edge } = nearestZoneEdge(matchedZone, openPrice)
+          const dir = matchedZone.direction.charAt(0).toUpperCase()
+            + matchedZone.direction.slice(1)
+          stopLevel = `fvg_${matchedZone.direction}_${edge}`
+          stopDisplayName = `${dir} Zone ${edge.charAt(0).toUpperCase() + edge.slice(1)}`
+        }
         if (onSelect) {
-          // Resolve the level/zone name for the selected stop price
-          const matchedLevel = relevantLevels.find(l => l.price === price)
-          const matchedZone = !matchedLevel
-            ? relevantZones.find(z => nearestZoneEdge(z, openPrice).price === price)
-            : undefined
-          let stopLevel: string | undefined
-          let stopDisplayName: string | undefined
-          if (matchedLevel) {
-            stopLevel = matchedLevel.name
-            stopDisplayName = matchedLevel.display_name || matchedLevel.name
-          } else if (matchedZone) {
-            const { edge } = nearestZoneEdge(matchedZone, openPrice)
-            const dir = matchedZone.direction.charAt(0).toUpperCase()
-              + matchedZone.direction.slice(1)
-            stopLevel = `fvg_${matchedZone.direction}_${edge}`
-            stopDisplayName = `${dir} Zone ${edge.charAt(0).toUpperCase() + edge.slice(1)}`
-          }
           onSelect({ stopPrice: price, stopLevel, stopDisplayName })
           onClose()
           return
         }
-        await api.updatePriceStopLoss(tradeId!, price)
+        await api.updatePriceStopLoss(tradeId!, price, stopLevel)
         onUpdate?.()
         onClose()
         return
@@ -852,7 +853,7 @@ export function PriceTargetEditor({
                 {relevantLevels.map((level, idx) => {
                   const selected = mode === 'target'
                     ? isLevelSelected(level.name, level.price)
-                    : selectedValue === level.price
+                    : selectedSource === 'level' && selectedValue === level.price
                   const targetNum = mode === 'target'
                     ? getTargetNumber(level.name, level.price)
                     : null
@@ -895,6 +896,7 @@ export function PriceTargetEditor({
                               return
                             }
                             setSelectedValue(level.price)
+                            setSelectedSource('level')
                           }
                         }}
                         disabled={atMax}
@@ -1007,64 +1009,70 @@ export function PriceTargetEditor({
             : (
               <div>
                 <h3 className='text-sm font-semibold mb-3'>Custom Stop</h3>
-                <button
-                  onClick={() => {
-                    const price = parseFloat(customPrice)
-                    if (!isNaN(price) && price > 0) {
-                      const err = validatePrice(price)
-                      if (err) {
-                        alert(err)
-                        return
+                <div className='flex gap-0'>
+                  {/* Spacer to match cluster bar width on level cards */}
+                  <div className='w-1 shrink-0' />
+                  <button
+                    onClick={() => {
+                      const price = parseFloat(customPrice)
+                      if (!isNaN(price) && price > 0) {
+                        const err = validatePrice(price)
+                        if (err) {
+                          alert(err)
+                          return
+                        }
+                        setSelectedValue(price)
+                        setSelectedSource('custom')
                       }
-                      setSelectedValue(price)
-                    }
-                  }}
-                  disabled={!customPrice || isNaN(parseFloat(customPrice))}
-                  className={`w-full flex items-center justify-between p-3 rounded-lg border-2 transition-all ${
-                    selectedValue != null && selectedValue === parseFloat(customPrice || '0')
-                      ? 'border-primary bg-primary/5'
-                      : !customPrice
-                      ? 'border-border opacity-40 cursor-not-allowed'
-                      : 'border-border hover:border-primary/50 hover:bg-muted/50'
-                  }`}
-                >
-                  <div className='flex items-center gap-3'>
-                    <SelectionDotSlot
-                      selected={selectedValue != null
-                        && selectedValue === parseFloat(customPrice || '0')}
-                    />
-                    <div className='text-left'>
-                      <div className='font-medium'>Custom Price</div>
-                      <div className='text-xs text-muted-foreground'>
-                        Enter a specific stop price
+                    }}
+                    disabled={!customPrice || isNaN(parseFloat(customPrice))}
+                    style={{ paddingLeft: 20, paddingRight: 20 }}
+                    className={`flex-1 flex items-center justify-between py-3 rounded-lg border-2 transition-all ${
+                      selectedSource === 'custom' && selectedValue != null
+                        ? 'border-primary bg-primary/5'
+                        : !customPrice
+                        ? 'border-border opacity-40 cursor-not-allowed'
+                        : 'border-border hover:border-primary/50 hover:bg-muted/50'
+                    }`}
+                  >
+                    <div className='flex items-center gap-3'>
+                      <SelectionDotSlot
+                        selected={selectedSource === 'custom' && selectedValue != null}
+                      />
+                      <div className='text-left'>
+                        <div className='font-medium'>Custom Price</div>
+                        <div className='text-xs text-muted-foreground'>
+                          Enter a specific stop price
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className='flex items-center gap-2' onClick={e => e.stopPropagation()}>
-                    <span className='text-sm text-muted-foreground'>$</span>
-                    <input
-                      type='number'
-                      step='0.25'
-                      value={customPrice}
-                      onChange={(e) => setCustomPrice(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          const price = parseFloat(customPrice)
-                          if (!isNaN(price)) {
-                            const err = validatePrice(price)
-                            if (err) {
-                              alert(err)
-                              return
+                    <div className='flex items-center gap-2' onClick={e => e.stopPropagation()}>
+                      <span className='text-sm text-muted-foreground'>$</span>
+                      <input
+                        type='number'
+                        step='0.25'
+                        value={customPrice}
+                        onChange={(e) => setCustomPrice(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const price = parseFloat(customPrice)
+                            if (!isNaN(price)) {
+                              const err = validatePrice(price)
+                              if (err) {
+                                alert(err)
+                                return
+                              }
+                              setSelectedValue(price)
+                              setSelectedSource('custom')
                             }
-                            setSelectedValue(price)
                           }
-                        }
-                      }}
-                      placeholder='Price'
-                      className='w-28 px-2 py-1.5 border rounded bg-background text-sm text-right'
-                    />
-                  </div>
-                </button>
+                        }}
+                        placeholder='Price'
+                        className='w-28 px-2 py-1.5 border rounded bg-background text-sm text-right'
+                      />
+                    </div>
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1091,7 +1099,7 @@ export function PriceTargetEditor({
                   const zoneLevelName = `fvg_${zone.direction}_${zoneEdge}`
                   const selected = mode === 'target'
                     ? isLevelSelected(zoneLevelName, relevantPrice)
-                    : selectedValue === relevantPrice
+                    : selectedSource === 'level' && selectedValue === relevantPrice
                   const targetNum = mode === 'target'
                     ? getTargetNumber(zoneLevelName, relevantPrice)
                     : null
@@ -1134,6 +1142,7 @@ export function PriceTargetEditor({
                               return
                             }
                             setSelectedValue(relevantPrice)
+                            setSelectedSource('level')
                           }
                         }}
                         disabled={atMax}

@@ -14,6 +14,7 @@ from schemas.responses import (
     BrokerExecutionsResponse,
     BrokerPositionsResponse,
     BrokerSyncResponse,
+    OpenPositionFillsResponse,
     PositionReconciliationResponse,
 )
 from utils.dependencies import get_repositories
@@ -106,6 +107,79 @@ async def get_broker_daily_pnl(
         net_pnl=result.net_pnl,
         points=round(points, 2),
         unlinked_fill_count=result.unlinked_fill_count,
+    )
+
+
+@router.get(
+    "/open-position-fills",
+    summary="Fills Contributing to IBKR Open Position",
+    response_model=OpenPositionFillsResponse,
+)
+async def get_open_position_fills(
+    ticker: str = Query(..., description="Ticker to query"),
+    repos: Repositories = Depends(get_repositories),
+) -> OpenPositionFillsResponse:
+    """Identify which historical fills make up the current IBKR open position."""
+    from main import _get_ibkr_client
+
+    ibkr_client = _get_ibkr_client()
+    if ibkr_client is None or not ibkr_client.is_connected():
+        return OpenPositionFillsResponse(
+            ticker=ticker,
+            ibkr_quantity=0,
+            ibkr_avg_cost=0,
+            ibkr_unrealized_pnl=0,
+            fills=[],
+            connected=False,
+        )
+
+    positions = await ibkr_client.get_positions()
+    pos = next((p for p in positions if p["ticker"] == ticker), None)
+    if not pos or pos["quantity"] == 0:
+        return OpenPositionFillsResponse(
+            ticker=ticker,
+            ibkr_quantity=0,
+            ibkr_avg_cost=0,
+            ibkr_unrealized_pnl=0,
+            fills=[],
+            connected=True,
+        )
+
+    net_qty = pos["quantity"]
+    multiplier = get_contract_multiplier(ticker)
+    avg_cost = pos["avg_cost"] / multiplier if multiplier else pos["avg_cost"]
+
+    fills = await repos.trade_executions_ibkr.get_open_position_fills(ticker, net_qty)
+
+    items = []
+    for f in fills:
+        trade_id_val = f["trade_id"]
+        entry = f["trade_entry_price"]
+        items.append(
+            {
+                "id": str(f["id"]),
+                "exec_id": f["exec_id"],
+                "order_id": f["order_id"],
+                "trade_id": str(trade_id_val) if trade_id_val else None,
+                "ticker": f["ticker"],
+                "side": f["side"],
+                "quantity": float(f["quantity"]),
+                "contributing_qty": f["contributing_qty"],
+                "price": float(f["price"]),
+                "executed_at": f["executed_at"].isoformat(),
+                "trade_direction": f["trade_direction"],
+                "trade_entry_price": float(entry) if entry is not None else None,
+                "trade_status": f["trade_status"],
+            }
+        )
+
+    return OpenPositionFillsResponse(
+        ticker=ticker,
+        ibkr_quantity=net_qty,
+        ibkr_avg_cost=round(avg_cost, 2),
+        ibkr_unrealized_pnl=round(pos["unrealized_pnl"], 2),
+        fills=items,
+        connected=True,
     )
 
 
