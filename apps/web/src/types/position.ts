@@ -56,6 +56,7 @@ export interface Position {
   // Price-based management fields
   price_profit_target?: number | null
   price_stop_loss?: number | null
+  stop_level?: string | null
   // Scale-out fields
   initial_quantity?: number
   remaining_quantity?: number

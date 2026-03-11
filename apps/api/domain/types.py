@@ -1150,6 +1150,7 @@ class StopLossSettingsDict(TypedDict, total=False):
 
     initial: Optional[float]  # Points against entry (profile config template)
     price: Optional[float]  # Absolute stop price (resolved at trade creation)
+    level: NotRequired[str]  # Level/zone name the stop is placed at (manual trades)
     tighter: Optional[TighterStopSettingsDict]
 
 

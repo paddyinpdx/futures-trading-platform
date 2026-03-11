@@ -302,6 +302,11 @@ class StopLossSettings(BaseModel):
         description="Absolute stop loss price. Set at trade creation (resolved from "
         "initial + entry_price) or by manual edit.",
     )
+    level: Optional[str] = Field(
+        None,
+        description="Level/zone name the stop is placed at (e.g., 'D21EMA'). "
+        "Set by manual trades or UI edits.",
+    )
     tighter: Optional[TighterStopSettings] = Field(
         None, description="Move stop closer when profit threshold reached"
     )

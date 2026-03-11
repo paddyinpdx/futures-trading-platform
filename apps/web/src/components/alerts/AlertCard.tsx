@@ -1,7 +1,7 @@
 import type { Alert } from '@/api/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn, formatFvgLevelName, LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
+import { cn, formatLevelDisplayName, toTitleCase } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
@@ -12,12 +12,6 @@ interface AlertCardProps {
 }
 
 const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'FVGREV'])
-
-function formatLevelName(name: string): string {
-  if (LEVEL_DISPLAY_NAMES[name]) return LEVEL_DISPLAY_NAMES[name]
-  if (name.startsWith('fvg_')) return formatFvgLevelName(name)
-  return name
-}
 
 interface CongestionLevel {
   name: string
@@ -58,7 +52,7 @@ function CongestionTooltip(
           <ul className='text-xs space-y-0.5'>
             {levels.map((level, i) => (
               <li key={i}>
-                {formatLevelName(level.name)} @ ${level.price.toFixed(2)}{' '}
+                {formatLevelDisplayName(level.name)} @ ${level.price.toFixed(2)}{' '}
                 ({level.distance.toFixed(1)} pts away)
                 {level.created_at
                   && ` — ${
@@ -563,7 +557,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                     <span className='text-blue-400'>{reasonDisplay.text}:</span>{' '}
                     <span className={reasonDisplay.color}>
                       {(qualificationDetails.congestion_levels as CongestionLevel[])
-                        .map((l: CongestionLevel) => formatLevelName(l.name))
+                        .map((l: CongestionLevel) => formatLevelDisplayName(l.name))
                         .join(', ')}
                     </span>
                   </span>
@@ -612,7 +606,7 @@ export function AlertCard({ alert }: AlertCardProps) {
                   // e.g. "level_congestion:prior_rth_low is 7.2 pts above"
                   const detail = alert.trade_skip_reason.replace('level_congestion:', '')
                   const nameMatch = detail.match(/^(\S+)\s+is\s+/)
-                  const levelName = nameMatch ? formatLevelName(nameMatch[1]) : null
+                  const levelName = nameMatch ? formatLevelDisplayName(nameMatch[1]) : null
                   return (
                     <TooltipProvider>
                       <Tooltip>

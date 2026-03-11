@@ -75,6 +75,9 @@ class ManualTradeRequest(BaseModel):
         default=None, description="Tiered take profit targets [{points, quantity}]"
     )
     price_stop_loss: Optional[float] = None
+    stop_level: Optional[str] = Field(
+        default=None, description="Level/zone name for the stop loss (e.g., 'D21EMA')"
+    )
 
     @field_validator("ticker")
     @classmethod

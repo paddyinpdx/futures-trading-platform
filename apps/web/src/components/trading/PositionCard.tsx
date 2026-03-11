@@ -4,7 +4,7 @@ import { PriceAge } from '@/components/common/PriceAge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { cn, formatPrice } from '@/lib/utils'
+import { cn, formatLevelDisplayName, formatPrice } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { AlertTriangle, FileText } from 'lucide-react'
@@ -456,6 +456,13 @@ export function PositionCard({
                         </span>
                       )}
                     </div>
+                    {position.stop_level && (
+                      <div className='text-xs text-right'>
+                        <span className='text-green-600'>
+                          {formatLevelDisplayName(position.stop_level)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </>
               )
@@ -533,6 +540,13 @@ export function PositionCard({
                         </button>
                       )}
                     </div>
+                    {!isClosed && position.stop_level && (
+                      <div className='text-sm text-right'>
+                        <span className='text-green-600'>
+                          {formatLevelDisplayName(position.stop_level)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </>
               )}

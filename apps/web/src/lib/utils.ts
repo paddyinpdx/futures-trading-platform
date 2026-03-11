@@ -75,6 +75,13 @@ export function formatFvgLevelName(name: string): string {
   return `${dir} Zone ${edge}`.trim()
 }
 
+/** Format a level key to its display name, using LEVEL_DISPLAY_NAMES lookup, FVG parsing, or title case fallback. */
+export function formatLevelDisplayName(level: string): string {
+  if (LEVEL_DISPLAY_NAMES[level]) return LEVEL_DISPLAY_NAMES[level]
+  if (level.startsWith('fvg_')) return formatFvgLevelName(level)
+  return toTitleCase(level)
+}
+
 /**
  * Format a date string for display in page titles.
  * Returns "Today" for current date, otherwise "Jan 25, 2026" format.

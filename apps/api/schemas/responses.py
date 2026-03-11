@@ -435,6 +435,7 @@ class TradeItem(BaseModel):
     # Target/stop fields
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
+    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
     tighter_stop_triggered: Optional[bool] = Field(
         default=None, description="Whether tighter stop was triggered"
     )
@@ -496,6 +497,7 @@ class PendingTradeItem(BaseModel):
     limit_price: Optional[float] = Field(default=None, description="Limit entry price")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
+    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
     opened_at: Any = Field(description="When order was created")
     exit_reason: Optional[str] = Field(
         default=None,
@@ -1085,6 +1087,7 @@ class OpenPosition(BaseModel):
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
+    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
     targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
@@ -1185,6 +1188,7 @@ class ClosedPosition(BaseModel):
     stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
+    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
     targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )

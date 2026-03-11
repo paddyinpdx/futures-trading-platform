@@ -594,6 +594,7 @@ class TradeService:
         price: float,
         targets: Optional[list[TargetDict]] = None,
         price_stop_loss: Optional[float] = None,
+        stop_level: Optional[str] = None,
         quantity_override: Optional[int] = None,
     ) -> TradeRow:
         """
@@ -630,7 +631,10 @@ class TradeService:
         exit_settings_dict: ExitSettingsDict = {}
 
         if price_stop_loss is not None:
-            exit_settings_dict["stop_loss"] = StopLossSettingsDict(price=price_stop_loss)
+            sl_dict = StopLossSettingsDict(price=price_stop_loss)
+            if stop_level:
+                sl_dict["level"] = stop_level
+            exit_settings_dict["stop_loss"] = sl_dict
         if targets is not None:
             # Convert manual targets to unified format
             unified: list[TargetDict] = [
@@ -2717,6 +2721,11 @@ class TradeService:
         if not exit_settings:
             return None
 
+        # Preserve pre-resolved targets before Pydantic validation drops them
+        pre_resolved_targets: list[TargetDict] | None = None
+        if isinstance(exit_settings, dict):
+            pre_resolved_targets = exit_settings.get("targets")
+
         # Normalize: always work with the typed model
         if not isinstance(exit_settings, ExitSettings):
             exit_settings = ExitSettings.model_validate(exit_settings)
@@ -2732,6 +2741,11 @@ class TradeService:
                     if is_long
                     else entry_price + exit_settings.stop_loss.initial
                 )
+            elif exit_settings.stop_loss.price is not None:
+                # Already-resolved absolute price (e.g., from manual trades)
+                sl["price"] = exit_settings.stop_loss.price
+            if exit_settings.stop_loss.level:
+                sl["level"] = exit_settings.stop_loss.level
             if exit_settings.stop_loss.tighter:
                 sl["tighter"] = cast(
                     TighterStopSettingsDict, exit_settings.stop_loss.tighter.model_dump()
@@ -2746,6 +2760,10 @@ class TradeService:
             resolved["ema_exit"] = cast(EMAExitSettingsDict, exit_settings.ema_exit.model_dump())
         if exit_settings.use_alert_stop is not None:
             resolved["use_alert_stop"] = exit_settings.use_alert_stop
+
+        # Restore pre-resolved targets (manual trades pass targets directly)
+        if pre_resolved_targets:
+            resolved["targets"] = pre_resolved_targets
 
         return resolved if resolved else None
 

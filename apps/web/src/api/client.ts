@@ -366,6 +366,7 @@ class KeryxAPI {
     quantity?: number
     targets?: { points: number; quantity: number }[]
     price_stop_loss?: number
+    stop_level?: string
   }): Promise<Trade> {
     return this.request('/trades/manual', {
       method: 'POST',

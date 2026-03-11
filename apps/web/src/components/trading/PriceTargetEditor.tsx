@@ -801,10 +801,11 @@ export function PriceTargetEditor({
   const totalQtyWithRemainder = totalLevelQty + (remainderEnabled ? remainderQty : 0)
   const runners = posQty - totalQtyWithRemainder
 
-  // Can save? For target mode, need at least 1 selection; for stop mode, need selectedValue
+  // Can save? For target mode, need at least 1 selection and qty must not exceed position;
+  // for stop mode, need selectedValue
   const canSave = mode === 'stop'
     ? selectedValue !== null
-    : orderedSelections.length > 0
+    : orderedSelections.length > 0 && totalQtyWithRemainder <= posQty
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>

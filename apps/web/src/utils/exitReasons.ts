@@ -3,7 +3,7 @@
  * Used by both Backtest results and Dashboard views.
  */
 
-import { formatFvgLevelName, LEVEL_DISPLAY_NAMES, toTitleCase } from '@/lib/utils'
+import { formatLevelDisplayName, toTitleCase } from '@/lib/utils'
 
 export function formatExitReason(reason: string): string {
   if (!reason) return 'Manual'
@@ -21,13 +21,8 @@ export function formatExitReason(reason: string): string {
     partial_close: 'Partial Close',
   }
   if (labels[reason]) return labels[reason]
-  if (reason.startsWith('tp:')) {
-    const level = reason.slice('tp:'.length)
-    if (level === 'custom') return 'Custom TP'
-    if (level === 'remainder') return 'Remainder TP'
-    if (LEVEL_DISPLAY_NAMES[level]) return LEVEL_DISPLAY_NAMES[level]
-    if (level.startsWith('fvg_')) return formatFvgLevelName(level)
-    return toTitleCase(level)
+  if (reason.startsWith('tp:') || reason.startsWith('sl:')) {
+    return formatLevelDisplayName(reason.slice(3))
   }
   return toTitleCase(reason)
 }

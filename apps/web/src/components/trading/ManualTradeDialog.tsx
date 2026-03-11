@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { formatLevelDisplayName } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { formatExitReason } from '@/utils/exitReasons'
 import { useEffect, useState } from 'react'
@@ -49,7 +50,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
     | null
   >(null)
   const [stopLossPrice, setStopLossPrice] = useState<number | null>(null)
-  const [stopLossLevel, setStopLossLevel] = useState<string | null>(null)
+  const [stopLossLevelKey, setStopLossLevelKey] = useState<string | null>(null)
   const [showTargetEditor, setShowTargetEditor] = useState(false)
   const [showStopEditor, setShowStopEditor] = useState(false)
 
@@ -132,6 +133,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           quantity,
           targets: profitTargets ?? undefined,
           price_stop_loss: stopLossPrice ?? undefined,
+          stop_level: stopLossLevelKey ?? undefined,
         })
         toast.success(
           `${direction === 'long' ? 'Long' : 'Short'} position opened on ${ticker} at $${
@@ -146,6 +148,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
       setQuantity(1)
       setProfitTargets(null)
       setStopLossPrice(null)
+      setStopLossLevelKey(null)
       setLimitPrice('')
     } catch (error) {
       console.error(
@@ -361,7 +364,11 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                         ? (
                           <>
                             <span className='font-medium'>${stopLossPrice.toFixed(2)}</span>
-                            {stopLossLevel && <div className='text-green-600'>{stopLossLevel}</div>}
+                            {stopLossLevelKey && (
+                              <div className='text-green-600'>
+                                {formatLevelDisplayName(stopLossLevelKey)}
+                              </div>
+                            )}
                           </>
                         )
                         : (
@@ -396,7 +403,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                   currentStop={stopLossPrice}
                   onSelect={(config) => {
                     setStopLossPrice(config?.stopPrice ?? null)
-                    setStopLossLevel(config?.stopDisplayName ?? null)
+                    setStopLossLevelKey(config?.stopLevel ?? null)
                   }}
                 />
               </>

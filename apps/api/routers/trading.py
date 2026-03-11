@@ -1246,6 +1246,7 @@ async def open_manual_trade(
             if body.targets
             else None,
             price_stop_loss=body.price_stop_loss,
+            stop_level=body.stop_level,
             quantity_override=body.quantity,
         )
     except ValueError as e:
