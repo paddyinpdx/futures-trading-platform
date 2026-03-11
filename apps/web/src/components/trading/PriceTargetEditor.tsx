@@ -45,6 +45,29 @@ function isLevelStale(level: { name: string; timestamp: string }): boolean {
 
 /** Badge colors for TP target numbers (1-indexed) */
 const TARGET_COLORS = ['#22c55e', '#3b82f6', '#f59e0b'] as const
+const CLUSTER_COLORS = ['#f59e0b', '#3b82f6', '#a855f7', '#14b8a6', '#f97316', '#ec4899']
+
+/** Returns which edge of a zone is nearest to the reference price */
+function nearestZoneEdge(
+  zone: { top: number; bottom: number },
+  refPrice: number,
+): { edge: 'top' | 'bottom'; price: number } {
+  const nearTop = Math.abs(zone.top - refPrice) < Math.abs(zone.bottom - refPrice)
+  return nearTop ? { edge: 'top', price: zone.top } : { edge: 'bottom', price: zone.bottom }
+}
+
+/** Assign sequential group indices to clusters in a boolean adjacency array */
+function assignClusterGroups(clustersWithNext: boolean[], startGroup = -1): number[] {
+  const groups: number[] = []
+  let group = startGroup
+  for (let i = 0; i < clustersWithNext.length; i++) {
+    const withPrev = i > 0 && clustersWithNext[i - 1]
+    const withNext = clustersWithNext[i]
+    if (withNext && !withPrev) group++
+    groups.push(withPrev || withNext ? group : -1)
+  }
+  return groups
+}
 
 function SelectionDot({ size = 20 }: { size?: number }) {
   return (
@@ -56,6 +79,14 @@ function SelectionDot({ size = 20 }: { size?: number }) {
         height: size,
       }}
     />
+  )
+}
+
+function SelectionDotSlot({ selected }: { selected: boolean }) {
+  return (
+    <span className='inline-flex shrink-0' style={{ width: 20, height: 20 }}>
+      {selected && <SelectionDot />}
+    </span>
   )
 }
 
@@ -117,10 +148,27 @@ interface PriceTargetEditorProps {
   onUpdate?: () => void
   /** When provided, returns the exit config instead of calling trade APIs */
   onSelect?: (
-    config: { targets?: { points: number; quantity: number }[]; stopPrice?: number } | null,
+    config: {
+      targets?: {
+        points: number
+        quantity: number
+        level?: string
+        price?: number
+        displayName?: string
+      }[]
+      stopPrice?: number
+      stopLevel?: string
+      stopDisplayName?: string
+    } | null,
   ) => void
   /** Pre-populate target editor with existing take-profit targets */
-  initialTargets?: { points: number; quantity: number; level?: string }[]
+  initialTargets?: {
+    points: number
+    quantity: number
+    level?: string
+    price?: number
+    displayName?: string
+  }[]
 }
 
 export function PriceTargetEditor({
@@ -518,16 +566,14 @@ export function PriceTargetEditor({
       const midpoint = (z.top + z.bottom) / 2
       const distance = Math.abs(midpoint - openPrice)
       if (distance > maxDistance) return false
-      const relevantPrice = Math.abs(z.top - openPrice) < Math.abs(z.bottom - openPrice)
-        ? z.top
-        : z.bottom
+      const { price: rp } = nearestZoneEdge(z, openPrice)
       if (mode === 'stop') {
-        return direction === 'long' ? relevantPrice < openPrice : relevantPrice > openPrice
+        return direction === 'long' ? rp < openPrice : rp > openPrice
       }
-      return direction === 'long' ? relevantPrice > openPrice : relevantPrice < openPrice
+      return direction === 'long' ? rp > openPrice : rp < openPrice
     }).sort((a, b) => {
-      const aPrice = Math.abs(a.top - openPrice) < Math.abs(a.bottom - openPrice) ? a.top : a.bottom
-      const bPrice = Math.abs(b.top - openPrice) < Math.abs(b.bottom - openPrice) ? b.top : b.bottom
+      const aPrice = nearestZoneEdge(a, openPrice).price
+      const bPrice = nearestZoneEdge(b, openPrice).price
       return Math.abs(aPrice - openPrice) - Math.abs(bPrice - openPrice)
     })
   }
@@ -658,7 +704,24 @@ export function PriceTargetEditor({
           return
         }
         if (onSelect) {
-          onSelect({ stopPrice: price })
+          // Resolve the level/zone name for the selected stop price
+          const matchedLevel = relevantLevels.find(l => l.price === price)
+          const matchedZone = !matchedLevel
+            ? relevantZones.find(z => nearestZoneEdge(z, openPrice).price === price)
+            : undefined
+          let stopLevel: string | undefined
+          let stopDisplayName: string | undefined
+          if (matchedLevel) {
+            stopLevel = matchedLevel.name
+            stopDisplayName = matchedLevel.display_name || matchedLevel.name
+          } else if (matchedZone) {
+            const { edge } = nearestZoneEdge(matchedZone, openPrice)
+            const dir = matchedZone.direction.charAt(0).toUpperCase()
+              + matchedZone.direction.slice(1)
+            stopLevel = `fvg_${matchedZone.direction}_${edge}`
+            stopDisplayName = `${dir} Zone ${edge.charAt(0).toUpperCase() + edge.slice(1)}`
+          }
+          onSelect({ stopPrice: price, stopLevel, stopDisplayName })
           onClose()
           return
         }
@@ -672,20 +735,33 @@ export function PriceTargetEditor({
       if (orderedSelections.length === 0) return
       const entry = entryPrice ?? openPrice
 
-      const targets: { points: number; quantity: number; level?: string }[] = orderedSelections.map(
-        (sel, idx) => ({
-          points: direction === 'long' ? sel.price - entry : entry - sel.price,
-          quantity: quantities[idx] ?? 1,
-          level: sel.level,
-        }),
-      )
+      const targets: {
+        points: number
+        quantity: number
+        level?: string
+        price?: number
+        displayName?: string
+      }[] = orderedSelections.map((sel, idx) => ({
+        points: direction === 'long' ? sel.price - entry : entry - sel.price,
+        quantity: quantities[idx] ?? 1,
+        level: sel.level,
+        price: sel.price,
+        displayName: sel.displayName,
+      }))
 
       if (remainderEnabled && remainderQty > 0 && orderedSelections.length < 3) {
-        targets.push({ points: remainderPts, quantity: remainderQty, level: 'remainder' })
+        const remainderPrice = direction === 'long' ? entry + remainderPts : entry - remainderPts
+        targets.push({
+          points: remainderPts,
+          quantity: remainderQty,
+          level: 'remainder',
+          price: remainderPrice,
+          displayName: 'Remainder',
+        })
       }
 
       if (onSelect) {
-        onSelect({ targets: targets.map(t => ({ points: t.points, quantity: t.quantity })) })
+        onSelect({ targets })
         onClose()
         return
       }
@@ -705,12 +781,20 @@ export function PriceTargetEditor({
 
   // Cluster detection: levels within threshold are "same level"
   const CLUSTER_THRESHOLD = ticker.startsWith('MNQ') ? 7.5 : 3 // 3 pts MES, 7.5 pts MNQ
-  /** For each level index, true if it clusters with the NEXT level in the sorted list */
   const levelClustersWithNext = relevantLevels.map((level, idx) => {
     if (idx >= relevantLevels.length - 1) return false
-    const next = relevantLevels[idx + 1]
-    return Math.abs(level.price - next.price) <= CLUSTER_THRESHOLD
+    return Math.abs(level.price - relevantLevels[idx + 1].price) <= CLUSTER_THRESHOLD
   })
+  const levelClusterGroup = assignClusterGroups(levelClustersWithNext)
+
+  const zoneClustersWithNext = relevantZones.map((zone, idx) => {
+    if (idx >= relevantZones.length - 1) return false
+    const price = nearestZoneEdge(zone, openPrice).price
+    const nextPrice = nearestZoneEdge(relevantZones[idx + 1], openPrice).price
+    return Math.abs(price - nextPrice) <= CLUSTER_THRESHOLD
+  })
+  const lastLevelGroup = levelClusterGroup.length > 0 ? Math.max(...levelClusterGroup) : -1
+  const zoneClusterGroup = assignClusterGroups(zoneClustersWithNext, lastLevelGroup)
 
   // Total qty used by level targets
   const totalLevelQty = quantities.reduce((a, b) => a + b, 0)
@@ -788,7 +872,10 @@ export function PriceTargetEditor({
                         {inCluster && (
                           <div
                             className='w-full h-full rounded-full'
-                            style={{ backgroundColor: '#f59e0b' }}
+                            style={{
+                              backgroundColor:
+                                CLUSTER_COLORS[levelClusterGroup[idx] % CLUSTER_COLORS.length],
+                            }}
                           />
                         )}
                       </div>
@@ -821,13 +908,13 @@ export function PriceTargetEditor({
                       >
                         <div className='flex items-center gap-3'>
                           {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
-                          {mode === 'stop' && selected && <SelectionDot />}
+                          {mode === 'stop' && <SelectionDotSlot selected={selected} />}
                           <div className='text-left'>
                             <div className='font-medium'>{level.display_name || level.name}</div>
                             <div
                               style={{ marginTop: 8 }}
                               className={`text-xs flex items-center gap-1 ${
-                                stale ? 'text-yellow-500' : 'text-muted-foreground'
+                                stale ? 'text-yellow-500' : 'text-blue-400'
                               }`}
                             >
                               {stale && <AlertTriangle size={12} />}
@@ -941,9 +1028,10 @@ export function PriceTargetEditor({
                   }`}
                 >
                   <div className='flex items-center gap-3'>
-                    {selectedValue != null && selectedValue === parseFloat(customPrice || '0') && (
-                      <SelectionDot />
-                    )}
+                    <SelectionDotSlot
+                      selected={selectedValue != null
+                        && selectedValue === parseFloat(customPrice || '0')}
+                    />
                     <div className='text-left'>
                       <div className='font-medium'>Custom Price</div>
                       <div className='text-xs text-muted-foreground'>
@@ -997,11 +1085,8 @@ export function PriceTargetEditor({
                 onScroll={checkZonesScroll}
                 className='space-y-2 max-h-[470px] overflow-y-auto'
               >
-                {relevantZones.map((zone) => {
-                  const nearestIsTop =
-                    Math.abs(zone.top - openPrice) < Math.abs(zone.bottom - openPrice)
-                  const relevantPrice = nearestIsTop ? zone.top : zone.bottom
-                  const zoneEdge = nearestIsTop ? 'top' : 'bottom'
+                {relevantZones.map((zone, zIdx) => {
+                  const { edge: zoneEdge, price: relevantPrice } = nearestZoneEdge(zone, openPrice)
                   const zoneLevelName = `fvg_${zone.direction}_${zoneEdge}`
                   const selected = mode === 'target'
                     ? isLevelSelected(zoneLevelName, relevantPrice)
@@ -1015,85 +1100,105 @@ export function PriceTargetEditor({
                   const edgeTitle = zoneEdge.charAt(0).toUpperCase() + zoneEdge.slice(1)
                   const healthPct = zone.health != null ? Math.round(zone.health * 100) : null
                   const zoneDate = zone.timestamp ? new Date(zone.timestamp) : null
+                  const zClustersWithPrev = zIdx > 0 && zoneClustersWithNext[zIdx - 1]
+                  const zClustersWithNext = zoneClustersWithNext[zIdx]
+                  const zInCluster = zClustersWithPrev || zClustersWithNext
                   return (
-                    <button
+                    <div
                       key={`${zone.zone_type}:${zone.top}:${zone.bottom}`}
-                      onClick={() => {
-                        if (mode === 'target') {
-                          const displayName = `${dirTitle} Zone ${edgeTitle}`
-                          toggleSelection(relevantPrice, zoneLevelName, displayName)
-                        } else {
-                          const validationError = validatePrice(relevantPrice)
-                          if (validationError) {
-                            alert(validationError)
-                            return
-                          }
-                          setSelectedValue(relevantPrice)
-                        }
-                      }}
-                      disabled={atMax}
-                      style={{ paddingLeft: 20, paddingRight: 20 }}
-                      className={`w-full flex items-center justify-between py-3 rounded-lg border-2 transition-all ${
-                        atMax
-                          ? 'border-border opacity-40 cursor-not-allowed'
-                          : selected
-                          ? 'border-primary bg-primary/5'
-                          : 'border-border hover:border-primary/50 hover:bg-muted/50'
-                      }`}
+                      className='flex gap-0'
+                      style={zClustersWithPrev ? { marginTop: -4 } : undefined}
                     >
-                      <div className='flex items-center gap-3'>
-                        {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
-                        {mode === 'stop' && selected && <SelectionDot />}
-                        <div className='text-left'>
-                          <div className='font-medium capitalize flex items-center gap-2'>
-                            {zone.direction} Zone
-                            {healthPct != null && (
-                              <span className='inline-flex items-center gap-1'>
-                                <span
-                                  className='inline-block rounded-full h-1.5'
-                                  style={{
-                                    width: 40,
-                                    background: `linear-gradient(to right, ${
-                                      healthPct >= 70
-                                        ? '#22c55e'
-                                        : healthPct >= 40
-                                        ? '#f59e0b'
-                                        : '#ef4444'
-                                    } ${healthPct}%, #3f3f46 ${healthPct}%)`,
-                                  }}
-                                />
-                                <span className='text-[10px] text-muted-foreground font-normal'>
-                                  {healthPct}%
+                      {/* Cluster bar */}
+                      <div className='w-1 shrink-0' style={{ marginTop: -1, marginBottom: -1 }}>
+                        {zInCluster && (
+                          <div
+                            className='w-full h-full rounded-full'
+                            style={{
+                              backgroundColor:
+                                CLUSTER_COLORS[zoneClusterGroup[zIdx] % CLUSTER_COLORS.length],
+                            }}
+                          />
+                        )}
+                      </div>
+                      <button
+                        onClick={() => {
+                          if (mode === 'target') {
+                            const displayName = `${dirTitle} Zone ${edgeTitle}`
+                            toggleSelection(relevantPrice, zoneLevelName, displayName)
+                          } else {
+                            const validationError = validatePrice(relevantPrice)
+                            if (validationError) {
+                              alert(validationError)
+                              return
+                            }
+                            setSelectedValue(relevantPrice)
+                          }
+                        }}
+                        disabled={atMax}
+                        style={{ paddingLeft: 20, paddingRight: 20 }}
+                        className={`flex-1 flex items-center justify-between py-3 rounded-lg border-2 transition-all ${
+                          atMax
+                            ? 'border-border opacity-40 cursor-not-allowed'
+                            : selected
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border hover:border-primary/50 hover:bg-muted/50'
+                        }`}
+                      >
+                        <div className='flex items-center gap-3'>
+                          {mode === 'target' && targetNum && <TargetBadge number={targetNum} />}
+                          {mode === 'stop' && <SelectionDotSlot selected={selected} />}
+                          <div className='text-left'>
+                            <div className='font-medium capitalize flex items-center gap-2'>
+                              {zone.direction} Zone
+                              {healthPct != null && (
+                                <span className='inline-flex items-center gap-1'>
+                                  <span
+                                    className='inline-block rounded-full h-1.5'
+                                    style={{
+                                      width: 40,
+                                      background: `linear-gradient(to right, ${
+                                        healthPct >= 70
+                                          ? '#22c55e'
+                                          : healthPct >= 40
+                                          ? '#f59e0b'
+                                          : '#ef4444'
+                                      } ${healthPct}%, #3f3f46 ${healthPct}%)`,
+                                    }}
+                                  />
+                                  <span className='text-[10px] text-muted-foreground font-normal'>
+                                    {healthPct}%
+                                  </span>
                                 </span>
+                              )}
+                            </div>
+                            <div style={{ marginTop: 8 }} className='text-xs'>
+                              <span className='text-muted-foreground'>
+                                ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
                               </span>
-                            )}
-                          </div>
-                          <div style={{ marginTop: 8 }} className='text-xs'>
-                            <span className='text-muted-foreground'>
-                              ${zone.top.toFixed(2)} - ${zone.bottom.toFixed(2)}
-                            </span>
-                            {zoneDate && (
-                              <span className='text-blue-400 ml-2'>
-                                {zoneDate.toLocaleDateString('en-US', {
-                                  month: 'short',
-                                  day: 'numeric',
-                                })} {zoneDate.toLocaleTimeString('en-US', {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                  hour12: false,
-                                })}
-                              </span>
-                            )}
+                              {zoneDate && (
+                                <span className='text-blue-400 ml-2'>
+                                  {zoneDate.toLocaleDateString('en-US', {
+                                    month: 'short',
+                                    day: 'numeric',
+                                  })} {zoneDate.toLocaleTimeString('en-US', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                    hour12: false,
+                                  })}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <div className='text-right'>
-                        <div className='font-semibold text-lg'>${relevantPrice.toFixed(2)}</div>
-                        <div className='text-xs text-green-600' style={{ marginTop: 8 }}>
-                          {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
+                        <div className='text-right'>
+                          <div className='font-semibold text-lg'>${relevantPrice.toFixed(2)}</div>
+                          <div className='text-xs text-green-600' style={{ marginTop: 8 }}>
+                            {Math.abs(distance).toFixed(1)} pts {distance > 0 ? 'above' : 'below'}
+                          </div>
                         </div>
-                      </div>
-                    </button>
+                      </button>
+                    </div>
                   )
                 })}
               </div>
