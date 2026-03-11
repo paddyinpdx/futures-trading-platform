@@ -417,7 +417,7 @@ export function PositionCard({
                                 </span>
                               )
                               : target.origin === 'manual'
-                              ? <span className='text-muted-foreground'>Manual</span>
+                              ? <span className='text-green-600'>Custom</span>
                               : <span className='text-muted-foreground'>Profile</span>}
                           </div>
                         </div>
@@ -456,11 +456,15 @@ export function PositionCard({
                         </span>
                       )}
                     </div>
-                    {position.stop_level && (
+                    {position.price_stop_loss != null && (
                       <div className='text-xs text-right'>
-                        <span className='text-red-500'>
-                          {formatLevelDisplayName(position.stop_level)}
-                        </span>
+                        {position.stop_level
+                          ? (
+                            <span className='text-red-500'>
+                              {formatLevelDisplayName(position.stop_level)}
+                            </span>
+                          )
+                          : <span className='text-red-500'>Custom</span>}
                       </div>
                     )}
                   </div>
@@ -503,7 +507,7 @@ export function PositionCard({
                             </span>
                           )
                           : position.targets[0].origin === 'manual'
-                          ? <span className='text-muted-foreground'>Manual</span>
+                          ? <span className='text-green-600'>Custom</span>
                           : <span className='text-muted-foreground'>Profile</span>}
                       </div>
                     )}
@@ -540,11 +544,15 @@ export function PositionCard({
                         </button>
                       )}
                     </div>
-                    {position.stop_level && (
+                    {position.price_stop_loss != null && (
                       <div className='text-sm text-right'>
-                        <span className='text-red-500'>
-                          {formatLevelDisplayName(position.stop_level)}
-                        </span>
+                        {position.stop_level
+                          ? (
+                            <span className='text-red-500'>
+                              {formatLevelDisplayName(position.stop_level)}
+                            </span>
+                          )
+                          : <span className='text-red-500'>Custom</span>}
                       </div>
                     )}
                   </div>

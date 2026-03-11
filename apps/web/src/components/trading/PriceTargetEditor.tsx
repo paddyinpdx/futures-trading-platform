@@ -552,7 +552,7 @@ export function PriceTargetEditor({
       if (l.name === 'prior_rth_close') return false
       if (INTRADAY_MA_PATTERN.test(l.name)) return false
       const rounded = Math.round(l.price * 100) / 100
-      if (editPrices.size > 0 && editPrices.has(rounded)) return true
+      if (initialMode === 'target' && editPrices.size > 0 && editPrices.has(rounded)) return true
       const distance = Math.abs(l.price - openPrice)
       if (distance > maxDistance) return false
       if (initialMode === 'stop') {
