@@ -297,6 +297,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     price_stop_loss = None
     price_profit_target = None
     stop_level = None
+    stop_level_updated_at = None
     targets = None
 
     exit_settings = trade.get("exit_settings")
@@ -314,6 +315,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
             if isinstance(sl_dict, dict):
                 price_stop_loss = safe_float(sl_dict.get("price"))
                 stop_level = sl_dict.get("level")
+                stop_level_updated_at = sl_dict.get("level_updated_at")
 
             entry_price = safe_float(trade.get("entry_price"))
             direction = trade.get("direction", "long")
@@ -344,6 +346,8 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                         level_name = target.get("level")
                         if level_name:
                             t["level_name"] = level_name
+                        if target.get("level_updated_at"):
+                            t["level_updated_at"] = target["level_updated_at"]
                         targets.append(t)
 
                 if targets:
@@ -353,6 +357,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
         "price_profit_target": price_profit_target,
         "price_stop_loss": price_stop_loss,
         "stop_level": stop_level,
+        "stop_level_updated_at": stop_level_updated_at,
         "targets": targets,
     }
 

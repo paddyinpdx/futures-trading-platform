@@ -242,6 +242,9 @@ class IBKRClient:
             log_error(f"No qualified contract for {ticker}")
             return None
 
+        from utils.instruments import round_price_for_ticker
+
+        stop_price = round_price_for_ticker(stop_price, ticker)
         try:
             order = StopOrder(action, quantity, stop_price)
             ib_trade = self._ib.placeOrder(contract, order)
@@ -281,6 +284,9 @@ class IBKRClient:
             log_error(f"Order {order_id} not found in tracked orders")
             return False
 
+        from utils.instruments import round_to_tick
+
+        new_stop_price = round_to_tick(new_stop_price, 0.25)
         try:
             order = ib_trade.order
             order.auxPrice = new_stop_price

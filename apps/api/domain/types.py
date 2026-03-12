@@ -1168,6 +1168,7 @@ class StopLossSettingsDict(TypedDict, total=False):
     initial: Optional[float]  # Points against entry (profile config template)
     price: Optional[float]  # Absolute stop price (resolved at trade creation)
     level: NotRequired[str]  # Level/zone name the stop is placed at (manual trades)
+    level_updated_at: NotRequired[str]  # ISO timestamp when VWAP level last updated
     tighter: Optional[TighterStopSettingsDict]
 
 
@@ -1203,6 +1204,7 @@ class TargetDict(TypedDict, total=False):
     origin: str  # "auto" (system-resolved) or "manual" (user-set via UI)
     status: str  # "pending" or "filled"
     level_price: NotRequired[float]  # Absolute price of the structural level (auto only)
+    level_updated_at: NotRequired[str]  # ISO timestamp when VWAP level last updated
 
 
 class ExitSettingsDict(TypedDict, total=False):

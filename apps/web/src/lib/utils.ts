@@ -66,6 +66,9 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   remainder: 'Remainder TP',
 }
 
+/** Short-period VWAP levels that update every 5-min bar (show timestamps on UI) */
+export const SHORT_PERIOD_VWAP_LEVELS = new Set(['rvw_d', '2dvw'])
+
 /** Format FVG level name: "fvg_supply_bottom" → "Supply Zone Bottom" */
 export function formatFvgLevelName(name: string): string {
   const parts = name.slice(4).split('_') // ["supply","bottom"] or ["demand","top"]

@@ -941,7 +941,9 @@ async def update_trade_price_stop_loss(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
 
-    new_price = float(body.price_stop_loss)
+    from utils.instruments import round_price_for_ticker
+
+    new_price = round_price_for_ticker(float(body.price_stop_loss), trade.get("ticker", "MES"))
 
     # Read current stop price for logging the previous value
     raw_exit = trade.get("exit_settings")

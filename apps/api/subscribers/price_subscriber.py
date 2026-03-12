@@ -833,6 +833,16 @@ def register_subscribers(
         "ProfileConfigChangedEvent", profile_config.handle, skip_during_backtest=True
     )
 
+    # Dynamic level updates (VWAP → open trade targets/stops) — live only
+    if get_db_pool and get_trading_engine:
+        from subscribers.dynamic_level_subscriber import DynamicLevelSubscriber
+
+        dynamic_level = DynamicLevelSubscriber(
+            get_db_pool=get_db_pool,
+            get_trading_engine=get_trading_engine,
+        )
+        event_bus.subscribe("LevelUpdatedEvent", dynamic_level.handle, skip_during_backtest=True)
+
     # Market event subscribers (skip_during_backtest — not fired during backtest)
     gap_detected = GapDetectedSubscriber()
     event_bus.subscribe("GapDetectedEvent", gap_detected.handle, skip_during_backtest=True)

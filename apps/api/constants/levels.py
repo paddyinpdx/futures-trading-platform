@@ -37,6 +37,9 @@ COMPUTED_MA_LEVELS: frozenset[str] = frozenset({"5m8EMA", "5m21EMA"})
 # All daily MAs are now DB-sourced from TradingView. No seeds needed.
 DAILY_EMA_SEEDS: dict[str, list[tuple[date, float]]] = {}
 
+# Short-period VWAPs that update every 5-min bar (eligible for dynamic trade updates)
+SHORT_PERIOD_VWAP_LEVELS: frozenset[str] = frozenset({"rvw_d", "2dvw"})
+
 # Source classification for overall severity
 PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "VPL"})
 SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})

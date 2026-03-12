@@ -385,6 +385,9 @@ class TargetItem(BaseModel):
     origin: str = Field(default="auto", description="'auto' or 'manual'")
     status: str = Field(default="pending", description="'pending' or 'filled'")
     level_name: Optional[str] = Field(default=None, description="Level name (alias for level)")
+    level_updated_at: Optional[str] = Field(
+        default=None, description="When level price was last updated by dynamic VWAP"
+    )
 
     class Config:
         json_schema_extra = {
@@ -1138,6 +1141,9 @@ class OpenPosition(BaseModel):
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
+    stop_level_updated_at: Optional[str] = Field(
+        default=None, description="When stop level price was last updated by dynamic VWAP"
+    )
     targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
@@ -1239,6 +1245,9 @@ class ClosedPosition(BaseModel):
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
+    stop_level_updated_at: Optional[str] = Field(
+        default=None, description="When stop level price was last updated by dynamic VWAP"
+    )
     targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )

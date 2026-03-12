@@ -2291,6 +2291,23 @@ class TradeService:
                     }
                 )
 
+        # Tick-round KL TP target prices and recompute points from entry
+        from utils.instruments import round_price_for_ticker
+
+        for t in unified_targets:
+            if "level_price" in t:
+                rounded_lp = round_price_for_ticker(t["level_price"], ticker)
+                t["level_price"] = rounded_lp
+                t["points"] = abs(rounded_lp - float(entry_price))
+
+        # Tick-round stop loss price
+        if exit_settings_resolved:
+            sl = exit_settings_resolved.get("stop_loss")
+            if isinstance(sl, dict):
+                sl_price = sl.get("price")
+                if sl_price is not None:
+                    sl["price"] = round_price_for_ticker(float(sl_price), ticker)
+
         # Sort targets by points ascending (closest first)
         unified_targets.sort(key=lambda t: t["points"])
 
@@ -2416,9 +2433,9 @@ class TradeService:
         kl_tp_info = ""
         if kl_targets:
             parts = []
-            for t in kl_targets:
+            for klt in kl_targets:
                 parts.append(
-                    f"{t['level_name']} @ ${t['target_price']:.2f} ({t['target_points']:.1f}pts)"
+                    f"{klt['level_name']} @ ${klt['target_price']:.2f} ({klt['target_points']:.1f}pts)"
                 )
             kl_tp_info = f", KL TP: {'; '.join(parts)}"
 

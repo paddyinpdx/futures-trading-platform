@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { cn, formatLevelDisplayName, formatPrice } from '@/lib/utils'
+import { cn, formatLevelDisplayName, formatPrice, SHORT_PERIOD_VWAP_LEVELS } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { AlertTriangle, FileText } from 'lucide-react'
@@ -116,6 +116,16 @@ function formatTime(timestamp: string, referenceTimestamp?: string): string {
     }
   }
   return time
+}
+
+/** Format a VWAP level update timestamp as HH:MM in ET */
+function formatLevelUpdateTime(isoTimestamp: string): string {
+  return new Date(isoTimestamp).toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'America/New_York',
+  })
 }
 
 export function PositionCard({
@@ -425,6 +435,12 @@ export function PositionCard({
                               ? (
                                 <span className='text-green-600'>
                                   {formatExitReason(`tp:${target.level}`)}
+                                  {SHORT_PERIOD_VWAP_LEVELS.has(target.level)
+                                    && target.level_updated_at && (
+                                    <span className='text-muted-foreground ml-1'>
+                                      {formatLevelUpdateTime(target.level_updated_at)}
+                                    </span>
+                                  )}
                                 </span>
                               )
                               : target.origin === 'manual'
@@ -473,6 +489,12 @@ export function PositionCard({
                           ? (
                             <span className='text-red-500'>
                               {formatLevelDisplayName(position.stop_level)}
+                              {SHORT_PERIOD_VWAP_LEVELS.has(position.stop_level)
+                                && position.stop_level_updated_at && (
+                                <span className='text-muted-foreground ml-1'>
+                                  {formatLevelUpdateTime(position.stop_level_updated_at)}
+                                </span>
+                              )}
                             </span>
                           )
                           : <span className='text-red-500'>Custom</span>}
@@ -561,6 +583,12 @@ export function PositionCard({
                           ? (
                             <span className='text-red-500'>
                               {formatLevelDisplayName(position.stop_level)}
+                              {SHORT_PERIOD_VWAP_LEVELS.has(position.stop_level)
+                                && position.stop_level_updated_at && (
+                                <span className='text-muted-foreground ml-1'>
+                                  {formatLevelUpdateTime(position.stop_level_updated_at)}
+                                </span>
+                              )}
                             </span>
                           )
                           : <span className='text-red-500'>Custom</span>}

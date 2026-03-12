@@ -60,6 +60,7 @@ from events.types import (
     # Config Events
     ProfileConfigChangedEvent,
     # Market Events
+    LevelUpdatedEvent,
     GapDetectedEvent,
     GapFilledEvent,
     ZoneFilledEvent,
@@ -94,6 +95,7 @@ __all__ = [
     # Config Events
     "ProfileConfigChangedEvent",
     # Market Events
+    "LevelUpdatedEvent",
     "ZoneFilledEvent",
     "GapDetectedEvent",
     "GapFilledEvent",

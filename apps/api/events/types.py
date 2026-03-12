@@ -345,6 +345,25 @@ class ZoneFilledEvent:
 
 
 @dataclass
+class LevelUpdatedEvent:
+    """
+    Level updated - short-period VWAP level (rvw_d, 2dvw) received a new price.
+
+    Publishers:
+        - services/alerts/context_alert_service.py (after storing level)
+
+    Subscribers:
+        - subscribers/dynamic_level_subscriber.py (updates open trades)
+    """
+
+    ticker: str
+    level_name: str  # "rvw_d" or "2dvw"
+    new_price: float  # Already tick-rounded
+    source: str  # "RVW" or "2DVW"
+    timestamp: datetime
+
+
+@dataclass
 class GapDetectedEvent:
     """
     Session gap detected - emitted at market open when price gaps.

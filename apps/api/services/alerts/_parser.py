@@ -35,6 +35,7 @@ from domain.types import (
     ParsedZoneFillAlertDict,
     ParsedZoneNewAlertDict,
 )
+from utils.instruments import round_price_for_ticker
 from utils.logger import log_debug, log_warning
 from utils.ticker import normalize_ticker
 
@@ -482,7 +483,7 @@ def _parse_ma_alert(
     # Standard level update format
     try:
         ma_name = parts[0]  # e.g., "5m8EMA", "D21EMA"
-        price = float(parts[1])
+        price = round_price_for_ticker(float(parts[1]), ticker)
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid MA alert values: {e}. Message: {message}")
         return None
@@ -525,7 +526,7 @@ def _parse_rvw_alert(
     # Standard level update format
     try:
         period = parts[0]  # e.g., "D", "W", "M", "Q", "Y", "D+1", "D-2"
-        price = float(parts[1])
+        price = round_price_for_ticker(float(parts[1]), ticker)
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid RVW alert values: {e}. Message: {message}")
         return None
@@ -564,7 +565,7 @@ def _parse_2dvw_alert(
         return None
 
     try:
-        price = float(parts[0])
+        price = round_price_for_ticker(float(parts[0]), ticker)
     except (ValueError, IndexError) as e:
         log_warning(f"Skipping invalid 2DVW alert values: {e}. Message: {message}")
         return None

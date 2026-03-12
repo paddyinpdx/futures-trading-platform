@@ -18,6 +18,7 @@ export interface Target {
   origin: string // "auto" or "manual"
   status: string // "pending" or "filled"
   level_name?: string // Alias for level (backward compat)
+  level_updated_at?: string // ISO timestamp when VWAP level last updated
 }
 
 export interface Position {
@@ -57,6 +58,7 @@ export interface Position {
   price_profit_target?: number | null
   price_stop_loss?: number | null
   stop_level?: string | null
+  stop_level_updated_at?: string | null
   // Scale-out fields
   initial_quantity?: number
   remaining_quantity?: number
