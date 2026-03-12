@@ -5,6 +5,7 @@ Handles all database operations for levels (static and dynamic price levels).
 """
 
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import List, Optional, cast
 
 from constants.levels import PRIOR_DAY_LEVELS
@@ -328,6 +329,65 @@ class LevelRepository(BaseRepository):
             )
             for row in rows
         }
+
+    # ── Backfill methods ─────────────────────────────────────────────
+
+    async def insert_backfill_level(
+        self,
+        created_at: datetime,
+        ticker: str,
+        name: str,
+        price: Decimal,
+        source: str,
+        display_name: str,
+        tv_alert_message: str,
+    ) -> bool:
+        """Insert a level from CSV backfill, skipping duplicates. Returns True if inserted."""
+        result = await self.execute(
+            """
+            INSERT INTO levels (created_at, ticker, name, price, source, display_name, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT DO NOTHING
+            """,
+            created_at,
+            ticker,
+            name,
+            price,
+            source,
+            display_name,
+            tv_alert_message,
+        )
+        return "INSERT 0 1" in result
+
+    async def delete_by_source_ticker_daterange(
+        self,
+        sources: list[str],
+        tickers: list[str],
+        start: datetime,
+        end: datetime,
+    ) -> int:
+        """Delete levels matching sources, tickers, and date range. Returns count deleted."""
+        if not sources or not tickers:
+            return 0
+        result = await self.execute(
+            """
+            DELETE FROM levels
+            WHERE source = ANY($1)
+            AND ticker = ANY($2)
+            AND created_at >= $3
+            AND created_at <= $4
+            """,
+            sources,
+            tickers,
+            start,
+            end,
+        )
+        if result and result.startswith("DELETE"):
+            try:
+                return int(result.split()[1])
+            except (IndexError, ValueError):
+                return 0
+        return 0
 
     async def count_days_with_level(
         self, ticker: str, level_name: str, start_date: date, end_date: date

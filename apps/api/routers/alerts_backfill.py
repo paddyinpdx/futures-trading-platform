@@ -12,9 +12,10 @@ Endpoints:
 - POST /alerts/backfill/upload - Commit CSV upload to database
 """
 
+import bisect
 import csv
 import io
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional, cast
 
@@ -41,10 +42,131 @@ from services.alerts._parser import (
 )
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
-from utils.logger import log_warning
+from services.trading._level_tiers import distance_multiplier_for_ticker
+from services.trading._zone_health_tracker import (
+    _BAR_INTERVAL,
+    _DEFAULT_ESTABLISHMENT_BUFFER,
+    _ZONE_HEALTH_DEPTH_BASELINE,
+)
+from utils.logger import log_info, log_warning
 from utils.ticker import normalize_ticker
 
+# Zones before this date are dropped during CSV backfill — no price data exists to compute health
+ZONE_BACKFILL_CUTOFF = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+# Zone fill sources that invalidate rather than create zones
+_ZONE_FILL_SOURCES = ("FVGFILL", "SUPFILL", "RESFILL")
+
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
+
+
+async def _backfill_zone_health(repos: Repositories, tickers: set[str]) -> tuple[int, int]:
+    """Replay price data against active pristine zones to compute health.
+
+    Post-step after zone CSV ingestion. Mirrors scripts/backfill_zone_health.py logic.
+    Returns (updated_count, killed_count).
+    """
+    total_updated = 0
+    total_killed = 0
+
+    for ticker in tickers:
+        # Fetch active pristine zones for this ticker
+        zones_raw = await repos.zones.get_pristine_zones(ticker)
+        if not zones_raw:
+            continue
+
+        earliest_created = min(z["created_at"] for z in zones_raw)
+
+        # Fetch price data from zone creation onwards
+        price_tuples = await repos.prices.get_prices_from(ticker, earliest_created)
+        if not price_tuples:
+            log_info(
+                f"Zone health backfill: no prices for {ticker}, skipping {len(zones_raw)} zones"
+            )
+            continue
+
+        # Resample to 5-minute bar closes
+        bars: dict[int, float] = {}
+        for ts, price in price_tuples:
+            epoch = int(ts.timestamp())
+            bucket = epoch - (epoch % _BAR_INTERVAL)
+            bars[bucket] = price
+        sorted_bars = sorted(bars.items())
+        bar_buckets = [b for b, _ in sorted_bars]
+
+        log_info(
+            f"Zone health backfill: {ticker} — {len(zones_raw)} zones, "
+            f"{len(price_tuples)} prices → {len(sorted_bars)} 5m bars"
+        )
+
+        baseline = _ZONE_HEALTH_DEPTH_BASELINE * distance_multiplier_for_ticker(ticker)
+        buffer = _DEFAULT_ESTABLISHMENT_BUFFER
+
+        health_updates: list[tuple[float, int]] = []
+        kill_ids: list[int] = []
+
+        for z in zones_raw:
+            top = float(z["top_price"])
+            bottom = float(z["bottom_price"])
+            depth = top - bottom
+            if depth <= 0:
+                continue
+
+            starting_hp = min((depth / baseline) * 100, 200)
+            current_hp = starting_hp
+            direction = z["name"]
+
+            zone_epoch = int(z["created_at"].timestamp())
+            zone_bucket = zone_epoch - (zone_epoch % _BAR_INTERVAL)
+            start_idx = bisect.bisect_left(bar_buckets, zone_bucket)
+
+            killed = False
+            for _bucket, close in sorted_bars[start_idx:]:
+                # Fast traversal check
+                if direction in ("supply", "resistance"):
+                    if close > top + buffer:
+                        current_hp = 0.0
+                        killed = True
+                        break
+                else:
+                    if close < bottom - buffer:
+                        current_hp = 0.0
+                        killed = True
+                        break
+
+                # Bar damage if inside zone
+                if bottom <= close <= top:
+                    dist_from_top = top - close
+                    dist_from_bottom = close - bottom
+                    penetration = min(dist_from_top, dist_from_bottom)
+                    damage = (penetration / depth) * 100
+                    current_hp = max(0.0, current_hp - damage)
+                    if current_hp <= 0:
+                        killed = True
+                        break
+
+            health = max(0.0, current_hp / starting_hp) if starting_hp > 0 else 1.0
+            if killed or health <= 0:
+                kill_ids.append(z["id"])
+            elif health < 1.0:
+                health_updates.append((round(health, 4), z["id"]))
+
+        # Apply updates
+        if health_updates:
+            await repos.zones.update_zone_health_batch(health_updates)
+            total_updated += len(health_updates)
+
+        if kill_ids:
+            await repos.zones.kill_zones(kill_ids)
+            total_killed += len(kill_ids)
+
+        log_info(
+            f"Zone health backfill: {ticker} — {len(kill_ids)} killed, "
+            f"{len(health_updates)} degraded, "
+            f"{len(zones_raw) - len(kill_ids) - len(health_updates)} unchanged"
+        )
+
+    return total_updated, total_killed
 
 
 def _clean_price(raw: str) -> Decimal:
@@ -381,11 +503,16 @@ def parse_row_by_type(
             # Detect and strip optional TVID (6-digit field after source)
             _tvid, data_parts = _detect_tvid(zone_parts)
 
-            # FVGNEW: single new zone confirmed
+            # Apply date cutoff for FVG zones (no price data before 2025)
+            ts_aware = timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc)
+
+            # FVGNEW/FVGFILL: FVG zone creation and invalidation
             # Format: FVGNEW|(TVID)|ticker|demand|top|bottom
-            if source == "FVGNEW":
+            if source in ("FVGNEW", "FVGFILL"):
+                if ts_aware < ZONE_BACKFILL_CUTOFF:
+                    return None
                 if len(data_parts) < 4:
-                    raise ValueError(f"FVGNEW needs ticker|zone|top|bottom: {tv_alert_message}")
+                    raise ValueError(f"{source} needs ticker|zone|top|bottom: {tv_alert_message}")
                 ticker = normalize_ticker(data_parts[0])
                 zone_name = data_parts[1].lower()  # demand or supply
                 try:
@@ -399,21 +526,19 @@ def parse_row_by_type(
                     name=zone_name,
                     top_price=top_price,
                     bottom_price=bottom_price,
-                    source="FVGNEW",
+                    source=source,
                     tv_alert_message=tv_alert_message,
                 )
 
-            # FVGFILL: ignored — zone invalidation handled by ZoneHealthTracker
-            if source == "FVGFILL":
-                return None
-
-            # SUP/RES: consolidation S/R zones
-            # Format: SUP|(TVID)|ticker|top|bottom or RES|(TVID)|ticker|top|bottom
-            if source in ("SUP", "RES"):
+            # SUP/RES/SUPFILL/RESFILL: S/R zone creation and invalidation
+            # Format: SUP|(TVID)|ticker|top|bottom or SUPFILL|(TVID)|ticker|top|bottom
+            if source in ("SUP", "RES", "SUPFILL", "RESFILL"):
+                if ts_aware < ZONE_BACKFILL_CUTOFF:
+                    return None
                 if len(data_parts) < 3:
                     raise ValueError(f"{source} needs ticker|top|bottom: {tv_alert_message}")
                 ticker = normalize_ticker(data_parts[0])
-                zone_name = "support" if source == "SUP" else "resistance"
+                zone_name = "support" if source in ("SUP", "SUPFILL") else "resistance"
                 try:
                     top_price = _clean_price(data_parts[1])
                     bottom_price = _clean_price(data_parts[2])
@@ -428,50 +553,9 @@ def parse_row_by_type(
                     source=source,
                     tv_alert_message=tv_alert_message,
                 )
-
-            # SUPFILL/RESFILL: S/R zone invalidation
-            # Format: SUPFILL|(TVID)|ticker|top|bottom or RESFILL|(TVID)|ticker|top|bottom
-            if source in ("SUPFILL", "RESFILL"):
-                if len(data_parts) < 3:
-                    raise ValueError(f"{source} needs ticker|top|bottom: {tv_alert_message}")
-                ticker = normalize_ticker(data_parts[0])
-                zone_name = "support" if source == "SUPFILL" else "resistance"
-                try:
-                    top_price = _clean_price(data_parts[1])
-                    bottom_price = _clean_price(data_parts[2])
-                except InvalidOperation as e:
-                    raise ValueError(f"Invalid price: {e}")
-                return BackfillZoneRow(
-                    created_at=timestamp,
-                    ticker=ticker,
-                    name=zone_name,
-                    top_price=top_price,
-                    bottom_price=bottom_price,
-                    source=source,
-                    tv_alert_message=tv_alert_message,
-                )
-
-            # Fill alerts ignored — zone invalidation handled by ZoneHealthTracker
-            if source in ("FVGFILL", "SUPFILL", "RESFILL"):
-                return None
 
             # Skip non-zone sources (e.g., FVGREV trade alerts mixed in zone CSV)
-            if source not in ("FVGNEW", "SUP", "RES"):
-                return None
-
-            # Other zone formats: source|(TVID)|ticker|zone_name|top_price|bottom_price
-            if len(data_parts) < 4:
-                raise ValueError(
-                    f"Expected ticker|zone|top|bottom after source, got {len(data_parts)} fields: {tv_alert_message}"
-                )
-
-            ticker = normalize_ticker(data_parts[0])
-            zone_name = data_parts[1]
-            try:
-                top_price = _clean_price(data_parts[2])
-                bottom_price = _clean_price(data_parts[3])
-            except InvalidOperation as e:
-                raise ValueError(f"Invalid price: {e}")
+            return None
         else:
             # Legacy comma-separated format: source,ticker,zone_name,top_price,bottom_price
             if len(parts) < 5:
@@ -623,57 +707,25 @@ async def clear_date_range_for_backfill(
             sources, tickers, start_of_day, end_of_day
         )
 
-    # Map row type to table name, date column, and whether it has a source column
-    # (table_name, date_col, has_source)
-    table_map: dict[str, tuple[str, str, bool]] = {
-        "levels": ("levels", "created_at", True),
-        "zones": ("zones", "created_at", False),  # zones doesn't have source column
-        "level_alerts": ("level_alerts", "created_at", True),
-    }
-
-    if row_type not in table_map:
-        return 0
-
-    table_name, date_col, has_source = table_map[row_type]
-
-    # Build the DELETE query - include source only if table has that column
-    if has_source:
+    if row_type == "levels":
         if not sources:
             return 0
-        query = f"""
-            DELETE FROM {table_name}
-            WHERE source = ANY($1)
-            AND ticker = ANY($2)
-            AND {date_col} >= $3
-            AND {date_col} <= $4
-        """
-        result = await repos.db.execute(query, sources, tickers, start_of_day, end_of_day)
-    else:
-        # Table doesn't have source column (e.g., zones) — filter by name instead
-        if zone_names:
-            query = f"""
-                DELETE FROM {table_name}
-                WHERE ticker = ANY($1)
-                AND name = ANY($2)
-                AND {date_col} >= $3
-                AND {date_col} <= $4
-            """
-            result = await repos.db.execute(query, tickers, zone_names, start_of_day, end_of_day)
-        else:
-            query = f"""
-                DELETE FROM {table_name}
-                WHERE ticker = ANY($1)
-                AND {date_col} >= $2
-                AND {date_col} <= $3
-            """
-            result = await repos.db.execute(query, tickers, start_of_day, end_of_day)
+        return await repos.levels.delete_by_source_ticker_daterange(
+            sources, tickers, start_of_day, end_of_day
+        )
 
-    # Parse "DELETE N" result to get count
-    if result and result.startswith("DELETE"):
-        try:
-            return int(result.split()[1])
-        except (IndexError, ValueError):
+    if row_type == "zones":
+        return await repos.zones.delete_by_name_ticker_daterange(
+            tickers, zone_names or [], start_of_day, end_of_day
+        )
+
+    if row_type == "level_alerts":
+        if not sources:
             return 0
+        return await repos.alerts.delete_level_alerts_by_source_ticker_daterange(
+            sources, tickers, start_of_day, end_of_day
+        )
+
     return 0
 
 
@@ -728,12 +780,7 @@ async def insert_rows_by_type(
                 skipped_zero_price += 1
                 continue
 
-            result = await repos.db.execute(
-                """
-                INSERT INTO levels (created_at, ticker, name, price, source, display_name, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-                ON CONFLICT DO NOTHING
-                """,
+            was_inserted = await repos.levels.insert_backfill_level(
                 level_row["created_at"],
                 level_row["ticker"],
                 level_row["name"],
@@ -742,19 +789,28 @@ async def insert_rows_by_type(
                 level_row["display_name"],
                 level_row["tv_alert_message"],
             )
-            if "INSERT 0 1" in result:
+            if was_inserted:
                 inserted += 1
             else:
                 skipped_duplicates += 1
 
     elif row_type == "zones":
         for zone_row in cast(list[BackfillZoneRow], rows):
-            result = await repos.db.execute(
-                """
-                INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6)
-                ON CONFLICT DO NOTHING
-                """,
+            source = zone_row.get("source", "")
+
+            if source in _ZONE_FILL_SOURCES:
+                was_invalidated = await repos.zones.invalidate_zone_by_prices(
+                    zone_row["created_at"],
+                    zone_row["ticker"],
+                    zone_row["name"],
+                    zone_row["top_price"],
+                    zone_row["bottom_price"],
+                )
+                if was_invalidated:
+                    inserted += 1  # count as "processed"
+                continue
+
+            was_inserted = await repos.zones.insert_zone(
                 zone_row["created_at"],
                 zone_row["ticker"],
                 zone_row["name"],
@@ -762,20 +818,14 @@ async def insert_rows_by_type(
                 zone_row["bottom_price"],
                 zone_row["tv_alert_message"],
             )
-            if "INSERT 0 1" in result:
+            if was_inserted:
                 inserted += 1
             else:
                 skipped_duplicates += 1
 
     elif row_type == "level_alerts":
         for la_row in cast(list[BackfillLevelAlertRow], rows):
-            result = await repos.db.execute(
-                """
-                INSERT INTO level_alerts (created_at, ticker, source, level_name, level_price,
-                                          current_price, distance, proximity_type, tv_alert_message)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                ON CONFLICT DO NOTHING
-                """,
+            was_inserted = await repos.alerts.insert_backfill_level_alert(
                 la_row["created_at"],
                 la_row["ticker"],
                 la_row["source"],
@@ -786,7 +836,7 @@ async def insert_rows_by_type(
                 la_row["proximity_type"],
                 la_row["tv_alert_message"],
             )
-            if "INSERT 0 1" in result:
+            if was_inserted:
                 inserted += 1
             else:
                 skipped_duplicates += 1
@@ -840,10 +890,19 @@ async def commit_csv_upload(
         if not rows:
             continue
 
-        # Get unique sources, tickers, and date range for this type
-        sources: list[str] = [str(s) for s in set(r.get("source") for r in rows if r.get("source"))]
-        tickers: list[str] = [str(t) for t in set(r.get("ticker") for r in rows if r.get("ticker"))]
-        timestamps = [r["created_at"] for r in rows]
+        # Exclude fill rows from deletion scope — they invalidate zones, not create them
+        insert_rows = [r for r in rows if r.get("source") not in _ZONE_FILL_SOURCES]
+        if not insert_rows:
+            continue  # Only fill rows — skip deletion, insertion handles them
+
+        scope_rows = insert_rows
+        sources: list[str] = [
+            str(s) for s in set(r.get("source") for r in scope_rows if r.get("source"))
+        ]
+        tickers: list[str] = [
+            str(t) for t in set(r.get("ticker") for r in scope_rows if r.get("ticker"))
+        ]
+        timestamps = [r["created_at"] for r in scope_rows]
         min_ts = min(timestamps)
         max_ts = max(timestamps)
 
@@ -851,7 +910,7 @@ async def commit_csv_upload(
         # so backfilling S/R zones doesn't wipe FVG zones and vice versa
         zone_names: Optional[list[str]] = None
         if row_type == "zones":
-            zone_names = [str(n) for n in set(r.get("name") for r in rows if r.get("name"))]
+            zone_names = [str(n) for n in set(r.get("name") for r in scope_rows if r.get("name"))]
 
         # Delete existing records for each source+ticker within the date range
         deleted = await clear_date_range_for_backfill(
@@ -869,6 +928,13 @@ async def commit_csv_upload(
         total_inserted += ins
         total_skipped_duplicates += dup
         total_skipped_zero_price += zero
+
+    # Post-step: replay price data against newly inserted zones to compute health
+    if "zones" in parsed_rows_by_type:
+        zone_tickers = {str(r["ticker"]) for r in parsed_rows_by_type["zones"] if r.get("ticker")}
+        if zone_tickers:
+            health_updated, health_killed = await _backfill_zone_health(repos, zone_tickers)
+            log_info(f"Zone health post-step: {health_updated} degraded, {health_killed} killed")
 
     # Get date range
     timestamps = [r["created_at"] for r in all_rows]

@@ -5,7 +5,8 @@ Handles all database operations for FVG (Fair Value Gap) zones.
 """
 
 from datetime import date, datetime
-from typing import List, Optional, Union, cast
+from decimal import Decimal
+from typing import Any, List, Optional, Union, cast
 
 from domain.types import ZoneAtTimeRow, ZoneSummaryRow
 from .base import BaseRepository
@@ -202,6 +203,113 @@ class ZoneRepository(BaseRepository):
             start_date,
         )
         return cast(List[ZoneSummaryRow], rows)
+
+    # ── Backfill methods ─────────────────────────────────────────────
+
+    async def get_pristine_zones(self, ticker: str) -> list[dict[str, Any]]:  # type: ignore[explicit-any]  # DB row with mixed types
+        """Get active zones with health=1.0 for health backfill replay."""
+        return [
+            dict(r)
+            for r in await self.fetch(
+                """
+                SELECT id, name, top_price, bottom_price, created_at, health
+                FROM zones
+                WHERE ticker = $1 AND invalidated_at IS NULL AND health = 1.0
+                ORDER BY created_at
+                """,
+                ticker,
+            )
+        ]
+
+    async def insert_zone(
+        self,
+        created_at: datetime,
+        ticker: str,
+        name: str,
+        top_price: Decimal,
+        bottom_price: Decimal,
+        tv_alert_message: str,
+    ) -> bool:
+        """Insert a zone, skipping duplicates. Returns True if inserted."""
+        result = await self.execute(
+            """
+            INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT DO NOTHING
+            """,
+            created_at,
+            ticker,
+            name,
+            top_price,
+            bottom_price,
+            tv_alert_message,
+        )
+        return "INSERT 0 1" in result
+
+    async def invalidate_zone_by_prices(
+        self,
+        invalidated_at: datetime,
+        ticker: str,
+        name: str,
+        top_price: Decimal,
+        bottom_price: Decimal,
+    ) -> bool:
+        """Invalidate a zone matching by prices. Returns True if a zone was invalidated."""
+        result = await self.execute(
+            """
+            UPDATE zones SET invalidated_at = $1
+            WHERE ticker = $2 AND name = $3
+              AND top_price = $4 AND bottom_price = $5
+              AND invalidated_at IS NULL
+            """,
+            invalidated_at,
+            ticker,
+            name,
+            top_price,
+            bottom_price,
+        )
+        return result is not None and result.startswith("UPDATE") and int(result.split()[1]) > 0
+
+    async def delete_by_name_ticker_daterange(
+        self,
+        tickers: list[str],
+        zone_names: list[str],
+        start: datetime,
+        end: datetime,
+    ) -> int:
+        """Delete zones matching tickers, names, and date range. Returns count deleted."""
+        if zone_names:
+            result = await self.execute(
+                """
+                DELETE FROM zones
+                WHERE ticker = ANY($1)
+                AND name = ANY($2)
+                AND created_at >= $3
+                AND created_at <= $4
+                """,
+                tickers,
+                zone_names,
+                start,
+                end,
+            )
+        else:
+            result = await self.execute(
+                """
+                DELETE FROM zones
+                WHERE ticker = ANY($1)
+                AND created_at >= $2
+                AND created_at <= $3
+                """,
+                tickers,
+                start,
+                end,
+            )
+        if result and result.startswith("DELETE"):
+            try:
+                return int(result.split()[1])
+            except (IndexError, ValueError):
+                return 0
+        return 0
 
     async def update_zone_health_batch(self, health_updates: list[tuple[float, int]]) -> None:
         """Batch-update zone health values.

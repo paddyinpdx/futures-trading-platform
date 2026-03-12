@@ -520,3 +520,21 @@ class PriceRepository(BaseRepository):
             trading_date,
             close_price,
         )
+
+    async def get_prices_from(self, ticker: str, start: datetime) -> list[tuple[datetime, float]]:
+        """Get all prices for a ticker from a start time onwards.
+
+        Used by zone health backfill to replay price data.
+        Returns list of (timestamp, price) tuples ordered by time.
+        """
+        ticker = self.normalize_ticker(ticker)
+        rows = await self.fetch(
+            """
+            SELECT created_at, price FROM prices
+            WHERE ticker = $1 AND created_at >= $2
+            ORDER BY created_at
+            """,
+            ticker,
+            start,
+        )
+        return [(r["created_at"], float(r["price"])) for r in rows]

@@ -464,6 +464,70 @@ class AlertRepository(BaseRepository):
         assert row is not None  # INSERT RETURNING always returns a row
         return UUID(str(row["id"])), True
 
+    # ── Level alert backfill methods ────────────────────────────────
+
+    async def insert_backfill_level_alert(
+        self,
+        created_at: datetime,
+        ticker: str,
+        source: str,
+        level_name: str,
+        level_price: Decimal,
+        current_price: Decimal,
+        distance: Decimal,
+        proximity_type: str,
+        tv_alert_message: str,
+    ) -> bool:
+        """Insert a level alert from CSV backfill, skipping duplicates. Returns True if inserted."""
+        result = await self.execute(
+            """
+            INSERT INTO level_alerts (created_at, ticker, source, level_name, level_price,
+                                      current_price, distance, proximity_type, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT DO NOTHING
+            """,
+            created_at,
+            ticker,
+            source,
+            level_name,
+            level_price,
+            current_price,
+            distance,
+            proximity_type,
+            tv_alert_message,
+        )
+        return "INSERT 0 1" in result
+
+    async def delete_level_alerts_by_source_ticker_daterange(
+        self,
+        sources: list[str],
+        tickers: list[str],
+        start: datetime,
+        end: datetime,
+    ) -> int:
+        """Delete level alerts matching sources, tickers, and date range. Returns count deleted."""
+        if not sources or not tickers:
+            return 0
+        result = await self.execute(
+            """
+            DELETE FROM level_alerts
+            WHERE source = ANY($1)
+            AND ticker = ANY($2)
+            AND created_at >= $3
+            AND created_at <= $4
+            """,
+            sources,
+            tickers,
+            start,
+            end,
+        )
+        if result and result.startswith("DELETE"):
+            try:
+                return int(result.split()[1])
+            except (IndexError, ValueError):
+                return 0
+        return 0
+
     async def store_level_alert(
         self,
         ticker: str,
