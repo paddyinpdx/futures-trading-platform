@@ -1613,8 +1613,9 @@ class TradeService:
                         f"entry ${old_price:.2f} — correcting DB"
                     )
                     updated_trade = await self.trade_repo.update_entry_price(trade["id"], new_price)
-                    await logger.log_broker_fill_corrected(
-                        trade["id"], int(entry_oid), old_price, new_price
+                    await logger.log(
+                        trade["id"],
+                        f"ENTRY CORRECTED: filled @ ${new_price:.2f} (expected ${old_price:.2f})",
                     )
 
                     # Recalculate stop price when entry is corrected
@@ -1635,8 +1636,11 @@ class TradeService:
                             # Shift stop by same delta as entry correction
                             price_delta = new_price - old_price
                             new_stop = float(current_stop) + price_delta
-                            # Update DB with corrected stop
-                            await self.trade_repo.update_trade_stop_price(trade["id"], new_stop)
+                            # Update DB with corrected stop, preserving existing level
+                            existing_level = sl_dict.get("level") if sl_dict else None
+                            await self.trade_repo.update_trade_stop_price(
+                                trade["id"], new_stop, stop_level=existing_level
+                            )
                             await logger.modify_broker_stop(
                                 self._ibkr, trade["id"], int(stop_oid), new_stop, "fill correction"
                             )
@@ -1676,11 +1680,6 @@ class TradeService:
                                     targets_list.sort(key=lambda x: float(x.get("points", 0)))
                                     await self.trade_repo.update_trade_targets(
                                         trade["id"], targets_list
-                                    )
-                                    await logger.log(
-                                        trade["id"],
-                                        f"TP targets recalculated "
-                                        f"(entry corrected to ${new_price:.2f})",
                                     )
 
                     # NOTE: Do NOT append to `updated` here. This trade is still open —
@@ -2476,10 +2475,10 @@ class TradeService:
                 for t in unified_targets
                 if t.get("origin") == "auto" and t.get("level") != "remainder"
             ]
-            for lt in level_targets:
+            for i, lt in enumerate(level_targets, 1):
                 await logger.log(
                     trade["id"],
-                    f"KL TP: {lt['level']} @ {lt['points']:.1f} pts, qty={lt['quantity']}",
+                    f"TARGET {i}: {lt['level']} @ {lt['points']:.1f} pts, qty={lt['quantity']}",
                     context_time,
                 )
 

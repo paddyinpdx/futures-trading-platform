@@ -232,7 +232,8 @@ class TradeLogger:
         context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log trade opening with entry details."""
-        parts = [f"OPENED: {ticker} {direction} @ ${entry_price:.2f}"]
+        pos_dir = "long" if direction in ("long", "bullish") else "short"
+        parts = [f"OPENED: {ticker} {pos_dir} @ ${entry_price:.2f}"]
         if stop_price:
             parts.append(f"stop=${stop_price:.2f}")
         if target_price:
@@ -474,7 +475,7 @@ class TradeLogger:
         context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
         """Log successful stop order modification."""
-        msg = f"BROKER STOP MODIFIED: orderId={order_id} → ${new_stop_price:.2f}"
+        msg = f"BROKER STOP ADJUSTED: orderId={order_id} → ${new_stop_price:.2f}"
         if new_quantity is not None:
             msg += f", qty={new_quantity}"
         return await self.log(trade_id, msg, context_time)
@@ -533,21 +534,6 @@ class TradeLogger:
         return await self.log(
             trade_id,
             f"BROKER EXIT: {action} {quantity} @ market (orderId={order_id})",
-            context_time,
-        )
-
-    async def log_broker_fill_corrected(
-        self,
-        trade_id: UUID,
-        order_id: int,
-        old_price: float,
-        new_price: float,
-        context_time: Optional[datetime] = None,
-    ) -> Optional[UUID]:
-        """Log entry price correction from actual fill."""
-        return await self.log(
-            trade_id,
-            f"BROKER FILL: entry price corrected ${old_price:.2f} → ${new_price:.2f} (orderId={order_id})",
             context_time,
         )
 

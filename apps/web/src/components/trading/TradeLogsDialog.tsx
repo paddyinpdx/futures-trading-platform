@@ -63,6 +63,14 @@ function getDateKey(timestamp: string): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
 }
 
+/**
+ * Log line color rules:
+ * - BROKER lines (orders sent to IBKR): white, indented with ↳
+ * - Keryx internal actions (corrections, setup): blue (dim) — no indent
+ * - Every BROKER line should follow a Keryx action that explains WHY
+ * - Log verbs should be past tense (FILLED, not FILL) — saying what happened
+ * - Use position terminology (long/short), not alert terminology (bullish/bearish)
+ */
 function getLogStyle(message: string): string {
   // Strategy — why the trade happened
   if (
@@ -72,7 +80,9 @@ function getLogStyle(message: string): string {
 
   // Fills — actual IBKR executions (merged from fills tab)
   if (
-    message.startsWith('FILL:') || message.startsWith('SCALE-OUT FILL:')
+    message.startsWith('FILLED:') || message.startsWith('SCALE-OUT FILLED:')
+    || message.startsWith('EXIT FILLED:')
+    || message.startsWith('FILL:') || message.startsWith('SCALE-OUT FILL:')
     || message.startsWith('EXIT FILL:')
   ) {
     return 'text-teal-400'
@@ -95,18 +105,34 @@ function getLogStyle(message: string): string {
     return 'text-amber-400'
   }
 
-  // Informational plumbing — trade setup details, monitoring
+  // Keryx internal actions — setup details, corrections
   if (
-    message.startsWith('KL TP:')
-    || message.startsWith('EMA TRACKING:') || message.startsWith('EMA RECLAIM')
-    || message.startsWith('EMA LOST') || message.startsWith('TIGHTER STOP')
+    message.startsWith('TARGET') || message.startsWith('KL TP:')
+    || message.startsWith('TIGHTER STOP') || message.startsWith('ENTRY CORRECTED:')
+  ) {
+    return 'text-blue-400/70'
+  }
+
+  // Monitoring — EMA tracking
+  if (
+    message.startsWith('EMA TRACKING:') || message.startsWith('EMA RECLAIM')
+    || message.startsWith('EMA LOST') || message.startsWith('EMA INITIAL')
   ) return 'text-muted-foreground'
 
   // Execution — broker events (white/gray default)
   return 'text-foreground'
 }
 
-/** Causal priority for same-second sorting (lower = earlier). */
+/**
+ * Causal priority for same-second sorting (lower = earlier).
+ *
+ * Rules:
+ * - Keryx decisions come before the BROKER actions they trigger
+ * - BROKER ↳ lines always follow the Keryx action that caused them
+ * - Fills (results) come right after the BROKER actions that produced them
+ * - Setup details (TARGET) come after fills since they're informational
+ * - Numbered items (TARGET 1, TARGET 2) appear in their natural order
+ */
 function getLogPriority(message: string): number {
   // Strategy — why the trade happened
   if (message.startsWith('QUALIFIED:')) return 0
@@ -114,8 +140,6 @@ function getLogPriority(message: string): number {
 
   // Lifecycle — trade created
   if (message.startsWith('OPENED:')) return 5
-  // Trade setup details (resolved at creation time, plumbing)
-  if (message.startsWith('KL TP:')) return 6
 
   // Exit decisions — user-initiated manual close is the cause, before broker plumbing
   if (message.startsWith('CLOSED: manual')) return 9
@@ -125,18 +149,26 @@ function getLogPriority(message: string): number {
     return 12
   }
 
-  // Broker plumbing — orders placed/cancelled
+  // Broker plumbing — orders placed/cancelled/adjusted
   if (message.startsWith('BROKER ENTRY:')) return 20
   if (message.startsWith('BROKER STOP CANCELLED:')) return 21
   if (message.startsWith('BROKER EXIT:')) return 22
-  if (message.startsWith('BROKER STOP MODIFIED:')) return 23
-  if (message.startsWith('BROKER STOP:')) return 24
+  if (message.startsWith('BROKER STOP:')) return 23
+  // Check longer prefixes before shorter (BROKER STOP ADJUSTED before BROKER STOP)
+  if (message.startsWith('BROKER STOP ADJUSTED:') || message.startsWith('BROKER STOP MODIFIED:')) {
+    return 24
+  }
 
-  // Fills
-  if (message.startsWith('FILL:')) return 30
-  if (message.startsWith('SCALE-OUT FILL:')) return 30
-  if (message.startsWith('EXIT FILL:')) return 30
-  if (message.startsWith('BROKER FILL:')) return 31
+  // Fills — results of the broker orders above
+  if (message.startsWith('FILLED:') || message.startsWith('FILL:')) return 25
+  if (
+    message.startsWith('SCALE-OUT FILLED:') || message.startsWith('SCALE-OUT FILL:')
+  ) return 25
+  if (message.startsWith('EXIT FILLED:') || message.startsWith('EXIT FILL:')) return 25
+  if (message.startsWith('ENTRY CORRECTED:')) return 26
+
+  // Trade setup details (resolved at creation, shown after fills)
+  if (message.startsWith('TARGET') || message.startsWith('KL TP:')) return 28
 
   // Manual edits
   if (message.startsWith('STOP EDITED:') || message.startsWith('TARGET EDITED:')) return 40
@@ -154,12 +186,33 @@ function getLogPriority(message: string): number {
   return 99
 }
 
-/** Whether a log line is "plumbing" (broker/setup mechanics) that should be indented. */
+/** Whether a log line is a broker order that should be indented with ↳. */
 function isPlumbingLine(message: string): boolean {
-  return message.startsWith('BROKER ') || message.startsWith('KL TP:')
+  return message.startsWith('BROKER ')
 }
 
-function formatFillMessage(ex: IBKRExecution, label: string = 'FILL'): string {
+const DIRECTION_RE = /\b(bullish|long|bearish|short)\b/gi
+
+function renderLogMessage(message: string, baseClass: string): React.ReactNode {
+  const parts = message.split(DIRECTION_RE)
+  if (parts.length === 1) return <span className={baseClass}>{message}</span>
+  return (
+    <span className={baseClass}>
+      {parts.map((part, i) => {
+        const lower = part.toLowerCase()
+        if (lower === 'long' || lower === 'bullish') {
+          return <span key={i} className='text-green-400'>{part}</span>
+        }
+        if (lower === 'short' || lower === 'bearish') {
+          return <span key={i} className='text-red-400'>{part}</span>
+        }
+        return <span key={i}>{part}</span>
+      })}
+    </span>
+  )
+}
+
+function formatFillMessage(ex: IBKRExecution, label: string = 'FILLED'): string {
   const side = ex.side === 'BOT' || ex.side === 'BUY' ? 'BOT' : 'SLD'
   const commission = ex.commission != null ? `, commission: $${ex.commission.toFixed(2)}` : ''
   return `${label}: ${side} ${ex.quantity} @ $${
@@ -276,11 +329,11 @@ export function TradeLogsDialog({
     for (const ex of executions) {
       let label: string
       if (isEntrySide(ex.side)) {
-        label = 'FILL'
+        label = 'FILLED'
       } else if (ex.id === lastExitFillId) {
-        label = 'EXIT FILL'
+        label = 'EXIT FILLED'
       } else {
-        label = 'SCALE-OUT FILL'
+        label = 'SCALE-OUT FILLED'
       }
       entries.push({
         id: ex.id,
@@ -415,10 +468,10 @@ export function TradeLogsDialog({
                           ? (
                             <span className='text-muted-foreground/60'>
                               <span className='mr-1'>↳</span>
-                              <span className={getLogStyle(entry.message)}>{entry.message}</span>
+                              {renderLogMessage(entry.message, getLogStyle(entry.message))}
                             </span>
                           )
-                          : <span className={getLogStyle(entry.message)}>{entry.message}</span>}
+                          : renderLogMessage(entry.message, getLogStyle(entry.message))}
                       </div>
                     </div>
                   )
