@@ -23,8 +23,6 @@ export function Alerts() {
   const {
     tradeableSearchText,
     setTradeableSearchText,
-    informationalSearchText,
-    setInformationalSearchText,
     selectedProfile,
     setSelectedProfile,
     hoursFilter,
@@ -56,7 +54,6 @@ export function Alerts() {
   const [manualTimestamp, setManualTimestamp] = useState(getCurrentLocalDatetime)
   const [submittingManual, setSubmittingManual] = useState(false)
   const [showTradeAlertsUpload, setShowTradeAlertsUpload] = useState(false)
-  const [showLevelAlertsUpload, setShowLevelAlertsUpload] = useState(false)
 
   // Helper to format timestamp for API (converts local time to UTC ISO string)
   const formatTimestampForApi = (localDatetime: string): string => {
@@ -134,35 +131,13 @@ export function Alerts() {
     }
   }
 
-  // Split alerts into trade alerts and level alerts
-  // Trade alerts: actionable alerts (REV, MAC, etc.)
-  // Level alerts: informational proximity alerts (approaching levels, etc.)
-  const tradeableAlerts = alerts.filter((alert) =>
-    // Include all trade-type alerts (REV, MAC, REVM, etc.)
-    // Qualification status doesn't affect visibility - all trade alerts should be shown
-    alert.alert_type === 'trade'
-  )
-  const levelAlerts = alerts.filter((alert) => alert.alert_type === 'level')
+  // Trade alerts: actionable alerts (REV, REVM, FVGREV, etc.)
+  const tradeableAlerts = alerts.filter((alert) => alert.alert_type === 'trade')
 
   // Filter tradeable alerts (with all filters)
   const filteredTradeableAlerts = tradeableAlerts.filter((alert) => {
-    // Apply search filter
     if (tradeableSearchText) {
       const searchLower = tradeableSearchText.toLowerCase()
-      const matchesSearch = alert.message?.toLowerCase().includes(searchLower)
-        || alert.ticker?.toLowerCase().includes(searchLower)
-        || alert.source?.toLowerCase().includes(searchLower)
-      if (!matchesSearch) return false
-    }
-
-    return true
-  })
-
-  // Filter level alerts (only search filter)
-  const filteredLevelAlerts = levelAlerts.filter((alert) => {
-    // Apply search filter
-    if (informationalSearchText) {
-      const searchLower = informationalSearchText.toLowerCase()
       const matchesSearch = alert.message?.toLowerCase().includes(searchLower)
         || alert.ticker?.toLowerCase().includes(searchLower)
         || alert.source?.toLowerCase().includes(searchLower)
@@ -179,23 +154,18 @@ export function Alerts() {
     <div className='space-y-6'>
       {/* Header */}
       <div className='flex items-center justify-between'>
-        <h2 className='text-2xl font-bold'>Alerts for {formatDateForTitle(globalDate)}</h2>
+        <h2 className='text-2xl font-bold'>Trade Alerts for {formatDateForTitle(globalDate)}</h2>
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={() => setShowTradeAlertsUpload(true)}
+          title='Upload CSV (auto-detects type)'
+        >
+          <Upload className='w-4 h-4' />
+        </Button>
       </div>
 
-      {/* SECTION 1: Trade Alerts */}
       <div className='space-y-4'>
-        <div className='flex items-center justify-between'>
-          <h3 className='text-xl font-semibold'>Trade Alerts</h3>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setShowTradeAlertsUpload(true)}
-            title='Upload CSV (auto-detects type)'
-          >
-            <Upload className='w-4 h-4' />
-          </Button>
-        </div>
-
         {/* Manual Alert Submission */}
         <Card className='bg-card/50'>
           <CardContent className='py-3'>
@@ -418,84 +388,10 @@ export function Alerts() {
           )}
       </div>
 
-      {/* SECTION 2: Level Alerts */}
-      <div className='space-y-4 border-t pt-6'>
-        <div className='flex items-center justify-between'>
-          <h3 className='text-xl font-semibold'>Level Alerts</h3>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setShowLevelAlertsUpload(true)}
-            title='Upload Level Alerts CSV'
-          >
-            <Upload className='w-4 h-4' />
-          </Button>
-        </div>
-
-        {/* Filter Row for Level Alerts (just search) */}
-        <div className='flex items-center gap-4'>
-          <div className='relative w-64'>
-            <input
-              type='text'
-              placeholder='Filter by text (e.g., MES)...'
-              value={informationalSearchText}
-              onChange={(e) => setInformationalSearchText(e.target.value)}
-              className='px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full'
-            />
-            {informationalSearchText && (
-              <button
-                onClick={() => setInformationalSearchText('')}
-                className='absolute right-2 top-1/2 -translate-y-1/2 p-1 hover:bg-muted rounded transition-colors'
-                aria-label='Clear search'
-              >
-                <X className='w-4 h-4 text-muted-foreground hover:text-foreground' />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Level Alerts List */}
-        {loading && alerts.length === 0
-          ? (
-            <Card>
-              <CardContent className='flex items-center justify-center h-32'>
-                <p className='text-muted-foreground'>Loading alerts...</p>
-              </CardContent>
-            </Card>
-          )
-          : filteredLevelAlerts.length === 0
-          ? (
-            <Card>
-              <CardContent className='flex flex-col items-center justify-center h-32 gap-2'>
-                <p className='text-lg text-muted-foreground text-center'>
-                  {informationalSearchText.trim() !== ''
-                    ? 'No level alerts match your search'
-                    : !isGlobalDateToday()
-                    ? 'No level alerts from your selected date'
-                    : 'There are no level alerts today.'}
-                </p>
-              </CardContent>
-            </Card>
-          )
-          : (
-            <div className='space-y-2'>
-              {filteredLevelAlerts.map((alert) => <AlertCard key={alert.id} alert={alert} />)}
-            </div>
-          )}
-      </div>
-
-      {/* Upload Modals */}
+      {/* Upload Modal */}
       <UploadModal
         open={showTradeAlertsUpload}
         onOpenChange={setShowTradeAlertsUpload}
-        onSuccess={(dateRange) => {
-          // Set the date picker to the start of the uploaded range
-          setGlobalDate(dateRange.start)
-        }}
-      />
-      <UploadModal
-        open={showLevelAlertsUpload}
-        onOpenChange={setShowLevelAlertsUpload}
         onSuccess={(dateRange) => {
           // Set the date picker to the start of the uploaded range
           setGlobalDate(dateRange.start)

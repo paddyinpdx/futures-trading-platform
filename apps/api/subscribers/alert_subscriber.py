@@ -278,6 +278,75 @@ class AlertQualifierSubscriber:
             }
 
         # =======================================================================
+        # ALLOWED TRADING WINDOW CHECK
+        # Alert types can restrict trading to specific time windows. This must
+        # run before qualification gates so the skip reason is correct (e.g.,
+        # "outside_allowed_window" instead of a misleading gate rejection).
+        # =======================================================================
+        alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
+        if alert_type_key:
+            alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
+            if alert_type_cfg and alert_type_cfg.allowed_windows:
+                enabled_windows = [w for w in alert_type_cfg.allowed_windows if w.enabled]
+                if enabled_windows:
+                    tz = pytz.timezone(
+                        profile_config_service.system_config.get("timezone", TIMEZONE_PT)
+                    )
+                    if event.time_context and event.time_context.current_time:
+                        current_time = event.time_context.current_time.astimezone(tz)
+                    else:
+                        current_time = datetime.now(tz)
+                    current_minutes = current_time.hour * 60 + current_time.minute
+
+                    def _in_window(start: int, end: int) -> bool:
+                        if start <= end:
+                            return start <= current_minutes <= end
+                        # Overnight window wraps past midnight (e.g., 15:00→06:30)
+                        return current_minutes >= start or current_minutes <= end
+
+                    in_window = False
+                    for w in enabled_windows:
+                        s_parts = w.start.split(":")
+                        e_parts = w.end.split(":")
+                        start_m = int(s_parts[0]) * 60 + int(s_parts[1])
+                        end_m = int(e_parts[0]) * 60 + int(e_parts[1])
+                        if _in_window(start_m, end_m):
+                            in_window = True
+                            break
+
+                    if not in_window:
+                        hh, mm = divmod(current_minutes, 60)
+                        reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
+                        log_debug(
+                            f"Skipping alert {event.alert_id}: {event.source} "
+                            f"outside allowed windows at {hh:02d}:{mm:02d}"
+                        )
+                        alert_id = (
+                            UUID(event.alert_id)
+                            if isinstance(event.alert_id, str)
+                            else event.alert_id
+                        )
+                        backtest_run_uuid = (
+                            UUID(effective_backtest_run_id)
+                            if isinstance(effective_backtest_run_id, str)
+                            else effective_backtest_run_id
+                        )
+                        qual_id = await alert_repo.store_early_disqualification(
+                            alert_id, reason, backtest_run_uuid
+                        )
+                        await self._publish_disqualified(
+                            event,
+                            reason=reason,
+                            result=None,
+                        )
+                        return {
+                            "action": "disqualified",
+                            "reason": reason,
+                            "qualification_tags": [],
+                            "trade_alert_qualification_id": str(qual_id),
+                        }
+
+        # =======================================================================
         # REV-AS-EXIT FAST PATH: skip gates when configured
         # When rev_as_exit + rev_as_exit_skip_gates are both true, REV/REVM
         # alerts bypass qualification gates entirely. The close-only logic
