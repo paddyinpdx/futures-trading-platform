@@ -376,6 +376,7 @@ class KeryxAPI {
     direction: string
     price: number
     quantity?: number
+    order_type?: 'market' | 'limit'
     targets?: { points: number; quantity: number }[]
     price_stop_loss?: number
     stop_level?: string

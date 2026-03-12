@@ -1190,16 +1190,11 @@ async def open_manual_trade(
     alert_id = None
     trade_alert_qualification_id = None
 
-    # Check if this should be a pending limit order
-    current_price = price_cache.get(body.ticker, {}).get("price")
-
-    # Determine if this is a limit order (price differs from current by more than $0.25)
-    is_limit_order = False
-    if current_price:
-        price_diff = abs(body.price - current_price)
-        is_limit_order = price_diff > 0.25
+    # Determine order type from explicit field (no more price-diff heuristic)
+    is_limit_order = body.order_type == "limit"
 
     if is_limit_order:
+        current_price = price_cache.get(body.ticker, {}).get("price")
         log_info(
             f"Creating pending {body.direction} order for {body.ticker} at ${body.price} (current: ${current_price:.2f})"
         )

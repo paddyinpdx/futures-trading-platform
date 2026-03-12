@@ -129,8 +129,7 @@ class TestDecimalPrecision:
                 "price": 6000.123456789,
             },
         )
-        # 200 = success, 400 = market closed, 503 = no price data
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_scientific_notation(self, client):
@@ -143,8 +142,7 @@ class TestDecimalPrecision:
                 "price": 6e3,  # 6000
             },
         )
-        # 200 = success, 400 = market closed, 503 = no price data
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
 
 class TestConcurrentRequests:

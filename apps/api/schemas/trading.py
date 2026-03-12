@@ -71,6 +71,10 @@ class ManualTradeRequest(BaseModel):
     ticker: str
     direction: Literal["long", "short"]
     price: float
+    order_type: Literal["market", "limit"] = Field(
+        default="limit",
+        description="Order type: 'market' opens immediately, 'limit' creates a pending order",
+    )
     quantity: Optional[int] = Field(
         default=None, ge=1, description="Number of contracts (defaults to profile quantity)"
     )

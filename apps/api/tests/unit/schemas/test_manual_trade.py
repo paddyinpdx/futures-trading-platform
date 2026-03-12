@@ -126,3 +126,23 @@ class TestManualTradeRequestSchema:
         """Account field was removed — not accepted."""
         req = ManualTradeRequest(ticker="MES", direction="long", price=6000.0)
         assert not hasattr(req, "account")
+
+    def test_order_type_defaults_to_limit(self):
+        """order_type defaults to 'limit' when not specified."""
+        req = ManualTradeRequest(ticker="MES", direction="long", price=6000.0)
+        assert req.order_type == "limit"
+
+    def test_order_type_market(self):
+        """order_type 'market' is accepted."""
+        req = ManualTradeRequest(ticker="MES", direction="long", price=6000.0, order_type="market")
+        assert req.order_type == "market"
+
+    def test_order_type_limit_explicit(self):
+        """order_type 'limit' can be set explicitly."""
+        req = ManualTradeRequest(ticker="MES", direction="short", price=6000.0, order_type="limit")
+        assert req.order_type == "limit"
+
+    def test_order_type_invalid_rejected(self):
+        """Invalid order_type is rejected."""
+        with pytest.raises(ValidationError):
+            ManualTradeRequest(ticker="MES", direction="long", price=6000.0, order_type="stop")

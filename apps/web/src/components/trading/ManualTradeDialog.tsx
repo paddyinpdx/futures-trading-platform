@@ -37,6 +37,7 @@ const FALLBACK_PRICES: Record<string, number> = { MES: 6900, MNQ: 25000 }
 export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTradeDialogProps) {
   const { tickerPrices, activeProfileTicker } = useSystemStore()
   const [direction, setDirection] = useState<'long' | 'short'>('long')
+  const [orderType, setOrderType] = useState<'market' | 'limit'>('limit')
   const [limitPrice, setLimitPrice] = useState<string>('')
   const [quantity, setQuantity] = useState<number>(1)
   const [submitting, setSubmitting] = useState(false)
@@ -73,6 +74,13 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
     }
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Keep price synced with market when in market mode
+  useEffect(() => {
+    if (orderType === 'market' && currentPrice && currentPrice > 0) {
+      setLimitPrice(currentPrice.toFixed(2))
+    }
+  }, [orderType, currentPrice])
+
   // Pre-populate form when editing a pending order
   useEffect(() => {
     if (editingOrder && open) {
@@ -84,14 +92,18 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   }, [editingOrder, open])
 
   const handleInitialSubmit = () => {
-    if (!limitPrice) {
-      toast.error('Please enter a limit price')
-      return
-    }
-
-    const price = parseFloat(limitPrice)
-    if (isNaN(price) || price <= 0) {
-      toast.error('Invalid limit price')
+    if (orderType === 'limit') {
+      if (!limitPrice) {
+        toast.error('Please enter a limit price')
+        return
+      }
+      const price = parseFloat(limitPrice)
+      if (isNaN(price) || price <= 0) {
+        toast.error('Invalid limit price')
+        return
+      }
+    } else if (!currentPrice || currentPrice <= 0) {
+      toast.error('No market price available')
       return
     }
 
@@ -131,20 +143,24 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           direction,
           price,
           quantity,
+          order_type: orderType,
           targets: profitTargets ?? undefined,
           price_stop_loss: stopLossPrice ?? undefined,
           stop_level: stopLossLevelKey ?? undefined,
         })
         toast.success(
-          `${direction === 'long' ? 'Long' : 'Short'} position opened on ${ticker} at $${
-            price.toFixed(2)
-          }`,
+          orderType === 'market'
+            ? `${direction === 'long' ? 'Long' : 'Short'} market order opened on ${ticker}`
+            : `${direction === 'long' ? 'Long' : 'Short'} limit order placed on ${ticker} at $${
+              price.toFixed(2)
+            }`,
         )
       }
       onOpenChange(false)
       setShowConfirmation(false)
       // Reset form
       setDirection('long')
+      setOrderType('limit')
       setQuantity(1)
       setProfitTargets(null)
       setStopLossPrice(null)
@@ -164,6 +180,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
   const handleDialogClose = (open: boolean) => {
     if (!open) {
       setShowConfirmation(false)
+      setOrderType('limit')
       setLimitPrice('')
       setQuantity(1)
       setProfitTargets(null)
@@ -179,8 +196,11 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           <DialogHeader>
             <DialogTitle>{editingOrder ? 'Confirm Changes' : 'Confirm Trade'}</DialogTitle>
             <DialogDescription>
+              {orderType === 'market' ? 'Market' : 'Limit'}{' '}
               {direction === 'long' ? 'Long' : 'Short'} {quantity}× {ticker}{' '}
-              at ${parseFloat(limitPrice).toFixed(2)} — are you sure?
+              {orderType === 'market' ? '@ market' : `at $${parseFloat(limitPrice).toFixed(2)}`}
+              {' '}
+              — are you sure?
             </DialogDescription>
           </DialogHeader>
 
@@ -252,7 +272,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
             </div>
           </div>
 
-          {/* Quantity & Limit Price */}
+          {/* Quantity, Order Type, Price */}
           <div className='flex items-end justify-between'>
             <div>
               <label className='text-sm font-medium mb-2 block'>Quantity</label>
@@ -266,7 +286,36 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
               />
             </div>
             <div>
-              <label className='text-sm font-medium mb-2 block'>Limit Price</label>
+              <label className='text-sm font-medium mb-2 block'>Order Type</label>
+              <div className='grid grid-cols-2 gap-1'>
+                <button
+                  type='button'
+                  onClick={() => setOrderType('limit')}
+                  className={`px-3 py-2 rounded-md border text-sm font-medium transition-all ${
+                    orderType === 'limit'
+                      ? 'border-blue-500 bg-blue-500/10 text-blue-500'
+                      : 'border-border bg-background hover:bg-muted'
+                  }`}
+                >
+                  Limit
+                </button>
+                <button
+                  type='button'
+                  onClick={() => setOrderType('market')}
+                  className={`px-3 py-2 rounded-md border text-sm font-medium transition-all ${
+                    orderType === 'market'
+                      ? 'border-yellow-500 bg-yellow-500/10 text-yellow-500'
+                      : 'border-border bg-background hover:bg-muted'
+                  }`}
+                >
+                  Market
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className='text-sm font-medium mb-2 block ml-[17px]'>
+                {orderType === 'limit' ? 'Limit Price' : 'Market Price'}
+              </label>
               <div className='flex items-center gap-2'>
                 <span className='text-sm'>$</span>
                 <input
@@ -274,8 +323,13 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
                   step='0.25'
                   value={limitPrice}
                   onChange={(e) => setLimitPrice(e.target.value)}
+                  disabled={orderType === 'market'}
                   placeholder={currentPrice ? `${currentPrice.toFixed(2)}` : 'Price'}
-                  className='w-28 px-3 py-2 bg-background border rounded-md text-sm font-mono'
+                  className={`w-28 px-3 py-2 border rounded-md text-sm font-mono ${
+                    orderType === 'market'
+                      ? 'bg-muted text-muted-foreground cursor-not-allowed'
+                      : 'bg-background'
+                  }`}
                 />
               </div>
             </div>
@@ -421,7 +475,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
           </Button>
           <Button
             onClick={handleInitialSubmit}
-            disabled={!limitPrice || submitting}
+            disabled={(orderType === 'limit' && !limitPrice) || submitting}
             className='bg-green-600 hover:bg-green-700 text-white'
           >
             Confirm

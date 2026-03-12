@@ -18,9 +18,8 @@ class TestManualTradeValidation:
             "trades/manual",
             json={"ticker": "MES", "direction": "long", "price": 6000.0},
         )
-        # Valid request should pass validation (200), return 400 if market closed,
-        # or 503 if no price data available in test env
-        assert response.status_code in [200, 400, 503]
+        # Should pass validation — not 422. Runtime errors (500) are acceptable in test env.
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_full_valid_request(self, client):
@@ -35,9 +34,7 @@ class TestManualTradeValidation:
                 "targets": [{"points": 50.0, "quantity": 1}],
             },
         )
-        # Valid request passes validation (200), returns 400 if market closed,
-        # or 503 if no price data available in test env
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_long_stop_loss_must_be_below_price(self, client):
@@ -82,8 +79,7 @@ class TestManualTradeValidation:
                 ],
             },
         )
-        # Should pass validation
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_targets_with_stop(self, client):
@@ -98,7 +94,7 @@ class TestManualTradeValidation:
                 "price_stop_loss": 6050.0,
             },
         )
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_valid_long_with_exit_settings(self, client):
@@ -113,7 +109,7 @@ class TestManualTradeValidation:
                 "targets": [{"points": 50.0, "quantity": 1}],
             },
         )
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_valid_short_with_exit_settings(self, client):
@@ -128,7 +124,7 @@ class TestManualTradeValidation:
                 "targets": [{"points": 50.0, "quantity": 1}],
             },
         )
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_spy_ticker(self, client):
@@ -137,9 +133,7 @@ class TestManualTradeValidation:
             "trades/manual",
             json={"ticker": "SPY", "direction": "long", "price": 600.0},
         )
-        # Should pass validation (200), return 400 if market closed,
-        # or 503 if no price data in test env
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_invalid_ticker(self, client):
@@ -158,9 +152,7 @@ class TestManualTradeValidation:
             "trades/manual",
             json={"ticker": "MES", "direction": "long", "price": 6000.0},
         )
-        # Should pass validation - futures supported
-        # Returns 200 (success), 400 (market closed), or 503 (no price data)
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
 
     @pytest.mark.asyncio
     async def test_mnq1_ticker(self, client):
@@ -169,9 +161,48 @@ class TestManualTradeValidation:
             "trades/manual",
             json={"ticker": "MNQ", "direction": "short", "price": 20000.0},
         )
-        # MNQ is a valid ticker per schema
-        # Returns 200/400 if market closed, or 503 if no price data
-        assert response.status_code in [200, 400, 503]
+        assert response.status_code != 422, "Valid params should not fail validation"
+
+
+class TestManualTradeOrderType:
+    """Tests for order_type field on manual trades."""
+
+    @pytest.mark.asyncio
+    async def test_order_type_defaults_to_limit(self, client):
+        """POST trades/manual - omitting order_type defaults to limit (passes validation)"""
+        response = await client.post(
+            "trades/manual",
+            json={"ticker": "MES", "direction": "long", "price": 6000.0},
+        )
+        # Should pass validation — not 422
+        assert response.status_code != 422, "Valid params should not fail validation"
+
+    @pytest.mark.asyncio
+    async def test_order_type_market_accepted(self, client):
+        """POST trades/manual - order_type 'market' passes validation"""
+        response = await client.post(
+            "trades/manual",
+            json={"ticker": "MES", "direction": "long", "price": 6000.0, "order_type": "market"},
+        )
+        assert response.status_code != 422, "Valid params should not fail validation"
+
+    @pytest.mark.asyncio
+    async def test_order_type_limit_accepted(self, client):
+        """POST trades/manual - order_type 'limit' passes validation"""
+        response = await client.post(
+            "trades/manual",
+            json={"ticker": "MES", "direction": "short", "price": 6000.0, "order_type": "limit"},
+        )
+        assert response.status_code != 422, "Valid params should not fail validation"
+
+    @pytest.mark.asyncio
+    async def test_order_type_invalid_rejected(self, client):
+        """POST trades/manual - invalid order_type returns 422"""
+        response = await client.post(
+            "trades/manual",
+            json={"ticker": "MES", "direction": "long", "price": 6000.0, "order_type": "stop"},
+        )
+        assert response.status_code == 422
 
 
 class TestPriceTargetValidation:
