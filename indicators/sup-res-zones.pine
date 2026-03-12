@@ -34,6 +34,10 @@ dedupTolerance = input.float(5.0, "Dedup Tolerance (MES base, pts)", group=group
 
 // Display
 group_display = "Display"
+tablePosition = input.string("Bottom Left", "Table Position", group=group_display,
+    options=["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"])
+f_tablePos(pos) =>
+    pos == "Top Left" ? position.top_left : pos == "Top Center" ? position.top_center : pos == "Top Right" ? position.top_right : pos == "Middle Left" ? position.middle_left : pos == "Middle Center" ? position.middle_center : pos == "Middle Right" ? position.middle_right : pos == "Bottom Left" ? position.bottom_left : pos == "Bottom Center" ? position.bottom_center : position.bottom_right
 maxActiveZones = input.int(20, "Max Active Zones", group=group_display, minval=1, maxval=50)
 showInvalidatedZones = input.bool(false, "Show Invalidated Zones", group=group_display,
     tooltip="Keep invalidated zones visible (dashed border) instead of removing them.")
@@ -94,7 +98,7 @@ var array<float> dedupResTops = array.new<float>()
 var array<float> dedupResBottoms = array.new<float>()
 
 // Info table (6 columns: #, ID, Type, Top, Bottom, Time)
-var table infoTable = table.new(position.bottom_right, 6, 12, bgcolor=color.black, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
+var table infoTable = table.new(f_tablePos(tablePosition), 6, 12, bgcolor=color.black, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
 
 // Current session zone data for table
 var array<string> curZoneTypes = array.new<string>()

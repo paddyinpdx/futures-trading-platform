@@ -36,10 +36,12 @@ from services.alerts._parser import (
     KDL_DISPLAY_NAMES,
     MA_DISPLAY_NAMES,
     VPL_DISPLAY_NAMES,
+    _detect_tvid,
     parse_trade_alert,
 )
 from utils.dependencies import get_repositories
 from utils.exceptions import ValidationError
+from utils.logger import log_warning
 from utils.ticker import normalize_ticker
 
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
@@ -207,6 +209,8 @@ def parse_csv_rows(
                     data_rows[row_type].append(parsed)
         except ValueError as e:
             errors.append(f"Row {i}: {e}")
+            if len(errors) == 1:
+                log_warning(f"CSV backfill first parse error: Row {i}: {e}")
 
     return data_rows, settings, errors
 
@@ -369,17 +373,19 @@ def parse_row_by_type(
             tv_alert_message = parts[0]
             zone_parts = tv_alert_message.split("|")
             source = zone_parts[0].upper()
+            # Detect and strip optional TVID (6-digit field after source)
+            _tvid, data_parts = _detect_tvid(zone_parts)
 
             # FVGNEW: single new zone confirmed
-            # Format: FVGNEW|ticker|demand|top|bottom
+            # Format: FVGNEW|(TVID)|ticker|demand|top|bottom
             if source == "FVGNEW":
-                if len(zone_parts) < 5:
-                    raise ValueError(f"FVGNEW needs 5 fields: {tv_alert_message}")
-                ticker = normalize_ticker(zone_parts[1])
-                zone_name = zone_parts[2].lower()  # demand or supply
+                if len(data_parts) < 4:
+                    raise ValueError(f"FVGNEW needs ticker|zone|top|bottom: {tv_alert_message}")
+                ticker = normalize_ticker(data_parts[0])
+                zone_name = data_parts[1].lower()  # demand or supply
                 try:
-                    top_price = _clean_price(zone_parts[3])
-                    bottom_price = _clean_price(zone_parts[4])
+                    top_price = _clean_price(data_parts[2])
+                    bottom_price = _clean_price(data_parts[3])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
                 return BackfillZoneRow(
@@ -397,15 +403,15 @@ def parse_row_by_type(
                 return None
 
             # SUP/RES: consolidation S/R zones
-            # Format: SUP|ticker|top|bottom or RES|ticker|top|bottom
+            # Format: SUP|(TVID)|ticker|top|bottom or RES|(TVID)|ticker|top|bottom
             if source in ("SUP", "RES"):
-                if len(zone_parts) < 4:
-                    raise ValueError(f"{source} needs 4 fields: {tv_alert_message}")
-                ticker = normalize_ticker(zone_parts[1])
+                if len(data_parts) < 3:
+                    raise ValueError(f"{source} needs ticker|top|bottom: {tv_alert_message}")
+                ticker = normalize_ticker(data_parts[0])
                 zone_name = "support" if source == "SUP" else "resistance"
                 try:
-                    top_price = _clean_price(zone_parts[2])
-                    bottom_price = _clean_price(zone_parts[3])
+                    top_price = _clean_price(data_parts[1])
+                    bottom_price = _clean_price(data_parts[2])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
                 return BackfillZoneRow(
@@ -419,15 +425,15 @@ def parse_row_by_type(
                 )
 
             # SUPFILL/RESFILL: S/R zone invalidation
-            # Format: SUPFILL|ticker|top|bottom or RESFILL|ticker|top|bottom
+            # Format: SUPFILL|(TVID)|ticker|top|bottom or RESFILL|(TVID)|ticker|top|bottom
             if source in ("SUPFILL", "RESFILL"):
-                if len(zone_parts) < 4:
-                    raise ValueError(f"{source} needs 4 fields: {tv_alert_message}")
-                ticker = normalize_ticker(zone_parts[1])
+                if len(data_parts) < 3:
+                    raise ValueError(f"{source} needs ticker|top|bottom: {tv_alert_message}")
+                ticker = normalize_ticker(data_parts[0])
                 zone_name = "support" if source == "SUPFILL" else "resistance"
                 try:
-                    top_price = _clean_price(zone_parts[2])
-                    bottom_price = _clean_price(zone_parts[3])
+                    top_price = _clean_price(data_parts[1])
+                    bottom_price = _clean_price(data_parts[2])
                 except InvalidOperation as e:
                     raise ValueError(f"Invalid price: {e}")
                 return BackfillZoneRow(
@@ -448,17 +454,17 @@ def parse_row_by_type(
             if source not in ("FVGNEW", "SUP", "RES"):
                 return None
 
-            # Other zone formats: source|ticker|zone_name|top_price|bottom_price
-            if len(zone_parts) < 5:
+            # Other zone formats: source|(TVID)|ticker|zone_name|top_price|bottom_price
+            if len(data_parts) < 4:
                 raise ValueError(
-                    f"Expected 5 pipe-delimited fields, got {len(zone_parts)}: {tv_alert_message}"
+                    f"Expected ticker|zone|top|bottom after source, got {len(data_parts)} fields: {tv_alert_message}"
                 )
 
-            ticker = normalize_ticker(zone_parts[1])
-            zone_name = zone_parts[2]
+            ticker = normalize_ticker(data_parts[0])
+            zone_name = data_parts[1]
             try:
-                top_price = _clean_price(zone_parts[3])
-                bottom_price = _clean_price(zone_parts[4])
+                top_price = _clean_price(data_parts[2])
+                bottom_price = _clean_price(data_parts[3])
             except InvalidOperation as e:
                 raise ValueError(f"Invalid price: {e}")
         else:

@@ -166,9 +166,7 @@ export function Zones() {
   }
 
   const renderTvidBadge = (zone: Zone) => {
-    if (!zone.tv_alert_message) return null
-    const tvid = extractTvid(zone.tv_alert_message)
-    if (tvid === '000000') return null
+    const tvid = zone.tv_alert_message ? extractTvid(zone.tv_alert_message) : '000000'
     return (
       <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
         {tvid}

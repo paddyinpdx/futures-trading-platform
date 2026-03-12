@@ -299,6 +299,11 @@ export function PositionCard({
                   Manual
                 </span>
               )}
+            {position.tvid && (
+              <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                {position.tvid}
+              </span>
+            )}
           </div>
         </div>
       </CardHeader>

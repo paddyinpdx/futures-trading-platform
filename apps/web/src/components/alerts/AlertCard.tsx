@@ -457,12 +457,25 @@ export function AlertCard({ alert }: AlertCardProps) {
         </span>
       )}
 
-      {/* Message — strip source|ticker prefix for trade alerts since they're shown as badges */}
-      <span className='flex-1 min-w-0 font-medium'>
-        {isTradeAlert && alert.message?.includes('|')
-          ? alert.message.split('|').slice(2).join('|')
-          : alert.message}
-      </span>
+      {/* Message — strip source(+tvid)+ticker prefix for trade alerts since they're shown as badges */}
+      {(() => {
+        if (!isTradeAlert || !alert.message?.includes('|')) {return (
+            <span className='flex-1 min-w-0 font-medium'>{alert.message}</span>
+          )}
+        const parts = alert.message.split('|')
+        const hasTvid = parts.length >= 2 && /^\d{6}$/.test(parts[1])
+        const tvid = hasTvid ? parts[1] : '000000'
+        // New format: SOURCE|TVID|TICKER|... → slice(3); Old format: SOURCE|TICKER|... → slice(2)
+        const msgBody = parts.slice(hasTvid ? 3 : 2).join('|')
+        return (
+          <span className='flex-1 min-w-0 flex items-center gap-2'>
+            <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300 whitespace-nowrap'>
+              {tvid}
+            </span>
+            <span className='font-medium'>{msgBody}</span>
+          </span>
+        )
+      })()}
 
       {/* Alert ID Badge */}
       <button
