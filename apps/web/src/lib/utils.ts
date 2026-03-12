@@ -66,6 +66,14 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   remainder: 'Remainder TP',
 }
 
+/** Extract 6-digit TVID from a pipe-delimited TradingView alert message. */
+export function extractTvid(tvAlertMessage: string | null): string {
+  if (!tvAlertMessage) return '000000'
+  const parts = tvAlertMessage.split('|')
+  if (parts.length >= 2 && /^\d{6}$/.test(parts[1])) return parts[1]
+  return '000000'
+}
+
 /** Short-period VWAP levels that update every 5-min bar (show timestamps on UI) */
 export const SHORT_PERIOD_VWAP_LEVELS = new Set(['rvw_d', '2dvw'])
 

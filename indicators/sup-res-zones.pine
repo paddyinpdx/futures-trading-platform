@@ -83,37 +83,44 @@ var array<float> resBottoms = array.new<float>()
 var array<int> resBars = array.new<int>()
 var array<box> resBoxes = array.new<box>()
 
+// TVID arrays (parallel to zone arrays)
+var array<string> supTvids = array.new<string>()
+var array<string> resTvids = array.new<string>()
+
 // Dedup arrays (all emitted zones for dedup checking)
 var array<float> dedupSupTops = array.new<float>()
 var array<float> dedupSupBottoms = array.new<float>()
 var array<float> dedupResTops = array.new<float>()
 var array<float> dedupResBottoms = array.new<float>()
 
-// Info table
-var table infoTable = table.new(position.bottom_right, 5, 12, bgcolor=color.black, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
+// Info table (6 columns: #, ID, Type, Top, Bottom, Time)
+var table infoTable = table.new(position.bottom_right, 6, 12, bgcolor=color.black, border_width=1, border_color=color.new(color.gray, 60), frame_width=1, frame_color=color.new(color.gray, 60))
 
 // Current session zone data for table
 var array<string> curZoneTypes = array.new<string>()
 var array<float> curZoneTops = array.new<float>()
 var array<float> curZoneBottoms = array.new<float>()
 var array<string> curZoneTimes = array.new<string>()
+var array<string> curZoneTvids = array.new<string>()
 
 // Rolling history across prior sessions (newest first, max 20)
 var array<string> histZoneTypes = array.new<string>()
 var array<float> histZoneTops = array.new<float>()
 var array<float> histZoneBottoms = array.new<float>()
 var array<string> histZoneTimes = array.new<string>()
+var array<string> histZoneTvids = array.new<string>()
 
 // ============================================================================
 // INFO TABLE
 // ============================================================================
 f_rebuildInfoTable() =>
-    table.clear(infoTable, 0, 0, 4, 11)
+    table.clear(infoTable, 0, 0, 5, 11)
     table.cell(infoTable, 0, 0, "#", text_color=color.white, text_size=size.normal)
-    table.cell(infoTable, 1, 0, "Type", text_color=color.white, text_size=size.normal)
-    table.cell(infoTable, 2, 0, "Top", text_color=color.white, text_size=size.normal)
-    table.cell(infoTable, 3, 0, "Bottom", text_color=color.white, text_size=size.normal)
-    table.cell(infoTable, 4, 0, "Time", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 1, 0, "ID", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 2, 0, "Type", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 3, 0, "Top", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 4, 0, "Bottom", text_color=color.white, text_size=size.normal)
+    table.cell(infoTable, 5, 0, "Time", text_color=color.white, text_size=size.normal)
     row = 0
     maxRows = 10
     // Current session zones
@@ -125,10 +132,11 @@ f_rebuildInfoTable() =>
             zType = array.get(curZoneTypes, i)
             typeClr = zType == "S" ? color.teal : color.orange
             table.cell(infoTable, 0, row, str.tostring(row), text_color=color.white, text_size=size.normal)
-            table.cell(infoTable, 1, row, zType, text_color=typeClr, text_size=size.normal)
-            table.cell(infoTable, 2, row, str.tostring(array.get(curZoneTops, i), "#.##"), text_color=color.white, text_size=size.normal)
-            table.cell(infoTable, 3, row, str.tostring(array.get(curZoneBottoms, i), "#.##"), text_color=color.white, text_size=size.normal)
-            table.cell(infoTable, 4, row, array.get(curZoneTimes, i), text_color=color.white, text_size=size.normal)
+            table.cell(infoTable, 1, row, array.get(curZoneTvids, i), text_color=color.yellow, text_size=size.normal)
+            table.cell(infoTable, 2, row, zType, text_color=typeClr, text_size=size.normal)
+            table.cell(infoTable, 3, row, str.tostring(array.get(curZoneTops, i), "#.##"), text_color=color.white, text_size=size.normal)
+            table.cell(infoTable, 4, row, str.tostring(array.get(curZoneBottoms, i), "#.##"), text_color=color.white, text_size=size.normal)
+            table.cell(infoTable, 5, row, array.get(curZoneTimes, i), text_color=color.white, text_size=size.normal)
     // History from prior sessions (dimmed)
     if array.size(histZoneTypes) > 0 and row < maxRows
         dimWhite = color.new(color.white, 50)
@@ -139,10 +147,11 @@ f_rebuildInfoTable() =>
             zType = array.get(histZoneTypes, i)
             typeClr = zType == "S" ? color.new(color.teal, 50) : color.new(color.orange, 50)
             table.cell(infoTable, 0, row, str.tostring(row), text_color=dimWhite, text_size=size.normal)
-            table.cell(infoTable, 1, row, zType, text_color=typeClr, text_size=size.normal)
-            table.cell(infoTable, 2, row, str.tostring(array.get(histZoneTops, i), "#.##"), text_color=dimWhite, text_size=size.normal)
-            table.cell(infoTable, 3, row, str.tostring(array.get(histZoneBottoms, i), "#.##"), text_color=dimWhite, text_size=size.normal)
-            table.cell(infoTable, 4, row, array.get(histZoneTimes, i), text_color=dimWhite, text_size=size.normal)
+            table.cell(infoTable, 1, row, array.get(histZoneTvids, i), text_color=color.new(color.yellow, 50), text_size=size.normal)
+            table.cell(infoTable, 2, row, zType, text_color=typeClr, text_size=size.normal)
+            table.cell(infoTable, 3, row, str.tostring(array.get(histZoneTops, i), "#.##"), text_color=dimWhite, text_size=size.normal)
+            table.cell(infoTable, 4, row, str.tostring(array.get(histZoneBottoms, i), "#.##"), text_color=dimWhite, text_size=size.normal)
+            table.cell(infoTable, 5, row, array.get(histZoneTimes, i), text_color=dimWhite, text_size=size.normal)
 
 if barstate.isfirst
     f_rebuildInfoTable()
@@ -158,16 +167,19 @@ if isNewDay
             array.insert(histZoneTops, 0, array.get(curZoneTops, i))
             array.insert(histZoneBottoms, 0, array.get(curZoneBottoms, i))
             array.insert(histZoneTimes, 0, array.get(curZoneTimes, i))
+            array.insert(histZoneTvids, 0, array.get(curZoneTvids, i))
     // Trim history to max 20
     while array.size(histZoneTypes) > 20
         array.pop(histZoneTypes)
         array.pop(histZoneTops)
         array.pop(histZoneBottoms)
         array.pop(histZoneTimes)
+        array.pop(histZoneTvids)
     array.clear(curZoneTypes)
     array.clear(curZoneTops)
     array.clear(curZoneBottoms)
     array.clear(curZoneTimes)
+    array.clear(curZoneTvids)
     // Abandon any in-progress consolidation
     state := 0
     consolHigh := na
@@ -225,6 +237,7 @@ f_removeFromTable(_top, _bottom) =>
                 array.remove(curZoneTops, i)
                 array.remove(curZoneBottoms, i)
                 array.remove(curZoneTimes, i)
+                array.remove(curZoneTvids, i)
                 removed := true
                 break
     // Search history
@@ -235,6 +248,7 @@ f_removeFromTable(_top, _bottom) =>
                 array.remove(histZoneTops, i)
                 array.remove(histZoneBottoms, i)
                 array.remove(histZoneTimes, i)
+                array.remove(histZoneTvids, i)
                 removed := true
                 break
     removed
@@ -242,7 +256,10 @@ f_removeFromTable(_top, _bottom) =>
 // ============================================================================
 // ZONE EMISSION HELPER
 // ============================================================================
-f_emitZone(_type, _top, _bottom, _startBar) =>
+f_emitZone(_type, _top, _bottom, _startBar, _tvid) =>
+    // Add TVID label to zone
+    midPrice = (_top + _bottom) / 2
+    label.new(_startBar - 3, midPrice, _tvid, color=na, textcolor=color.black, style=label.style_label_right, size=size.tiny)
     if _type == "support"
         if array.size(supBoxes) >= maxActiveZones
             box.delete(array.get(supBoxes, 0))
@@ -250,11 +267,13 @@ f_emitZone(_type, _top, _bottom, _startBar) =>
             array.remove(supBottoms, 0)
             array.remove(supBars, 0)
             array.remove(supBoxes, 0)
+            array.remove(supTvids, 0)
         zBox = box.new(_startBar, _top, bar_index, _bottom, border_color=supBorder, bgcolor=supColor, border_width=1, extend=extend.right)
         array.push(supTops, _top)
         array.push(supBottoms, _bottom)
         array.push(supBars, _startBar)
         array.push(supBoxes, zBox)
+        array.push(supTvids, _tvid)
     else
         if array.size(resBoxes) >= maxActiveZones
             box.delete(array.get(resBoxes, 0))
@@ -262,11 +281,13 @@ f_emitZone(_type, _top, _bottom, _startBar) =>
             array.remove(resBottoms, 0)
             array.remove(resBars, 0)
             array.remove(resBoxes, 0)
+            array.remove(resTvids, 0)
         zBox = box.new(_startBar, _top, bar_index, _bottom, border_color=resBorder, bgcolor=resColor, border_width=1, extend=extend.right)
         array.push(resTops, _top)
         array.push(resBottoms, _bottom)
         array.push(resBars, _startBar)
         array.push(resBoxes, zBox)
+        array.push(resTvids, _tvid)
 
 // ============================================================================
 // ZONE INVALIDATION (runs on confirmed bars)
@@ -282,9 +303,10 @@ if barstate.isconfirmed and showZones
             zoneTop = array.get(supTops, i)
             zoneBottom = array.get(supBottoms, i)
             if close < zoneBottom
+                zoneTvid = array.get(supTvids, i)
                 if enableLogging
                     log.info(">>> SUPPORT INVALIDATED: " + str.tostring(zoneBottom, "#.##") + "-" + str.tostring(zoneTop, "#.##") + " close=" + str.tostring(close, "#.##"))
-                alertMsg = "SUPFILL|" + syminfo.ticker + "|" + str.tostring(zoneTop, "#.##") + "|" + str.tostring(zoneBottom, "#.##")
+                alertMsg = "SUPFILL|" + zoneTvid + "|" + syminfo.ticker + "|" + str.tostring(zoneTop, "#.##") + "|" + str.tostring(zoneBottom, "#.##")
                 alert(alertMsg, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg)
                 if showInvalidatedZones
@@ -301,6 +323,7 @@ if barstate.isconfirmed and showZones
                 array.remove(supBottoms, i)
                 array.remove(supBars, i)
                 array.remove(supBoxes, i)
+                array.remove(supTvids, i)
 
     // Invalidate resistance zones
     if array.size(resTops) > 0
@@ -308,9 +331,10 @@ if barstate.isconfirmed and showZones
             zoneTop = array.get(resTops, i)
             zoneBottom = array.get(resBottoms, i)
             if close > zoneTop
+                zoneTvid = array.get(resTvids, i)
                 if enableLogging
                     log.info(">>> RESISTANCE INVALIDATED: " + str.tostring(zoneBottom, "#.##") + "-" + str.tostring(zoneTop, "#.##") + " close=" + str.tostring(close, "#.##"))
-                alertMsg = "RESFILL|" + syminfo.ticker + "|" + str.tostring(zoneTop, "#.##") + "|" + str.tostring(zoneBottom, "#.##")
+                alertMsg = "RESFILL|" + zoneTvid + "|" + syminfo.ticker + "|" + str.tostring(zoneTop, "#.##") + "|" + str.tostring(zoneBottom, "#.##")
                 alert(alertMsg, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg)
                 if showInvalidatedZones
@@ -327,6 +351,7 @@ if barstate.isconfirmed and showZones
                 array.remove(resBottoms, i)
                 array.remove(resBars, i)
                 array.remove(resBoxes, i)
+                array.remove(resTvids, i)
 
     if tableChanged
         f_rebuildInfoTable()
@@ -357,10 +382,11 @@ if barstate.isconfirmed and showZones
             isDup = f_is_duplicate(dedupSupTops, dedupSupBottoms, consolHigh, consolLow)
             isOverlap = f_overlaps_any_active(consolHigh, consolLow)
             if not isDup and not isOverlap
-                f_emitZone(zoneType, consolHigh, consolLow, consolStartBar)
+                zoneTvid = utils.generate_tvid()
+                f_emitZone(zoneType, consolHigh, consolLow, consolStartBar, zoneTvid)
                 array.push(dedupSupTops, consolHigh)
                 array.push(dedupSupBottoms, consolLow)
-                alertMsg = alertSource + "|" + syminfo.ticker + "|" + str.tostring(consolHigh, "#.##") + "|" + str.tostring(consolLow, "#.##")
+                alertMsg = alertSource + "|" + zoneTvid + "|" + syminfo.ticker + "|" + str.tostring(consolHigh, "#.##") + "|" + str.tostring(consolLow, "#.##")
                 alert(alertMsg, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg)
                 // Table update
@@ -369,6 +395,7 @@ if barstate.isconfirmed and showZones
                 array.push(curZoneTops, consolHigh)
                 array.push(curZoneBottoms, consolLow)
                 array.push(curZoneTimes, displayTime)
+                array.push(curZoneTvids, zoneTvid)
                 f_rebuildInfoTable()
                 if enableLogging
                     log.info(">>> BREAKOUT UP → SUP zone: " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##"))
@@ -390,10 +417,11 @@ if barstate.isconfirmed and showZones
             isDup = f_is_duplicate(dedupResTops, dedupResBottoms, consolHigh, consolLow)
             isOverlap = f_overlaps_any_active(consolHigh, consolLow)
             if not isDup and not isOverlap
-                f_emitZone(zoneType, consolHigh, consolLow, consolStartBar)
+                zoneTvid = utils.generate_tvid()
+                f_emitZone(zoneType, consolHigh, consolLow, consolStartBar, zoneTvid)
                 array.push(dedupResTops, consolHigh)
                 array.push(dedupResBottoms, consolLow)
-                alertMsg = alertSource + "|" + syminfo.ticker + "|" + str.tostring(consolHigh, "#.##") + "|" + str.tostring(consolLow, "#.##")
+                alertMsg = alertSource + "|" + zoneTvid + "|" + syminfo.ticker + "|" + str.tostring(consolHigh, "#.##") + "|" + str.tostring(consolLow, "#.##")
                 alert(alertMsg, alert.freq_once_per_bar)
                 utils.log_trade_alert(use_csv_logging, "All", 0, 0, alertMsg)
                 // Table update
@@ -402,6 +430,7 @@ if barstate.isconfirmed and showZones
                 array.push(curZoneTops, consolHigh)
                 array.push(curZoneBottoms, consolLow)
                 array.push(curZoneTimes, displayTime)
+                array.push(curZoneTvids, zoneTvid)
                 f_rebuildInfoTable()
                 if enableLogging
                     log.info(">>> BREAKOUT DOWN → RES zone: " + str.tostring(consolLow, "#.##") + "-" + str.tostring(consolHigh, "#.##"))

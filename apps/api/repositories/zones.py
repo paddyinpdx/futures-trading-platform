@@ -49,7 +49,8 @@ class ZoneRepository(BaseRepository):
                 bottom_price as bottom,
                 created_at AS timestamp,
                 'zones' as source,
-                health
+                health,
+                tv_alert_message
             FROM zones
             WHERE {where_clause}
             ORDER BY created_at DESC

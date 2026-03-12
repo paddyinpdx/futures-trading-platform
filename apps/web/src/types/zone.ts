@@ -7,4 +7,5 @@ export interface Zone {
   source: string
   ticker?: string
   health?: number
+  tv_alert_message?: string
 }

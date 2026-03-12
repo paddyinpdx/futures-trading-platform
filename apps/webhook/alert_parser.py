@@ -9,6 +9,8 @@ Full parsing happens in the API after consuming from Redis.
 import re
 from typing import Optional
 
+_TVID_RE = re.compile(r"^\d{6}$")
+
 
 def _normalize_ticker(ticker: str) -> str:
     """Normalize TradingView ticker: MES1! → MES, MNQ1! → MNQ, SPX → SPX."""
@@ -36,8 +38,12 @@ def extract_ticker(message: str) -> Optional[str]:
     if len(parts) < 2:
         return None
 
-    # Second part is typically the ticker
-    ticker = _normalize_ticker(parts[1].strip())
+    # If parts[1] is a 6-digit TVID, ticker is in parts[2]
+    candidate = parts[1].strip()
+    if len(parts) >= 3 and _TVID_RE.match(candidate):
+        ticker = _normalize_ticker(parts[2].strip())
+    else:
+        ticker = _normalize_ticker(candidate)
     return ticker if ticker else None
 
 

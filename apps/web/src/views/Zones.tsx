@@ -4,7 +4,7 @@ import { UploadModal } from '@/components/common/UploadModal'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn, formatDateForTitle } from '@/lib/utils'
+import { cn, extractTvid, formatDateForTitle } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -162,6 +162,17 @@ export function Zones() {
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
+    )
+  }
+
+  const renderTvidBadge = (zone: Zone) => {
+    if (!zone.tv_alert_message) return null
+    const tvid = extractTvid(zone.tv_alert_message)
+    if (tvid === '000000') return null
+    return (
+      <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+        {tvid}
+      </span>
     )
   }
 
@@ -416,6 +427,7 @@ export function Zones() {
                       </span>
                       <span className='flex-1 min-w-0'></span>
                       <div className='flex items-center gap-2'>
+                        {renderTvidBadge(zone)}
                         {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{(zone.top - zone.bottom).toFixed(2)}
@@ -532,6 +544,7 @@ export function Zones() {
 
                       {/* Zone Size and Range */}
                       <div className='flex items-center gap-2'>
+                        {renderTvidBadge(zone)}
                         {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{(zone.top - zone.bottom).toFixed(2)}
@@ -648,6 +661,7 @@ export function Zones() {
 
                       {/* Zone Size and Range */}
                       <div className='flex items-center gap-2'>
+                        {renderTvidBadge(zone)}
                         {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{zone.top && zone.bottom ? (zone.top - zone.bottom).toFixed(2) : '?'}
@@ -756,6 +770,7 @@ export function Zones() {
                       </span>
                       <span className='flex-1 min-w-0'></span>
                       <div className='flex items-center gap-2'>
+                        {renderTvidBadge(zone)}
                         {renderHealthBar(zone)}
                         <span className='text-xs font-mono font-bold text-blue-500'>
                           +{(zone.top - zone.bottom).toFixed(2)}

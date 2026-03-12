@@ -39,6 +39,27 @@ from utils.instruments import round_price_for_ticker
 from utils.logger import log_debug, log_warning
 from utils.ticker import normalize_ticker
 
+# TVID detection regex: exactly 6 digits
+_TVID_RE = re.compile(r"^\d{6}$")
+
+
+def _detect_tvid(parts: list[str]) -> tuple[str, list[str]]:
+    """Detect and extract TVID from pipe-delimited alert parts.
+
+    If parts[1] is a 6-digit number, it's the TVID — return it and shift remaining parts.
+    Otherwise return '000000' and leave parts unchanged.
+
+    Args:
+        parts: Split alert message (parts[0] is source, parts[1] may be TVID or ticker).
+
+    Returns:
+        (tvid, remaining_parts) where remaining_parts starts after source (and TVID if present).
+    """
+    if len(parts) >= 3 and _TVID_RE.match(parts[1]):
+        return parts[1], parts[2:]
+    return "000000", parts[1:]
+
+
 # Level name mappings (indicators now send full names, but keep "price" mapping)
 DEFAULT_LEVEL_NAMES = {
     "price": "current_price",
@@ -191,54 +212,69 @@ def parse_context_alert(
         return None
 
     alert_type = parts[0].upper()
-    # Normalize ticker: MES1! → MES, MNQ1! → MNQ, SPX → SPX
-    ticker = normalize_ticker(parts[1])
+
+    # Detect TVID (field 1 if it's a 6-digit number, otherwise '000000')
+    tvid, data_parts = _detect_tvid(parts)
+    # First element of data_parts is the ticker
+    if not data_parts:
+        log_warning(f"Skipping invalid context alert format (no ticker). Message: {message}")
+        return None
+    ticker = normalize_ticker(data_parts[0])
+    remaining = data_parts[1:]  # Everything after ticker
 
     result: Optional[ParsedContextAlertResult] = None
 
     # Key Daily Levels (batch, key:value format)
     if alert_type == "KDL":
-        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="KDL")
+        result = _parse_level_alert("static", ticker, remaining, level_names, source="KDL")
         if result:
             result["source"] = "KDL"
 
     # Volume Profile Levels (batch, key:value format)
     elif alert_type == "VPL":
-        result = _parse_level_alert("static", ticker, parts[2:], level_names, source="VPL")
+        result = _parse_level_alert("static", ticker, remaining, level_names, source="VPL")
         if result:
             result["source"] = "VPL"
 
     elif alert_type == "FVGNEW":
-        result = _parse_fvg_new_alert(ticker, parts[2:], message)
+        result = _parse_fvg_new_alert(ticker, remaining, message)
+        if result and tvid != "000000":
+            result["tvid"] = tvid
 
     elif alert_type == "FVGFILL":
-        result = _parse_fvg_fill_alert(ticker, parts[2:], message)
+        result = _parse_fvg_fill_alert(ticker, remaining, message)
+        if result and tvid != "000000":
+            result["tvid"] = tvid
 
     # S/R consolidation zones (SUP = support, RES = resistance)
     elif alert_type in ("SUP", "RES"):
         zone_type = "support" if alert_type == "SUP" else "resistance"
-        result = _parse_sr_zone_alert(ticker, parts[2:], message, zone_type, alert_type)
+        result = _parse_sr_zone_alert(ticker, remaining, message, zone_type, alert_type)
+        if result and tvid != "000000":
+            result["tvid"] = tvid
 
     # S/R zone invalidation (SUPFILL = support filled, RESFILL = resistance filled)
     elif alert_type in ("SUPFILL", "RESFILL"):
         zone_type = "support" if alert_type == "SUPFILL" else "resistance"
-        result = _parse_sr_zone_fill_alert(ticker, parts[2:], message, zone_type, alert_type)
+        result = _parse_sr_zone_fill_alert(ticker, remaining, message, zone_type, alert_type)
+        if result and tvid != "000000":
+            result["tvid"] = tvid
 
     # Moving Averages (single level format)
     elif alert_type == "MA":
-        result = _parse_ma_alert(ticker, parts[2:], message)
+        result = _parse_ma_alert(ticker, remaining, message)
 
     # Rolling VWAP (single level format)
     elif alert_type == "RVW":
-        result = _parse_rvw_alert(ticker, parts[2:], message)
+        result = _parse_rvw_alert(ticker, remaining, message)
 
     # 2-Day VWAP (single level format)
     elif alert_type == "2DVW":
-        result = _parse_2dvw_alert(ticker, parts[2:], message)
+        result = _parse_2dvw_alert(ticker, remaining, message)
 
     # Price update (for trade management)
     elif alert_type == "PRICE":
-        result = _parse_price_alert(ticker, parts[2:], message)
+        result = _parse_price_alert(ticker, remaining, message)
 
     else:
         log_warning(f"Skipping unknown context alert type: {alert_type}. Message: {message}")
@@ -651,24 +687,28 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
             # First segment is the source indicator acronym
             result["source"] = parts[0].upper()
 
-            # Second segment is the ticker
-            ticker_part = normalize_ticker(parts[1])
-            if ticker_part:
-                result["ticker"] = ticker_part
+            # Detect TVID (field 1 if it's a 6-digit number)
+            tvid, data_parts = _detect_tvid(parts)
+            p = data_parts  # [ticker, ...remaining]
+
+            if p:
+                ticker_part = normalize_ticker(p[0])
+                if ticker_part:
+                    result["ticker"] = ticker_part
 
             # Parse based on source type
-            if result["source"] in ("REV", "REVM") and len(parts) >= 5:
-                result["direction"] = parts[2].lower()
-                result["pattern_type"] = parts[3]
+            if result["source"] in ("REV", "REVM") and len(p) >= 4:
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = p[2]
 
-                if len(parts) >= 9:
-                    # New format: REV|TICKER|DIR|PATTERN|CONF|O|H|L|C[|CONFIRM_TIME]
+                if len(p) >= 8:
+                    # New format: TICKER|DIR|PATTERN|CONF|O|H|L|C[|CONFIRM_TIME]
                     try:
-                        confidence = float(parts[4])
-                        alert_candle_open = float(parts[5])
-                        alert_candle_high = float(parts[6])
-                        alert_candle_low = float(parts[7])
-                        alert_candle_close = float(parts[8])
+                        confidence = float(p[3])
+                        alert_candle_open = float(p[4])
+                        alert_candle_high = float(p[5])
+                        alert_candle_low = float(p[6])
+                        alert_candle_close = float(p[7])
                         # Price field = alert candle close (reference price)
                         result["price"] = alert_candle_close
                         metadata: TradeAlertMetadataDict = {
@@ -678,51 +718,58 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                             "alert_candle_low": alert_candle_low,
                             "alert_candle_close": alert_candle_close,
                         }
-                        if len(parts) >= 10 and parts[9].strip():
-                            metadata["confirm_time"] = parts[9].strip()
+                        if tvid != "000000":
+                            metadata["tvid"] = tvid
+                        if len(p) >= 9 and p[8].strip():
+                            metadata["confirm_time"] = p[8].strip()
                         result["metadata"] = metadata
                     except (ValueError, TypeError):
                         log_warning(f"REV parse error: could not parse OHLC from {parts}")
                 else:
-                    # Legacy format: REV|TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]
+                    # Legacy format: TICKER|DIR|PATTERN|PRICE[|STOP|CONFIRM_TIME[|CONFIDENCE]]
                     try:
-                        result["price"] = float(parts[4])
+                        result["price"] = float(p[3])
                     except (ValueError, TypeError):
                         pass
-                    if len(parts) >= 7:
+                    if len(p) >= 6:
                         try:
-                            result["metadata"] = {
-                                "cancel_pending_price": float(parts[5]),
-                                "confirm_time": parts[6],
+                            meta: TradeAlertMetadataDict = {
+                                "cancel_pending_price": float(p[4]),
+                                "confirm_time": p[5],
                             }
+                            if tvid != "000000":
+                                meta["tvid"] = tvid
+                            result["metadata"] = meta
                         except (ValueError, TypeError):
                             pass
                 return result  # Fully parsed, no need for fallback parsing
 
-            elif result["source"] == "FVGREV" and len(parts) >= 9:
-                # FVGREV format: FVGREV|TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
-                # Example: FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45
-                result["direction"] = parts[2].lower()
-                result["pattern_type"] = parts[4]  # Reason text
+            elif result["source"] == "FVGREV" and len(p) >= 8:
+                # FVGREV format: TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = p[3]  # Reason text
                 try:
-                    result["price"] = float(parts[3])  # Entry price
+                    result["price"] = float(p[2])  # Entry price
                 except (ValueError, TypeError):
                     pass
                 # Store FVGREV-specific data in metadata
                 try:
-                    result["metadata"] = {
-                        "cancel_pending_price": float(parts[5]),  # Extreme (stop reference)
-                        "zone_low": float(parts[6]),
-                        "zone_high": float(parts[7]),
-                        "confirm_time": parts[8],
+                    fvg_meta: TradeAlertMetadataDict = {
+                        "cancel_pending_price": float(p[4]),  # Extreme (stop reference)
+                        "zone_low": float(p[5]),
+                        "zone_high": float(p[6]),
+                        "confirm_time": p[7],
                     }
+                    if tvid != "000000":
+                        fvg_meta["tvid"] = tvid
+                    result["metadata"] = fvg_meta
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
                 return result  # Fully parsed, no need for fallback parsing
 
             # Fallback for other pipe-delimited formats
-            if len(parts) > 2:
-                remaining_message = " ".join(parts[2:])
+            if len(p) > 1:
+                remaining_message = " ".join(p[1:])
                 message = remaining_message
 
     # Extract ticker (e.g., MES1!, MES, SPX) if not already extracted

@@ -356,6 +356,9 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     zone_low: float  # FVG zone lower boundary (FVGREV only)
     zone_high: float  # FVG zone upper boundary (FVGREV only)
 
+    # TVID for chart-to-Keryx correlation
+    tvid: str  # 6-digit zero-padded ID from TradingView indicator
+
 
 class ParsedTradeAlertDict(TypedDict, total=False):
     """
@@ -477,6 +480,7 @@ class ParsedZoneNewAlertDict(TypedDict):
     top_price: float
     bottom_price: float
     source: str  # "FVGNEW", "SUP", or "RES"
+    tvid: NotRequired[str]  # 6-digit TVID for chart correlation
 
 
 class ParsedZoneFillAlertDict(TypedDict):
@@ -493,6 +497,7 @@ class ParsedZoneFillAlertDict(TypedDict):
     top_price: float
     bottom_price: float
     source: str  # "FVGFILL", "SUPFILL", or "RESFILL"
+    tvid: NotRequired[str]  # 6-digit TVID for chart correlation
 
 
 class ParsedSingleLevelAlertDict(TypedDict):
