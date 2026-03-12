@@ -34,7 +34,7 @@ async def get_db_connection():
     """Get database connection."""
     return await asyncpg.connect(
         host="localhost",
-        port=5433,
+        port=5435,
         user="keryx",
         password=os.environ["PROD_DB_PASSWORD"],
         database="keryx",
