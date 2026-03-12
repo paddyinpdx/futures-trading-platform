@@ -177,7 +177,7 @@ class TestPendingTradesDataTypes:
             "limit_price",
             "price_profit_target",
             "price_stop_loss",
-            "created_at",
+            "opened_at",
             "exit_reason",  # Added for cancelled pending orders
         ]
 

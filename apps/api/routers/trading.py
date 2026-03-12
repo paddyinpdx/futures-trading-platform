@@ -1195,30 +1195,42 @@ async def open_manual_trade(
 
     if is_limit_order:
         current_price = price_cache.get(body.ticker, {}).get("price")
+        price_display = f"${current_price:.2f}" if current_price is not None else "N/A"
         log_info(
-            f"Creating pending {body.direction} order for {body.ticker} at ${body.price} (current: ${current_price:.2f})"
+            f"Creating pending {body.direction} order for {body.ticker} at ${body.price} (current: {price_display})"
         )
 
-        # TradePendingEvent is published internally by trade_service.create_pending_trade()
-        pending_trade = await engine.create_pending_trade(
-            alert_id,
-            {
-                "ticker": body.ticker,
-                "direction": body.direction,
-                "price": body.price,
-            },
-            limit_price=body.price,
-            trade_alert_qualification_id=trade_alert_qualification_id,
-            ticker=body.ticker,
-            targets=[
-                TargetDict(points=t.points, quantity=t.quantity, level=t.level)
-                for t in body.targets
-            ]
-            if body.targets
-            else None,
-            price_stop_loss=body.price_stop_loss,
-            quantity_override=body.quantity,
-        )
+        try:
+            # TradePendingEvent is published internally by trade_service.create_pending_trade()
+            pending_trade = await engine.create_pending_trade(
+                alert_id,
+                {
+                    "ticker": body.ticker,
+                    "direction": body.direction,
+                    "price": body.price,
+                },
+                limit_price=body.price,
+                trade_alert_qualification_id=trade_alert_qualification_id,
+                ticker=body.ticker,
+                targets=[
+                    TargetDict(points=t.points, quantity=t.quantity, level=t.level)
+                    for t in body.targets
+                ]
+                if body.targets
+                else None,
+                price_stop_loss=body.price_stop_loss,
+                quantity_override=body.quantity,
+            )
+        except ValueError as e:
+            raise ValidationError(
+                f"Cannot create pending trade: {e}",
+                code="TRADE_OPEN_FAILED",
+            )
+        except Exception as e:  # noqa: BLE001 - API endpoint boundary
+            log_error(f"Failed to create pending trade: {e}")
+            raise ServiceUnavailableError(
+                f"Failed to create pending trade: {e}", code="TRADE_OPEN_FAILED"
+            )
 
         return PendingTradeResponse(
             status="pending",
