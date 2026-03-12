@@ -73,6 +73,7 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "2DVW": "levels",
     # Zones
     "FVGNEW": "zones",
+    "FVGFILL": "zones",
     "SUP": "zones",
     "RES": "zones",
     "SUPFILL": "zones",
@@ -195,6 +196,10 @@ def parse_csv_rows(
                 row_type = detect_type_from_source_prefix(message)
                 if not row_type:
                     errors.append(f"Row {i}: Unknown source prefix, skipping")
+                    if len(errors) == 1:
+                        log_warning(
+                            f"CSV backfill first parse error: Row {i}: Unknown source prefix in: {message[:100]}"
+                        )
                     continue
             else:
                 row_type = data_type
