@@ -33,6 +33,7 @@ from ._level_tiers import (
     DEFAULT_ESTABLISHED_DISTANCE,
     CongestionBlockingLevel,
     check_congestion,
+    convert_sibling_levels,
     distance_multiplier_for_ticker,
     resample_to_5m_closes,
 )
@@ -149,6 +150,9 @@ class TradeAlertQualifier:
         alert_time: Optional[datetime] = None,
         gating_context: Optional[TradeGatingContext] = None,
         price_series: Optional[list[tuple[datetime, float]]] = None,
+        sibling_levels: Optional[LevelsDict] = None,
+        sibling_price: Optional[float] = None,
+        sibling_ticker: Optional[str] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the qualification pipeline.
@@ -208,6 +212,9 @@ class TradeAlertQualifier:
             alert_time=alert_time,
             price_series=price_series,
             qual_logs=qual_logs,
+            sibling_levels=sibling_levels,
+            sibling_price=sibling_price,
+            sibling_ticker=sibling_ticker,
         )
         if gate_result is not None:
             gate_result.qualification_logs = qual_logs or None
@@ -301,6 +308,9 @@ class TradeAlertQualifier:
         alert_time: Optional[datetime],
         price_series: Optional[list[tuple[datetime, float]]] = None,
         qual_logs: list[str] | None = None,
+        sibling_levels: Optional[LevelsDict] = None,
+        sibling_price: Optional[float] = None,
+        sibling_ticker: Optional[str] = None,
     ) -> Optional[TradeAlertQualificationResult]:
         """
         Apply qualification gates (toggleable binary checks).
@@ -355,8 +365,24 @@ class TradeAlertQualifier:
                 else DEFAULT_ESTABLISHED_DISTANCE * mnq_mult
             )
 
+            # Merge cross-ticker levels if configured
+            merged_levels = dict(levels)
+            cross_cfg = congestion_cfg.get("cross_ticker") or {}
+            xt_weight = 1.0
+            if cross_cfg.get("enabled") and sibling_levels and sibling_price and level_price > 0:
+                xt_weight = float(cross_cfg.get("weight", 0.5))
+                ratio = level_price / sibling_price
+                merged_levels.update(
+                    convert_sibling_levels(sibling_levels, ratio, sibling_ticker or "")
+                )
+                if qual_logs is not None:
+                    qual_logs.append(
+                        f"LC gate: merged {len(sibling_levels)} cross-ticker levels "
+                        f"from {sibling_ticker} (weight={xt_weight}, ratio={ratio:.4f})"
+                    )
+
             congestion_result = check_congestion(
-                levels=levels,
+                levels=merged_levels,
                 direction=direction,
                 reference_price=level_price,
                 current_date=congestion_date,
@@ -368,6 +394,7 @@ class TradeAlertQualifier:
                 established_lookback_bars=est_lookback,
                 established_distance=est_dist,
                 qualification_logs=qual_logs,
+                cross_ticker_weight=xt_weight,
             )
             if congestion_result:
                 congestion_reason = congestion_result["reason"]

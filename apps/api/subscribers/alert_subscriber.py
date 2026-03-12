@@ -31,6 +31,7 @@ from domain.types import (
     ClosedTradeLossCheckRow,
     FVGZoneDict,
     JsonValue,
+    LevelLookupDict,
     MarketConditionsDict,
     NearestLevelDict,
     ParsedTradeAlertDict,
@@ -639,6 +640,17 @@ class AlertQualifierSubscriber:
             oc_threshold = oc_cfg.threshold
             oc_mode = oc_cfg.mode
 
+            # Cross-ticker sibling data for LC gate
+            sibling_levels: Optional[dict[str, LevelLookupDict]] = None
+            sibling_price: Optional[float] = None
+            sibling_ticker: Optional[str] = None
+            lc_cfg = settings.qualification.gates.level_congestion
+            if lc_cfg.enabled and lc_cfg.cross_ticker.enabled and lc_cfg.cross_ticker.ticker:
+                sibling_ticker = lc_cfg.cross_ticker.ticker
+                # Guard: sibling must differ from position ticker
+                if sibling_ticker == settings.position.ticker:
+                    sibling_ticker = None
+
             if event.time_context:
                 levels = event.time_context.get_levels(context_ticker)
                 from services.trading._zone_health_tracker import get_excluded_zone_ids
@@ -648,6 +660,22 @@ class AlertQualifierSubscriber:
                 )
                 price_series = event.time_context.prices
                 alert_time_val = event.time_context.current_time
+
+                # Fetch sibling levels for cross-ticker LC gate (backtest path)
+                if sibling_ticker and alert_time_val:
+                    from context.time import load_time_context
+
+                    pt_tz_bt = pytz.timezone(TIMEZONE_PT)
+                    backtest_date = alert_time_val.astimezone(pt_tz_bt).date()
+                    sibling_tc = await load_time_context(
+                        db_pool, backtest_date, sibling_ticker, pt_tz_bt
+                    )
+                    # Use _at methods to avoid mutating the cached shared object
+                    sibling_levels = sibling_tc.get_levels_at(alert_time_val, sibling_ticker)
+                    sibling_price = sibling_tc.get_price_at(alert_time_val, sibling_ticker)
+                    if not sibling_levels or not sibling_price:
+                        sibling_levels = None
+                        sibling_price = None
 
                 # Compute conviction fading from price data (no COND indicator dependency)
                 cf_detail = event.time_context.get_computed_conviction_fading_detailed(
@@ -728,6 +756,14 @@ class AlertQualifierSubscriber:
                 ]
                 # Load today + yesterday prices for CF warmup (need 14 five-min candles = 70 min)
                 price_repo = PriceRepository(db_pool)
+
+                # Fetch sibling levels for cross-ticker LC gate (live path)
+                if sibling_ticker:
+                    sib_levels = await level_repo.get_levels_as_dict(sibling_ticker)
+                    sib_price = await price_repo.get_current_price(sibling_ticker)
+                    if sib_levels and sib_price:
+                        sibling_levels = sib_levels
+                        sibling_price = sib_price
                 yesterday = today - timedelta(days=1)
                 yesterday_rows = await price_repo.get_prices_for_date(context_ticker, yesterday)
                 today_rows = await price_repo.get_prices_for_date(context_ticker, today)
@@ -814,6 +850,9 @@ class AlertQualifierSubscriber:
                 gating_context=gating_context,
                 alert_time=alert_time_val,
                 price_series=price_series,
+                sibling_levels=sibling_levels,
+                sibling_price=sibling_price,
+                sibling_ticker=sibling_ticker,
             )
 
             # Store qualification record and capture the ID

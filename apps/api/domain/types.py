@@ -1067,11 +1067,20 @@ class BacktestParamsDict(TypedDict, total=False):
 # but the structure itself documents what fields are expected.
 
 
+class CrossTickerLevelConfigDict(TypedDict, total=False):
+    """Cross-ticker level configuration within level congestion gate."""
+
+    enabled: bool
+    ticker: str
+    weight: float
+
+
 class LevelCongestionGateConfigDict(TypedDict, total=False):
     """Level congestion gate configuration (tier-aware)."""
 
     enabled: bool  # Default: False
     absorption_crosses: int  # Default: 3 (0 = disabled)
+    cross_ticker: CrossTickerLevelConfigDict
 
 
 class OpposingConvictionGateConfigDict(TypedDict, total=False):

@@ -127,6 +127,27 @@ class AlertTypesSettings(BaseModel):
         return self
 
 
+class CrossTickerLevelSettings(BaseModel):
+    """Cross-ticker level settings for the level congestion gate."""
+
+    enabled: bool = Field(False, description="Include sibling ticker levels in congestion check")
+    ticker: str = Field("", description="Sibling ticker (e.g., MNQ for MES profile)")
+    weight: float = Field(
+        0.5,
+        gt=0,
+        le=1.0,
+        description="Weight for cross-ticker levels. 1.0 = same as native, "
+        "0.5 = need to be twice as close to block.",
+    )
+
+    @model_validator(mode="after")
+    def validate_cross_ticker(self) -> "CrossTickerLevelSettings":
+        """Ensure ticker is set when enabled."""
+        if self.enabled and not self.ticker:
+            raise ValueError("cross_ticker.ticker is required when cross_ticker is enabled")
+        return self
+
+
 class LevelCongestionGateSettings(BaseModel):
     """Level congestion gate - blocks trades with clustered structural levels ahead."""
 
@@ -160,6 +181,7 @@ class LevelCongestionGateSettings(BaseModel):
         description="Min pts beyond level for price to count as 'established'. "
         "Default: 10 (MES), 25 (MNQ).",
     )
+    cross_ticker: CrossTickerLevelSettings = Field(default_factory=CrossTickerLevelSettings)
 
 
 class OpposingConvictionGateSettings(BaseModel):

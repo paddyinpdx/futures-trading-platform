@@ -94,6 +94,11 @@ export interface TradingProfileSettings {
         enabled: boolean
         congestion_distance?: number
         cluster_distance?: number
+        cross_ticker?: {
+          enabled: boolean
+          ticker: string
+          weight: number
+        }
       }
       consecutive_loss_pause?: {
         enabled: boolean

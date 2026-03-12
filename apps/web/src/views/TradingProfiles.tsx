@@ -724,6 +724,99 @@ export function TradingProfiles() {
                         </label>
                       </div>
                     )}
+                    {editedSettings.qualification?.gates?.level_congestion?.enabled && (
+                      <div className='flex items-center gap-3 text-sm ml-[calc(1rem+16px+0.75rem)]'>
+                        <input
+                          type='checkbox'
+                          checked={editedSettings.qualification?.gates?.level_congestion
+                            ?.cross_ticker?.enabled ?? false}
+                          onChange={(e) => {
+                            const siblingTicker = editedSettings.position?.ticker === 'MNQ'
+                              ? 'MES'
+                              : 'MNQ'
+                            updateQualification({
+                              gates: {
+                                ...editedSettings.qualification?.gates,
+                                level_congestion: {
+                                  ...editedSettings.qualification?.gates?.level_congestion,
+                                  enabled: editedSettings.qualification?.gates?.level_congestion
+                                    ?.enabled ?? false,
+                                  cross_ticker: {
+                                    enabled: e.target.checked,
+                                    ticker: siblingTicker,
+                                    weight: editedSettings.qualification?.gates?.level_congestion
+                                      ?.cross_ticker?.weight ?? 0.5,
+                                  },
+                                },
+                              },
+                            })
+                          }}
+                          className='h-4 w-4'
+                        />
+                        <span className='text-sm text-white'>Cross-ticker levels</span>
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className='cursor-help shrink-0 inline-flex'>
+                                <Info size={14} className='text-blue-400' />
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                              <p className='font-medium mb-1'>Cross-Ticker Levels</p>
+                              <p>
+                                Include structural levels from the sibling instrument
+                                ({editedSettings.position?.ticker === 'MNQ' ? 'MES' : 'MNQ'}) in the
+                                congestion check. Sibling levels are converted to the traded
+                                ticker's price space using the real-time price ratio.
+                              </p>
+                              <p className='mt-1'>
+                                <strong>Weight</strong>{' '}
+                                controls how much cross-ticker levels count. At 0.50, a cross-ticker
+                                level must be twice as close as a native level to block. At 1.00,
+                                they are treated identically. Lower = more muting.
+                              </p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                        {editedSettings.qualification?.gates?.level_congestion?.cross_ticker
+                          ?.enabled && (
+                          <label className='flex items-center gap-1.5'>
+                            <span className='text-muted-foreground'>Weight:</span>
+                            <input
+                              type='number'
+                              value={editedSettings.qualification?.gates?.level_congestion
+                                ?.cross_ticker?.weight ?? 0.5}
+                              onChange={(e) => {
+                                const val = e.target.value ? parseFloat(e.target.value) : 0.5
+                                updateQualification({
+                                  gates: {
+                                    ...editedSettings.qualification?.gates,
+                                    level_congestion: {
+                                      ...editedSettings.qualification?.gates?.level_congestion,
+                                      enabled: editedSettings.qualification?.gates?.level_congestion
+                                        ?.enabled ?? false,
+                                      cross_ticker: {
+                                        enabled:
+                                          editedSettings.qualification?.gates?.level_congestion
+                                            ?.cross_ticker?.enabled ?? false,
+                                        ticker:
+                                          editedSettings.qualification?.gates?.level_congestion
+                                            ?.cross_ticker?.ticker ?? '',
+                                        weight: val,
+                                      },
+                                    },
+                                  },
+                                })
+                              }}
+                              className='w-16 px-2 py-1 border rounded bg-background text-sm'
+                              min='0.05'
+                              max='1'
+                              step='0.05'
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Opposing Conviction */}

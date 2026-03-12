@@ -34,7 +34,10 @@ from constants.levels import (
 )
 from utils.instruments import get_most_recent_trading_day
 from utils.logger import log_debug
-from domain.types import EnrichedLevelDict, LevelValue, LevelsDict, ZoneLikeDict
+from domain.types import EnrichedLevelDict, LevelLookupDict, LevelValue, LevelsDict, ZoneLikeDict
+
+# Cross-ticker level name prefix
+XT_PREFIX = "xt:"
 
 # FVG zone boundaries injected as synthetic levels use this prefix
 FVG_LEVEL_PREFIX = "fvg_"
@@ -183,6 +186,9 @@ class CongestionResult(TypedDict):
 
 def get_tier(name: str) -> int:
     """Return tier number for a level name (1=highest priority)."""
+    # Strip cross-ticker prefix — same tier as underlying level
+    if name.startswith(XT_PREFIX):
+        return get_tier(name[len(XT_PREFIX) :])
     if name in TIER_1_LEVELS:
         return 1
     if name in TIER_2_LEVELS or name.startswith(FVG_LEVEL_PREFIX):
@@ -196,6 +202,8 @@ def get_tier(name: str) -> int:
 
 def is_eligible_level(name: str) -> bool:
     """Check if a level name is eligible for tier-based analysis."""
+    if name.startswith(XT_PREFIX):
+        return is_eligible_level(name[len(XT_PREFIX) :])
     return name in ALL_TIERED_LEVELS or name.startswith(FVG_LEVEL_PREFIX)
 
 
@@ -222,7 +230,10 @@ def is_level_fresh_for_date(
     # DATE(created_at AT TIME ZONE 'America/Los_Angeles')
     level_date = created_at.astimezone(PT_TZ).date()
 
-    if level_name in PRIOR_DAY_LEVELS:
+    # Strip cross-ticker prefix for freshness check
+    bare_name = level_name[len(XT_PREFIX) :] if level_name.startswith(XT_PREFIX) else level_name
+
+    if bare_name in PRIOR_DAY_LEVELS:
         if level_date == trading_date:
             return True
         prev_day = get_most_recent_trading_day(ticker, trading_date - timedelta(days=1))
@@ -332,12 +343,49 @@ def inject_fvg_boundaries(
     return enriched
 
 
+def convert_sibling_levels(
+    sibling_levels: LevelsDict,
+    price_ratio: float,
+    sibling_ticker: str,
+) -> dict[str, LevelLookupDict]:
+    """Convert sibling ticker levels to native price space with xt: namespace prefix.
+
+    Args:
+        sibling_levels: Levels dict from the sibling ticker
+        price_ratio: native_price / sibling_price
+        sibling_ticker: Ticker symbol of the sibling instrument
+    """
+    converted: dict[str, LevelLookupDict] = {}
+    for name, level_data in sibling_levels.items():
+        if isinstance(level_data, dict):
+            raw_price = level_data.get("price")
+            if not isinstance(raw_price, (int, float)):
+                continue
+            price = float(raw_price)
+            display = level_data.get("display_name", name)
+            created = level_data.get("created_at")
+        elif isinstance(level_data, (int, float)):
+            price = float(level_data)
+            display = name
+            created = None
+        else:
+            continue
+        converted[f"{XT_PREFIX}{name}"] = LevelLookupDict(
+            price=price * price_ratio,
+            display_name=f"XT {display}",
+            created_at=created or datetime.min,
+            ticker=sibling_ticker,
+        )
+    return converted
+
+
 def build_opposing_candidates(
     levels: Mapping[str, LevelValue],
     direction: str,
     reference_price: float,
     current_date: date,
     ticker: str = "",
+    cross_ticker_weight: float = 1.0,
 ) -> list[Candidate]:
     """Build sorted list of eligible opposing levels with tier classification.
 
@@ -384,6 +432,10 @@ def build_opposing_candidates(
             if price >= reference_price:
                 continue
             distance = reference_price - price
+
+        # Apply cross-ticker distance inflation
+        if name.startswith(XT_PREFIX) and cross_ticker_weight < 1.0:
+            distance = distance / cross_ticker_weight
 
         candidates.append((name, price, tier, distance))
 
@@ -544,6 +596,7 @@ def check_congestion(
     established_lookback_bars: int = 0,
     established_distance: float = DEFAULT_ESTABLISHED_DISTANCE,
     qualification_logs: list[str] | None = None,
+    cross_ticker_weight: float = 1.0,
 ) -> CongestionResult | None:
     """Check opposing levels for structural congestion.
 
@@ -567,7 +620,12 @@ def check_congestion(
     enriched = inject_fvg_boundaries(dict(levels), zones)
 
     candidates = build_opposing_candidates(
-        enriched, direction, reference_price, current_date, ticker=ticker
+        enriched,
+        direction,
+        reference_price,
+        current_date,
+        ticker=ticker,
+        cross_ticker_weight=cross_ticker_weight,
     )
     if not candidates:
         if qualification_logs is not None:
@@ -591,9 +649,18 @@ def check_congestion(
 
     if qualification_logs is not None:
         for name, price, tier, distance in candidates:
-            qualification_logs.append(
-                f"LC gate: opposing T{tier} {name} at {price} ({distance:.1f} pts {position_word})"
-            )
+            if name.startswith(XT_PREFIX) and cross_ticker_weight < 1.0:
+                raw_dist = distance * cross_ticker_weight
+                qualification_logs.append(
+                    f"LC gate: opposing T{tier} {name} at {price:.2f} "
+                    f"({raw_dist:.1f} pts raw, wt={cross_ticker_weight}, "
+                    f"eff={distance:.1f} pts {position_word})"
+                )
+            else:
+                qualification_logs.append(
+                    f"LC gate: opposing T{tier} {name} at {price:.2f} "
+                    f"({distance:.1f} pts {position_word})"
+                )
 
     # Filter out absorbed levels before both checks
     if bar_closes and absorption_crosses > 0:
