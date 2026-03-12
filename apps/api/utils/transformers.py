@@ -20,6 +20,12 @@ from domain.types import (
     TradeRowWithContext,
 )
 from utils.instruments import get_contract_multiplier
+from utils.tvid import extract_tvid
+
+
+def _extract_tvid(tv_alert_message: Optional[str]) -> str:
+    """Extract TVID from a TV alert message, returning '000000' if unavailable."""
+    return extract_tvid(tv_alert_message) if tv_alert_message else "000000"
 
 
 def serialize_for_json(obj: Any) -> Any:
@@ -250,6 +256,7 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
             safe_jsonb(trade.get("qualification_trace")),
         ),
         "alert_source": trade.get("alert_source"),
+        "tvid": _extract_tvid(cast(Optional[str], trade.get("tv_alert_message"))),
         "price_source": trade.get("price_source", "live"),
         # Instrument type and contract multiplier (derived from ticker)
         "instrument_type": get_instrument_type(ticker),

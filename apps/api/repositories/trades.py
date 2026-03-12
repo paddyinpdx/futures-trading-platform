@@ -289,7 +289,8 @@ class TradeRepository(BaseRepository):
             t.*,
             c.qualification_details,
             c.qualification_trace,
-            ta.source as alert_source
+            ta.source as alert_source,
+            ta.tv_alert_message
         FROM trades t
         LEFT JOIN trade_alert_qualifications c ON t.trade_alert_qualification_id = c.id
         LEFT JOIN trade_alerts ta ON c.trade_alert_id = ta.id

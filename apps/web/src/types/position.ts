@@ -52,6 +52,7 @@ export interface Position {
   manual: boolean
   qualification_details: Record<string, unknown> | null
   alert_source: string | null
+  tvid?: string | null
   price_source: string
   price_updated_at?: string
   // Price-based management fields

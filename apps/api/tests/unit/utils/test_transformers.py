@@ -12,9 +12,11 @@ import pytest
 import pytz
 
 from utils.transformers import (
+    _extract_tvid,
     safe_float,
     safe_int,
     safe_round,
+    transform_base_trade_fields,
     transform_partial_exit,
     transform_pending_trade,
     transform_partial_exit_fields,
@@ -684,3 +686,70 @@ class TestTransformPendingTradePartialExit:
         result = transform_pending_trade(trade)
 
         assert result["initial_quantity"] == 5
+
+
+class TestExtractTvidHelper:
+    """Tests for _extract_tvid wrapper function."""
+
+    def test_extracts_tvid_from_alert_message(self):
+        """Should extract 6-digit TVID from pipe-delimited message."""
+        assert _extract_tvid("REV|384729|MES|bullish|Pinbar|6050") == "384729"
+
+    def test_returns_default_for_none(self):
+        """Should return '000000' when message is None."""
+        assert _extract_tvid(None) == "000000"
+
+    def test_returns_default_for_empty_string(self):
+        """Should return '000000' for empty string."""
+        assert _extract_tvid("") == "000000"
+
+    def test_returns_default_for_no_tvid(self):
+        """Should return '000000' when message has no TVID."""
+        assert _extract_tvid("REV|MES|bullish|Pinbar|6050") == "000000"
+
+
+class TestTransformBaseTradeFieldsTvid:
+    """Tests for tvid field in transform_base_trade_fields output."""
+
+    @pytest.fixture
+    def sample_trade(self):
+        return {
+            "id": "f5f853ea-86d3-400a-baec-92c4ad22759a",
+            "opened_at": datetime(2026, 1, 8, 18, 40, 51, tzinfo=pytz.UTC),
+            "ticker": "MES",
+            "direction": "long",
+            "trading_account": "Paper",
+            "entry_price": Decimal("6050.00"),
+            "tighter_stop_triggered": False,
+            "manual": False,
+            "qualification_details": None,
+            "qualification_trace": None,
+            "alert_source": "REV",
+            "price_source": "live",
+            "quantity": 2,
+            "initial_quantity": 2,
+            "tags": None,
+        }
+
+    def test_tvid_extracted_from_tv_alert_message(self, sample_trade):
+        """Should include tvid when tv_alert_message has a valid TVID."""
+        sample_trade["tv_alert_message"] = "REV|384729|MES|bullish|Pinbar|6050"
+        result = transform_base_trade_fields(sample_trade)
+        assert result["tvid"] == "384729"
+
+    def test_tvid_default_when_no_alert_message(self, sample_trade):
+        """Should default to '000000' when tv_alert_message is absent."""
+        result = transform_base_trade_fields(sample_trade)
+        assert result["tvid"] == "000000"
+
+    def test_tvid_default_when_alert_message_none(self, sample_trade):
+        """Should default to '000000' when tv_alert_message is None."""
+        sample_trade["tv_alert_message"] = None
+        result = transform_base_trade_fields(sample_trade)
+        assert result["tvid"] == "000000"
+
+    def test_tvid_default_when_message_has_no_tvid(self, sample_trade):
+        """Should default to '000000' when message lacks TVID."""
+        sample_trade["tv_alert_message"] = "REV|MES|bullish|Pinbar|6050"
+        result = transform_base_trade_fields(sample_trade)
+        assert result["tvid"] == "000000"

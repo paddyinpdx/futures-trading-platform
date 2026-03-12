@@ -473,6 +473,9 @@ class TradeItem(BaseModel):
     alert_source: Optional[str] = Field(
         default=None, description="Trade alert source (REV, REVM, FVGREV)"
     )
+    tvid: Optional[str] = Field(
+        default=None, description="TradingView alert ID for chart correlation"
+    )
     approval_required: Optional[bool] = Field(
         default=None, description="Whether pending trade requires approval"
     )
@@ -1164,6 +1167,9 @@ class OpenPosition(BaseModel):
     alert_source: Optional[str] = Field(
         default=None, description="Trade alert source (REV, REVM, FVGREV)"
     )
+    tvid: Optional[str] = Field(
+        default=None, description="TradingView alert ID for chart correlation"
+    )
 
     # Instrument info (derived from ticker)
     instrument_type: Optional[str] = Field(
@@ -1267,6 +1273,9 @@ class ClosedPosition(BaseModel):
     )
     alert_source: Optional[str] = Field(
         default=None, description="Trade alert source (REV, REVM, FVGREV)"
+    )
+    tvid: Optional[str] = Field(
+        default=None, description="TradingView alert ID for chart correlation"
     )
 
     # Instrument info (derived from ticker)
