@@ -250,9 +250,17 @@ class KeryxAPI {
     return response.open_trades
   }
 
-  async closeTrade(tradeId: string): Promise<void> {
-    await this.request(`/trades/${tradeId}/close`, { method: 'POST' }, true)
-    toast.success('Trade closed successfully')
+  async closeTrade(tradeId: string, quantity?: number): Promise<{ status: string }> {
+    const url = quantity
+      ? `/trades/${tradeId}/close?quantity=${quantity}`
+      : `/trades/${tradeId}/close`
+    const result = await this.request<{ status: string }>(url, { method: 'POST' }, true)
+    if (result.status === 'partial_close') {
+      toast.success(`Closed ${quantity} contract(s)`)
+    } else {
+      toast.success('Trade closed successfully')
+    }
+    return result
   }
 
   async closeAllTrades(): Promise<{ count: number }> {

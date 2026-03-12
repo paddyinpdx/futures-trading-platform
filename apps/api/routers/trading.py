@@ -1272,11 +1272,12 @@ async def open_manual_trade(
 @router.post("/{trade_id}/close", response_model=TradeClosedResponse)
 async def close_trade_manually(
     trade_id: str,
+    quantity: Optional[int] = Query(None, description="Contracts to close (omit for full close)"),
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
 ):
-    """Manually close an open trade."""
+    """Manually close an open trade, fully or partially."""
     trade_uuid = parse_uuid(trade_id, "trade_id")
     trade = await get_trade_or_error(repos, trade_uuid)
 
@@ -1285,6 +1286,20 @@ async def close_trade_manually(
             message=f"Trade is {trade['status']}, expected open or closing",
             operation="close",
         )
+
+    # Validate quantity before fetching price
+    remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
+    if quantity is not None:
+        if quantity < 1:
+            raise InvalidTradeOperationError(
+                message="Quantity must be at least 1",
+                operation="partial_close",
+            )
+        if quantity > remaining:
+            raise InvalidTradeOperationError(
+                message=f"Cannot close {quantity} contracts — only {remaining} remaining",
+                operation="partial_close",
+            )
 
     # Get current ticker price
     ticker = trade.get("ticker")
@@ -1295,6 +1310,23 @@ async def close_trade_manually(
         raise QuoteNotAvailableError(symbol=ticker, reason="No price available")
     current_price = Decimal(str(ticker_price))
 
+    # Partial close: quantity specified and less than remaining
+    if quantity is not None and quantity < remaining:
+        result = await engine.partial_close_trade(
+            trade_uuid, quantity, float(current_price), "manual"
+        )
+        return {
+            "status": "partial_close",
+            "trade_id": trade_id,
+            "exit_reason": "manual",
+            "exit_price": float(current_price),
+            "pnl_pct": 0,
+            "pnl_dollars": float(result.get("pnl_dollars", 0)),
+            "quantity_closed": quantity,
+            "remaining_quantity": result.get("remaining_quantity", remaining - quantity),
+        }
+
+    # Full close (quantity omitted or == remaining)
     # TradeClosedEvent is published internally by trade_service.close_trade()
     closed = await engine.close_trade(trade_uuid, current_price, "manual")
 

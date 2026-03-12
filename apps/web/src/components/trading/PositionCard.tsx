@@ -3,7 +3,14 @@ import type { PartialExit, Position, Target } from '@/api/types'
 import { PriceAge } from '@/components/common/PriceAge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { cn, formatLevelDisplayName, formatPrice } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
@@ -130,10 +137,14 @@ export function PositionCard({
   const entryTime = formatTime(position.opened_at, position.closed_at ?? undefined)
   const exitTime = position.closed_at ? formatTime(position.closed_at, position.opened_at) : null
 
+  const remainingQty = position.remaining_quantity ?? position.quantity
+  const [closeQuantity, setCloseQuantity] = useState(remainingQty)
+
   const handleClose = async () => {
     setClosing(true)
     try {
-      await api.closeTrade(position.id)
+      const qty = closeQuantity < remainingQty ? closeQuantity : undefined
+      await api.closeTrade(position.id, qty)
       onClose?.()
     } catch (error) {
       console.error('Failed to close trade:', error)
@@ -602,24 +613,95 @@ export function PositionCard({
                 variant='destructive'
                 size='sm'
                 className='w-full'
-                onClick={() => setShowCloseConfirm(true)}
+                onClick={() => {
+                  setCloseQuantity(remainingQty)
+                  setShowCloseConfirm(true)
+                }}
               >
                 Close Position
               </Button>
 
-              <ConfirmDialog
-                open={showCloseConfirm}
-                onOpenChange={setShowCloseConfirm}
-                title='Close Position'
-                description={`Are you sure you want to close this ${position.ticker} ${
-                  direction === 'long' ? 'LONG' : 'SHORT'
-                } position?`}
-                confirmText='Close Position'
-                cancelText='Keep Open'
-                variant='destructive'
-                onConfirm={handleClose}
-                loading={closing}
-              />
+              <Dialog open={showCloseConfirm} onOpenChange={setShowCloseConfirm}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Close Position</DialogTitle>
+                    <DialogDescription>
+                      {position.ticker} {direction === 'long' ? 'LONG' : 'SHORT'} — {remainingQty}
+                      {' '}
+                      contract{remainingQty !== 1 ? 's' : ''} remaining
+                    </DialogDescription>
+                  </DialogHeader>
+                  {remainingQty > 1 && (
+                    <div className='flex items-center gap-3 py-2'>
+                      <label className='text-sm text-muted-foreground whitespace-nowrap'>
+                        Close:
+                      </label>
+                      <div className='flex items-center gap-2 flex-1'>
+                        <Button
+                          variant='outline'
+                          size='sm'
+                          className='h-8 w-8 p-0'
+                          onClick={() => setCloseQuantity(q => Math.max(1, q - 1))}
+                          disabled={closeQuantity <= 1}
+                        >
+                          −
+                        </Button>
+                        <input
+                          type='number'
+                          min={1}
+                          max={remainingQty}
+                          value={closeQuantity}
+                          onChange={e =>
+                            setCloseQuantity(
+                              Math.max(1, Math.min(remainingQty, Number(e.target.value) || 1)),
+                            )}
+                          className='h-8 w-16 rounded-md border bg-background px-2 text-center text-sm [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none'
+                        />
+                        <Button
+                          variant='outline'
+                          size='sm'
+                          className='h-8 w-8 p-0'
+                          onClick={() => setCloseQuantity(q => Math.min(remainingQty, q + 1))}
+                          disabled={closeQuantity >= remainingQty}
+                        >
+                          +
+                        </Button>
+                      </div>
+                      <Button
+                        variant='ghost'
+                        size='sm'
+                        className='text-xs'
+                        onClick={() => setCloseQuantity(remainingQty)}
+                      >
+                        All
+                      </Button>
+                    </div>
+                  )}
+                  <DialogFooter>
+                    <Button
+                      variant='outline'
+                      onClick={() => setShowCloseConfirm(false)}
+                      disabled={closing}
+                    >
+                      Keep Open
+                    </Button>
+                    <Button
+                      variant='destructive'
+                      onClick={async () => {
+                        await handleClose()
+                        setShowCloseConfirm(false)
+                      }}
+                      disabled={closing}
+                    >
+                      {closing
+                        ? 'Processing...'
+                        : closeQuantity < remainingQty
+                        ? `Close ${closeQuantity} of ${remainingQty}`
+                        : 'Close All'}
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
             </>
           )}
 

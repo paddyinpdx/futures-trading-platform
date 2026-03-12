@@ -274,14 +274,20 @@ class ManualTradeOpenedResponse(BaseModel):
 
 
 class TradeClosedResponse(BaseModel):
-    """Response when a trade is closed."""
+    """Response when a trade is closed or partially closed."""
 
     status: str
     trade_id: str
     exit_reason: str
-    exit_price: float
-    pnl_pct: float
-    pnl_dollars: float
+    exit_price: float = 0
+    pnl_pct: float = 0
+    pnl_dollars: float = 0
+    quantity_closed: Optional[int] = Field(
+        None, description="Contracts closed (partial close only)"
+    )
+    remaining_quantity: Optional[int] = Field(
+        None, description="Contracts remaining (partial close only)"
+    )
 
     class Config:
         json_schema_extra = {
