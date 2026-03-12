@@ -49,8 +49,6 @@ def _extract_level_name(message: str) -> str:
             return "vwap_quarterly"
         elif "yearly vwap" in msg_lower:
             return "vwap_yearly"
-        elif "alt vwap" in msg_lower or "alternate vwap" in msg_lower:
-            return "vwap_alt"
         else:
             return "vwap_daily"
     elif "halfback" in msg_lower or "hb" in msg_lower:

@@ -384,7 +384,7 @@ class TestAlertsHealthAPI:
         dvw = levels["2DVW"]
         assert dvw.get("auto_calculated") is None
 
-        # RVW is fully DB-sourced (D/DAlt/W streamed every 5m, M/Q/Y daily)
+        # RVW is fully DB-sourced (D/W streamed every 5m, M/Q/Y daily)
         assert "RVW" in levels
         rvw = levels["RVW"]
         assert rvw.get("auto_calculated") is None

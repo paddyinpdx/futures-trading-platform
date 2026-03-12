@@ -60,7 +60,6 @@ MA_DISPLAY_NAMES = {
 # Display names for RVW (Rolling VWAP) levels
 RVW_DISPLAY_NAMES = {
     "D": "Daily VWAP",
-    "DAlt": "Daily Alt VWAP",
     "D+1": "Daily VWAP +1σ",
     "D+2": "Daily VWAP +2σ",
     "D+3": "Daily VWAP +3σ",

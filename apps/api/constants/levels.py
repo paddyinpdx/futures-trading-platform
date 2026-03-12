@@ -21,7 +21,7 @@ LEVEL_SOURCES: dict[str, list[str]] = {
         "prior_halfback",
     ],
     "VPL": ["vah", "poc", "val"],
-    "RVW": ["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+    "RVW": ["rvw_d", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
     "MA": ["D8EMA", "D21EMA", "D50SMA", "D200SMA"],
     "2DVW": ["2dvw"],
 }
@@ -42,7 +42,7 @@ PRIMARY_SOURCES: frozenset[str] = frozenset({"KDL", "VPL"})
 SECONDARY_SOURCES: frozenset[str] = frozenset({"RVW", "2DVW"})
 
 # Dynamic sources: check staleness during market hours.
-# D/DAlt/W VWAPs and 2DVW stream every 5m bar from TV, but M/Q/Y update once daily.
+# D/W VWAPs and 2DVW stream every 5m bar from TV, but M/Q/Y update once daily.
 # Mixed cadence makes a single staleness threshold inappropriate for RVW.
 DYNAMIC_SOURCES: frozenset[str] = frozenset()
 
@@ -63,7 +63,7 @@ TIER_3_LEVELS: frozenset[str] = frozenset(
         "2dvw",
     }
 )
-TIER_4_LEVELS: frozenset[str] = frozenset({"rvw_d", "rvw_dalt"})
+TIER_4_LEVELS: frozenset[str] = frozenset({"rvw_d"})
 ALL_TIERED_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVELS | TIER_4_LEVELS
 
 # Prior-day levels — stored on day N but relevant for trading on day N+1.

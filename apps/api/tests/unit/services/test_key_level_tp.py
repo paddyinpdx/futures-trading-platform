@@ -138,7 +138,6 @@ class TestTierClassification:
 
     def test_tier_4_daily_vwap(self):
         assert get_tier("rvw_d") == 4
-        assert get_tier("rvw_dalt") == 4
 
     def test_ineligible_returns_99(self):
         assert get_tier("5m8EMA") == 99
@@ -591,22 +590,6 @@ class TestLevelFreshness:
         )
         assert len(result) > 0
         assert result[0]["level_name"] == "rvw_d"
-
-    def test_stale_rvw_dalt_is_skipped(self):
-        """rvw_dalt from yesterday should be excluded."""
-        levels = {
-            "rvw_dalt": _make_level(
-                6010.0, dt=datetime(2026, 2, 17, 14, 0, 0, tzinfo=timezone.utc)
-            ),
-        }
-        result = resolve_key_level_targets(
-            levels=levels,
-            entry_price=6030.0,
-            direction="short",
-            min_profit_points=5.0,
-            current_date=TODAY,
-        )
-        assert result == []
 
     def test_stale_rvw_w_is_skipped(self):
         """rvw_w (weekly VWAP) from 6 days ago — the original bug scenario."""
@@ -1206,39 +1189,6 @@ class TestCongestion:
         )
         assert reason is None
 
-    def test_stale_rvw_cluster_not_counted(self):
-        """Stale rvw_d + rvw_dalt cluster should not trigger congestion (the original bug)."""
-        stale_dt = datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)
-        levels = {
-            "rvw_d": _make_level(6035.0, dt=stale_dt),
-            "rvw_dalt": _make_level(6038.0, dt=stale_dt),  # 3 pts from rvw_d
-        }
-        reason = check_congestion(
-            levels=levels,
-            direction="bullish",
-            reference_price=6030.0,
-            current_date=TODAY,
-        )
-        assert reason is None  # Both stale → 0 candidates → no block
-
-    def test_fresh_rvw_cluster_blocks(self):
-        """Fresh rvw_d + rvw_dalt within 5 pts should cluster and block."""
-        fresh_dt = datetime(2026, 2, 18, 10, 0, 0, tzinfo=timezone.utc)
-        levels = {
-            "rvw_d": _make_level(6035.0, dt=fresh_dt),
-            "rvw_dalt": _make_level(6038.0, dt=fresh_dt),
-        }
-        reason = check_congestion(
-            levels=levels,
-            direction="bullish",
-            reference_price=6030.0,
-            current_date=TODAY,
-        )
-        assert reason is not None
-        assert "2 opposing levels clustered" in reason["reason"]
-        assert "rvw_d" in reason["reason"]
-        assert "rvw_dalt" in reason["reason"]
-
     def test_rth_structural_from_prev_day_counted(self):
         """prior_rth_high from prev trading day IS fresh — triggers congestion."""
         levels = {
@@ -1342,9 +1292,6 @@ class TestCongestion:
         """rvw_d from 6 days ago should not count (reproduces the exact Feb 19 bug)."""
         levels = {
             "rvw_d": _make_level(6035.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)),
-            "rvw_dalt": _make_level(
-                6038.0, dt=datetime(2026, 2, 13, 14, 0, 0, tzinfo=timezone.utc)
-            ),
         }
         reason = check_congestion(
             levels=levels,
@@ -1388,10 +1335,10 @@ class TestCongestion:
         assert "3 opposing levels clustered" in reason["reason"]
 
     def test_tier4_pair_clusters_and_blocks(self):
-        """Two Tier 4 levels (rvw_d + rvw_dalt) within 5 pts should cluster."""
+        """Tier 4 (rvw_d) + Tier 3 (on_high) within 5 pts should cluster."""
         levels = {
             "rvw_d": _make_level(6035.0),
-            "rvw_dalt": _make_level(6038.0),  # 3 pts from rvw_d
+            "on_high": _make_level(6038.0),  # 3 pts from rvw_d
         }
         reason = check_congestion(
             levels=levels,
@@ -1520,7 +1467,7 @@ class TestIsEligibleLevel:
             assert is_eligible_level(name), f"{name} should be eligible"
 
     def test_all_tier4_eligible(self):
-        for name in ("rvw_d", "rvw_dalt"):
+        for name in ("rvw_d",):
             assert is_eligible_level(name), f"{name} should be eligible"
 
     def test_fvg_prefix_eligible(self):
@@ -1811,10 +1758,10 @@ class TestFindClusters:
         assert clusters == []
 
     def test_tier4_pair(self):
-        """Two Tier 4 levels should cluster."""
+        """Two Tier 3/4 levels should cluster."""
         candidates = [
             ("rvw_d", 6035.0, 4, 5.0),
-            ("rvw_dalt", 6038.0, 4, 8.0),
+            ("on_high", 6038.0, 3, 8.0),
         ]
         clusters = find_clusters(candidates)
         assert len(clusters) == 1

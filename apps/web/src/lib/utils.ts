@@ -50,7 +50,6 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   rvw_q: 'Quarterly VWAP',
   rvw_y: 'Yearly VWAP',
   rvw_d: 'Daily VWAP',
-  rvw_dalt: 'Daily Alt VWAP',
   rvw_w: 'Weekly VWAP',
   // MA (Daily Moving Averages)
   D8EMA: 'Daily 8 EMA',

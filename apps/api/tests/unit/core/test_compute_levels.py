@@ -84,7 +84,7 @@ class TestComputeMaLevelsForDate:
 
         results = await compute_ma_levels_for_date(db, "MES", TEST_DATE)
 
-        vwap_names = {"rvw_d", "rvw_dalt", "rvw_w", "2dvw"}
+        vwap_names = {"rvw_d", "rvw_w", "2dvw"}
         computed_names = {r["name"] for r in results}
         computed_vwaps = vwap_names & computed_names
         assert len(computed_vwaps) == 0, f"VWAPs should not be computed: {computed_vwaps}"

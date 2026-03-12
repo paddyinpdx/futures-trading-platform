@@ -254,7 +254,7 @@ class TimeContext:
         """
         Get a level value (e.g., EMA, support, resistance) at current simulation time.
 
-        For VWAP levels (rvw_d, rvw_dalt, 2dvw, bands), falls back to
+        For VWAP levels (rvw_d, 2dvw, bands), falls back to
         computed values from price+volume data.
 
         Args:
@@ -306,7 +306,7 @@ class TimeContext:
         """
         Get all levels as a dictionary at current simulation time.
 
-        Includes computed VWAP levels (rvw_d, rvw_dalt, 2dvw) if volume data
+        Includes computed VWAP levels (rvw_d, 2dvw) if volume data
         is available. These replace stale TV-sourced snapshots.
 
         Args:
@@ -1313,7 +1313,7 @@ async def compute_ma_levels_for_date(
                     }
                 )
 
-    # VWAPs (rvw_d, rvw_dalt, rvw_w, 2dvw) are now streamed from TradingView
+    # VWAPs (rvw_d, rvw_w, 2dvw) are now streamed from TradingView
     # every 5m bar and stored in the levels table. No local computation needed.
 
     return results

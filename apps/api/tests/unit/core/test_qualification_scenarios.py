@@ -450,19 +450,14 @@ class TestLevelCongestionFreshnessScenarios:
         assert result.action == "skip"
         assert "D8EMA" in (result.skip_reason or "")
 
-    def test_stale_rvw_cluster_not_counted(self):
-        """Stale rvw_d + rvw_dalt should not form a cluster — the original bug scenario."""
+    def test_stale_rvw_not_counted(self):
+        """Stale rvw_d should not trigger congestion — the original bug scenario."""
         stale_dt = PT.localize(datetime(2026, 1, 3, 10, 0))  # 3 days before ALERT_TIME
         levels = {
             "rvw_d": {"price": 6005.0, "display_name": "Daily VWAP", "created_at": stale_dt},
-            "rvw_dalt": {
-                "price": 6008.0,
-                "display_name": "Daily Alt VWAP",
-                "created_at": stale_dt,
-            },
         }
         result = _qualify(self._q(), direction="bullish", price=6000.0, levels=levels)
-        assert result.action == "trade"  # Both stale → no candidates → no cluster
+        assert result.action == "trade"  # Stale → no candidates → no block
 
     def test_rth_structural_from_prev_day_is_fresh(self):
         """prior_rth_high from prev trading day IS fresh — triggers congestion."""

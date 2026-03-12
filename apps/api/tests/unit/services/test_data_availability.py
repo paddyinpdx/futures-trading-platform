@@ -703,9 +703,9 @@ def _make_day_check(
             "RVW": LevelCheckResult(
                 source="RVW",
                 status="ok",
-                present=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+                present=["rvw_d", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
                 missing=[],
-                expected=["rvw_d", "rvw_dalt", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
+                expected=["rvw_d", "rvw_w", "rvw_m", "rvw_q", "rvw_y"],
             ),
             "MA": LevelCheckResult(
                 source="MA",
@@ -757,11 +757,10 @@ class TestDayCheckResultSerialize:
             assert isinstance(entry["count"], int)
             assert isinstance(entry["expected"], list)
 
-        # RVW includes D/DAlt/W/M/Q/Y (all from TradingView)
+        # RVW includes D/W/M/Q/Y (all from TradingView)
         rvw_entry = serialized["levels"]["RVW"]
         assert set(rvw_entry["expected"]) == {
             "rvw_d",
-            "rvw_dalt",
             "rvw_w",
             "rvw_m",
             "rvw_q",
@@ -977,7 +976,7 @@ class TestDayCheckResultFormatLog:
         assert log.startswith("Context: ")
         assert "KDL ok (6/6)" in log
         assert "VPL ok (3/3)" in log
-        assert "RVW ok (6/6)" in log
+        assert "RVW ok (5/5)" in log
         # MA and 2DVW are now DB-sourced from TradingView, not auto-calculated
         assert "MA auto-calculated" not in log
         assert "missing:" not in log

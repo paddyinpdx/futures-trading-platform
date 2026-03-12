@@ -8,7 +8,7 @@ qualification gate.
 Tier 1 (strongest): Daily MAs — strong magnets, price reacts here
 Tier 2: Key structural — prior RTH high/low, settlement, FVG zone boundaries
 Tier 3: Other structural + anchored VWAPs
-Tier 4: Daily VWAP (rvw_d, rvw_dalt) — individually weaker
+Tier 4: Daily VWAP (rvw_d) — individually weaker
 
 Clustering: if 2+ Tier 3/4 levels are within CLUSTER_DISTANCE pts of each
 other, the cluster is promoted to Tier 2.
