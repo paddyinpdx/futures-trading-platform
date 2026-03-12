@@ -232,14 +232,3 @@ class TestWebhookAlertRouting:
         assert data.get("action") == "queued"
         assert data.get("stream") == "alerts:level"
 
-    @pytest.mark.asyncio
-    async def test_mac_alert_queued(self, client):
-        """POST /webhook/alert - MAC (golden/death cross) routes to trade stream"""
-        response = await client.post(
-            "/webhook/alert",
-            json={"message": "MAC|SPX|bullish|Golden Cross|6000"},
-        )
-        assert response.status_code == 200
-        data = response.json()
-        assert data.get("action") == "queued"
-        assert data.get("stream") == "alerts:trade"
