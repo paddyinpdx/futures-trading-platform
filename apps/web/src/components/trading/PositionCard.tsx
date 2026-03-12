@@ -1,6 +1,7 @@
 import { api } from '@/api/client'
 import type { PartialExit, Position, Target } from '@/api/types'
 import { PriceAge } from '@/components/common/PriceAge'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -14,7 +15,7 @@ import {
 import { cn, formatLevelDisplayName, formatPrice, SHORT_PERIOD_VWAP_LEVELS } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
-import { AlertTriangle, FileText } from 'lucide-react'
+import { AlertTriangle, FileText, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { PnLDisplay } from './PnLDisplay'
 import { PriceTargetEditor } from './PriceTargetEditor'
@@ -23,6 +24,11 @@ import { TradeLogsDialog } from './TradeLogsDialog'
 /** Check if an exit reason is for an FVG zone (tp:fvg_*) */
 function isZoneExit(reason: string): boolean {
   return reason?.startsWith('tp:fvg_')
+}
+
+/** Check if a target level is a zone boundary */
+function isZoneLevel(level: string): boolean {
+  return level?.startsWith('fvg_')
 }
 
 /** Check if an exit reason is a key-level TP (not custom/remainder) */
@@ -87,6 +93,9 @@ interface PositionCardProps {
   onClose?: () => void
   isClosed?: boolean
   isCarriedOver?: boolean
+  isPending?: boolean
+  onCancelPending?: () => void
+  onEditPending?: (position: Position) => void
 }
 
 function formatDuration(startTime: string, endTime?: string): string {
@@ -145,14 +154,22 @@ export function PositionCard({
   onClose,
   isClosed = false,
   isCarriedOver = false,
+  isPending = false,
+  onCancelPending,
+  onEditPending,
 }: PositionCardProps) {
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
   const [showPriceEditor, setShowPriceEditor] = useState(false)
   const [priceEditorMode, setPriceEditorMode] = useState<'target' | 'stop'>('target')
   const [showLogs, setShowLogs] = useState(false)
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
 
   const direction = position.direction
+  const isCancelledPending = isPending
+    && (position.status === 'cancelled' || position.status === 'expired'
+      || position.status === 'invalidated')
   // For closed trades with exits breakdown, hide redundant Exit/Target/Stop/ExitReason sections
   const hasExitsBreakdown = isClosed && position.exits && position.exits.length >= 1
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
@@ -175,17 +192,42 @@ export function PositionCard({
     }
   }
 
+  const handleCancelPending = async () => {
+    setCancelling(true)
+    try {
+      await api.cancelPendingOrder(position.id)
+      onCancelPending?.()
+    } catch (error) {
+      console.error('Failed to cancel order:', error)
+    } finally {
+      setCancelling(false)
+    }
+  }
+
   const isClosing = position.status === 'closing'
-  const borderColor = isClosing ? '#f59e0b' : direction === 'long' ? '#22c55e' : '#ef4444'
+  const borderColor = isPending
+    ? (isCancelledPending ? 'rgba(115, 115, 115, 0.3)' : 'rgba(234, 179, 8, 0.5)')
+    : isClosing
+    ? '#f59e0b'
+    : direction === 'long'
+    ? '#22c55e'
+    : '#ef4444'
 
   return (
-    <Card style={{ border: `2px solid ${borderColor}` }}>
-      <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
+    <Card
+      style={{ border: `2px ${isPending ? 'dashed' : 'solid'} ${borderColor}` }}
+      className={cn(
+        isPending && !isCancelledPending && 'bg-yellow-500/5',
+        isCancelledPending && 'bg-muted/50 opacity-75',
+      )}
+    >
+      <CardHeader className='flex flex-row items-start justify-between space-y-0 pb-2'>
         <div className='flex flex-col gap-1'>
           <CardTitle className='text-sm font-medium flex items-center gap-2'>
+            {isPending && !isCancelledPending && <span className='text-yellow-500'>PENDING</span>}
             <span>{position.ticker}</span>
             {/* Show position fraction for trades with partial exits, otherwise just quantity */}
-            {hasPartialCloses(position) && !isClosed
+            {!isPending && hasPartialCloses(position) && !isClosed
               ? (
                 <span className='text-muted-foreground'>
                   {position.remaining_quantity ?? position.quantity}/{position.initial_quantity
@@ -200,12 +242,19 @@ export function PositionCard({
             <span className={direction === 'long' ? 'text-green-500' : 'text-red-500'}>
               {direction === 'long' ? 'LONG' : 'SHORT'}
             </span>
-            <span className='text-muted-foreground'>
-              @ ${formatPrice(position.entry_price)}
-            </span>
+            {!isPending && (
+              <span className='text-muted-foreground'>
+                @ ${formatPrice(position.entry_price)}
+              </span>
+            )}
+            {isPending && !isCancelledPending && position.approval_required && (
+              <Badge className='bg-red-600 text-white text-xs'>Approval Required</Badge>
+            )}
           </CardTitle>
           <div className='text-xs text-muted-foreground'>
-            {isClosed
+            {isPending
+              ? `Created ${entryTime}`
+              : isClosed
               ? `${entryTime}${exitTime ? ` - ${exitTime}` : ''} • ${duration}`
               : `${entryTime} • ${formatDuration(position.opened_at)}`}
           </div>
@@ -230,15 +279,40 @@ export function PositionCard({
             >
               <FileText className='h-3.5 w-3.5' />
             </button>
+            {position.tvid && position.tvid !== '000000'
+              && ['REV', 'REVM', 'FVGREV'].includes(position.alert_source ?? '') && (
+              <div
+                className='ml-auto text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
+                onClick={(e) => {
+                  e.stopPropagation()
+                  navigator.clipboard.writeText(position.tvid!)
+                }}
+                title='Click to copy TVID'
+              >
+                TVID: {position.tvid}
+              </div>
+            )}
           </div>
         </div>
         <div className='flex flex-col items-end gap-1'>
-          {isCarriedOver && (
-            <span className='text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold'>
-              Carried Over
-            </span>
+          {isCancelledPending && (
+            <Badge className={cn('text-xs', 'bg-red-600 text-white')}>
+              {position.status === 'cancelled'
+                ? 'CANCELLED'
+                : position.status === 'invalidated'
+                ? 'INVALIDATED'
+                : 'EXPIRED'}
+            </Badge>
           )}
           <div className='flex items-center gap-2'>
+            {isCarriedOver && (
+              <span
+                className='text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-semibold'
+                title='Carried Over from previous session'
+              >
+                CO
+              </span>
+            )}
             {isClosing && (
               <span
                 className='text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-semibold flex items-center gap-1'
@@ -299,57 +373,70 @@ export function PositionCard({
                   Manual
                 </span>
               )}
-            {position.tvid && (
-              <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                {position.tvid}
-              </span>
-            )}
           </div>
         </div>
       </CardHeader>
       <CardContent>
         <div className='space-y-3'>
-          <div className='flex items-baseline justify-between'>
-            <div className='flex flex-col'>
-              <span className='text-2xl font-bold'>
-                <PnLDisplay value={position.pnl_dollars} type='currency' />
+          {/* Pending: show limit price row */}
+          {isPending && (
+            <div className='flex justify-between items-center'>
+              <span className='text-sm text-muted-foreground'>Limit Order</span>
+              <span
+                className={cn(
+                  'text-lg font-bold',
+                  isCancelledPending ? 'text-muted-foreground' : 'text-yellow-500',
+                )}
+              >
+                {formatPrice(position.limit_price)}
               </span>
-              {!isClosed && (
-                <PriceAge
-                  timestamp={position.price_updated_at}
-                  staleThreshold={90}
-                  className='mt-0.5'
-                />
-              )}
             </div>
-            <span className='text-sm text-muted-foreground'>
-              <span className={position.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
-                {isClosed && (position.exits?.length ?? 0) >= 2 ? 'Avg ' : ''}
-                {formatPoints(position.points)}
-              </span>
-            </span>
-          </div>
+          )}
 
-          {/* Peak & Drawdown */}
-          <div className='flex items-center justify-between text-xs border-t pt-2'>
-            <div className='flex items-center gap-1'>
-              <span className='text-muted-foreground'>Peak:</span>
-              <span className='font-medium text-green-500'>
-                {/* Show points */}
-                {`${(position.peak_pnl_pts ?? 0).toFixed(1)} pts`}
+          {/* P&L — hidden for pending orders */}
+          {!isPending && (
+            <div className='flex items-baseline justify-between'>
+              <div className='flex flex-col'>
+                <span className='text-2xl font-bold'>
+                  <PnLDisplay value={position.pnl_dollars} type='currency' />
+                </span>
+                {!isClosed && (
+                  <PriceAge
+                    timestamp={position.price_updated_at}
+                    staleThreshold={90}
+                    className='mt-0.5'
+                  />
+                )}
+              </div>
+              <span className='text-sm text-muted-foreground'>
+                <span className={position.pnl_dollars >= 0 ? 'text-green-500' : 'text-red-500'}>
+                  {isClosed && (position.exits?.length ?? 0) >= 2 ? 'Avg ' : ''}
+                  {formatPoints(position.points)}
+                </span>
               </span>
             </div>
-            <div className='flex items-center gap-1'>
-              <span className='text-muted-foreground'>Drawdown:</span>
-              <span className='font-medium text-red-500'>
-                {/* Show points */}
-                {`${(position.max_drawdown_pts ?? 0).toFixed(1)} pts`}
-              </span>
-            </div>
-          </div>
+          )}
 
-          {/* Partial Exits for open trades — always shown */}
-          {!isClosed && (
+          {/* Peak & Drawdown — hidden for pending orders */}
+          {!isPending && (
+            <div className='flex items-center justify-between text-xs border-t pt-2'>
+              <div className='flex items-center gap-1'>
+                <span className='text-muted-foreground'>Peak:</span>
+                <span className='font-medium text-green-500'>
+                  {`${(position.peak_pnl_pts ?? 0).toFixed(1)} pts`}
+                </span>
+              </div>
+              <div className='flex items-center gap-1'>
+                <span className='text-muted-foreground'>Drawdown:</span>
+                <span className='font-medium text-red-500'>
+                  {`${(position.max_drawdown_pts ?? 0).toFixed(1)} pts`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Partial Exits for open trades — hidden for pending */}
+          {!isClosed && !isPending && (
             <div className='border-t pt-2'>
               <div className='text-xs text-muted-foreground mb-1'>Partial Exits</div>
               {position.partial_exits && position.partial_exits.length > 0
@@ -425,16 +512,18 @@ export function PositionCard({
                     <div>
                       <div className='flex items-center gap-2 mb-1'>
                         <span className='text-muted-foreground'>Targets:</span>
-                        <button
-                          onClick={() => {
-                            setPriceEditorMode('target')
-                            setShowPriceEditor(true)
-                          }}
-                          className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                          title='Edit targets'
-                        >
-                          Edit
-                        </button>
+                        {!isPending && (
+                          <button
+                            onClick={() => {
+                              setPriceEditorMode('target')
+                              setShowPriceEditor(true)
+                            }}
+                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+                            title='Edit targets'
+                          >
+                            Edit
+                          </button>
+                        )}
                       </div>
                       <div className='space-y-0.5 ml-2'>
                         {position.targets.filter(t => t.quantity > 0).map((
@@ -442,8 +531,8 @@ export function PositionCard({
                           idx: number,
                         ) => (
                           <div key={idx}>
-                            <div className='flex items-center gap-2 text-xs'>
-                              <span className='text-muted-foreground w-6'>{target.quantity}×</span>
+                            <div className='flex items-center gap-1 text-xs'>
+                              <span className='text-muted-foreground'>{target.quantity}×</span>
                               <span className='font-medium'>
                                 ${target.price.toFixed(2)}
                               </span>
@@ -451,12 +540,33 @@ export function PositionCard({
                                 ({target.points.toFixed(2)} pts)
                               </span>
                             </div>
-                            <div className='text-xs ml-8'>
-                              {target.level && target.level !== 'custom'
-                                  && target.level !== 'remainder'
+                            <div className='text-xs'>
+                              {target.origin === 'tentative'
+                                ? (
+                                  <span className='text-yellow-500 whitespace-nowrap'>
+                                    Tentative: {formatExitReason(`tp:${target.level}`)}
+                                    {isZoneLevel(target.level) && target.tvid
+                                      && target.tvid !== '000000' && (
+                                      <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                        {target.tvid}
+                                      </span>
+                                    )}
+                                  </span>
+                                )
+                                : target.level && target.level !== 'custom'
+                                    && target.level !== 'remainder'
                                 ? (
                                   <span className='text-green-600'>
                                     {formatExitReason(`tp:${target.level}`)}
+                                    {isZoneLevel(target.level) && target.tvid
+                                      && target.tvid !== '000000' && (
+                                      <>
+                                        <span className='text-muted-foreground ml-1'>~</span>
+                                        <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                          {position.tvid}
+                                        </span>
+                                      </>
+                                    )}
                                     {SHORT_PERIOD_VWAP_LEVELS.has(target.level)
                                       && target.level_updated_at && (
                                       <span className='text-muted-foreground ml-1'>
@@ -476,16 +586,18 @@ export function PositionCard({
                     <div className='text-right'>
                       <div className='flex items-center justify-end gap-2 mb-1'>
                         <span className='text-muted-foreground'>Stop:</span>
-                        <button
-                          onClick={() => {
-                            setPriceEditorMode('stop')
-                            setShowPriceEditor(true)
-                          }}
-                          className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                          title='Set stop loss'
-                        >
-                          Edit
-                        </button>
+                        {!isPending && (
+                          <button
+                            onClick={() => {
+                              setPriceEditorMode('stop')
+                              setShowPriceEditor(true)
+                            }}
+                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+                            title='Set stop loss'
+                          >
+                            Edit
+                          </button>
+                        )}
                       </div>
                       <div className='flex items-center justify-end gap-1 text-xs'>
                         <span
@@ -511,6 +623,15 @@ export function PositionCard({
                             ? (
                               <span className='text-red-500'>
                                 {formatLevelDisplayName(position.stop_level)}
+                                {isZoneLevel(position.stop_level) && position.stop_tvid
+                                  && position.stop_tvid !== '000000' && (
+                                  <>
+                                    <span className='text-muted-foreground ml-1'>~</span>
+                                    <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                      {position.stop_tvid}
+                                    </span>
+                                  </>
+                                )}
                                 {SHORT_PERIOD_VWAP_LEVELS.has(position.stop_level)
                                   && position.stop_level_updated_at && (
                                   <span className='text-muted-foreground ml-1'>
@@ -538,25 +659,48 @@ export function PositionCard({
                             ? `${position.profit_target}%`
                             : 'None'}
                         </span>
-                        <button
-                          onClick={() => {
-                            setPriceEditorMode('target')
-                            setShowPriceEditor(true)
-                          }}
-                          className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                          title='Set profit target'
-                        >
-                          Edit
-                        </button>
+                        {!isPending && (
+                          <button
+                            onClick={() => {
+                              setPriceEditorMode('target')
+                              setShowPriceEditor(true)
+                            }}
+                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+                            title='Set profit target'
+                          >
+                            Edit
+                          </button>
+                        )}
                       </div>
                       {position.targets?.[0] && (
                         <div className='text-sm'>
-                          {position.targets[0].level
-                              && position.targets[0].level !== 'custom'
-                              && position.targets[0].level !== 'remainder'
+                          {position.targets[0].origin === 'tentative'
+                            ? (
+                              <span className='text-yellow-500 whitespace-nowrap'>
+                                Tentative: {formatExitReason(`tp:${position.targets[0].level}`)}
+                                {isZoneLevel(position.targets[0].level) && position.targets[0].tvid
+                                  && position.targets[0].tvid !== '000000' && (
+                                  <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                    {position.targets[0].tvid}
+                                  </span>
+                                )}
+                              </span>
+                            )
+                            : position.targets[0].level
+                                && position.targets[0].level !== 'custom'
+                                && position.targets[0].level !== 'remainder'
                             ? (
                               <span className='text-green-600'>
                                 {formatExitReason(`tp:${position.targets[0].level}`)}
+                                {isZoneLevel(position.targets[0].level) && position.targets[0].tvid
+                                  && position.targets[0].tvid !== '000000' && (
+                                  <>
+                                    <span className='text-muted-foreground ml-1'>~</span>
+                                    <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                      {position.targets[0].tvid}
+                                    </span>
+                                  </>
+                                )}
                               </span>
                             )
                             : position.targets[0].origin === 'manual'
@@ -584,16 +728,18 @@ export function PositionCard({
                             TS
                           </span>
                         )}
-                        <button
-                          onClick={() => {
-                            setPriceEditorMode('stop')
-                            setShowPriceEditor(true)
-                          }}
-                          className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
-                          title='Set stop loss'
-                        >
-                          Edit
-                        </button>
+                        {!isPending && (
+                          <button
+                            onClick={() => {
+                              setPriceEditorMode('stop')
+                              setShowPriceEditor(true)
+                            }}
+                            className='px-2 py-0.5 rounded text-[10px] bg-blue-500/10 text-blue-500 hover:bg-blue-500/20 border border-blue-500/20 font-medium whitespace-nowrap'
+                            title='Set stop loss'
+                          >
+                            Edit
+                          </button>
+                        )}
                       </div>
                       {position.price_stop_loss != null && (
                         <div className='text-sm text-right'>
@@ -601,6 +747,15 @@ export function PositionCard({
                             ? (
                               <span className='text-red-500'>
                                 {formatLevelDisplayName(position.stop_level)}
+                                {isZoneLevel(position.stop_level) && position.stop_tvid
+                                  && position.stop_tvid !== '000000' && (
+                                  <>
+                                    <span className='text-muted-foreground ml-1'>~</span>
+                                    <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                      {position.stop_tvid}
+                                    </span>
+                                  </>
+                                )}
                                 {SHORT_PERIOD_VWAP_LEVELS.has(position.stop_level)
                                   && position.stop_level_updated_at && (
                                   <span className='text-muted-foreground ml-1'>
@@ -658,7 +813,64 @@ export function PositionCard({
             </div>
           )}
 
-          {!isClosed && onClose && (
+          {/* Pending: Edit/Cancel buttons */}
+          {isPending && !isCancelledPending && (
+            <div className='pt-2 flex gap-2'>
+              <Button
+                variant='outline'
+                size='sm'
+                className='flex-1'
+                onClick={() => onEditPending?.(position)}
+              >
+                <Pencil className='w-3 h-3 mr-1' />
+                Edit
+              </Button>
+              <Button
+                variant='outline'
+                size='sm'
+                className='flex-1 text-red-500 border-red-500/30 hover:bg-red-500/10'
+                onClick={() => setShowCancelConfirm(true)}
+              >
+                Cancel
+              </Button>
+            </div>
+          )}
+
+          {/* Cancel pending confirm dialog */}
+          {isPending && (
+            <Dialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Cancel Pending Order</DialogTitle>
+                  <DialogDescription>
+                    Are you sure you want to cancel this {direction} limit order at{' '}
+                    {formatPrice(position.limit_price)}?
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button
+                    variant='outline'
+                    onClick={() => setShowCancelConfirm(false)}
+                    disabled={cancelling}
+                  >
+                    Keep Order
+                  </Button>
+                  <Button
+                    variant='destructive'
+                    onClick={async () => {
+                      await handleCancelPending()
+                      setShowCancelConfirm(false)
+                    }}
+                    disabled={cancelling}
+                  >
+                    {cancelling ? 'Cancelling...' : 'Cancel Order'}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+
+          {!isClosed && !isPending && onClose && (
             <>
               <Button
                 variant='destructive'
@@ -756,7 +968,7 @@ export function PositionCard({
             </>
           )}
 
-          {!isClosed && (
+          {!isClosed && !isPending && (
             <PriceTargetEditor
               isOpen={showPriceEditor}
               onClose={() => setShowPriceEditor(false)}

@@ -107,7 +107,7 @@ export function useWebSocket() {
             positionsStore.setClosedPositions(data.closed_positions as unknown as Position[])
           }
           if (data.pending_orders) {
-            positionsStore.setPendingOrders(data.pending_orders)
+            positionsStore.setPendingOrders(data.pending_orders as unknown as Position[])
           }
         } else {
           // Lightweight P&L update - MERGE into existing positions

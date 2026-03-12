@@ -127,19 +127,40 @@ class TestTransformPendingTrade:
 
     @pytest.fixture
     def sample_pending_trade(self):
-        """Sample pending trade record from database."""
+        """Sample pending trade record from database (TradeRowWithContext shape)."""
         return {
             "id": "f5f853ea-86d3-400a-baec-92c4ad22759a",
             "opened_at": datetime(2026, 1, 8, 18, 40, 51, tzinfo=pytz.UTC),
             "ticker": "MES",
-            "direction": "short",  # New schema uses long/short
+            "direction": "short",
             "trading_account": "Brokerage",
             "status": "pending",
             "limit_price": Decimal("6940.00"),
             "entry_price": Decimal("6940.00"),
-            "price_profit_target": Decimal("6905.00"),
-            "price_stop_loss": Decimal("6950.00"),
+            "exit_settings": {
+                "stop_loss": {"price": 6950.0},
+                "targets": [
+                    {
+                        "points": 35.0,
+                        "quantity": 1,
+                        "level": "custom",
+                        "origin": "manual",
+                        "status": "pending",
+                    }
+                ],
+            },
+            "tags": "",
+            "manual": True,
+            "quantity": 1,
+            "initial_quantity": 1,
+            "approval_required": False,
+            "tighter_stop_triggered": False,
             "qualification_details": {"boost": 5},
+            "qualification_trace": None,
+            "alert_source": None,
+            "tv_alert_message": None,
+            "price_source": "live",
+            "backtest_run_id": None,
         }
 
     def test_converts_decimal_limit_price_to_float(self, sample_pending_trade):
@@ -156,21 +177,28 @@ class TestTransformPendingTrade:
 
         assert result["quantity"] == 2
 
-    def test_converts_decimal_price_targets_to_float(self, sample_pending_trade):
-        """Should convert Decimal price target/stop to float."""
+    def test_extracts_stop_loss_from_exit_settings(self, sample_pending_trade):
+        """Should extract stop loss from exit_settings via transform_target_fields."""
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["price_profit_target"] == 6905.0
-        assert isinstance(result["price_profit_target"], float)
         assert result["price_stop_loss"] == 6950.0
         assert isinstance(result["price_stop_loss"], float)
 
-    def test_handles_null_stop_loss(self, sample_pending_trade):
-        """Should handle None price_stop_loss."""
-        sample_pending_trade["price_stop_loss"] = None
+    def test_extracts_targets_from_exit_settings(self, sample_pending_trade):
+        """Should extract targets from exit_settings via transform_target_fields."""
+        result = transform_pending_trade(sample_pending_trade)
+
+        assert result["targets"] is not None
+        assert len(result["targets"]) == 1
+        assert result["targets"][0]["points"] == 35.0
+
+    def test_handles_null_exit_settings(self, sample_pending_trade):
+        """Should handle None exit_settings."""
+        sample_pending_trade["exit_settings"] = None
         result = transform_pending_trade(sample_pending_trade)
 
         assert result["price_stop_loss"] is None
+        assert result["targets"] is None
 
     def test_converts_uuid_to_string(self, sample_pending_trade):
         """Should convert id to string."""
@@ -187,22 +215,34 @@ class TestTransformPendingTrade:
         assert isinstance(result["opened_at"], str)
 
     def test_includes_all_expected_fields(self, sample_pending_trade):
-        """Should include all expected fields in output."""
+        """Should include base trade fields, target fields, and pending-specific fields."""
         result = transform_pending_trade(sample_pending_trade)
 
-        # transform_pending_trade outputs minimal fields for pending trades
         expected_fields = [
+            # From transform_base_trade_fields
             "id",
             "ticker",
             "direction",
             "status",
             "quantity",
-            "limit_price",
+            "opened_at",
+            "entry_price",
+            "trading_account",
+            "is_live",
+            "trade_mode",
+            "manual",
+            # From transform_target_fields
             "price_profit_target",
             "price_stop_loss",
-            "opened_at",
+            "targets",
+            # Pending-specific
+            "limit_price",
+            "approval_required",
             "exit_reason",
-            "exit_settings",
+            # Zeroed P&L
+            "points",
+            "pnl_pct",
+            "pnl_dollars",
         ]
         for field in expected_fields:
             assert field in result, f"Missing field: {field}"
@@ -215,6 +255,8 @@ class TestTransformPendingTrade:
             "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
+            "direction": "long",
+            "entry_price": Decimal("6950.00"),
         }
 
         result = transform_pending_trade(minimal_trade)
@@ -222,28 +264,31 @@ class TestTransformPendingTrade:
         assert result["id"] == "test-id"
         assert result["limit_price"] is None
         assert result["price_profit_target"] is None
+        assert result["price_stop_loss"] is None
 
     def test_normalizes_direction_to_long_short(self):
         """Should normalize bullish/bearish to long/short."""
-        # Test bullish -> long
-        trade = {
+        base = {
             "id": "test-id",
             "opened_at": datetime.now(pytz.UTC),
             "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
-            "direction": "bullish",
+            "entry_price": Decimal("6950.00"),
         }
+
+        # Test bullish -> long
+        trade = {**base, "direction": "bullish"}
         result = transform_pending_trade(trade)
         assert result["direction"] == "long"
 
         # Test bearish -> short
-        trade["direction"] = "bearish"
+        trade = {**base, "direction": "bearish"}
         result = transform_pending_trade(trade)
         assert result["direction"] == "short"
 
         # Test long stays long
-        trade["direction"] = "long"
+        trade = {**base, "direction": "long"}
         result = transform_pending_trade(trade)
         assert result["direction"] == "long"
 
@@ -664,6 +709,8 @@ class TestTransformPendingTradePartialExit:
             "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
+            "direction": "long",
+            "entry_price": Decimal("6950.00"),
             "quantity": 10,
             "initial_quantity": 10,
         }
@@ -680,6 +727,8 @@ class TestTransformPendingTradePartialExit:
             "ticker": "MES",
             "trading_account": "Test",
             "status": "pending",
+            "direction": "long",
+            "entry_price": Decimal("6950.00"),
             "quantity": 5,
         }
 
@@ -753,3 +802,76 @@ class TestTransformBaseTradeFieldsTvid:
         sample_trade["tv_alert_message"] = "REV|MES|bullish|Pinbar|6050"
         result = transform_base_trade_fields(sample_trade)
         assert result["tvid"] == "000000"
+
+
+class TestTargetTvidPassthrough:
+    """Tests for per-target TVID in transform_target_fields output."""
+
+    def test_target_tvid_passed_through(self):
+        """Target with tvid in exit_settings flows to output."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 20.0,
+                        "quantity": 3,
+                        "level": "fvg_supply_bottom",
+                        "origin": "auto",
+                        "status": "pending",
+                        "tvid": "785975",
+                    },
+                ]
+            },
+        }
+        result = transform_target_fields(trade)
+        assert result["targets"][0]["tvid"] == "785975"
+
+    def test_target_without_tvid_omits_field(self):
+        """Target without tvid should not include it in output."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 20.0,
+                        "quantity": 3,
+                        "level": "D21EMA",
+                        "origin": "auto",
+                        "status": "pending",
+                    },
+                ]
+            },
+        }
+        result = transform_target_fields(trade)
+        assert "tvid" not in result["targets"][0]
+
+    def test_stop_tvid_passed_through(self):
+        """Stop loss with tvid for FVG zone boundary flows to output."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {
+                    "price": 5990.0,
+                    "level": "fvg_demand_top",
+                    "tvid": "790125",
+                },
+            },
+        }
+        result = transform_target_fields(trade)
+        assert result["stop_tvid"] == "790125"
+
+    def test_stop_tvid_none_when_absent(self):
+        """Stop without tvid should return None for stop_tvid."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"price": 5990.0, "level": "D21EMA"},
+            },
+        }
+        result = transform_target_fields(trade)
+        assert result["stop_tvid"] is None

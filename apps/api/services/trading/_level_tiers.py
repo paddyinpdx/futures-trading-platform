@@ -32,6 +32,7 @@ from constants.levels import (
     TIER_3_LEVELS,
     TIER_4_LEVELS,
 )
+from utils.tvid import extract_tvid
 from utils.instruments import get_most_recent_trading_day
 from utils.logger import log_debug
 from domain.types import EnrichedLevelDict, LevelLookupDict, LevelValue, LevelsDict, ZoneLikeDict
@@ -301,45 +302,45 @@ def inject_fvg_boundaries(
 
         depth = top - bottom
         health = zone.get("health")  # Pre-computed by caller, or None
-
         ticker = zone.get("ticker", "")
+
+        # Extract TVID from zone's TradingView alert message
+        tv_msg = zone.get("tv_alert_message", "")
+        tvid = extract_tvid(tv_msg) if tv_msg else None
 
         top_name = f"fvg_{direction}_top_{top}"
         bottom_name = f"fvg_{direction}_bottom_{bottom}"
+
+        # Build base kwargs shared by both boundaries
+        base_top = EnrichedLevelDict(
+            price=top,
+            display_name=f"FVG {direction} top",
+            created_at=created_at,
+            ticker=ticker,
+        )
+        base_bottom = EnrichedLevelDict(
+            price=bottom,
+            display_name=f"FVG {direction} bottom",
+            created_at=created_at,
+            ticker=ticker,
+        )
+
         if health is not None:
-            enriched[top_name] = EnrichedLevelDict(
-                price=top,
-                display_name=f"FVG {direction} top",
-                created_at=created_at,
-                ticker=ticker,
-                fvg_zone_health=float(health),
-                fvg_zone_depth=depth,
-                fvg_zone_dir=direction,
-                fvg_edge="top",
-            )
-            enriched[bottom_name] = EnrichedLevelDict(
-                price=bottom,
-                display_name=f"FVG {direction} bottom",
-                created_at=created_at,
-                ticker=ticker,
-                fvg_zone_health=float(health),
-                fvg_zone_depth=depth,
-                fvg_zone_dir=direction,
-                fvg_edge="bottom",
-            )
-        else:
-            enriched[top_name] = EnrichedLevelDict(
-                price=top,
-                display_name=f"FVG {direction} top",
-                created_at=created_at,
-                ticker=ticker,
-            )
-            enriched[bottom_name] = EnrichedLevelDict(
-                price=bottom,
-                display_name=f"FVG {direction} bottom",
-                created_at=created_at,
-                ticker=ticker,
-            )
+            base_top["fvg_zone_health"] = float(health)
+            base_top["fvg_zone_depth"] = depth
+            base_top["fvg_zone_dir"] = direction
+            base_top["fvg_edge"] = "top"
+            base_bottom["fvg_zone_health"] = float(health)
+            base_bottom["fvg_zone_depth"] = depth
+            base_bottom["fvg_zone_dir"] = direction
+            base_bottom["fvg_edge"] = "bottom"
+
+        if tvid and tvid != "000000":
+            base_top["fvg_tvid"] = tvid
+            base_bottom["fvg_tvid"] = tvid
+
+        enriched[top_name] = base_top
+        enriched[bottom_name] = base_bottom
     return enriched
 
 

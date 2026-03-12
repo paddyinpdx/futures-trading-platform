@@ -133,6 +133,14 @@ def _resolve_single_target(
     )
     if result_health is not None:
         result["zone_health"] = result_health
+
+    # Carry zone TVID for FVG boundary targets
+    entry = enriched.get(name)
+    if isinstance(entry, dict):
+        fvg_tvid = entry.get("fvg_tvid")
+        if fvg_tvid:
+            result["tvid"] = fvg_tvid
+
     return result
 
 

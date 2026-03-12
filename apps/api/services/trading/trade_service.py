@@ -68,6 +68,7 @@ from services.profile_config import get_profile_config_service
 from utils.config import get_trading_account_label
 from utils.exceptions import AlertStopExceedsProfileError, CircuitBreakerBlockedError
 from utils.instruments import get_contract_multiplier
+from utils.tvid import lookup_zone_tvid
 from events import (
     TradeClosedEvent,
     TradeOpenedEvent,
@@ -532,6 +533,11 @@ class TradeService:
             if resolved:
                 exit_settings = resolved
 
+        # Resolve key-level TP targets (tentative — will re-resolve at fill time)
+        await self._resolve_tentative_targets(
+            exit_settings, limit_price, direction, ticker, trade_quantity, time_context
+        )
+
         # Build trade data for repository
         trade_data: TradeCreateInput = {
             "trade_alert_qualification_id": trade_alert_qualification_id,
@@ -634,6 +640,15 @@ class TradeService:
             sl_dict = StopLossSettingsDict(price=price_stop_loss)
             if stop_level:
                 sl_dict["level"] = stop_level
+                # Look up zone TVID for FVG boundary stops
+                if stop_level.startswith("fvg_"):
+                    zones = [
+                        cast(ZoneLikeDict, dict(z))
+                        for z in await self.repos.zones.get_current_zones(ticker)
+                    ]
+                    tvid = lookup_zone_tvid(stop_level, price_stop_loss, zones)
+                    if tvid:
+                        sl_dict["tvid"] = tvid
             exit_settings_dict["stop_loss"] = sl_dict
         if targets is not None:
             # Convert manual targets to unified format
@@ -2247,18 +2262,19 @@ class TradeService:
                     for kl_target, qty in zip(kl_targets, quantities, strict=False):
                         level_name = kl_target.get("level_name", "key_level")
                         clean_level = _strip_fvg_price_suffix(level_name)
-                        unified_targets.append(
-                            {
-                                "points": float(kl_target["target_points"]),
-                                "quantity": qty,
-                                "level": clean_level,
-                                "origin": "auto",
-                                "status": "pending",
-                                "level_price": float(
-                                    kl_target.get("level_price", kl_target["target_price"])
-                                ),
-                            }
-                        )
+                        target_dict: TargetDict = {
+                            "points": float(kl_target["target_points"]),
+                            "quantity": qty,
+                            "level": clean_level,
+                            "origin": "auto",
+                            "status": "pending",
+                            "level_price": float(
+                                kl_target.get("level_price", kl_target["target_price"])
+                            ),
+                        }
+                        if kl_target.get("tvid"):
+                            target_dict["tvid"] = kl_target["tvid"]
+                        unified_targets.append(target_dict)
                         health_str = (
                             f", zone_health={kl_target['zone_health']:.0%}"
                             if "zone_health" in kl_target
@@ -2782,6 +2798,135 @@ class TradeService:
             resolved["targets"] = pre_resolved_targets
 
         return resolved if resolved else None
+
+    async def _resolve_tentative_targets(
+        self,
+        exit_settings: ExitSettingsDict,
+        entry_price: float,
+        direction: str,
+        ticker: str,
+        trade_quantity: int,
+        time_context: Optional[TimeContext] = None,
+    ) -> None:
+        """Resolve key-level TP targets for pending orders (tentative).
+
+        Same resolution as _create_trade but marks targets as origin='tentative'
+        so the UI can show them as provisional. Targets are re-resolved at fill time.
+        Mutates exit_settings in place.
+        """
+        tp_settings = exit_settings.get("take_profit") if exit_settings else None
+        if not isinstance(tp_settings, dict):
+            return
+
+        kl_config = tp_settings.get("key_level")
+        if not kl_config or not isinstance(kl_config, dict) or not kl_config.get("enabled"):
+            return
+
+        # Already has resolved targets (explicit manual targets)
+        if exit_settings.get("targets"):
+            return
+
+        from ._zone_health_tracker import get_zone_health_tracker
+
+        # Get levels and zones
+        if time_context:
+            kl_levels = time_context.get_levels(ticker)
+            from ._zone_health_tracker import get_excluded_zone_ids
+
+            kl_zones: list[ZoneLikeDict] = [
+                cast(ZoneLikeDict, z)
+                for z in time_context.get_active_zones(
+                    ticker, excluded_ids=get_excluded_zone_ids(ticker)
+                )
+            ]
+        else:
+            kl_levels = await self.repos.levels.get_levels_as_dict(ticker)
+            kl_zones = [
+                cast(ZoneLikeDict, dict(z))
+                for z in await self.repos.zones.get_current_zones(ticker)
+            ]
+
+        # Inject zone health
+        tracker = get_zone_health_tracker(ticker)
+        if tracker:
+            health_map = tracker.get_health_map()
+            for zone in kl_zones:
+                zt = float(zone.get("top", zone.get("top_price", 0)))
+                zb = float(zone.get("bottom", zone.get("bottom_price", 0)))
+                key = (zt, zb)
+                if key in health_map:
+                    zone["health"] = health_map[key]
+
+        min_distance = float(tp_settings.get("min_level_distance_points", 20.0))
+        kl_max_targets = int(kl_config.get("max_targets", 1))
+        kl_distribution = kl_config.get("distribution", [100])
+        kl_spacing = float(kl_config.get("min_target_spacing", 15.0))
+        trading_date = (
+            time_context.current_time.date()
+            if time_context and time_context.current_time
+            else datetime.now(self.tz).date()
+        )
+
+        kl_targets = resolve_key_level_targets(
+            levels=kl_levels,
+            entry_price=entry_price,
+            direction=direction,
+            min_profit_points=min_distance,
+            current_date=trading_date,
+            zones=kl_zones,
+            ticker=ticker,
+            max_targets=kl_max_targets,
+            min_target_spacing=kl_spacing,
+        )
+
+        unified_targets: list[TargetDict] = []
+        if kl_targets:
+            quantities = distribute_contracts(
+                initial_qty=trade_quantity,
+                distribution=kl_distribution,
+                num_found=len(kl_targets),
+            )
+            for kl_target, qty in zip(kl_targets, quantities, strict=False):
+                clean_level = _strip_fvg_price_suffix(kl_target.get("level_name", "key_level"))
+                target_dict: TargetDict = {
+                    "points": float(kl_target["target_points"]),
+                    "quantity": qty,
+                    "level": clean_level,
+                    "origin": "tentative",
+                    "status": "pending",
+                    "level_price": float(kl_target.get("level_price", kl_target["target_price"])),
+                }
+                if kl_target.get("tvid"):
+                    target_dict["tvid"] = kl_target["tvid"]
+                unified_targets.append(target_dict)
+
+        # Add remainder target
+        remainder = tp_settings.get("remainder")
+        if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
+            raw_pts = remainder.get("points", 40.0)
+            remainder_points = float(raw_pts) if isinstance(raw_pts, (int, float)) else 40.0
+            kl_distances = [t["points"] for t in unified_targets if t.get("level") != "remainder"]
+            unified_targets.append(
+                {
+                    "points": compute_remainder_points(remainder_points, kl_distances),
+                    "quantity": 0,
+                    "level": "remainder",
+                    "origin": "tentative",
+                    "status": "pending",
+                }
+            )
+
+        # Tick-round and store
+        if unified_targets:
+            from utils.instruments import round_price_for_ticker
+
+            for t in unified_targets:
+                if "level_price" in t:
+                    rounded_lp = round_price_for_ticker(t["level_price"], ticker)
+                    t["level_price"] = rounded_lp
+                    t["points"] = abs(rounded_lp - entry_price)
+            unified_targets.sort(key=lambda t: t["points"])
+            exit_settings["targets"] = unified_targets
 
     def _parse_time(self, time_str: str) -> time:
         """Parse HH:MM string to time object."""

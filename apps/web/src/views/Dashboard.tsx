@@ -1,14 +1,13 @@
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
 import { EquityCurveChart } from '@/components/trading/EquityCurveChart'
-import { PendingOrderCard } from '@/components/trading/PendingOrderCard'
 import { PositionCard } from '@/components/trading/PositionCard'
 import { StatsGrid } from '@/components/trading/StatsGrid'
 import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { AlertTriangle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -38,7 +37,7 @@ interface TradeStats {
 const EMPTY_EQUITY_CURVE: [number, number][] = []
 
 interface DashboardProps {
-  onEditPendingOrder?: (order: PendingOrder) => void
+  onEditPendingOrder?: (order: Position) => void
 }
 
 export function Dashboard({ onEditPendingOrder }: DashboardProps) {
@@ -319,11 +318,12 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
             : (
               <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
                 {pendingOrders.map((order) => (
-                  <PendingOrderCard
+                  <PositionCard
                     key={order.id}
-                    order={order}
-                    onCancel={fetchAll}
-                    onEdit={onEditPendingOrder}
+                    position={order}
+                    isPending
+                    onCancelPending={fetchAll}
+                    onEditPending={onEditPendingOrder}
                   />
                 ))}
               </div>

@@ -3,35 +3,6 @@ import type { Position, PositionsPnL } from '@/api/types'
 import { create } from 'zustand'
 import { useSystemStore } from './useSystemStore'
 
-export interface PendingOrder {
-  id: string
-  opened_at?: string
-  ticker: string
-  direction: string
-  status: string
-  limit_price: number | null
-  entry_price_mode?: string
-  quantity?: number
-  trading_account?: string
-  target_mode?: string | null
-  price_profit_target?: number | null
-  price_stop_loss?: number | null
-  is_live?: boolean
-  approval_required?: boolean
-  /** Why pending order was cancelled (null if still active) */
-  exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null
-  /** Exit settings including targets */
-  exit_settings?: {
-    stop_loss?: {
-      initial?: number
-      tighter?: { enabled: boolean; stop_points: number; trigger_points: number }
-    }
-    targets?: Array<
-      { points: number; quantity: number; level: string; origin: string; status: string }
-    >
-  } | null
-}
-
 export interface PinnedRun {
   id: string
   dateStart: string
@@ -43,7 +14,7 @@ interface PositionsStore {
   closedPositions: Position[]
   carriedOverPositions: Position[]
   stuckClosing: Position[]
-  pendingOrders: PendingOrder[]
+  pendingOrders: Position[]
   summary: PositionsPnL | null
   loading: boolean
   error: string | null
@@ -60,7 +31,7 @@ interface PositionsStore {
   setOpenPositions: (positions: Position[]) => void
   setClosedPositions: (positions: Position[]) => void
   setCarriedOverPositions: (positions: Position[]) => void
-  setPendingOrders: (orders: PendingOrder[]) => void
+  setPendingOrders: (orders: Position[]) => void
   setSummary: (summary: PositionsPnL) => void
   setExcludeBacktest: (value: boolean) => void
   setBacktestRunId: (id: string | null) => void

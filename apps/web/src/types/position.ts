@@ -19,6 +19,7 @@ export interface Target {
   status: string // "pending" or "filled"
   level_name?: string // Alias for level (backward compat)
   level_updated_at?: string // ISO timestamp when VWAP level last updated
+  tvid?: string // Zone TVID for FVG boundary targets
 }
 
 export interface Position {
@@ -60,6 +61,7 @@ export interface Position {
   price_stop_loss?: number | null
   stop_level?: string | null
   stop_level_updated_at?: string | null
+  stop_tvid?: string | null
   // Scale-out fields
   initial_quantity?: number
   remaining_quantity?: number
@@ -67,7 +69,10 @@ export interface Position {
   realized_pnl_dollars?: number // Sum of P&L from partial exits
   exits?: PartialExit[] // For closed trades (all exits)
   targets?: Target[] // Tiered take profit targets
-  status?: 'pending' | 'open' | 'closing' | 'closed'
+  status?: 'pending' | 'open' | 'closing' | 'closed' | 'cancelled' | 'expired' | 'invalidated'
+  // Pending order fields
+  limit_price?: number | null
+  approval_required?: boolean
   backtest_run_id?: string | null
   trade_mode?: 'live' | 'paper' | 'sim'
   // EMA exit info (from /trades/open)

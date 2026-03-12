@@ -87,32 +87,6 @@ function isEntryFill(ex: IBKRExecution): boolean {
   return isLong ? ex.side === 'BOT' : ex.side === 'SLD'
 }
 
-function TradeLink({ fill }: { fill: OpenPositionFill }) {
-  if (!fill.trade_id) return <span className='text-muted-foreground'>-</span>
-
-  const dir = fill.trade_direction === 'long' || fill.trade_direction === 'bullish'
-    ? 'LONG'
-    : fill.trade_direction === 'short' || fill.trade_direction === 'bearish'
-    ? 'SHORT'
-    : fill.trade_direction?.toUpperCase() ?? '?'
-
-  return (
-    <span className='text-xs'>
-      <span className='text-muted-foreground'>{fill.trade_id.substring(0, 8)}</span>{' '}
-      <span
-        className={fill.trade_direction === 'long' || fill.trade_direction === 'bullish'
-          ? 'text-green-400'
-          : 'text-red-400'}
-      >
-        {dir}
-      </span>
-      {fill.trade_entry_price != null && (
-        <span className='text-muted-foreground'>@ ${fill.trade_entry_price.toFixed(2)}</span>
-      )}
-    </span>
-  )
-}
-
 export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExecutionsDialogProps) {
   const [executions, setExecutions] = useState<IBKRExecution[]>([])
   const [openPosition, setOpenPosition] = useState<OpenPositionData | null>(null)
@@ -229,6 +203,7 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
                         <th className='py-2 pr-3'>Side</th>
                         <th className='py-2 pr-3 text-right'>Qty</th>
                         <th className='py-2 pr-3 text-right'>Price</th>
+                        <th className='py-2 pr-3'>Direction</th>
                         <th className='py-2'>Trade</th>
                       </tr>
                     </thead>
@@ -248,8 +223,31 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
                           </td>
                           <td className='py-1.5 pr-3 text-right'>{fill.quantity}</td>
                           <td className='py-1.5 pr-3 text-right'>${fill.price.toFixed(2)}</td>
+                          <td className='py-1.5 pr-3'>
+                            {fill.trade_direction && (
+                              <span
+                                className={`text-xs ${
+                                  fill.trade_direction === 'long'
+                                    || fill.trade_direction === 'bullish'
+                                    ? 'text-green-400'
+                                    : 'text-red-400'
+                                }`}
+                              >
+                                {(fill.trade_direction === 'long'
+                                    || fill.trade_direction === 'bullish')
+                                  ? 'LONG'
+                                  : 'SHORT'}
+                              </span>
+                            )}
+                          </td>
                           <td className='py-1.5'>
-                            <TradeLink fill={fill} />
+                            {fill.trade_id
+                              ? (
+                                <span className='text-xs text-muted-foreground'>
+                                  {fill.trade_id.substring(0, 8)}
+                                </span>
+                              )
+                              : <span className='text-muted-foreground'>-</span>}
                           </td>
                         </tr>
                       ))}

@@ -305,6 +305,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     price_profit_target = None
     stop_level = None
     stop_level_updated_at = None
+    stop_tvid = None
     targets = None
 
     exit_settings = trade.get("exit_settings")
@@ -323,6 +324,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 price_stop_loss = safe_float(sl_dict.get("price"))
                 stop_level = sl_dict.get("level")
                 stop_level_updated_at = sl_dict.get("level_updated_at")
+                stop_tvid = sl_dict.get("tvid")
 
             entry_price = safe_float(trade.get("entry_price"))
             direction = trade.get("direction", "long")
@@ -355,6 +357,8 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                             t["level_name"] = level_name
                         if target.get("level_updated_at"):
                             t["level_updated_at"] = target["level_updated_at"]
+                        if target.get("tvid"):
+                            t["tvid"] = target["tvid"]
                         targets.append(t)
 
                 if targets:
@@ -365,6 +369,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
         "price_stop_loss": price_stop_loss,
         "stop_level": stop_level,
         "stop_level_updated_at": stop_level_updated_at,
+        "stop_tvid": stop_tvid,
         "targets": targets,
     }
 
@@ -466,37 +471,36 @@ def transform_history_position(
     return result
 
 
-def transform_pending_trade(trade: TradeRow) -> dict[str, Any]:
+def transform_pending_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     """
-    Transform a pending trade record to API response format.
+    Transform a pending trade record to Position-shaped API response.
 
-    Converts Decimal fields to float to prevent JSON serialization issues.
-    Used for /trades/pending endpoint.
-
-    Must match PendingTradeItem schema in schemas/responses.py.
+    Reuses transform_base_trade_fields + transform_target_fields so pending
+    orders share the same data shape as open/closed trades, with pending-specific
+    fields (limit_price, approval_required, exit_reason) added on top.
     """
-    ticker = trade.get("ticker")
-    if not ticker:
-        raise ValueError(f"Pending trade {trade.get('id')} missing required 'ticker' field")
-    return {
-        "id": str(trade["id"]),
-        "ticker": ticker,
-        "direction": get_direction(trade),
-        "status": trade.get("status", "pending"),
-        "quantity": trade.get("quantity", 1),
-        "initial_quantity": trade.get("initial_quantity") or trade.get("quantity", 1),
-        # Price fields - convert Decimal to float
-        "limit_price": safe_float(trade.get("limit_price")),
-        "price_profit_target": safe_float(trade.get("price_profit_target")),
-        "price_stop_loss": safe_float(trade.get("price_stop_loss")),
-        "opened_at": trade["opened_at"].isoformat() if trade.get("opened_at") else None,
-        # Cancellation reason derived from status (None for active pending orders)
-        "exit_reason": trade["status"]
-        if trade["status"] in ("cancelled", "expired", "invalidated")
-        else None,
-        # Exit settings for targets display
-        "exit_settings": safe_jsonb(trade.get("exit_settings")),
-    }
+    position = transform_base_trade_fields(trade)
+    position.update(transform_target_fields(trade))
+
+    # Pending-specific fields
+    position["status"] = trade.get("status", "pending")
+    position["limit_price"] = safe_float(trade.get("limit_price"))
+    position["approval_required"] = trade.get("approval_required", False)
+    position["exit_reason"] = (
+        trade["status"] if trade["status"] in ("cancelled", "expired", "invalidated") else None
+    )
+
+    # Zero out P&L fields (no price action yet)
+    position["current_price"] = None
+    position["points"] = 0
+    position["pnl_pct"] = 0
+    position["pnl_dollars"] = 0
+    position["peak_pnl_pts"] = 0
+    position["peak_pnl_dollars"] = 0
+    position["max_drawdown_pts"] = 0
+    position["max_drawdown_dollars"] = 0
+
+    return position
 
 
 def transform_open_trade(trade: TradeRowWithContext) -> dict[str, Any]:

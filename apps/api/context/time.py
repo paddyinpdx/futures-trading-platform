@@ -403,14 +403,15 @@ class TimeContext:
                 zone_id = zone.get("id")
                 if excluded_ids and zone_id and zone_id in excluded_ids:
                     continue
-                active.append(
-                    ActiveZoneDict(
-                        direction=zone["direction"],
-                        top=zone["top"],
-                        bottom=zone["bottom"],
-                        created_at=zone["created_at"],
-                    )
+                azd = ActiveZoneDict(
+                    direction=zone["direction"],
+                    top=zone["top"],
+                    bottom=zone["bottom"],
+                    created_at=zone["created_at"],
                 )
+                if zone.get("tv_alert_message"):
+                    azd["tv_alert_message"] = zone["tv_alert_message"]
+                active.append(azd)
         return active
 
     def get_active_zones_at(self, ts: datetime, ticker: str) -> list[ActiveZoneDict]:
@@ -437,14 +438,15 @@ class TimeContext:
             zone = self.zones[i]
             invalidated = zone["invalidated_at"]
             if not invalidated or invalidated > ts:
-                active.append(
-                    ActiveZoneDict(
-                        direction=zone["direction"],
-                        top=zone["top"],
-                        bottom=zone["bottom"],
-                        created_at=zone["created_at"],
-                    )
+                azd = ActiveZoneDict(
+                    direction=zone["direction"],
+                    top=zone["top"],
+                    bottom=zone["bottom"],
+                    created_at=zone["created_at"],
                 )
+                if zone.get("tv_alert_message"):
+                    azd["tv_alert_message"] = zone["tv_alert_message"]
+                active.append(azd)
         return active
 
     def get_computed_ema(self, ticker: str, timeframe: str, period: int) -> Optional[float]:
@@ -962,7 +964,8 @@ async def load_time_context(
             top_price as top,
             bottom_price as bottom,
             created_at,
-            invalidated_at
+            invalidated_at,
+            tv_alert_message
         FROM zones
         WHERE ticker = $1
           AND created_at < $2
@@ -980,6 +983,7 @@ async def load_time_context(
             bottom=float(row["bottom"]),
             created_at=row["created_at"],
             invalidated_at=row["invalidated_at"],
+            tv_alert_message=row["tv_alert_message"],
         )
         for row in zones_raw
     ]

@@ -388,6 +388,7 @@ class TargetItem(BaseModel):
     level_updated_at: Optional[str] = Field(
         default=None, description="When level price was last updated by dynamic VWAP"
     )
+    tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary targets")
 
     class Config:
         json_schema_extra = {
@@ -447,6 +448,7 @@ class TradeItem(BaseModel):
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
+    stop_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
     tighter_stop_triggered: Optional[bool] = Field(
         default=None, description="Whether tighter stop was triggered"
     )
@@ -500,7 +502,12 @@ class TradeItem(BaseModel):
 
 
 class PendingTradeItem(BaseModel):
-    """A pending trade/limit order (active or cancelled)."""
+    """A pending trade/limit order — same shape as Position with pending-specific fields.
+
+    Uses the same base fields as open/closed trade responses (from
+    transform_base_trade_fields + transform_target_fields), plus pending-specific
+    fields: limit_price, approval_required, exit_reason.
+    """
 
     id: Any = Field(description="Trade UUID")
     ticker: str = Field(description="Ticker symbol")
@@ -508,24 +515,27 @@ class PendingTradeItem(BaseModel):
     status: str = Field(description="Trade status (pending, cancelled, expired, invalidated)")
     quantity: int = Field(default=1, description="Number of contracts/shares")
     initial_quantity: Optional[int] = Field(default=None, description="Original position size")
-    limit_price: Optional[float] = Field(default=None, description="Limit entry price")
-    price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
-    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
+    entry_price: float = Field(
+        default=0, description="Entry price (same as limit price for pending)"
+    )
     opened_at: Any = Field(description="When order was created")
+    # Pending-specific fields
+    limit_price: Optional[float] = Field(default=None, description="Limit entry price")
+    approval_required: bool = Field(default=False, description="Whether order requires approval")
     exit_reason: Optional[str] = Field(
         default=None,
         description="Why pending order was cancelled: 'cancelled' (manual), "
-        "'expired' (market closed), 'invalidated' (setup invalidated). "
-        "Derived from status field.",
+        "'expired' (market closed), 'invalidated' (setup invalidated).",
     )
-    exit_settings: Optional[dict[str, Any]] = Field(
-        default=None,
-        description="Exit settings including take-profit targets",
-    )
+    # Exit settings (from transform_target_fields)
+    price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
+    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
+    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
+    stop_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
+    targets: Optional[list[dict[str, Any]]] = Field(default=None, description="Tiered TP targets")
 
     class Config:
-        extra = "forbid"
+        extra = "allow"
 
 
 class PendingTradesResponse(BaseModel):
@@ -1144,6 +1154,7 @@ class OpenPosition(BaseModel):
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
+    stop_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
     stop_level_updated_at: Optional[str] = Field(
         default=None, description="When stop level price was last updated by dynamic VWAP"
     )
@@ -1251,6 +1262,7 @@ class ClosedPosition(BaseModel):
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
     price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
     stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
+    stop_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
     stop_level_updated_at: Optional[str] = Field(
         default=None, description="When stop level price was last updated by dynamic VWAP"
     )

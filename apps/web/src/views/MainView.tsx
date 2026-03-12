@@ -1,4 +1,5 @@
 import { api } from '@/api/client'
+import type { Position } from '@/api/types'
 import { ManualTradeDialog } from '@/components/trading/ManualTradeDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -6,7 +7,7 @@ import { GlobalDatePicker } from '@/components/ui/GlobalDatePicker'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDateForTitle } from '@/lib/utils'
 import { useAlertsStore } from '@/stores/useAlertsStore'
-import { type PendingOrder, usePositionsStore } from '@/stores/usePositionsStore'
+import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { useEffect, useState } from 'react'
 import { Alerts } from './Alerts'
@@ -67,7 +68,7 @@ export function MainView() {
     return () => clearInterval(interval)
   }, [fetchMarketStatus])
 
-  const handleEditPendingOrder = (order: PendingOrder) => {
+  const handleEditPendingOrder = (order: Position) => {
     setEditingOrder({
       id: order.id,
       ticker: order.ticker,

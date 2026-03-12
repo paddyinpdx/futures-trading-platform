@@ -923,10 +923,14 @@ class TradeRepository(BaseRepository):
         return cast(TradeRow, row) if row else None
 
     async def update_trade_stop_price(
-        self, trade_id: UUID, stop_price: float, stop_level: Optional[str] = None
+        self,
+        trade_id: UUID,
+        stop_price: float,
+        stop_level: Optional[str] = None,
+        stop_tvid: Optional[str] = None,
     ) -> Optional[TradeRow]:
         """
-        Update a trade's stop_loss.price and optional level in exit_settings JSONB.
+        Update a trade's stop_loss.price and optional level/tvid in exit_settings JSONB.
 
         Does NOT reset tighter_stop_triggered — if tighter stop already fired
         and the trade is still in profit past the trigger threshold, resetting
@@ -937,30 +941,56 @@ class TradeRepository(BaseRepository):
             trade_id: The trade UUID
             stop_price: Absolute stop loss price
             stop_level: Optional level/zone name (e.g., 'D21EMA')
+            stop_tvid: Optional zone TVID for FVG boundary stops
 
         Returns:
             Updated trade row
         """
         if stop_level:
-            query = """
-                UPDATE trades
-                SET exit_settings = jsonb_set(
-                    jsonb_set(
+            if stop_tvid:
+                query = """
+                    UPDATE trades
+                    SET exit_settings = jsonb_set(
                         jsonb_set(
-                            COALESCE(exit_settings, '{}'),
-                            '{stop_loss}',
-                            COALESCE(exit_settings->'stop_loss', '{}')
+                            jsonb_set(
+                                jsonb_set(
+                                    COALESCE(exit_settings, '{}'),
+                                    '{stop_loss}',
+                                    COALESCE(exit_settings->'stop_loss', '{}')
+                                ),
+                                '{stop_loss,price}',
+                                to_jsonb($1::numeric)
+                            ),
+                            '{stop_loss,level}',
+                            to_jsonb($3::text)
                         ),
-                        '{stop_loss,price}',
-                        to_jsonb($1::numeric)
-                    ),
-                    '{stop_loss,level}',
-                    to_jsonb($3::text)
-                )
-                WHERE id = $2
-                RETURNING *
-            """
-            row = await self.fetchrow(query, stop_price, trade_id, stop_level)
+                        '{stop_loss,tvid}',
+                        to_jsonb($4::text)
+                    )
+                    WHERE id = $2
+                    RETURNING *
+                """
+                row = await self.fetchrow(query, stop_price, trade_id, stop_level, stop_tvid)
+            else:
+                query = """
+                    UPDATE trades
+                    SET exit_settings = jsonb_set(
+                        jsonb_set(
+                            jsonb_set(
+                                COALESCE(exit_settings, '{}'),
+                                '{stop_loss}',
+                                COALESCE(exit_settings->'stop_loss', '{}') - 'tvid'
+                            ),
+                            '{stop_loss,price}',
+                            to_jsonb($1::numeric)
+                        ),
+                        '{stop_loss,level}',
+                        to_jsonb($3::text)
+                    )
+                    WHERE id = $2
+                    RETURNING *
+                """
+                row = await self.fetchrow(query, stop_price, trade_id, stop_level)
         else:
             query = """
                 UPDATE trades
@@ -968,7 +998,7 @@ class TradeRepository(BaseRepository):
                     jsonb_set(
                         COALESCE(exit_settings, '{}'),
                         '{stop_loss}',
-                        COALESCE(exit_settings->'stop_loss', '{}') - 'level'
+                        COALESCE(exit_settings->'stop_loss', '{}') - 'level' - 'tvid'
                     ),
                     '{stop_loss,price}',
                     to_jsonb($1::numeric)

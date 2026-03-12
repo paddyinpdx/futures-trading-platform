@@ -718,6 +718,7 @@ class EnrichedLevelDict(LevelLookupDict, total=False):
     fvg_zone_depth: float
     fvg_zone_dir: str
     fvg_edge: str
+    fvg_tvid: str  # 6-digit TVID from the zone's TradingView alert
 
 
 # =============================================================================
@@ -1170,6 +1171,7 @@ class ResolvedTargetDict(TypedDict, total=False):
     target_points: float  # e.g. 18.5 (from entry to target)
     tier: int  # 1, 2, or 3
     zone_health: float  # 0.0-1.0, present when FVG target was health-adjusted
+    tvid: str  # 6-digit TVID from zone's TradingView alert (FVG targets only)
 
 
 class StopLossSettingsDict(TypedDict, total=False):
@@ -1183,6 +1185,7 @@ class StopLossSettingsDict(TypedDict, total=False):
     price: Optional[float]  # Absolute stop price (resolved at trade creation)
     level: NotRequired[str]  # Level/zone name the stop is placed at (manual trades)
     level_updated_at: NotRequired[str]  # ISO timestamp when VWAP level last updated
+    tvid: NotRequired[str]  # 6-digit TVID when stop is at an FVG zone boundary
     tighter: Optional[TighterStopSettingsDict]
 
 
@@ -1219,6 +1222,7 @@ class TargetDict(TypedDict, total=False):
     status: str  # "pending" or "filled"
     level_price: NotRequired[float]  # Absolute price of the structural level (auto only)
     level_updated_at: NotRequired[str]  # ISO timestamp when VWAP level last updated
+    tvid: NotRequired[str]  # 6-digit TVID from zone's TradingView alert (FVG targets only)
 
 
 class ExitSettingsDict(TypedDict, total=False):
@@ -1678,6 +1682,7 @@ class TimeContextZoneDict(TypedDict):
     bottom: float
     created_at: datetime
     invalidated_at: Optional[datetime]
+    tv_alert_message: Optional[str]
 
 
 class ActiveZoneDict(TypedDict):
@@ -1687,6 +1692,7 @@ class ActiveZoneDict(TypedDict):
     top: float
     bottom: float
     created_at: datetime
+    tv_alert_message: NotRequired[Optional[str]]
 
 
 class ZoneLikeDict(TypedDict, total=False):
@@ -1707,6 +1713,7 @@ class ZoneLikeDict(TypedDict, total=False):
     timestamp: datetime
     ticker: str
     health: float
+    tv_alert_message: Optional[str]
 
 
 class CacheStatsDict(TypedDict):

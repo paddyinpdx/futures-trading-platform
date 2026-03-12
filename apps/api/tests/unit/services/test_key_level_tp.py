@@ -11,6 +11,7 @@ Tests:
 from datetime import date, datetime, timezone
 
 from domain.types import LevelLookupDict
+from utils.tvid import lookup_zone_tvid
 from services.trading._zone_health_tracker import ZoneHealthTracker, ZoneState
 from services.trading._key_level_tp import (
     compute_remainder_points,
@@ -4540,3 +4541,222 @@ class TestCongestionWithHealthAdjustedFVG:
         )
         # on_high alone is Tier 3 -> doesn't block by itself
         assert result is None
+
+
+# =============================================================================
+# Zone TVID Propagation
+# =============================================================================
+
+
+class TestZoneTvidPropagation:
+    """Tests for zone TVID flowing through inject_fvg_boundaries → resolve."""
+
+    def test_inject_fvg_boundaries_carries_tvid(self):
+        """Zone with tv_alert_message → enriched level gets fvg_tvid."""
+        levels: dict = {}
+        zones = [
+            {
+                **_make_zone("supply", 6050.0, 6045.0),
+                "tv_alert_message": "FVGNEW|785975|MES|supply|6050|6045",
+            }
+        ]
+        enriched = inject_fvg_boundaries(levels, zones)
+        assert enriched["fvg_supply_top_6050.0"]["fvg_tvid"] == "785975"
+        assert enriched["fvg_supply_bottom_6045.0"]["fvg_tvid"] == "785975"
+
+    def test_inject_fvg_boundaries_no_tvid_when_missing(self):
+        """Zone without tv_alert_message → no fvg_tvid on enriched level."""
+        levels: dict = {}
+        zones = [_make_zone("supply", 6050.0, 6045.0)]
+        enriched = inject_fvg_boundaries(levels, zones)
+        assert "fvg_tvid" not in enriched["fvg_supply_top_6050.0"]
+
+    def test_inject_fvg_boundaries_skips_000000_tvid(self):
+        """Zone with TVID '000000' should not get fvg_tvid."""
+        levels: dict = {}
+        zones = [
+            {
+                **_make_zone("demand", 6010.0, 6005.0),
+                "tv_alert_message": "FVGNEW|MES|demand|6010|6005",  # no valid TVID
+            }
+        ]
+        enriched = inject_fvg_boundaries(levels, zones)
+        assert "fvg_tvid" not in enriched["fvg_demand_top_6010.0"]
+
+    def test_resolve_key_level_targets_carries_tvid(self):
+        """End-to-end: zone TVID flows through to ResolvedTargetDict."""
+        levels: dict = {"D8EMA": _make_level(6100.0)}
+        zones = [
+            {
+                **_make_zone("supply", 6070.0, 6065.0),
+                "tv_alert_message": "FVGNEW|800225|MES|supply|6070|6065",
+            }
+        ]
+        targets = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6050.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            zones=zones,
+            ticker="MES",
+        )
+        assert len(targets) >= 1
+        # The FVG boundary should be picked (Tier 2, closer than D8EMA)
+        fvg_target = next((t for t in targets if t["level_name"].startswith("fvg_")), None)
+        assert fvg_target is not None
+        assert fvg_target.get("tvid") == "800225"
+
+    def test_resolve_non_fvg_target_no_tvid(self):
+        """Non-FVG targets should not have a tvid field."""
+        levels: dict = {"D8EMA": _make_level(6080.0)}
+        targets = resolve_key_level_targets(
+            levels=levels,
+            entry_price=6050.0,
+            direction="long",
+            min_profit_points=5.0,
+            current_date=TODAY,
+            zones=None,
+            ticker="MES",
+        )
+        assert len(targets) == 1
+        assert "tvid" not in targets[0]
+
+    def test_multiple_zones_distinct_tvids(self):
+        """Each zone's TVID is carried independently."""
+        zones = [
+            {
+                **_make_zone("supply", 6070.0, 6065.0),
+                "tv_alert_message": "FVGNEW|111111|MES|supply|6070|6065",
+            },
+            {
+                **_make_zone("supply", 6090.0, 6085.0),
+                "tv_alert_message": "FVGNEW|222222|MES|supply|6090|6085",
+            },
+        ]
+        enriched = inject_fvg_boundaries({}, zones)
+        assert enriched["fvg_supply_top_6070.0"]["fvg_tvid"] == "111111"
+        assert enriched["fvg_supply_top_6090.0"]["fvg_tvid"] == "222222"
+
+
+class TestLookupZoneTvid:
+    """Tests for lookup_zone_tvid() — matching zone TVID by level name + price."""
+
+    def test_matches_supply_zone_top(self):
+        zones = [
+            {
+                "direction": "supply",
+                "top": 6050.0,
+                "bottom": 6045.0,
+                "tv_alert_message": "FVGNEW|785975|MES|supply|6050|6045",
+            }
+        ]
+        result = lookup_zone_tvid("fvg_supply_top", 6050.0, zones)
+        assert result == "785975"
+
+    def test_matches_demand_zone_bottom(self):
+        zones = [
+            {
+                "direction": "demand",
+                "top": 6010.0,
+                "bottom": 6005.0,
+                "tv_alert_message": "FVGNEW|123456|MES|demand|6010|6005",
+            }
+        ]
+        result = lookup_zone_tvid("fvg_demand_bottom", 6005.0, zones)
+        assert result == "123456"
+
+    def test_returns_none_for_non_fvg_level(self):
+        zones = [
+            {
+                "direction": "supply",
+                "top": 6050.0,
+                "bottom": 6045.0,
+                "tv_alert_message": "FVGNEW|785975|MES|supply|6050|6045",
+            }
+        ]
+        assert lookup_zone_tvid("D8EMA", 6050.0, zones) is None
+        assert lookup_zone_tvid("rvw_w", 6050.0, zones) is None
+
+    def test_returns_none_for_empty_zones(self):
+        assert lookup_zone_tvid("fvg_supply_top", 6050.0, []) is None
+
+    def test_returns_none_for_wrong_direction(self):
+        zones = [
+            {
+                "direction": "demand",
+                "top": 6050.0,
+                "bottom": 6045.0,
+                "tv_alert_message": "FVGNEW|785975|MES|demand|6050|6045",
+            }
+        ]
+        assert lookup_zone_tvid("fvg_supply_top", 6050.0, zones) is None
+
+    def test_returns_none_for_price_mismatch(self):
+        zones = [
+            {
+                "direction": "supply",
+                "top": 6050.0,
+                "bottom": 6045.0,
+                "tv_alert_message": "FVGNEW|785975|MES|supply|6050|6045",
+            }
+        ]
+        assert lookup_zone_tvid("fvg_supply_top", 6060.0, zones) is None
+
+    def test_skips_000000_tvid(self):
+        zones = [
+            {
+                "direction": "supply",
+                "top": 6050.0,
+                "bottom": 6045.0,
+                "tv_alert_message": "FVGNEW|MES|supply|6050|6045",
+            }
+        ]
+        assert lookup_zone_tvid("fvg_supply_top", 6050.0, zones) is None
+
+    def test_returns_none_when_no_tv_alert_message(self):
+        zones = [
+            {
+                "direction": "supply",
+                "top": 6050.0,
+                "bottom": 6045.0,
+            }
+        ]
+        assert lookup_zone_tvid("fvg_supply_top", 6050.0, zones) is None
+
+    def test_malformed_level_too_few_parts(self):
+        zones = [
+            {
+                "direction": "supply",
+                "top": 6050.0,
+                "bottom": 6045.0,
+                "tv_alert_message": "FVGNEW|785975|MES|supply|6050|6045",
+            }
+        ]
+        assert lookup_zone_tvid("fvg_", 6050.0, zones) is None
+
+    def test_price_tolerance(self):
+        """Prices within 0.01 tolerance should match."""
+        zones = [
+            {
+                "direction": "supply",
+                "top": 6050.0,
+                "bottom": 6045.0,
+                "tv_alert_message": "FVGNEW|785975|MES|supply|6050|6045",
+            }
+        ]
+        assert lookup_zone_tvid("fvg_supply_top", 6050.005, zones) == "785975"
+        assert lookup_zone_tvid("fvg_supply_top", 6050.02, zones) is None
+
+    def test_uses_top_price_fallback_key(self):
+        """Zones with top_price/bottom_price keys (alternate format) should work."""
+        zones = [
+            {
+                "direction": "supply",
+                "top_price": 6050.0,
+                "bottom_price": 6045.0,
+                "tv_alert_message": "FVGNEW|785975|MES|supply|6050|6045",
+            }
+        ]
+        result = lookup_zone_tvid("fvg_supply_top", 6050.0, zones)
+        assert result == "785975"

@@ -287,17 +287,7 @@ class KeryxAPI {
   }
 
   async getPendingOrders(): Promise<{
-    pending_trades: Array<{
-      id: string
-      ticker: string
-      direction: string
-      status: string
-      quantity: number
-      limit_price: number | null
-      price_profit_target: number | null
-      price_stop_loss: number | null
-      created_at: string
-    }>
+    pending_trades: Position[]
     count: number
   }> {
     return this.request('/trades/pending')

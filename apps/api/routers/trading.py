@@ -959,7 +959,21 @@ async def update_trade_price_stop_loss(
     old_price = sl_dict.get("price") if isinstance(sl_dict, dict) else None
     old_value: Optional[float] = float(old_price) if isinstance(old_price, (int, float)) else None
 
-    updated = await repos.trades.update_trade_stop_price(trade_uuid, new_price, body.stop_level)
+    # Look up zone TVID for FVG boundary stops
+    stop_tvid: Optional[str] = None
+    if body.stop_level and body.stop_level.startswith("fvg_"):
+        from utils.tvid import lookup_zone_tvid
+        from domain.types import ZoneLikeDict
+
+        zones = [
+            cast(ZoneLikeDict, dict(z))
+            for z in await repos.zones.get_current_zones(trade.get("ticker", "MES"))
+        ]
+        stop_tvid = lookup_zone_tvid(body.stop_level, new_price, zones)
+
+    updated = await repos.trades.update_trade_stop_price(
+        trade_uuid, new_price, body.stop_level, stop_tvid
+    )
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)
