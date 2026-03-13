@@ -15,7 +15,7 @@ import {
 import { cn, formatLevelDisplayName, formatPrice, SHORT_PERIOD_VWAP_LEVELS } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
-import { AlertTriangle, FileText, Pencil } from 'lucide-react'
+import { AlertTriangle, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { PnLDisplay } from './PnLDisplay'
 import { PriceTargetEditor } from './PriceTargetEditor'
@@ -270,27 +270,21 @@ export function PositionCard({
               className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
               onClick={(e) => {
                 e.stopPropagation()
+                setShowLogs(true)
+              }}
+              title='Click to view trade logs (right-click to copy ID)'
+              onContextMenu={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
                 navigator.clipboard.writeText(position.id)
               }}
-              title='Click to copy full ID'
             >
               ID: {position.id.substring(0, 8)}
             </div>
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                setShowLogs(true)
-              }}
-              className='text-muted-foreground/60 hover:text-muted-foreground transition-colors'
-              title='View trade logs'
-            >
-              <FileText className='h-3.5 w-3.5' />
-            </button>
             {position.tvid && position.tvid !== '000000'
               && ['REV', 'REVM', 'FVGREV'].includes(position.alert_source ?? '') && (
               <div
-                className='absolute right-4 text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
-                style={{ top: '2.75rem' }}
+                className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
                 onClick={(e) => {
                   e.stopPropagation()
                   navigator.clipboard.writeText(position.tvid!)
