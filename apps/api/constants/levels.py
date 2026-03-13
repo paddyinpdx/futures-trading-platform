@@ -69,6 +69,11 @@ TIER_3_LEVELS: frozenset[str] = frozenset(
 TIER_4_LEVELS: frozenset[str] = frozenset({"rvw_d"})
 ALL_TIERED_LEVELS: frozenset[str] = TIER_1_LEVELS | TIER_2_LEVELS | TIER_3_LEVELS | TIER_4_LEVELS
 
+# Overnight-session levels — require a preceding overnight session.
+# Sunday Globex open has no overnight (market closed Saturday), so these
+# levels won't exist for Sunday dates.
+OVERNIGHT_LEVELS: frozenset[str] = frozenset({"on_high", "on_low"})
+
 # Prior-day levels — stored on day N but relevant for trading on day N+1.
 # Includes RTH structural levels (KDL), volume profile levels (VPL),
 # daily MAs (MA), and longer-period VWAPs (M/Q/Y) — all sent once daily at close.

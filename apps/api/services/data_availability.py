@@ -26,6 +26,7 @@ from constants.levels import (
     COMPUTED_LEVELS_BY_SOURCE,
     DYNAMIC_SOURCES,
     LEVEL_SOURCES,
+    OVERNIGHT_LEVELS,
     PRIMARY_SOURCES,
     PRIOR_DAY_LEVELS,
     SECONDARY_SOURCES,
@@ -268,8 +269,13 @@ async def check_latest(
     # Check levels by source - get CURRENT levels
     levels_results: dict[str, LevelCheckResult] = {}
     all_levels = await repos.levels.get_levels_as_dict(ticker)
+    is_sunday = today.weekday() == 6
 
-    for source, expected_levels in LEVEL_SOURCES.items():
+    for source, source_levels in LEVEL_SOURCES.items():
+        # Sunday has no overnight session — don't expect on_high/on_low
+        expected_levels = (
+            [l for l in source_levels if l not in OVERNIGHT_LEVELS] if is_sunday else source_levels
+        )
         present, missing = _check_levels_presence(all_levels, expected_levels)
 
         # Check staleness for MA (dynamic) levels only, during market hours
@@ -368,8 +374,13 @@ async def check_day(
     # Check levels by source - get levels that existed on this date
     levels_results: dict[str, LevelCheckResult] = {}
     all_levels = await repos.levels.get_levels_for_date(ticker, check_date)
+    is_sunday = check_date.weekday() == 6
 
-    for source, expected_levels in LEVEL_SOURCES.items():
+    for source, source_levels in LEVEL_SOURCES.items():
+        # Sunday has no overnight session — don't expect on_high/on_low
+        expected_levels = (
+            [l for l in source_levels if l not in OVERNIGHT_LEVELS] if is_sunday else source_levels
+        )
         present, missing = _check_levels_presence(all_levels, expected_levels)
         status = _determine_level_status(len(present), len(expected_levels))
 

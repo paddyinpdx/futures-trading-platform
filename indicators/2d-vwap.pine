@@ -110,8 +110,13 @@ if not na(vwapLabel) and not na(vwap2d)
 // }
 
 // ============================================================================
+// KERYX CSV BACKFILL (any timeframe)
+// ============================================================================
+if barstate.isconfirmed and not na(vwap2d) and vwap2d > 0
+    pb_utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "2DVW", "2D", vwap2d, "2-Day VWAP")
+
+// ============================================================================
 // KERYX DYNAMIC LEVEL ALERTS (5m timeframe only)
 // ============================================================================
 if barstate.isconfirmed and is_5m_timeframe and not na(vwap2d) and vwap2d > 0
-    pb_utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "2DVW", "2D", vwap2d, "2-Day VWAP")
     alert("2DVW|" + syminfo.ticker + "|" + str.tostring(vwap2d), alert.freq_once_per_bar)
