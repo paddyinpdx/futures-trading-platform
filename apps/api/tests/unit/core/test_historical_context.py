@@ -176,6 +176,7 @@ class TestTimeContextZones:
         tz = PT_TZ
         zones = [
             {
+                "id": 1,
                 "direction": "demand",
                 "top": 6910.0,
                 "bottom": 6900.0,
@@ -183,6 +184,7 @@ class TestTimeContextZones:
                 "invalidated_at": None,
             },
             {
+                "id": 2,
                 "direction": "supply",
                 "top": 6950.0,
                 "bottom": 6940.0,
@@ -218,6 +220,39 @@ class TestTimeContextZones:
         zones = context_with_zones.get_active_zones("SPX")
         assert len(zones) == 1
         assert zones[0]["direction"] == "demand"
+
+    def test_get_active_zones_excludes_by_id(self):
+        """Zones with IDs in excluded_ids set should be filtered out."""
+        tz = PT_TZ
+        zones = [
+            {
+                "id": 101,
+                "direction": "demand",
+                "top": 6910.0,
+                "bottom": 6900.0,
+                "created_at": tz.localize(datetime(2026, 1, 5, 6, 30, 0)),
+                "invalidated_at": None,
+            },
+            {
+                "id": 102,
+                "direction": "supply",
+                "top": 6950.0,
+                "bottom": 6940.0,
+                "created_at": tz.localize(datetime(2026, 1, 5, 7, 0, 0)),
+                "invalidated_at": None,
+            },
+        ]
+        context = TimeContext(zones=zones, ticker="SPX")
+        context.current_time = tz.localize(datetime(2026, 1, 5, 7, 30, 0))
+
+        # Without exclusion: both zones returned
+        all_zones = context.get_active_zones("SPX")
+        assert len(all_zones) == 2
+
+        # With exclusion: zone 101 filtered out
+        filtered = context.get_active_zones("SPX", excluded_ids={101})
+        assert len(filtered) == 1
+        assert filtered[0]["direction"] == "supply"
 
 
 class TestTimeContextUsagePattern:

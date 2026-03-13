@@ -400,8 +400,7 @@ class TimeContext:
             invalidated = zone["invalidated_at"]
             if not invalidated or invalidated > self.current_time:
                 # Skip zones killed by the health tracker during backtest replay
-                zone_id = zone.get("id")
-                if excluded_ids and zone_id and zone_id in excluded_ids:
+                if excluded_ids and zone["id"] in excluded_ids:
                     continue
                 azd = ActiveZoneDict(
                     direction=zone["direction"],
@@ -960,6 +959,7 @@ async def load_time_context(
     zones_raw = await db_pool.fetch(
         """
         SELECT
+            id,
             name as direction,
             top_price as top,
             bottom_price as bottom,
@@ -978,6 +978,7 @@ async def load_time_context(
     )
     zones: list[TimeContextZoneDict] = [
         TimeContextZoneDict(
+            id=row["id"],
             direction=row["direction"],
             top=float(row["top"]),
             bottom=float(row["bottom"]),

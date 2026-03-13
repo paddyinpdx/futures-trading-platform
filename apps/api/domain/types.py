@@ -1677,6 +1677,7 @@ class TimeContextLevelDict(TypedDict):
 class TimeContextZoneDict(TypedDict):
     """Zone data pre-loaded in TimeContext for backtesting."""
 
+    id: int
     direction: str
     top: float
     bottom: float

@@ -580,6 +580,18 @@ class ProfileSettings(BaseModel):
             data.pop("hls_strategy", None)
         return data
 
+    @model_validator(mode="after")
+    def validate_remainder_quantity(self) -> "ProfileSettings":
+        """Reject remainder.quantity > position.quantity."""
+        tp = self.management.exit_settings.take_profit
+        if tp and tp.remainder and tp.remainder.quantity is not None:
+            if tp.remainder.quantity > self.position.quantity:
+                raise ValueError(
+                    f"remainder.quantity ({tp.remainder.quantity}) cannot exceed "
+                    f"position.quantity ({self.position.quantity})"
+                )
+        return self
+
 
 # === API Request/Response Models ===
 

@@ -7,11 +7,14 @@ Note: ExitCondition has been removed. stop_loss is now a simple float (points fr
 Sign convention: negative = against the trade (loss side), positive = profit protection.
 """
 
+import pytest
+
 from schemas.trading_profiles import (
     AlertTypeConfig,
     AlertTypesSettings,
     QualificationSettings,
     ProfileSettings,
+    RemainderSettings,
     TimeWindow,
     TradeGatesSettings,
 )
@@ -301,3 +304,39 @@ class TestGateSettingsBackwardCompat:
         """New opposing_conviction gate key parses correctly."""
         gates = TradeGatesSettings.model_validate({"opposing_conviction": {"enabled": True}})
         assert gates.opposing_conviction.enabled is True
+
+
+class TestRemainderSettings:
+    """Tests for RemainderSettings schema."""
+
+    def test_remainder_quantity_none_means_all_remaining(self):
+        """quantity=None should mean 'close all remaining contracts'."""
+        r = RemainderSettings(enabled=True, points=100.0, quantity=None)
+        assert r.quantity is None
+
+    def test_remainder_quantity_exceeding_position_rejected(self):
+        """ProfileSettings should reject remainder.quantity > position.quantity.
+
+        Bug: The MNQ profile has remainder.quantity=9 but position.quantity=8.
+        There is no cross-field validation, so this invalid config is accepted.
+        The fix should add a model_validator on ProfileSettings.
+        """
+        with pytest.raises(Exception, match="remainder"):
+            ProfileSettings.model_validate(
+                {
+                    "position": {"ticker": "MNQ", "quantity": 8},
+                    "qualification": {},
+                    "management": {
+                        "max_open_contracts_rth": 10,
+                        "exit_settings": {
+                            "take_profit": {
+                                "remainder": {
+                                    "enabled": True,
+                                    "points": 100.0,
+                                    "quantity": 9,
+                                }
+                            }
+                        },
+                    },
+                }
+            )
