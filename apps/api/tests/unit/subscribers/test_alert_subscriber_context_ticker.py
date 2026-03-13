@@ -49,6 +49,7 @@ class TestTimeContextCrossTickerLookup:
             ],
             zones=[
                 {
+                    "id": 1,
                     "direction": "bullish",
                     "top": 6020.0,
                     "bottom": 6015.0,
