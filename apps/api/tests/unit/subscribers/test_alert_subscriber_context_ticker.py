@@ -54,6 +54,7 @@ class TestTimeContextCrossTickerLookup:
                     "bottom": 6015.0,
                     "created_at": datetime(2026, 2, 4, 7, 0, tzinfo=PT),
                     "invalidated_at": None,
+                    "tv_alert_message": None,
                 },
             ],
         )
