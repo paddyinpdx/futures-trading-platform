@@ -318,6 +318,50 @@ class AlertQualifierSubscriber:
                     if not in_window:
                         hh, mm = divmod(current_minutes, 60)
                         reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
+
+                        # REV exit outside windows: REV-family alerts that fail
+                        # the window check can still trigger direction_change exits
+                        from constants.market import REV_FAMILY
+
+                        if (
+                            event.source in REV_FAMILY
+                            and settings.management.rev_exit_outside_windows
+                        ):
+                            from services.trading._qualification import (
+                                TradeAlertQualificationResult,
+                            )
+
+                            log_debug(
+                                f"REV exit outside windows: {event.source} "
+                                f"at {hh:02d}:{mm:02d} — routing as exit_only"
+                            )
+                            exit_only_result = TradeAlertQualificationResult(
+                                action="exit_only",
+                                tags=["outside_window_exit_only"],
+                                skip_reason=f"outside_window_exit_only:{hh:02d}:{mm:02d}",
+                            )
+                            alert_id = (
+                                UUID(event.alert_id)
+                                if isinstance(event.alert_id, str)
+                                else event.alert_id
+                            )
+                            qual_id = await alert_repo.store_qualification(
+                                alert_id,
+                                exit_only_result,
+                                backtest_run_id=effective_backtest_run_id,
+                            )
+                            await self._publish_qualified(
+                                event,
+                                ["outside_window_exit_only"],
+                                exit_only_result,
+                                qual_id,
+                            )
+                            return {
+                                "action": "qualified",
+                                "qualification_tags": ["outside_window_exit_only"],
+                                "trade_alert_qualification_id": str(qual_id) if qual_id else None,
+                            }
+
                         log_debug(
                             f"Skipping alert {event.alert_id}: {event.source} "
                             f"outside allowed windows at {hh:02d}:{mm:02d}"
@@ -1048,7 +1092,7 @@ class AlertQualifierSubscriber:
                 backtest_run_id=backtest_run_uuid,
             )
             open_contracts = sum(
-                t.get("remaining_quantity", t.get("quantity", 1)) for t in open_trades
+                t.get("initial_quantity", t.get("quantity", 1)) for t in open_trades
             )
 
             # Count contracts opposing the alert direction that will actually be
@@ -1063,7 +1107,7 @@ class AlertQualifierSubscriber:
                 alert_trade_dir = _normalize_direction(event.direction)
                 only_close_rev = settings.management.only_close_rev_on_dir_change
                 opposing_contracts = sum(
-                    t.get("remaining_quantity", t.get("quantity", 1))
+                    t.get("initial_quantity", t.get("quantity", 1))
                     for t in open_trades
                     if t.get("direction") != alert_trade_dir
                     and (
@@ -1175,6 +1219,38 @@ class TradeOpeningSubscriber:
                 "reason": "no_trading_engine",
                 "trade": None,
             }
+
+        # exit_only action: REV alert outside windows that should only trigger exits
+        # (set by AlertQualifierSubscriber when rev_exit_outside_windows is enabled)
+        if event.qualification_details and event.qualification_details.get("action") == "exit_only":
+            from constants.market import REV_FAMILY as _REV_FAMILY_CHECK
+
+            if event.source in _REV_FAMILY_CHECK:
+                closed_count = await trading_engine.close_opposing_for_rev_exit(
+                    ticker=ticker,
+                    direction=event.direction,
+                    source=event.source,
+                    time_context=effective_time_context,
+                    backtest_run_id=effective_backtest_run_id,
+                )
+                if closed_count > 0:
+                    log_info(
+                        f"REV exit outside windows: closed {closed_count} opposing trade(s) "
+                        f"for {event.source} {event.direction}"
+                    )
+                else:
+                    log_debug(
+                        f"REV exit outside windows: no opposing trades to close "
+                        f"for {event.source} {event.direction}"
+                    )
+                await self._set_skip_reason(
+                    alert_id, "outside_window_exit_only", effective_backtest_run_id
+                )
+                return {
+                    "action": "close_only",
+                    "reason": f"outside_window_exit_only: closed {closed_count} trade(s)",
+                    "trade": None,
+                }
 
         # REV-as-exit: qualified REV/REVM alert closes opposing trades, no new trade
         from constants.market import REV_FAMILY

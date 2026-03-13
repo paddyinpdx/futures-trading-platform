@@ -1092,6 +1092,26 @@ export function TradingProfiles() {
                     </Label>
                   </div>
 
+                  <div
+                    className='flex items-center gap-2'
+                    title='When enabled, REV/REVM alerts outside their allowed time windows still trigger direction_change exits (closing opposing trades) without opening a new trade.'
+                  >
+                    <input
+                      type='checkbox'
+                      id='rev_exit_outside_windows'
+                      checked={editedSettings.management.rev_exit_outside_windows ?? false}
+                      onChange={(e) =>
+                        updateManagement({ rev_exit_outside_windows: e.target.checked })}
+                      className='h-4 w-4'
+                    />
+                    <Label
+                      htmlFor='rev_exit_outside_windows'
+                      path='management.rev_exit_outside_windows'
+                    >
+                      REV exit-only outside windows
+                    </Label>
+                  </div>
+
                   {/* Stop Loss - points against trade (always positive) */}
                   <div>
                     <div className='flex items-center gap-3 min-h-[32px]'>
@@ -1590,6 +1610,28 @@ export function TradingProfiles() {
                                 <span className='text-sm text-muted-foreground'>
                                   pts past last target (or open)
                                 </span>
+                                <TooltipProvider>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <span className='cursor-help shrink-0 inline-flex'>
+                                        <Info size={14} className='text-amber-400' />
+                                      </span>
+                                    </TooltipTrigger>
+                                    <TooltipContent className='bg-amber-600 text-white border-amber-600 max-w-sm'>
+                                      <p className='font-medium mb-1'>
+                                        Remainder TP may never fire
+                                      </p>
+                                      <p>
+                                        When KL TP distribution sums to 100% of contracts (e.g. [30,
+                                        60, 10] on 3 contracts), all contracts are consumed by key
+                                        level targets before the remainder target is reached.
+                                        Remainder TP only fires when KL TP doesn't consume all
+                                        contracts — e.g., fewer key levels found than max targets,
+                                        or distribution leaves contracts unassigned.
+                                      </p>
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
                               </>
                             )
                             : (

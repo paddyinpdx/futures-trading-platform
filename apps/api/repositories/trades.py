@@ -43,17 +43,15 @@ _bt_cache_generation: int = 0  # Incremented on every cache mutation (for change
 _bt_active_count: int = (
     0  # Count of open + pending trades (O(1) check for has_open_or_pending_trades)
 )
-_bt_realized_pnl: float = 0.0  # Running total of realized P&L for closed trades (CB fast path)
 
 
 def enable_backtest_trade_cache() -> None:
     """Enable the in-memory trade cache for backtest mode."""
-    global _bt_cache, _bt_exits, _bt_cache_generation, _bt_active_count, _bt_realized_pnl
+    global _bt_cache, _bt_exits, _bt_cache_generation, _bt_active_count
     _bt_cache = {}
     _bt_exits = {}
     _bt_cache_generation = 0
     _bt_active_count = 0
-    _bt_realized_pnl = 0.0
 
 
 def get_open_trades_from_cache() -> list[TradeRowWithContext]:
@@ -69,12 +67,11 @@ def get_open_trades_from_cache() -> list[TradeRowWithContext]:
 
 def disable_backtest_trade_cache() -> None:
     """Disable and clear the in-memory trade cache."""
-    global _bt_cache, _bt_exits, _bt_cache_generation, _bt_active_count, _bt_realized_pnl
+    global _bt_cache, _bt_exits, _bt_cache_generation, _bt_active_count
     _bt_cache = None
     _bt_exits = None
     _bt_cache_generation = 0
     _bt_active_count = 0
-    _bt_realized_pnl = 0.0
 
 
 async def flush_backtest_trades(db_pool: object) -> int:
@@ -669,11 +666,6 @@ class TradeRepository(BaseRepository):
         from utils.instruments import get_trade_pnl_dollars
 
         if _bt_cache is not None:
-            if not opened_after:
-                # Fast path: running counter maintained by close_trade()
-                return _bt_realized_pnl
-            # opened_after filter requires checking individual trade open times
-            # (handles carryover trades opened before today_start)
             total = 0.0
             for t in _bt_cache.values():
                 if t.get("status") != "closed":
@@ -681,11 +673,12 @@ class TradeRepository(BaseRepository):
                 closed_at = t.get("closed_at")
                 if closed_at is None or closed_at < today_start:
                     continue
-                opened_at = t.get("opened_at")
-                if opened_at is None or opened_at < opened_after:
-                    continue
                 if backtest_run_id and t.get("backtest_run_id") != backtest_run_id:
                     continue
+                if opened_after:
+                    opened_at = t.get("opened_at")
+                    if opened_at is None or opened_at < opened_after:
+                        continue
                 total += get_trade_pnl_dollars(t)
             return total
 
@@ -1893,9 +1886,7 @@ class TradeRepository(BaseRepository):
         """
         # Backtest fast path: update cache directly, skip DB UPDATE
         if _bt_cache is not None:
-            from utils.instruments import get_trade_pnl_dollars
-
-            global _bt_active_count, _bt_realized_pnl
+            global _bt_active_count
 
             cached = _bt_cache.get(str(trade_id))
             if cached is None:
@@ -1912,7 +1903,6 @@ class TradeRepository(BaseRepository):
                 cached["peak_pnl_pts"] = peak
 
             _bt_active_count -= 1
-            _bt_realized_pnl += get_trade_pnl_dollars(cached)
             _bump_generation()
             return cast(TradeRow, cached)
 

@@ -517,6 +517,12 @@ class ManagementSettings(BaseModel):
         description="When true, REV-as-exit bypasses qualification gates (opposing conviction, "
         "level congestion, allowed windows). When false, only qualified REV alerts trigger exits.",
     )
+    rev_exit_outside_windows: bool = Field(
+        default=False,
+        description="When true, REV/REVM alerts that fail their allowed window check still trigger "
+        "direction_change exits (closing opposing trades) without opening a new trade. "
+        "This is separate from rev_as_exit which makes ALL REV alerts exit-only.",
+    )
 
     @model_validator(mode="before")
     @classmethod

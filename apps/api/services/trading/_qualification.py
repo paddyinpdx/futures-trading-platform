@@ -102,7 +102,7 @@ class TradeGatingContext:
     """
 
     current_time: datetime  # For market hours + last entry time
-    open_contracts: int  # Sum of remaining_quantity across open trades
+    open_contracts: int  # Sum of initial_quantity across open trades
     max_open_contracts: int  # Applicable limit (RTH or overnight, pre-resolved by caller)
     position_quantity: int  # From profile.position.quantity (desired qty per trade)
     last_entry_time_during_rth: Optional[str]  # "HH:MM" from profile, None = skip check
