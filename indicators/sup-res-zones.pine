@@ -89,7 +89,9 @@ var array<box> resBoxes = array.new<box>()
 
 // TVID arrays (parallel to zone arrays)
 var array<string> supTvids = array.new<string>()
+var array<label> supLabels = array.new<label>()
 var array<string> resTvids = array.new<string>()
+var array<label> resLabels = array.new<label>()
 
 // Dedup arrays (all emitted zones for dedup checking)
 var array<float> dedupSupTops = array.new<float>()
@@ -261,37 +263,42 @@ f_removeFromTable(_top, _bottom) =>
 // ZONE EMISSION HELPER
 // ============================================================================
 f_emitZone(_type, _top, _bottom, _startBar, _tvid) =>
-    // Add TVID label to zone
-    midPrice = (_top + _bottom) / 2
-    label.new(_startBar - 3, midPrice, _tvid, color=na, textcolor=color.black, style=label.style_label_right, size=size.tiny)
+    // Add TVID label above upper right corner of zone
+    tvidLbl = label.new(bar_index, _top, _tvid, color=na, textcolor=color.blue, style=label.style_label_right, size=size.small)
     if _type == "support"
         if array.size(supBoxes) >= maxActiveZones
             box.delete(array.get(supBoxes, 0))
+            label.delete(array.get(supLabels, 0))
             array.remove(supTops, 0)
             array.remove(supBottoms, 0)
             array.remove(supBars, 0)
             array.remove(supBoxes, 0)
             array.remove(supTvids, 0)
+            array.remove(supLabels, 0)
         zBox = box.new(_startBar, _top, bar_index, _bottom, border_color=supBorder, bgcolor=supColor, border_width=1, extend=extend.right)
         array.push(supTops, _top)
         array.push(supBottoms, _bottom)
         array.push(supBars, _startBar)
         array.push(supBoxes, zBox)
         array.push(supTvids, _tvid)
+        array.push(supLabels, tvidLbl)
     else
         if array.size(resBoxes) >= maxActiveZones
             box.delete(array.get(resBoxes, 0))
+            label.delete(array.get(resLabels, 0))
             array.remove(resTops, 0)
             array.remove(resBottoms, 0)
             array.remove(resBars, 0)
             array.remove(resBoxes, 0)
             array.remove(resTvids, 0)
+            array.remove(resLabels, 0)
         zBox = box.new(_startBar, _top, bar_index, _bottom, border_color=resBorder, bgcolor=resColor, border_width=1, extend=extend.right)
         array.push(resTops, _top)
         array.push(resBottoms, _bottom)
         array.push(resBars, _startBar)
         array.push(resBoxes, zBox)
         array.push(resTvids, _tvid)
+        array.push(resLabels, tvidLbl)
 
 // ============================================================================
 // ZONE INVALIDATION (runs on confirmed bars)
@@ -319,8 +326,11 @@ if barstate.isconfirmed and showZones
                     box.set_bgcolor(theBox, color.new(color.teal, 95))
                     box.set_extend(theBox, extend.none)
                     box.set_right(theBox, bar_index)
+                    // Shrink label for invalidated zone
+                    label.set_size(array.get(supLabels, i), size.tiny)
                 else
                     box.delete(array.get(supBoxes, i))
+                    label.delete(array.get(supLabels, i))
                 f_removeFromTable(zoneTop, zoneBottom)
                 tableChanged := true
                 array.remove(supTops, i)
@@ -328,6 +338,7 @@ if barstate.isconfirmed and showZones
                 array.remove(supBars, i)
                 array.remove(supBoxes, i)
                 array.remove(supTvids, i)
+                array.remove(supLabels, i)
 
     // Invalidate resistance zones
     if array.size(resTops) > 0
@@ -347,8 +358,11 @@ if barstate.isconfirmed and showZones
                     box.set_bgcolor(theBox, color.new(color.orange, 95))
                     box.set_extend(theBox, extend.none)
                     box.set_right(theBox, bar_index)
+                    // Shrink label for invalidated zone
+                    label.set_size(array.get(resLabels, i), size.tiny)
                 else
                     box.delete(array.get(resBoxes, i))
+                    label.delete(array.get(resLabels, i))
                 f_removeFromTable(zoneTop, zoneBottom)
                 tableChanged := true
                 array.remove(resTops, i)
@@ -356,6 +370,7 @@ if barstate.isconfirmed and showZones
                 array.remove(resBars, i)
                 array.remove(resBoxes, i)
                 array.remove(resTvids, i)
+                array.remove(resLabels, i)
 
     if tableChanged
         f_rebuildInfoTable()
@@ -475,3 +490,11 @@ if barstate.isconfirmed and showZones
                     consolBarCount := 0
                     if enableLogging
                         log.info(">>> CONSOLIDATION ABANDONED: range blown and close outside zone")
+
+// Update TVID label positions to right edge of chart
+if array.size(supLabels) > 0
+    for i = 0 to array.size(supLabels) - 1
+        label.set_x(array.get(supLabels, i), bar_index)
+if array.size(resLabels) > 0
+    for i = 0 to array.size(resLabels) - 1
+        label.set_x(array.get(resLabels, i), bar_index)
