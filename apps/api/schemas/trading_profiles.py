@@ -581,15 +581,16 @@ class ProfileSettings(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def validate_remainder_quantity(self) -> "ProfileSettings":
-        """Reject remainder.quantity > position.quantity."""
+    def coerce_remainder_quantity(self) -> "ProfileSettings":
+        """Coerce remainder.quantity to None when it exceeds position.quantity.
+
+        remainder.quantity is not exposed in the UI and the trade engine
+        hardcodes quantity=0 (all remaining), so silently fix rather than reject.
+        """
         tp = self.management.exit_settings.take_profit
         if tp and tp.remainder and tp.remainder.quantity is not None:
             if tp.remainder.quantity > self.position.quantity:
-                raise ValueError(
-                    f"remainder.quantity ({tp.remainder.quantity}) cannot exceed "
-                    f"position.quantity ({self.position.quantity})"
-                )
+                tp.remainder.quantity = None
         return self
 
 
