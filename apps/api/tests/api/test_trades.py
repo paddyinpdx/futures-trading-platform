@@ -321,3 +321,42 @@ class TestBacktestOpenPositions:
         assert trade_id in open_trade_ids, (
             "Backtest open trade must be returned by /trades/open?exclude_backtest=false"
         )
+
+
+class TestCloseAllBacktestTrades:
+    """Tests for close-all respecting backtest scoping.
+
+    Regression: close-all hardcoded backtest_run_id=None, so it only closed
+    non-backtest trades. When the Dashboard showed backtest open trades
+    (exclude_backtest=false with a completed run for today), Close All
+    returned count=0 because it couldn't find the backtest trades.
+    """
+
+    @pytest.mark.asyncio
+    async def test_close_all_closes_backtest_trades_when_toggled(self, client, test_data):
+        """POST trades/close-all?exclude_backtest=false closes backtest open trades."""
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        run_id = await test_data.insert_backtest_run(date_start=today)
+
+        await test_data.create_trade(
+            direction="long",
+            status="open",
+            entry_price=6000.0,
+            backtest_run_id=run_id,
+            opened_at=datetime.now(timezone.utc),
+        )
+        await test_data.create_trade(
+            direction="short",
+            status="open",
+            entry_price=6050.0,
+            backtest_run_id=run_id,
+            opened_at=datetime.now(timezone.utc),
+        )
+
+        response = await client.post("trades/close-all", params={"exclude_backtest": False})
+
+        # Should succeed and close both backtest trades
+        assert response.status_code in [200, 503]
+        if response.status_code == 200:
+            data = response.json()
+            assert data["count"] == 2, f"Expected 2 backtest trades closed, got {data['count']}"

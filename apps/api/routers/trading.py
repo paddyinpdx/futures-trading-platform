@@ -168,6 +168,21 @@ class CategorizedTrades:
     day_end: datetime
 
 
+async def _get_scoped_open_trades(
+    repos: Repositories,
+    tz: tzinfo,
+    exclude_backtest: bool,
+) -> list[TradeRowWithContext]:
+    """Resolve open trades using the same backtest-scoping logic as the Dashboard."""
+    if exclude_backtest:
+        return await repos.trades.get_non_backtest_trades(["open"])
+    today = datetime.now(tz).date()
+    latest_run = await repos.backtest_runs.get_latest_for_date(today)
+    if latest_run:
+        return await repos.trades.get_trades_by_run(["open"], latest_run["id"])
+    return await repos.trades.get_non_backtest_trades(["open"])
+
+
 async def _fetch_categorized_trades(
     repos: Repositories,
     target_date: date,
@@ -508,15 +523,7 @@ async def get_open_trades(
         transform_target_fields,
     )
 
-    if exclude_backtest:
-        trades = await repos.trades.get_non_backtest_trades(["open"])
-    else:
-        today = datetime.now(engine.tz).date()
-        latest_run = await repos.backtest_runs.get_latest_for_date(today)
-        if latest_run:
-            trades = await repos.trades.get_trades_by_run(["open"], latest_run["id"])
-        else:
-            trades = await repos.trades.get_non_backtest_trades(["open"])
+    trades = await _get_scoped_open_trades(repos, engine.tz, exclude_backtest)
 
     # Batch fetch partial exits for all trades
     trade_ids = [trade["id"] for trade in trades]
@@ -1384,15 +1391,22 @@ async def close_trade_manually(
 
 
 @router.post("/close-all", response_model=CloseAllResponse)
-async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_trading_engine)):
+async def close_all_trades_manually(
+    exclude_backtest: bool = Query(
+        default=False,
+        description="When true, close only non-backtest trades. When false, close latest backtest run's open trades if one exists.",
+    ),
+    db=Depends(get_db),
+    engine=Depends(get_trading_engine),
+    repos: Repositories = Depends(get_repositories),
+):
     """Manually close all open trades."""
-    # Get all open trades
-    trades = await engine.get_open_trades()
+    trades = await _get_scoped_open_trades(repos, engine.tz, exclude_backtest)
 
     if not trades:
         return {"status": "ok", "count": 0, "total_pnl_dollars": 0, "trades": []}
 
-    closed_trades = []
+    closed_trades: list[dict[str, object]] = []
 
     for trade in trades:
         # Get current price for this trade's ticker
@@ -1429,7 +1443,7 @@ async def close_all_trades_manually(db=Depends(get_db), engine=Depends(get_tradi
                 }
             )
 
-    total_pnl = sum(t["pnl_dollars"] for t in closed_trades)
+    total_pnl = sum(cast(float, t["pnl_dollars"]) for t in closed_trades)
 
     return {
         "status": "closed",

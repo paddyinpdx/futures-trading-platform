@@ -266,9 +266,13 @@ class KeryxAPI {
     return result
   }
 
-  async closeAllTrades(): Promise<{ count: number }> {
+  async closeAllTrades(excludeBacktest?: boolean): Promise<{ count: number }> {
+    const params = new URLSearchParams()
+    if (excludeBacktest !== undefined) params.set('exclude_backtest', String(excludeBacktest))
+    const qs = params.toString()
+    const path = qs ? `/trades/close-all?${qs}` : '/trades/close-all'
     const result = await this.request<{ count: number }>(
-      '/trades/close-all',
+      path,
       { method: 'POST' },
       true,
     )

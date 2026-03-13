@@ -240,7 +240,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const handleCloseAll = async () => {
     setClosingAll(true)
     try {
-      await api.closeAllTrades()
+      await api.closeAllTrades(excludeBacktest || undefined)
       fetchAll()
     } catch (error) {
       console.error('Failed to close all trades:', error)
