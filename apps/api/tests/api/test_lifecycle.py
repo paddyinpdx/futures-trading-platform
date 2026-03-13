@@ -112,7 +112,7 @@ class TestStopLossPrice:
         positions = await client.get("trades/open")
         assert positions.status_code == 200
         trade = next(t for t in positions.json()["trades"] if t["id"] == test_trade)
-        assert trade["price_stop_loss"] == stop_price
+        assert trade["stop"]["price"] == stop_price
 
     @pytest.mark.asyncio
     async def test_stop_displayed_matches_user_input(self, client, test_trade):
@@ -126,7 +126,7 @@ class TestStopLossPrice:
 
         positions = await client.get("trades/open")
         trade = next(t for t in positions.json()["trades"] if t["id"] == test_trade)
-        assert trade["price_stop_loss"] == stop_price
+        assert trade["stop"]["price"] == stop_price
 
     @pytest.mark.asyncio
     async def test_stop_previous_value(self, client, test_trade):

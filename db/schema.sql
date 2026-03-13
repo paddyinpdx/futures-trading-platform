@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict zpuzfaTIOA5fUNhf047HEOt6ZUyiEVAn57EQn0BygDP8GpsufHPALJNzpFmhD8k
+\restrict PtsubcsxqodkxWF0ECkdbBX4KhdsEyw265TzsMbh4O89UKMWZ0Rb6CzNBiY1ceb
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -17,6 +17,22 @@ SET check_function_bodies = false;
 SET xmloption = content;
 SET client_min_messages = warning;
 SET row_security = off;
+
+--
+-- Name: public; Type: SCHEMA; Schema: -; Owner: keryx
+--
+
+-- *not* creating schema, since initdb creates it
+
+
+ALTER SCHEMA public OWNER TO keryx;
+
+--
+-- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: keryx
+--
+
+COMMENT ON SCHEMA public IS '';
+
 
 --
 -- Name: update_updated_at_column(); Type: FUNCTION; Schema: public; Owner: keryx
@@ -64,90 +80,6 @@ CREATE TABLE public.backtest_runs (
 
 
 ALTER TABLE public.backtest_runs OWNER TO keryx;
-
---
--- Name: TABLE backtest_runs; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON TABLE public.backtest_runs IS 'Historical backtest runs with configuration snapshots and results';
-
-
---
--- Name: COLUMN backtest_runs.name; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.name IS 'Optional user-friendly name for this run';
-
-
---
--- Name: COLUMN backtest_runs.profile_name; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.profile_name IS 'Reference to trading profile used (NULL if custom settings)';
-
-
---
--- Name: COLUMN backtest_runs.config_snapshot; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.config_snapshot IS 'Full configuration used for this run (preserved even if profile changes)';
-
-
---
--- Name: COLUMN backtest_runs.date_range_start; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.date_range_start IS 'First date of backtest period';
-
-
---
--- Name: COLUMN backtest_runs.date_range_end; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.date_range_end IS 'Last date of backtest period';
-
-
---
--- Name: COLUMN backtest_runs.ticker; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.ticker IS 'Ticker symbol (SPX, SPY, MES1, etc.)';
-
-
---
--- Name: COLUMN backtest_runs.quantity; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.quantity IS 'Number of contracts/shares per trade';
-
-
---
--- Name: COLUMN backtest_runs.status; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.status IS 'Run status: running, completed, failed, cancelled';
-
-
---
--- Name: COLUMN backtest_runs.data_availability; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.data_availability IS 'Data availability check results (DA) stored as JSONB for frontend rehydration';
-
-
---
--- Name: COLUMN backtest_runs.summary; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.summary IS 'Computed backtest summary (daily_results, stats, breakdowns) persisted at completion';
-
-
---
--- Name: COLUMN backtest_runs.group_id; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.backtest_runs.group_id IS 'Groups parallel backtest runs launched together';
-
 
 --
 -- Name: conditions; Type: TABLE; Schema: public; Owner: keryx
@@ -371,22 +303,6 @@ ALTER SEQUENCE public.levels_id_seq OWNED BY public.levels.id;
 
 
 --
--- Name: prices; Type: TABLE; Schema: public; Owner: keryx
---
-
-CREATE TABLE public.prices (
-    id integer NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    ticker character varying(20) NOT NULL,
-    price numeric(10,2) NOT NULL,
-    source character varying(20) NOT NULL,
-    volume integer
-);
-
-
-ALTER TABLE public.prices OWNER TO keryx;
-
---
 -- Name: prices_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
 --
 
@@ -402,11 +318,20 @@ CREATE SEQUENCE public.prices_id_seq
 ALTER SEQUENCE public.prices_id_seq OWNER TO keryx;
 
 --
--- Name: prices_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: keryx
+-- Name: prices; Type: TABLE; Schema: public; Owner: keryx
 --
 
-ALTER SEQUENCE public.prices_id_seq OWNED BY public.prices.id;
+CREATE TABLE public.prices (
+    id integer DEFAULT nextval('public.prices_id_seq'::regclass) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ticker character varying(20) NOT NULL,
+    price numeric(10,2) NOT NULL,
+    source character varying(20) NOT NULL,
+    volume integer
+);
 
+
+ALTER TABLE public.prices OWNER TO keryx;
 
 --
 -- Name: system_settings; Type: TABLE; Schema: public; Owner: keryx
@@ -532,7 +457,7 @@ COMMENT ON TABLE public.trade_alerts IS 'Actionable trade signals from indicator
 -- Name: COLUMN trade_alerts.internal_source; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: level_reversal, etc. NULL = from TradingView';
+COMMENT ON COLUMN public.trade_alerts.internal_source IS 'For internally generated alerts: prior_rth_low_high_scalp (HLS), etc. NULL = from TradingView';
 
 
 --
@@ -585,7 +510,8 @@ CREATE TABLE public.trade_exits (
     pnl_points numeric(10,2) NOT NULL,
     closed_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
-    exit_order_id text
+    exit_order_id text,
+    level_tvid text
 );
 
 
@@ -624,6 +550,13 @@ COMMENT ON COLUMN public.trade_exits.pnl_points IS 'P&L in points for this parti
 --
 
 COMMENT ON COLUMN public.trade_exits.closed_at IS 'When this partial exit occurred';
+
+
+--
+-- Name: COLUMN trade_exits.level_tvid; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_exits.level_tvid IS 'Zone TVID from the FVG boundary target that triggered this exit';
 
 
 --
@@ -1042,13 +975,6 @@ ALTER TABLE ONLY public.levels ALTER COLUMN id SET DEFAULT nextval('public.level
 
 
 --
--- Name: prices id; Type: DEFAULT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.prices ALTER COLUMN id SET DEFAULT nextval('public.prices_id_seq'::regclass);
-
-
---
 -- Name: zones id; Type: DEFAULT; Schema: public; Owner: keryx
 --
 
@@ -1200,47 +1126,11 @@ ALTER TABLE ONLY public.trading_profiles
 
 
 --
--- Name: prices underlying_prices_ticker_created_at_unique; Type: CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.prices
-    ADD CONSTRAINT underlying_prices_ticker_created_at_unique UNIQUE (ticker, created_at, source);
-
-
---
 -- Name: zones zones_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
 ALTER TABLE ONLY public.zones
     ADD CONSTRAINT zones_pkey PRIMARY KEY (id);
-
-
---
--- Name: idx_backtest_runs_group; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_backtest_runs_group ON public.backtest_runs USING btree (group_id) WHERE (group_id IS NOT NULL);
-
-
---
--- Name: idx_backtest_runs_profile; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_backtest_runs_profile ON public.backtest_runs USING btree (profile_name);
-
-
---
--- Name: idx_backtest_runs_started_at; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_backtest_runs_started_at ON public.backtest_runs USING btree (started_at DESC);
-
-
---
--- Name: idx_backtest_runs_status; Type: INDEX; Schema: public; Owner: keryx
---
-
-CREATE INDEX idx_backtest_runs_status ON public.backtest_runs USING btree (status);
 
 
 --
@@ -1591,7 +1481,7 @@ CREATE TRIGGER update_trading_profiles_updated_at BEFORE UPDATE ON public.tradin
 --
 
 ALTER TABLE ONLY public.backtest_runs
-    ADD CONSTRAINT backtest_runs_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name) ON DELETE SET NULL;
+    ADD CONSTRAINT backtest_runs_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name);
 
 
 --
@@ -1600,6 +1490,14 @@ ALTER TABLE ONLY public.backtest_runs
 
 ALTER TABLE ONLY public.trade_alert_qualifications
     ADD CONSTRAINT trade_alert_confidences_alert_id_fkey FOREIGN KEY (trade_alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: trade_alert_qualifications trade_alert_qualifications_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_alert_qualifications
+    ADD CONSTRAINT trade_alert_qualifications_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -1627,6 +1525,14 @@ ALTER TABLE ONLY public.trade_logs
 
 
 --
+-- Name: trades trades_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trades
+    ADD CONSTRAINT trades_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: trades trades_qualification_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1635,8 +1541,15 @@ ALTER TABLE ONLY public.trades
 
 
 --
+-- Name: SCHEMA public; Type: ACL; Schema: -; Owner: keryx
+--
+
+REVOKE USAGE ON SCHEMA public FROM PUBLIC;
+
+
+--
 -- PostgreSQL database dump complete
 --
 
-\unrestrict zpuzfaTIOA5fUNhf047HEOt6ZUyiEVAn57EQn0BygDP8GpsufHPALJNzpFmhD8k
+\unrestrict PtsubcsxqodkxWF0ECkdbBX4KhdsEyw265TzsMbh4O89UKMWZ0Rb6CzNBiY1ceb
 

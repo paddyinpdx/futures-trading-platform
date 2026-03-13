@@ -359,6 +359,7 @@ class PartialExitItem(BaseModel):
     points: float = Field(description="Points P&L for this exit")
     pnl_dollars: float = Field(description="Dollar P&L for this exit")
     closed_at: str = Field(description="ISO timestamp when exit occurred")
+    level_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary exits")
 
     class Config:
         extra = "forbid"
@@ -375,20 +376,43 @@ class PartialExitItem(BaseModel):
         }
 
 
+class TradeAlertInfo(BaseModel):
+    """Trade alert metadata from TradingView."""
+
+    source: Optional[str] = Field(default=None, description="Alert source (REV, REVM, FVGREV)")
+    tvid: str = Field(default="000000", description="TradingView alert ID for chart correlation")
+
+
+class StopInfo(BaseModel):
+    """Stop loss information."""
+
+    price: Optional[float] = Field(default=None, description="Stop loss price")
+    level: Optional[str] = Field(default=None, description="Stop level/zone name")
+    tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
+    updated_at: Optional[str] = Field(
+        default=None, description="When stop level price was last updated by dynamic VWAP"
+    )
+
+
+class TargetLevel(BaseModel):
+    """Structural level metadata for a take profit target."""
+
+    name: str = Field(default="custom", description="Level identifier (e.g. fvg_demand_top)")
+    tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary targets")
+    updated_at: Optional[str] = Field(
+        default=None, description="When level price was last updated by dynamic VWAP"
+    )
+
+
 class TargetItem(BaseModel):
     """A unified take profit target."""
 
     points: float = Field(description="Points offset from entry")
     quantity: int = Field(description="Contracts to exit at this target (0 = all remaining)")
     price: float = Field(description="Computed target price")
-    level: str = Field(default="custom", description="Level identifier")
+    level: TargetLevel = Field(default_factory=TargetLevel, description="Structural level metadata")
     origin: str = Field(default="auto", description="'auto' or 'manual'")
     status: str = Field(default="pending", description="'pending' or 'filled'")
-    level_name: Optional[str] = Field(default=None, description="Level name (alias for level)")
-    level_updated_at: Optional[str] = Field(
-        default=None, description="When level price was last updated by dynamic VWAP"
-    )
-    tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary targets")
 
     class Config:
         json_schema_extra = {
@@ -396,7 +420,7 @@ class TargetItem(BaseModel):
                 "points": 39.2,
                 "quantity": 3,
                 "price": 6039.20,
-                "level": "rvw_w",
+                "level": {"name": "rvw_w"},
                 "origin": "auto",
                 "status": "pending",
             }
@@ -529,10 +553,8 @@ class PendingTradeItem(BaseModel):
     )
     # Exit settings (from transform_target_fields)
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
-    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
-    stop_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
-    targets: Optional[list[dict[str, Any]]] = Field(default=None, description="Tiered TP targets")
+    stop: Optional[StopInfo] = Field(default=None, description="Stop loss info")
+    targets: Optional[list["TargetItem"]] = Field(default=None, description="Tiered TP targets")
 
     class Config:
         extra = "allow"
@@ -557,7 +579,7 @@ class PendingTradesResponse(BaseModel):
                         "initial_quantity": 10,
                         "limit_price": 6050.00,
                         "price_profit_target": 6070.00,
-                        "price_stop_loss": 6040.00,
+                        "stop": {"price": 6040.00},
                         "opened_at": "2026-01-24T09:30:00Z",
                     }
                 ],
@@ -1147,15 +1169,8 @@ class OpenPosition(BaseModel):
     opened_at: Any = Field(description="Trade open timestamp")
 
     # Target/stop fields
-    profit_target: Optional[float] = Field(default=None, description="Profit target percentage")
-    stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
-    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
-    stop_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
-    stop_level_updated_at: Optional[str] = Field(
-        default=None, description="When stop level price was last updated by dynamic VWAP"
-    )
+    stop: Optional[StopInfo] = Field(default=None, description="Stop loss info")
     targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
@@ -1164,7 +1179,6 @@ class OpenPosition(BaseModel):
     tighter_stop_triggered: Optional[bool] = Field(
         default=False, description="Whether tighter stop was triggered"
     )
-    is_live: Optional[bool] = Field(default=False, description="Whether trade is live")
     tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
     price_source: Optional[str] = Field(default=None, description="Price data source")
@@ -1173,11 +1187,8 @@ class OpenPosition(BaseModel):
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
-    alert_source: Optional[str] = Field(
-        default=None, description="Trade alert source (REV, REVM, FVGREV)"
-    )
-    tvid: Optional[str] = Field(
-        default=None, description="TradingView alert ID for chart correlation"
+    trade_alert: Optional[TradeAlertInfo] = Field(
+        default=None, description="Trade alert metadata from TradingView"
     )
 
     # Instrument info (derived from ticker)
@@ -1255,15 +1266,8 @@ class ClosedPosition(BaseModel):
     closed_at: Any = Field(default=None, description="Trade close timestamp")
 
     # Target/stop fields
-    profit_target: Optional[float] = Field(default=None, description="Profit target percentage")
-    stop_loss: Optional[float] = Field(default=None, description="Stop loss percentage")
     price_profit_target: Optional[float] = Field(default=None, description="Profit target price")
-    price_stop_loss: Optional[float] = Field(default=None, description="Stop loss price")
-    stop_level: Optional[str] = Field(default=None, description="Stop loss level/zone name")
-    stop_tvid: Optional[str] = Field(default=None, description="Zone TVID for FVG boundary stops")
-    stop_level_updated_at: Optional[str] = Field(
-        default=None, description="When stop level price was last updated by dynamic VWAP"
-    )
+    stop: Optional[StopInfo] = Field(default=None, description="Stop loss info")
     targets: Optional[list["TargetItem"]] = Field(
         default=None, description="Tiered take profit targets"
     )
@@ -1272,7 +1276,6 @@ class ClosedPosition(BaseModel):
     tighter_stop_triggered: Optional[bool] = Field(
         default=False, description="Whether tighter stop was triggered"
     )
-    is_live: Optional[bool] = Field(default=False, description="Whether trade was live")
     tags: Optional[str] = Field(default=None, description="Trade tags (comma-separated)")
     manual: Optional[bool] = Field(default=False, description="Whether manually entered")
     price_source: Optional[str] = Field(default=None, description="Price data source")
@@ -1281,11 +1284,8 @@ class ClosedPosition(BaseModel):
     qualification_details: Optional[dict[str, Any]] = Field(
         default=None, description="Qualification decision details"
     )
-    alert_source: Optional[str] = Field(
-        default=None, description="Trade alert source (REV, REVM, FVGREV)"
-    )
-    tvid: Optional[str] = Field(
-        default=None, description="TradingView alert ID for chart correlation"
+    trade_alert: Optional[TradeAlertInfo] = Field(
+        default=None, description="Trade alert metadata from TradingView"
     )
 
     # Instrument info (derived from ticker)
@@ -1550,8 +1550,11 @@ class TPPreviewResponse(BaseModel):
 
 
 # Rebuild models with forward references
+PendingTradeItem.model_rebuild()
 OpenPosition.model_rebuild()
 ClosedPosition.model_rebuild()
 OpenPositionsResponse.model_rebuild()
+OpenTradesResponse.model_rebuild()
 ClosedPositionsResponse.model_rebuild()
+ClosedTradesResponse.model_rebuild()
 PositionHistoryResponse.model_rebuild()

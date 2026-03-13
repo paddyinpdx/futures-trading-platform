@@ -200,6 +200,7 @@ class TradeExitRow(TypedDict):
     pnl_points: Decimal
     closed_at: datetime
     created_at: datetime
+    level_tvid: NotRequired[str | None]
 
 
 class PartialExitDict(TypedDict):
@@ -212,6 +213,7 @@ class PartialExitDict(TypedDict):
     points: float
     pnl_dollars: float
     closed_at: str  # ISO format
+    level_tvid: NotRequired[str | None]
 
 
 class PartialExitFieldsDict(TypedDict, total=False):

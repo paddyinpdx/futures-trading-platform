@@ -168,7 +168,7 @@ def transform_partial_exit(exit_row: TradeExitRow, contract_multiplier: int = 1)
     """
     pnl_points = float(exit_row["pnl_points"])
     quantity = exit_row["quantity"]
-    return {
+    result: PartialExitDict = {
         "sequence": exit_row["exit_sequence"],
         "quantity": quantity,
         "exit_price": float(exit_row["exit_price"]),
@@ -177,6 +177,10 @@ def transform_partial_exit(exit_row: TradeExitRow, contract_multiplier: int = 1)
         "pnl_dollars": pnl_points * contract_multiplier * quantity,
         "closed_at": exit_row["closed_at"].isoformat(),
     }
+    level_tvid = exit_row.get("level_tvid")
+    if level_tvid:
+        result["level_tvid"] = level_tvid
+    return result
 
 
 def transform_partial_exit_fields(
@@ -237,7 +241,7 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
     backtest_run_id = trade.get("backtest_run_id")
     trading_account = trade.get("trading_account", "")
     is_live = trading_account == "Live"
-    trade_mode = "live" if is_live else ("sim" if backtest_run_id else "paper")
+    trade_mode: str = "live" if is_live else ("sim" if backtest_run_id else "paper")
 
     return {
         "id": str(trade["id"]),
@@ -247,7 +251,6 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "direction": get_direction(trade),
         "entry_price": float(trade["entry_price"]) if trade.get("entry_price") else 0,
         "tighter_stop_triggered": trade.get("tighter_stop_triggered", False),
-        "is_live": is_live,
         "trade_mode": trade_mode,
         "tags": format_tags(trade.get("tags")),
         "manual": trade.get("manual", False),
@@ -255,8 +258,10 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
             safe_jsonb(trade.get("qualification_details")),
             safe_jsonb(trade.get("qualification_trace")),
         ),
-        "alert_source": trade.get("alert_source"),
-        "tvid": _extract_tvid(cast(Optional[str], trade.get("tv_alert_message"))),
+        "trade_alert": {
+            "source": trade.get("alert_source"),
+            "tvid": _extract_tvid(cast(Optional[str], trade.get("tv_alert_message"))),
+        },
         "price_source": trade.get("price_source", "live"),
         # Instrument type and contract multiplier (derived from ticker)
         "instrument_type": get_instrument_type(ticker),
@@ -298,14 +303,11 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
     """Transform profit target and stop loss fields.
 
     Extracts stop/target from exit_settings JSONB column.
-    - Stop loss: from stop_loss.price (resolved absolute price)
-    - Profit targets: from exit_settings.targets[]
+    - Stop loss: nested as stop.{price, level, tvid, updated_at}
+    - Profit targets: from exit_settings.targets[] with nested level
     """
-    price_stop_loss = None
+    stop: dict[str, Any] | None = None
     price_profit_target = None
-    stop_level = None
-    stop_level_updated_at = None
-    stop_tvid = None
     targets = None
 
     exit_settings = trade.get("exit_settings")
@@ -318,13 +320,15 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 exit_settings = None
 
         if exit_settings and isinstance(exit_settings, dict):
-            # Extract stop loss — resolved absolute price
+            # Extract stop loss — nested object
             sl_dict = cast("StopLossSettingsDict | None", exit_settings.get("stop_loss"))
             if isinstance(sl_dict, dict):
-                price_stop_loss = safe_float(sl_dict.get("price"))
-                stop_level = sl_dict.get("level")
-                stop_level_updated_at = sl_dict.get("level_updated_at")
-                stop_tvid = sl_dict.get("tvid")
+                stop = {
+                    "price": safe_float(sl_dict.get("price")),
+                    "level": sl_dict.get("level"),
+                    "tvid": sl_dict.get("tvid"),
+                    "updated_at": sl_dict.get("level_updated_at"),
+                }
 
             entry_price = safe_float(trade.get("entry_price"))
             direction = trade.get("direction", "long")
@@ -344,21 +348,21 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                     qty = int(qty_raw) if isinstance(qty_raw, (int, float)) else 0
                     if points:
                         price = entry_price + points if is_long else entry_price - points
+                        level: dict[str, Any] = {
+                            "name": target.get("level", "custom"),
+                        }
+                        if target.get("tvid"):
+                            level["tvid"] = target["tvid"]
+                        if target.get("level_updated_at"):
+                            level["updated_at"] = target["level_updated_at"]
                         t: dict[str, Any] = {
                             "points": points,
                             "quantity": qty,
                             "price": round(price, 2),
-                            "level": target.get("level", "custom"),
+                            "level": level,
                             "origin": target.get("origin", "auto"),
                             "status": target.get("status", "pending"),
                         }
-                        level_name = target.get("level")
-                        if level_name:
-                            t["level_name"] = level_name
-                        if target.get("level_updated_at"):
-                            t["level_updated_at"] = target["level_updated_at"]
-                        if target.get("tvid"):
-                            t["tvid"] = target["tvid"]
                         targets.append(t)
 
                 if targets:
@@ -366,10 +370,7 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
 
     return {
         "price_profit_target": price_profit_target,
-        "price_stop_loss": price_stop_loss,
-        "stop_level": stop_level,
-        "stop_level_updated_at": stop_level_updated_at,
-        "stop_tvid": stop_tvid,
+        "stop": stop,
         "targets": targets,
     }
 

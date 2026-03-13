@@ -325,7 +325,7 @@ class TestTradeSettingsChangedSubscriber:
 
         mock_send.assert_called_once()
         payload = mock_send.call_args[0][1]
-        assert payload["price_stop_loss"] == 5990.0  # 6000 - 10
+        assert payload["stop"]["price"] == 5990.0  # 6000 - 10
 
     @pytest.mark.asyncio
     @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=False)
@@ -343,7 +343,7 @@ class TestTradeSettingsChangedSubscriber:
         await subscriber.handle(event)
 
         payload = mock_send.call_args[0][1]
-        assert payload["price_stop_loss"] == 6008.0  # 6000 + 8
+        assert payload["stop"]["price"] == 6008.0  # 6000 + 8
 
     @pytest.mark.asyncio
     @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=False)
@@ -367,7 +367,7 @@ class TestTradeSettingsChangedSubscriber:
 
         payload = mock_send.call_args[0][1]
         assert payload["price_profit_target"] == 6030.0  # 6000 + 30
-        assert payload["price_stop_loss"] == 5990.0  # 6000 - 10
+        assert payload["stop"]["price"] == 5990.0  # 6000 - 10
 
     @pytest.mark.asyncio
     @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=False)
@@ -388,8 +388,8 @@ class TestTradeSettingsChangedSubscriber:
         # Raw fields preserved
         assert payload["id"] == "trade-123"
         assert payload["entry_price"] == 6000.0
-        # Transformed field added
-        assert payload["price_stop_loss"] == 5990.0
+        # Transformed field added (nested stop object)
+        assert payload["stop"]["price"] == 5990.0
 
     @pytest.mark.asyncio
     @patch("subscribers.price_subscriber.should_suppress_broadcast", return_value=True)

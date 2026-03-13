@@ -57,6 +57,7 @@ class PartialCloseDecision:
     quantity: int
     exit_price: float
     exit_reason: str
+    level_tvid: str | None = None
 
 
 @dataclass
@@ -269,6 +270,7 @@ def evaluate_trade(
                         quantity=actual_qty,
                         exit_price=current_price,
                         exit_reason=tp_target.exit_reason,
+                        level_tvid=tp_target.level_tvid,
                     )
                 )
                 remaining_qty -= actual_qty

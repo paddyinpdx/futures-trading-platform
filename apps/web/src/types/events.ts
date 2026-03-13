@@ -10,6 +10,8 @@
  *   - Handler name: PriceUpdatedEvent
  */
 
+import type { StopInfo, TradeAlertInfo } from './position'
+
 // =============================================================================
 // WebSocket Message Types
 // =============================================================================
@@ -83,22 +85,18 @@ export interface OpenPosition {
   peak_pnl_dollars: number
   max_drawdown_pts: number
   max_drawdown_dollars: number
-  profit_target: number | null
-  stop_loss: number | null
   tighter_stop_triggered: boolean
-  management_mode: string | null
-  is_live: boolean
   tags: string
   manual: boolean
   qualification_details: Record<string, unknown> | null
   price_source: string
-  target_mode: string
   price_profit_target: number | null
-  price_stop_loss: number | null
+  trade_alert: TradeAlertInfo | null
+  stop: StopInfo | null
   instrument_type: string
   contract_multiplier: number
   quantity: number
-  trade_mode?: 'live' | 'paper' | 'sim'
+  trade_mode: 'live' | 'paper' | 'sim'
 }
 
 export interface ClosedPosition {
@@ -128,12 +126,9 @@ export interface PendingOrder {
   direction: 'long' | 'short'
   status: 'pending' | 'closed'
   limit_price: number
-  entry_price_mode: string
   trading_account: string
-  target_mode?: string
   price_profit_target?: number | null
-  price_stop_loss?: number | null
-  is_live?: boolean
+  stop?: StopInfo | null
   approval_required?: boolean
   /** Why pending order was cancelled (null if still active) */
   exit_reason?: 'cancelled' | 'eod_pending' | 'invalidated' | null

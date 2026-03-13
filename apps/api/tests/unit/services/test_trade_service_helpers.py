@@ -1121,6 +1121,7 @@ class TestCheckAndApplyExits:
             exit_price=6960.0,
             exit_reason="tp:remainder",
             time_context=None,
+            level_tvid=pc.level_tvid,
         )
 
         # Verify TradePartialCloseEvent was published

@@ -181,8 +181,8 @@ class TestTransformPendingTrade:
         """Should extract stop loss from exit_settings via transform_target_fields."""
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["price_stop_loss"] == 6950.0
-        assert isinstance(result["price_stop_loss"], float)
+        assert result["stop"]["price"] == 6950.0
+        assert isinstance(result["stop"]["price"], float)
 
     def test_extracts_targets_from_exit_settings(self, sample_pending_trade):
         """Should extract targets from exit_settings via transform_target_fields."""
@@ -197,7 +197,7 @@ class TestTransformPendingTrade:
         sample_pending_trade["exit_settings"] = None
         result = transform_pending_trade(sample_pending_trade)
 
-        assert result["price_stop_loss"] is None
+        assert result["stop"] is None
         assert result["targets"] is None
 
     def test_converts_uuid_to_string(self, sample_pending_trade):
@@ -228,12 +228,11 @@ class TestTransformPendingTrade:
             "opened_at",
             "entry_price",
             "trading_account",
-            "is_live",
             "trade_mode",
             "manual",
             # From transform_target_fields
             "price_profit_target",
-            "price_stop_loss",
+            "stop",
             "targets",
             # Pending-specific
             "limit_price",
@@ -264,7 +263,7 @@ class TestTransformPendingTrade:
         assert result["id"] == "test-id"
         assert result["limit_price"] is None
         assert result["price_profit_target"] is None
-        assert result["price_stop_loss"] is None
+        assert result["stop"] is None
 
     def test_normalizes_direction_to_long_short(self):
         """Should normalize bullish/bearish to long/short."""
@@ -307,7 +306,7 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        assert result["price_stop_loss"] == 5990.0
+        assert result["stop"]["price"] == 5990.0
         assert result["price_profit_target"] is None
         assert result["targets"] is None
 
@@ -333,8 +332,8 @@ class TestTransformTargetFields:
         assert result["price_profit_target"] == 6010.0
         assert len(result["targets"]) == 1
         assert result["targets"][0]["price"] == 6010.0
-        assert result["targets"][0]["level"] == "custom"
-        assert result["price_stop_loss"] is None
+        assert result["targets"][0]["level"]["name"] == "custom"
+        assert result["stop"] is None
 
     def test_extracts_targets_short(self):
         """Should compute profit target from targets[] for short trades."""
@@ -392,7 +391,7 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        assert result["price_stop_loss"] == 5985.0
+        assert result["stop"]["price"] == 5985.0
         assert result["price_profit_target"] == 6010.0
 
     def test_filled_targets_skipped(self):
@@ -410,7 +409,7 @@ class TestTransformTargetFields:
         result = transform_target_fields(trade)
 
         assert len(result["targets"]) == 1
-        assert result["targets"][0]["level"] == "custom"
+        assert result["targets"][0]["level"]["name"] == "custom"
         assert result["price_profit_target"] == 6040.0
 
     def test_handles_json_string_exit_settings(self):
@@ -431,7 +430,7 @@ class TestTransformTargetFields:
         result = transform_target_fields(trade)
 
         assert result["price_profit_target"] == 6010.0
-        assert result["price_stop_loss"] is None
+        assert result["stop"] is None
 
     def test_handles_empty_exit_settings(self):
         """Should return None when exit_settings is empty."""
@@ -442,7 +441,7 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        assert result["price_stop_loss"] is None
+        assert result["stop"] is None
         assert result["price_profit_target"] is None
         assert result["targets"] is None
 
@@ -481,9 +480,9 @@ class TestTransformTargetFields:
 
         assert result["price_profit_target"] == 6020.0
         assert len(result["targets"]) == 3
-        assert result["targets"][0]["level"] == "POC"
-        assert result["targets"][1]["level"] == "custom"
-        assert result["targets"][2]["level"] == "remainder"
+        assert result["targets"][0]["level"]["name"] == "POC"
+        assert result["targets"][1]["level"]["name"] == "custom"
+        assert result["targets"][2]["level"]["name"] == "remainder"
 
     def test_targets_include_level_and_origin(self):
         """Output targets include level, origin, and status fields."""
@@ -505,10 +504,9 @@ class TestTransformTargetFields:
         result = transform_target_fields(trade)
 
         t = result["targets"][0]
-        assert t["level"] == "rvw_w"
+        assert t["level"]["name"] == "rvw_w"
         assert t["origin"] == "auto"
         assert t["status"] == "pending"
-        assert t["level_name"] == "rvw_w"
 
 
 class TestTransformPartialExit:
@@ -781,27 +779,28 @@ class TestTransformBaseTradeFieldsTvid:
         }
 
     def test_tvid_extracted_from_tv_alert_message(self, sample_trade):
-        """Should include tvid when tv_alert_message has a valid TVID."""
+        """Should include tvid in trade_alert when tv_alert_message has a valid TVID."""
         sample_trade["tv_alert_message"] = "REV|384729|MES|bullish|Pinbar|6050"
         result = transform_base_trade_fields(sample_trade)
-        assert result["tvid"] == "384729"
+        assert result["trade_alert"]["tvid"] == "384729"
+        assert result["trade_alert"]["source"] == "REV"
 
     def test_tvid_default_when_no_alert_message(self, sample_trade):
         """Should default to '000000' when tv_alert_message is absent."""
         result = transform_base_trade_fields(sample_trade)
-        assert result["tvid"] == "000000"
+        assert result["trade_alert"]["tvid"] == "000000"
 
     def test_tvid_default_when_alert_message_none(self, sample_trade):
         """Should default to '000000' when tv_alert_message is None."""
         sample_trade["tv_alert_message"] = None
         result = transform_base_trade_fields(sample_trade)
-        assert result["tvid"] == "000000"
+        assert result["trade_alert"]["tvid"] == "000000"
 
     def test_tvid_default_when_message_has_no_tvid(self, sample_trade):
         """Should default to '000000' when message lacks TVID."""
         sample_trade["tv_alert_message"] = "REV|MES|bullish|Pinbar|6050"
         result = transform_base_trade_fields(sample_trade)
-        assert result["tvid"] == "000000"
+        assert result["trade_alert"]["tvid"] == "000000"
 
 
 class TestTargetTvidPassthrough:
@@ -826,7 +825,7 @@ class TestTargetTvidPassthrough:
             },
         }
         result = transform_target_fields(trade)
-        assert result["targets"][0]["tvid"] == "785975"
+        assert result["targets"][0]["level"]["tvid"] == "785975"
 
     def test_target_without_tvid_omits_field(self):
         """Target without tvid should not include it in output."""
@@ -846,7 +845,7 @@ class TestTargetTvidPassthrough:
             },
         }
         result = transform_target_fields(trade)
-        assert "tvid" not in result["targets"][0]
+        assert "tvid" not in result["targets"][0]["level"]
 
     def test_stop_tvid_passed_through(self):
         """Stop loss with tvid for FVG zone boundary flows to output."""
@@ -862,7 +861,7 @@ class TestTargetTvidPassthrough:
             },
         }
         result = transform_target_fields(trade)
-        assert result["stop_tvid"] == "790125"
+        assert result["stop"]["tvid"] == "790125"
 
     def test_stop_tvid_none_when_absent(self):
         """Stop without tvid should return None for stop_tvid."""
@@ -874,4 +873,145 @@ class TestTargetTvidPassthrough:
             },
         }
         result = transform_target_fields(trade)
-        assert result["stop_tvid"] is None
+        assert result["stop"]["tvid"] is None
+
+    def test_stop_level_passed_through(self):
+        """Stop with named level flows to stop.level."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {"price": 5990.0, "level": "fvg_demand_top"},
+            },
+        }
+        result = transform_target_fields(trade)
+        assert result["stop"]["level"] == "fvg_demand_top"
+        assert result["stop"]["price"] == 5990.0
+
+    def test_stop_updated_at_mapped_from_level_updated_at(self):
+        """stop.updated_at maps from exit_settings stop_loss.level_updated_at."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {
+                    "price": 5990.0,
+                    "level": "5m_vwap",
+                    "level_updated_at": "2026-03-13T14:30:00+00:00",
+                },
+            },
+        }
+        result = transform_target_fields(trade)
+        assert result["stop"]["updated_at"] == "2026-03-13T14:30:00+00:00"
+        assert result["stop"]["level"] == "5m_vwap"
+
+    def test_stop_full_nested_object(self):
+        """Stop with all fields produces complete nested object."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "stop_loss": {
+                    "price": 5985.0,
+                    "level": "fvg_supply_bottom",
+                    "tvid": "123456",
+                    "level_updated_at": "2026-03-13T10:00:00+00:00",
+                },
+            },
+        }
+        result = transform_target_fields(trade)
+        stop = result["stop"]
+        assert stop["price"] == 5985.0
+        assert stop["level"] == "fvg_supply_bottom"
+        assert stop["tvid"] == "123456"
+        assert stop["updated_at"] == "2026-03-13T10:00:00+00:00"
+
+
+class TestTargetLevelUpdatedAt:
+    """Tests for target.level.updated_at in transform_target_fields."""
+
+    def test_target_level_updated_at_included(self):
+        """Target with level_updated_at includes it in level object."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 20.0,
+                        "quantity": 3,
+                        "level": "5m_vwap",
+                        "origin": "auto",
+                        "status": "pending",
+                        "level_updated_at": "2026-03-13T14:30:00+00:00",
+                    },
+                ]
+            },
+        }
+        result = transform_target_fields(trade)
+        level = result["targets"][0]["level"]
+        assert level["name"] == "5m_vwap"
+        assert level["updated_at"] == "2026-03-13T14:30:00+00:00"
+
+    def test_target_level_updated_at_omitted_when_absent(self):
+        """Target without level_updated_at omits it from level object."""
+        trade = {
+            "entry_price": Decimal("6000.00"),
+            "direction": "long",
+            "exit_settings": {
+                "targets": [
+                    {
+                        "points": 20.0,
+                        "quantity": 3,
+                        "level": "D21EMA",
+                        "origin": "auto",
+                        "status": "pending",
+                    },
+                ]
+            },
+        }
+        result = transform_target_fields(trade)
+        level = result["targets"][0]["level"]
+        assert level["name"] == "D21EMA"
+        assert "updated_at" not in level
+
+
+class TestPartialExitLevelTvid:
+    """Tests for level_tvid in transform_partial_exit."""
+
+    def test_level_tvid_included_when_present(self):
+        """Partial exit with level_tvid includes it in output."""
+        from uuid import uuid4
+
+        exit_row = {
+            "id": uuid4(),
+            "trade_id": uuid4(),
+            "exit_sequence": 1,
+            "quantity": 3,
+            "exit_price": Decimal("6020.00"),
+            "exit_reason": "tp:fvg_supply_bottom",
+            "pnl_points": Decimal("20.00"),
+            "closed_at": datetime(2026, 3, 13, 14, 0, 0, tzinfo=pytz.UTC),
+            "created_at": datetime(2026, 3, 13, 14, 0, 0, tzinfo=pytz.UTC),
+            "level_tvid": "785975",
+        }
+        result = transform_partial_exit(exit_row)
+        assert result["level_tvid"] == "785975"
+
+    def test_level_tvid_omitted_when_absent(self):
+        """Partial exit without level_tvid omits it from output."""
+        from uuid import uuid4
+
+        exit_row = {
+            "id": uuid4(),
+            "trade_id": uuid4(),
+            "exit_sequence": 1,
+            "quantity": 3,
+            "exit_price": Decimal("6020.00"),
+            "exit_reason": "tp:remainder",
+            "pnl_points": Decimal("20.00"),
+            "closed_at": datetime(2026, 3, 13, 14, 0, 0, tzinfo=pytz.UTC),
+            "created_at": datetime(2026, 3, 13, 14, 0, 0, tzinfo=pytz.UTC),
+        }
+        result = transform_partial_exit(exit_row)
+        assert "level_tvid" not in result

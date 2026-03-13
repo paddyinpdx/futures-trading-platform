@@ -154,9 +154,9 @@ class TestPendingTradesDataTypes:
                 assert isinstance(trade["price_profit_target"], (int, float)), (
                     f"price_profit_target should be numeric, got {type(trade['price_profit_target'])}"
                 )
-            if trade.get("price_stop_loss") is not None:
-                assert isinstance(trade["price_stop_loss"], (int, float)), (
-                    f"price_stop_loss should be numeric, got {type(trade['price_stop_loss'])}"
+            if trade.get("stop") is not None:
+                assert isinstance(trade["stop"]["price"], (int, float, type(None))), (
+                    f"stop.price should be numeric or null, got {type(trade['stop']['price'])}"
                 )
 
     @pytest.mark.asyncio
@@ -176,7 +176,7 @@ class TestPendingTradesDataTypes:
             "quantity",
             "limit_price",
             "price_profit_target",
-            "price_stop_loss",
+            "stop",
             "opened_at",
             "exit_reason",  # Added for cancelled pending orders
         ]

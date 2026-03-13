@@ -7,6 +7,28 @@ export interface PartialExit {
   points: number
   pnl_dollars: number
   closed_at: string
+  level_tvid?: string | null
+}
+
+/** Trade alert metadata from TradingView */
+export interface TradeAlertInfo {
+  source: string | null
+  tvid: string
+}
+
+/** Stop loss information */
+export interface StopInfo {
+  price: number | null
+  level: string | null
+  tvid?: string | null
+  updated_at?: string | null
+}
+
+/** Structural level metadata for a take profit target */
+export interface TargetLevel {
+  name: string
+  tvid?: string | null
+  updated_at?: string | null
 }
 
 /** A unified take profit target */
@@ -14,12 +36,9 @@ export interface Target {
   points: number
   quantity: number
   price: number // Computed absolute price for display
-  level: string // Level identifier (e.g., "rvw_w", "custom", "remainder")
+  level: TargetLevel
   origin: string // "auto" or "manual"
   status: string // "pending" or "filled"
-  level_name?: string // Alias for level (backward compat)
-  level_updated_at?: string // ISO timestamp when VWAP level last updated
-  tvid?: string // Zone TVID for FVG boundary targets
 }
 
 export interface Position {
@@ -44,24 +63,17 @@ export interface Position {
   peak_pnl_dollars: number
   max_drawdown_pts: number
   max_drawdown_dollars: number
-  profit_target?: number | null
-  stop_loss?: number
   exit_reason?: string
   tighter_stop_triggered: boolean
-  is_live: boolean
   tags: string
   manual: boolean
   qualification_details: Record<string, unknown> | null
-  alert_source: string | null
-  tvid?: string | null
+  trade_alert: TradeAlertInfo | null
   price_source: string
   price_updated_at?: string
   // Price-based management fields
   price_profit_target?: number | null
-  price_stop_loss?: number | null
-  stop_level?: string | null
-  stop_level_updated_at?: string | null
-  stop_tvid?: string | null
+  stop?: StopInfo | null
   // Scale-out fields
   initial_quantity?: number
   remaining_quantity?: number

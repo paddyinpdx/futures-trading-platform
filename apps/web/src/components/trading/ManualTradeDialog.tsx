@@ -20,7 +20,7 @@ interface PendingOrderValues {
   ticker: string
   direction: 'long' | 'short'
   limit_price: number
-  price_stop_loss?: number | null
+  stop_price?: number | null
   price_profit_target?: number | null
   trading_account?: string
 }
@@ -86,7 +86,7 @@ export function ManualTradeDialog({ open, onOpenChange, editingOrder }: ManualTr
     if (editingOrder && open) {
       setDirection(editingOrder.direction)
       setLimitPrice(editingOrder.limit_price.toString())
-      setStopLossPrice(editingOrder.price_stop_loss ?? null)
+      setStopLossPrice(editingOrder.stop_price ?? null)
       setProfitTargets(null) // TODO: pre-populate from pending order if needed
     }
   }, [editingOrder, open])

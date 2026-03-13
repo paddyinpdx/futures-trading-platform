@@ -969,6 +969,7 @@ class TradeService:
         exit_price: float,
         exit_reason: str,
         time_context: Optional[TimeContext] = None,
+        level_tvid: Optional[str] = None,
     ) -> PartialCloseResultDict:
         """
         Close part of a trade (partial close at take-profit target).
@@ -1026,6 +1027,7 @@ class TradeService:
             exit_reason=exit_reason,
             pnl_points=pnl_points,
             closed_at=context_time,
+            level_tvid=level_tvid,
         )
         exit_record = await self.trade_repo.create_partial_exit(exit_data)
 
@@ -1215,6 +1217,7 @@ class TradeService:
                 exit_price=pc_decision.exit_price,
                 exit_reason=pc_decision.exit_reason,
                 time_context=time_context,
+                level_tvid=pc_decision.level_tvid,
             )
 
             # Place broker exit order for partial close and modify stop quantity

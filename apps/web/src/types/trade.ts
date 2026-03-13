@@ -16,7 +16,6 @@ export interface Trade {
   max_drawdown_pts: number
   peak_pnl_pts: number
   entry_order_id: string | null
-  is_live: boolean
   tags: string
   action: string | null
   action_reason: string | null

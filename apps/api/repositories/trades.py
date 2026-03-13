@@ -269,6 +269,7 @@ class PartialExitInput:
     pnl_points: float
     closed_at: datetime
     exit_order_id: Optional[str] = None
+    level_tvid: Optional[str] = None
 
 
 def _normalize_direction(direction: str) -> str:
@@ -2108,6 +2109,7 @@ class TradeRepository(BaseRepository):
                     "closed_at": exit_data.closed_at,
                     "created_at": exit_data.closed_at,  # Use exit time as creation time
                     "exit_order_id": exit_data.exit_order_id,
+                    "level_tvid": exit_data.level_tvid,
                 },
             )
             trade_id_str = str(exit_data.trade_id)
@@ -2121,8 +2123,8 @@ class TradeRepository(BaseRepository):
         query = """
             INSERT INTO trade_exits (
                 trade_id, exit_sequence, quantity, exit_price,
-                exit_reason, pnl_points, closed_at, exit_order_id
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                exit_reason, pnl_points, closed_at, exit_order_id, level_tvid
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             RETURNING *
         """
         row = await self.fetchrow(
@@ -2135,6 +2137,7 @@ class TradeRepository(BaseRepository):
             Decimal(str(exit_data.pnl_points)),
             exit_data.closed_at,
             exit_data.exit_order_id,
+            exit_data.level_tvid,
         )
         assert row is not None, "INSERT RETURNING always returns a row"
         return cast(TradeExitRow, dict(row))

@@ -37,7 +37,7 @@ export function MainView() {
       ticker: string
       direction: 'long' | 'short'
       limit_price: number
-      price_stop_loss?: number | null
+      stop_price?: number | null
       price_profit_target?: number | null
       trading_account?: string
     } | null
@@ -74,7 +74,7 @@ export function MainView() {
       ticker: order.ticker,
       direction: order.direction as 'long' | 'short',
       limit_price: order.limit_price ?? 0,
-      price_stop_loss: order.price_stop_loss,
+      stop_price: order.stop?.price,
       price_profit_target: order.price_profit_target,
       trading_account: order.trading_account,
     })

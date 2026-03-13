@@ -20,6 +20,7 @@ class NormalizedTarget:
     quantity: int  # Contracts to close (0 = all remaining)
     exit_reason: str  # e.g. "tp:rvw_w", "tp:custom", "tp:remainder"
     level: str  # Level identifier for consumption matching
+    level_tvid: str | None = None  # Zone TVID for FVG boundary targets
 
 
 def collect_targets(
@@ -68,6 +69,7 @@ def collect_targets(
                 quantity=effective_qty,
                 exit_reason=f"tp:{level}",
                 level=level,
+                level_tvid=t.get("tvid"),
             )
         )
 

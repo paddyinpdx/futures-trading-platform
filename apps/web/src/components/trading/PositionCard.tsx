@@ -39,7 +39,7 @@ function isKeyLevelTp(reason: string): boolean {
 }
 
 function ExitRow(
-  { exit, tvid, isClosed }: { exit: PartialExit; tvid?: string | null; isClosed?: boolean },
+  { exit, isClosed }: { exit: PartialExit; isClosed?: boolean },
 ) {
   return (
     <div className='flex items-center justify-between text-xs'>
@@ -52,11 +52,12 @@ function ExitRow(
         <span className={getExitReasonColor(exit.exit_reason)}>
           {formatExitReason(exit.exit_reason)}
         </span>
-        {isClosed && isZoneExit(exit.exit_reason) && tvid && tvid !== '000000' && (
-          <span className='text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground border'>
-            TVID: {tvid}
-          </span>
-        )}
+        {isClosed && isZoneExit(exit.exit_reason) && exit.level_tvid && exit.level_tvid !== '000000'
+          && (
+            <span className='text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground border'>
+              {exit.level_tvid}
+            </span>
+          )}
       </div>
       <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
         {exit.points >= 0 ? '+' : ''}
@@ -281,17 +282,17 @@ export function PositionCard({
             >
               ID: {position.id.substring(0, 8)}
             </div>
-            {position.tvid && position.tvid !== '000000'
-              && ['REV', 'REVM', 'FVGREV'].includes(position.alert_source ?? '') && (
+            {position.trade_alert?.tvid && position.trade_alert.tvid !== '000000'
+              && ['REV', 'REVM', 'FVGREV'].includes(position.trade_alert?.source ?? '') && (
               <div
                 className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
                 onClick={(e) => {
                   e.stopPropagation()
-                  navigator.clipboard.writeText(position.tvid!)
+                  navigator.clipboard.writeText(position.trade_alert!.tvid)
                 }}
                 title='Click to copy TVID'
               >
-                TVID: {position.tvid}
+                TVID: {position.trade_alert.tvid}
               </div>
             )}
           </div>
@@ -324,38 +325,9 @@ export function PositionCard({
                 CLOSING
               </span>
             )}
-            {(() => {
-              const mode = position.trade_mode
-              if (mode === 'live') {
-                return (
-                  <>
-                    {position.trading_account && (
-                      <span className='text-xs px-2 py-0.5 rounded-full border font-semibold bg-blue-500/10 border-blue-500/30 text-blue-600'>
-                        {position.trading_account}
-                      </span>
-                    )}
-                    <span className='text-xs px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 font-semibold'>
-                      LIVE
-                    </span>
-                  </>
-                )
-              }
-              if (mode === 'sim') {
-                return (
-                  <span className='text-xs px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-400 border border-purple-500/20 font-semibold'>
-                    SIM
-                  </span>
-                )
-              }
-              return (
-                <span className='text-xs px-2 py-0.5 rounded-full bg-yellow-500/10 text-yellow-500 border border-yellow-500/20 font-semibold'>
-                  PAPER
-                </span>
-              )
-            })()}
-            {position.alert_source
+            {position.trade_alert?.source
               ? (() => {
-                const badge = getAlertTypeBadgeClasses(position.alert_source, direction)
+                const badge = getAlertTypeBadgeClasses(position.trade_alert.source, direction)
                 return (
                   <span
                     className={cn(
@@ -445,7 +417,7 @@ export function PositionCard({
                 ? (
                   <div className='space-y-1'>
                     {position.partial_exits.map((exit: PartialExit) => (
-                      <ExitRow key={exit.sequence} exit={exit} tvid={position.tvid} />
+                      <ExitRow key={exit.sequence} exit={exit} />
                     ))}
                   </div>
                 )
@@ -498,7 +470,7 @@ export function PositionCard({
               </div>
               <div className='space-y-1'>
                 {position.exits.map((exit: PartialExit) => (
-                  <ExitRow key={exit.sequence} exit={exit} tvid={position.tvid} isClosed />
+                  <ExitRow key={exit.sequence} exit={exit} isClosed />
                 ))}
               </div>
             </div>
@@ -546,33 +518,33 @@ export function PositionCard({
                               {target.origin === 'tentative'
                                 ? (
                                   <span className='text-yellow-500 whitespace-nowrap'>
-                                    Tentative: {formatExitReason(`tp:${target.level}`)}
-                                    {isZoneLevel(target.level) && target.tvid
-                                      && target.tvid !== '000000' && (
+                                    Tentative: {formatExitReason(`tp:${target.level.name}`)}
+                                    {isZoneLevel(target.level.name) && target.level.tvid
+                                      && target.level.tvid !== '000000' && (
                                       <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                        {target.tvid}
+                                        {target.level.tvid}
                                       </span>
                                     )}
                                   </span>
                                 )
-                                : target.level && target.level !== 'custom'
-                                    && target.level !== 'remainder'
+                                : target.level.name && target.level.name !== 'custom'
+                                    && target.level.name !== 'remainder'
                                 ? (
                                   <span className='text-green-600'>
-                                    {formatExitReason(`tp:${target.level}`)}
-                                    {isZoneLevel(target.level) && target.tvid
-                                      && target.tvid !== '000000' && (
+                                    {formatExitReason(`tp:${target.level.name}`)}
+                                    {isZoneLevel(target.level.name) && target.level.tvid
+                                      && target.level.tvid !== '000000' && (
                                       <>
                                         <span className='text-muted-foreground ml-1'>~</span>
                                         <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                          {position.tvid}
+                                          {target.level.tvid}
                                         </span>
                                       </>
                                     )}
-                                    {SHORT_PERIOD_VWAP_LEVELS.has(target.level)
-                                      && target.level_updated_at && (
+                                    {SHORT_PERIOD_VWAP_LEVELS.has(target.level.name)
+                                      && target.level.updated_at && (
                                       <span className='text-muted-foreground ml-1'>
-                                        {formatLevelUpdateTime(target.level_updated_at)}
+                                        {formatLevelUpdateTime(target.level.updated_at)}
                                       </span>
                                     )}
                                   </span>
@@ -607,10 +579,8 @@ export function PositionCard({
                             position.tighter_stop_triggered ? 'text-amber-500' : ''
                           }`}
                         >
-                          {position.price_stop_loss
-                            ? `$${position.price_stop_loss.toFixed(2)}`
-                            : position.stop_loss
-                            ? `${position.stop_loss}%`
+                          {position.stop?.price
+                            ? `$${position.stop.price.toFixed(2)}`
                             : 'None'}
                         </span>
                         {position.tighter_stop_triggered && (
@@ -619,27 +589,27 @@ export function PositionCard({
                           </span>
                         )}
                       </div>
-                      {position.price_stop_loss != null && (
+                      {position.stop?.price != null && (
                         <div className='text-xs text-right'>
-                          {position.stop_level === 'Profile'
+                          {position.stop.level === 'Profile'
                             ? <span className='text-muted-foreground'>Profile</span>
-                            : position.stop_level
+                            : position.stop.level
                             ? (
                               <span className='text-red-500'>
-                                {formatLevelDisplayName(position.stop_level)}
-                                {isZoneLevel(position.stop_level) && position.stop_tvid
-                                  && position.stop_tvid !== '000000' && (
+                                {formatLevelDisplayName(position.stop.level)}
+                                {isZoneLevel(position.stop.level) && position.stop.tvid
+                                  && position.stop.tvid !== '000000' && (
                                   <>
                                     <span className='text-muted-foreground ml-1'>~</span>
                                     <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                      {position.stop_tvid}
+                                      {position.stop.tvid}
                                     </span>
                                   </>
                                 )}
-                                {SHORT_PERIOD_VWAP_LEVELS.has(position.stop_level)
-                                  && position.stop_level_updated_at && (
+                                {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
+                                  && position.stop.updated_at && (
                                   <span className='text-muted-foreground ml-1'>
-                                    {formatLevelUpdateTime(position.stop_level_updated_at)}
+                                    {formatLevelUpdateTime(position.stop.updated_at)}
                                   </span>
                                 )}
                               </span>
@@ -659,8 +629,6 @@ export function PositionCard({
                         <span className='font-medium'>
                           {position.price_profit_target
                             ? `$${formatPrice(position.price_profit_target)}`
-                            : position.profit_target
-                            ? `${position.profit_target}%`
                             : 'None'}
                         </span>
                         {!isPending && (
@@ -681,27 +649,30 @@ export function PositionCard({
                           {position.targets[0].origin === 'tentative'
                             ? (
                               <span className='text-yellow-500 whitespace-nowrap'>
-                                Tentative: {formatExitReason(`tp:${position.targets[0].level}`)}
-                                {isZoneLevel(position.targets[0].level) && position.targets[0].tvid
-                                  && position.targets[0].tvid !== '000000' && (
+                                Tentative:{' '}
+                                {formatExitReason(`tp:${position.targets[0].level.name}`)}
+                                {isZoneLevel(position.targets[0].level.name)
+                                  && position.targets[0].level.tvid
+                                  && position.targets[0].level.tvid !== '000000' && (
                                   <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                    {position.targets[0].tvid}
+                                    {position.targets[0].level.tvid}
                                   </span>
                                 )}
                               </span>
                             )
-                            : position.targets[0].level
-                                && position.targets[0].level !== 'custom'
-                                && position.targets[0].level !== 'remainder'
+                            : position.targets[0].level.name
+                                && position.targets[0].level.name !== 'custom'
+                                && position.targets[0].level.name !== 'remainder'
                             ? (
                               <span className='text-green-600'>
-                                {formatExitReason(`tp:${position.targets[0].level}`)}
-                                {isZoneLevel(position.targets[0].level) && position.targets[0].tvid
-                                  && position.targets[0].tvid !== '000000' && (
+                                {formatExitReason(`tp:${position.targets[0].level.name}`)}
+                                {isZoneLevel(position.targets[0].level.name)
+                                  && position.targets[0].level.tvid
+                                  && position.targets[0].level.tvid !== '000000' && (
                                   <>
                                     <span className='text-muted-foreground ml-1'>~</span>
                                     <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                      {position.targets[0].tvid}
+                                      {position.targets[0].level.tvid}
                                     </span>
                                   </>
                                 )}
@@ -721,10 +692,8 @@ export function PositionCard({
                             position.tighter_stop_triggered ? 'text-amber-500' : ''
                           }`}
                         >
-                          {position.price_stop_loss
-                            ? `$${formatPrice(position.price_stop_loss)}`
-                            : position.stop_loss
-                            ? `${position.stop_loss}%`
+                          {position.stop?.price
+                            ? `$${formatPrice(position.stop.price)}`
                             : 'None'}
                         </span>
                         {position.tighter_stop_triggered && (
@@ -745,27 +714,27 @@ export function PositionCard({
                           </button>
                         )}
                       </div>
-                      {position.price_stop_loss != null && (
+                      {position.stop?.price != null && (
                         <div className='text-sm text-right'>
-                          {position.stop_level === 'Profile'
+                          {position.stop.level === 'Profile'
                             ? <span className='text-muted-foreground'>Profile</span>
-                            : position.stop_level
+                            : position.stop.level
                             ? (
                               <span className='text-red-500'>
-                                {formatLevelDisplayName(position.stop_level)}
-                                {isZoneLevel(position.stop_level) && position.stop_tvid
-                                  && position.stop_tvid !== '000000' && (
+                                {formatLevelDisplayName(position.stop.level)}
+                                {isZoneLevel(position.stop.level) && position.stop.tvid
+                                  && position.stop.tvid !== '000000' && (
                                   <>
                                     <span className='text-muted-foreground ml-1'>~</span>
                                     <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-                                      {position.stop_tvid}
+                                      {position.stop.tvid}
                                     </span>
                                   </>
                                 )}
-                                {SHORT_PERIOD_VWAP_LEVELS.has(position.stop_level)
-                                  && position.stop_level_updated_at && (
+                                {SHORT_PERIOD_VWAP_LEVELS.has(position.stop.level)
+                                  && position.stop.updated_at && (
                                   <span className='text-muted-foreground ml-1'>
-                                    {formatLevelUpdateTime(position.stop_level_updated_at)}
+                                    {formatLevelUpdateTime(position.stop.updated_at)}
                                   </span>
                                 )}
                               </span>
@@ -983,7 +952,7 @@ export function PositionCard({
               currentPrice={position.current_price || position.entry_price}
               direction={direction}
               currentTarget={position.price_profit_target}
-              currentStop={position.price_stop_loss}
+              currentStop={position.stop?.price}
               initialMode={priceEditorMode}
               emaLevel={position.ema_level}
               emaExitEnabled={position.ema_exit_enabled}
@@ -992,7 +961,7 @@ export function PositionCard({
               initialQuantity={position.initial_quantity ?? position.quantity}
               onUpdate={() => onClose?.()}
               initialTargets={position.targets
-                ?.map(t => ({ points: t.points, quantity: t.quantity, level: t.level }))}
+                ?.map(t => ({ points: t.points, quantity: t.quantity, level: t.level.name }))}
             />
           )}
         </div>
