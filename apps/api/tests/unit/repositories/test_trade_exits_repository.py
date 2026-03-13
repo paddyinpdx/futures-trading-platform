@@ -132,6 +132,52 @@ class TestCreatePartialExit:
         assert float(result["pnl_points"]) == 10.0
 
     @pytest.mark.asyncio
+    async def test_level_tvid_stored_on_partial_exit(self, trade_repo, sample_trade, db):
+        """level_tvid should be stored in DB when provided (live path)."""
+        exit_data = PartialExitInput(
+            trade_id=sample_trade,
+            exit_sequence=1,
+            quantity=3,
+            exit_price=6020.0,
+            exit_reason="tp:fvg_demand_top",
+            pnl_points=20.0,
+            closed_at=datetime.now(pytz.UTC),
+            level_tvid="532550",
+        )
+
+        result = await trade_repo.create_partial_exit(exit_data)
+        assert result["level_tvid"] == "532550"
+
+        # Verify persisted in DB
+        row = await db.fetchrow(
+            "SELECT level_tvid FROM trade_exits WHERE trade_id = $1 AND exit_sequence = 1",
+            sample_trade,
+        )
+        assert row["level_tvid"] == "532550"
+
+    @pytest.mark.asyncio
+    async def test_level_tvid_null_when_not_provided(self, trade_repo, sample_trade, db):
+        """level_tvid defaults to NULL when not provided."""
+        exit_data = PartialExitInput(
+            trade_id=sample_trade,
+            exit_sequence=1,
+            quantity=3,
+            exit_price=6020.0,
+            exit_reason="tp:remainder",
+            pnl_points=20.0,
+            closed_at=datetime.now(pytz.UTC),
+        )
+
+        result = await trade_repo.create_partial_exit(exit_data)
+        assert result.get("level_tvid") is None
+
+        row = await db.fetchrow(
+            "SELECT level_tvid FROM trade_exits WHERE trade_id = $1 AND exit_sequence = 1",
+            sample_trade,
+        )
+        assert row["level_tvid"] is None
+
+    @pytest.mark.asyncio
     async def test_create_multiple_partial_exits(self, trade_repo, sample_trade):
         """Creating multiple partial exits should work."""
         exit1 = PartialExitInput(

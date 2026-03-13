@@ -9,7 +9,7 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-const ZONE_DAYS_OPTIONS = [7, 14, 30, 60, 90]
+const ZONE_DAYS_OPTIONS = [7, 14, 30, 60, 90, 120, 180, 240]
 
 const getStoredValue = (key: string, defaultValue: number): number => {
   const stored = localStorage.getItem(key)

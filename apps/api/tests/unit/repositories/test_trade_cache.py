@@ -165,6 +165,112 @@ class TestCacheReadWriteRoundTrip:
         assert closed["remaining_quantity"] == 0
 
 
+class TestFlushExitLevelTvid:
+    """flush_backtest_trades must persist level_tvid on trade_exits."""
+
+    @pytest.mark.asyncio
+    async def test_level_tvid_survives_flush(self, db):
+        """level_tvid set during backtest should be written to DB on flush."""
+        from datetime import datetime
+
+        import pytz
+
+        from repositories.trades import PartialExitInput
+
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MNQ",
+                "trading_account": "Test",
+                "direction": "short",
+                "entry_price": Decimal("24500.00"),
+                "quantity": 3,
+                "exit_settings": {
+                    "targets": [
+                        {
+                            "points": 50.0,
+                            "quantity": 1,
+                            "level": "fvg_demand_top",
+                            "tvid": "532550",
+                            "origin": "auto",
+                            "status": "pending",
+                        }
+                    ]
+                },
+            }
+        )
+
+        exit_data = PartialExitInput(
+            trade_id=trade["id"],
+            exit_sequence=1,
+            quantity=1,
+            exit_price=24450.0,
+            exit_reason="tp:fvg_demand_top",
+            pnl_points=50.0,
+            closed_at=datetime.now(pytz.UTC),
+            level_tvid="532550",
+        )
+        result = await repo.create_partial_exit(exit_data)
+
+        # In-memory cache should have it
+        assert result["level_tvid"] == "532550"
+
+        # Flush to DB
+        await flush_backtest_trades(db)
+        disable_backtest_trade_cache()
+
+        # Verify level_tvid persisted in DB
+        row = await db.fetchrow(
+            "SELECT level_tvid FROM trade_exits WHERE trade_id = $1 AND exit_sequence = 1",
+            trade["id"],
+        )
+        assert row["level_tvid"] == "532550"
+
+    @pytest.mark.asyncio
+    async def test_level_tvid_null_survives_flush(self, db):
+        """Exits without level_tvid should flush with NULL."""
+        from datetime import datetime
+
+        import pytz
+
+        from repositories.trades import PartialExitInput
+
+        repo = TradeRepository(db)
+        enable_backtest_trade_cache()
+
+        trade = await repo.create_trade(
+            {
+                "ticker": "MES",
+                "trading_account": "Test",
+                "direction": "long",
+                "entry_price": Decimal("6000.00"),
+                "exit_settings": {"stop_loss": {"price": 5990.0}},
+            }
+        )
+
+        exit_data = PartialExitInput(
+            trade_id=trade["id"],
+            exit_sequence=1,
+            quantity=1,
+            exit_price=5990.0,
+            exit_reason="stop_loss",
+            pnl_points=-10.0,
+            closed_at=datetime.now(pytz.UTC),
+        )
+        await repo.create_partial_exit(exit_data)
+
+        await flush_backtest_trades(db)
+        disable_backtest_trade_cache()
+
+        row = await db.fetchrow(
+            "SELECT level_tvid FROM trade_exits WHERE trade_id = $1",
+            trade["id"],
+        )
+        assert row["level_tvid"] is None
+
+
 class TestTighterStopCacheMutation:
     """activate_tighter_stop correctly updates cached exit_settings."""
 

@@ -205,6 +205,7 @@ async def flush_backtest_trades(db_pool: object) -> int:
                             e["exit_reason"],
                             e["pnl_points"],
                             e["closed_at"],
+                            e.get("level_tvid"),
                         )
                     )
 
@@ -218,6 +219,7 @@ async def flush_backtest_trades(db_pool: object) -> int:
                     "exit_reason",
                     "pnl_points",
                     "closed_at",
+                    "level_tvid",
                 ]
                 await conn.copy_records_to_table(
                     "trade_exits", records=exit_records, columns=exit_columns

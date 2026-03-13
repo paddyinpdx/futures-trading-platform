@@ -31,13 +31,6 @@ function isZoneLevel(level: string): boolean {
   return level?.startsWith('fvg_')
 }
 
-/** Check if an exit reason is a key-level TP (not custom/remainder) */
-function isKeyLevelTp(reason: string): boolean {
-  return reason?.startsWith('tp:')
-    && reason !== 'tp:custom'
-    && reason !== 'tp:remainder'
-}
-
 function ExitRow(
   { exit, isClosed }: { exit: PartialExit; isClosed?: boolean },
 ) {
@@ -46,9 +39,6 @@ function ExitRow(
       <div className='flex items-center gap-2'>
         <span className='text-muted-foreground'>{exit.quantity}×</span>
         <span>${formatPrice(exit.exit_price)}</span>
-        {isClosed && isKeyLevelTp(exit.exit_reason) && (
-          <span className='text-muted-foreground'>~</span>
-        )}
         <span className={getExitReasonColor(exit.exit_reason)}>
           {formatExitReason(exit.exit_reason)}
         </span>
@@ -535,7 +525,6 @@ export function PositionCard({
                                     {isZoneLevel(target.level.name) && target.level.tvid
                                       && target.level.tvid !== '000000' && (
                                       <>
-                                        <span className='text-muted-foreground ml-1'>~</span>
                                         <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
                                           {target.level.tvid}
                                         </span>
@@ -600,7 +589,6 @@ export function PositionCard({
                                 {isZoneLevel(position.stop.level) && position.stop.tvid
                                   && position.stop.tvid !== '000000' && (
                                   <>
-                                    <span className='text-muted-foreground ml-1'>~</span>
                                     <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
                                       {position.stop.tvid}
                                     </span>
@@ -670,7 +658,6 @@ export function PositionCard({
                                   && position.targets[0].level.tvid
                                   && position.targets[0].level.tvid !== '000000' && (
                                   <>
-                                    <span className='text-muted-foreground ml-1'>~</span>
                                     <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
                                       {position.targets[0].level.tvid}
                                     </span>
@@ -725,7 +712,6 @@ export function PositionCard({
                                 {isZoneLevel(position.stop.level) && position.stop.tvid
                                   && position.stop.tvid !== '000000' && (
                                   <>
-                                    <span className='text-muted-foreground ml-1'>~</span>
                                     <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
                                       {position.stop.tvid}
                                     </span>
