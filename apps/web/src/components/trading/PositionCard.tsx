@@ -513,7 +513,7 @@ export function PositionCard({
                   <>
                     <div>
                       <div className='flex items-center gap-2 mb-1'>
-                        <span className='text-muted-foreground'>Targets:</span>
+                        <span className='text-white'>Targets:</span>
                         {!isPending && (
                           <button
                             onClick={() => {
@@ -527,7 +527,7 @@ export function PositionCard({
                           </button>
                         )}
                       </div>
-                      <div className='space-y-0.5 ml-2'>
+                      <div className='space-y-0.5'>
                         {position.targets.filter(t => t.quantity > 0).map((
                           target: Target,
                           idx: number,
@@ -587,7 +587,7 @@ export function PositionCard({
                     </div>
                     <div className='text-right'>
                       <div className='flex items-center justify-end gap-2 mb-1'>
-                        <span className='text-muted-foreground'>Stop:</span>
+                        <span className='text-white'>Stop:</span>
                         {!isPending && (
                           <button
                             onClick={() => {
