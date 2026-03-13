@@ -391,7 +391,6 @@ class AlertQualifierSubscriber:
         daily_loss_limit = settings.management.daily_loss_limit
         if daily_loss_limit is not None:
             from repositories import Repositories
-            from repositories.trades import TradeRepository
 
             # Determine today_start
             tz = pytz.timezone(profile_config_service.system_config.get("timezone", TIMEZONE_PT))
@@ -401,28 +400,22 @@ class AlertQualifierSubscriber:
                 current_time = datetime.now(tz)
             today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
 
-            trade_repo = TradeRepository(db_pool)
             backtest_run_uuid = (
                 UUID(effective_backtest_run_id)
                 if isinstance(effective_backtest_run_id, str)
                 else effective_backtest_run_id
             )
 
-            # Get realized P&L for this backtest scope (or non-backtest trades).
-            # opened_after excludes carryover trades from previous days — their
-            # lifetime P&L would artificially buffer the daily loss calculation.
+            # Calendar day-based DLL: all trades closed today + all open trades.
+            # Cross-ticker, includes carryover.
             repos = Repositories(db_pool)
-            realized_pnl = await repos.trades.get_daily_realized_pnl(
-                today_start, backtest_run_uuid, opened_after=today_start
-            )
+            realized_pnl = await repos.trades.get_daily_realized_pnl(today_start, backtest_run_uuid)
 
-            # Get open trades opened today for unrealized P&L calculation.
-            # Carryover trades are excluded to match the realized P&L baseline.
             alert_price = event.price or 0.0
             open_trades = await repos.trades.get_open_trades_by_ticker(
-                ticker=position_ticker, backtest_run_id=backtest_run_uuid, today_start=today_start
+                ticker=position_ticker, backtest_run_id=backtest_run_uuid
             )
-            combined_pnl = await trade_repo.get_daily_combined_pnl(
+            combined_pnl = await repos.trades.get_daily_combined_pnl(
                 today_start=today_start,
                 open_trades=open_trades,
                 current_price=alert_price,

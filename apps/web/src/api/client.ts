@@ -749,9 +749,8 @@ class KeryxAPI {
     return this.request(`/trades/${tradeId}/executions`)
   }
 
-  async getBrokerExecutions(date: string, ticker: string): Promise<{
+  async getBrokerExecutions(date: string): Promise<{
     date: string
-    ticker: string
     executions: Array<{
       id: string
       exec_id: string
@@ -770,7 +769,7 @@ class KeryxAPI {
     }>
     count: number
   }> {
-    return this.request(`/broker/executions?date=${date}&ticker=${ticker}`)
+    return this.request(`/broker/executions?date=${date}`)
   }
 
   async syncBrokerExecutions(ticker = ''): Promise<{ synced: number }> {
@@ -830,16 +829,15 @@ class KeryxAPI {
     return this.request('/broker/reconciliation', undefined, false, true)
   }
 
-  async getBrokerDailyPnl(date: string, ticker: string): Promise<{
+  async getBrokerDailyPnl(date: string): Promise<{
     date: string
-    ticker: string
     realized_pnl: number
     commission: number
     net_pnl: number
     points: number
     unlinked_fill_count: number
   }> {
-    return this.request(`/broker/daily-pnl?date=${date}&ticker=${ticker}`)
+    return this.request(`/broker/daily-pnl?date=${date}`)
   }
 
   // Backfill - CSV Upload

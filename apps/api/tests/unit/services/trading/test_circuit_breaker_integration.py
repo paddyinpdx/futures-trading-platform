@@ -272,6 +272,113 @@ class TestCircuitBreakerIntegration:
         assert all(e.reason == "daily_loss_circuit_breaker" for e in result.exits)
 
     @pytest.mark.asyncio
+    async def test_cb_includes_carryover_trade_pnl(self, db):
+        """Carryover trades (opened yesterday, closed today) are included in DLL.
+
+        A carryover profit should offset today's losses. Without carryover,
+        -$600 exceeds $500 limit. With +$150 carryover, combined is -$450 → no trigger.
+        """
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        bt_run_id = uuid4()
+        await _insert_backtest_run(db, bt_run_id)
+
+        # Carryover trade: opened yesterday, closed today, +30pts * $5 = +$150
+        await _insert_trade(
+            db,
+            status="closed",
+            pnl_points=30.0,
+            opened_at=datetime(2026, 2, 9, 12, 0, tzinfo=PT),
+            closed_at=datetime(2026, 2, 10, 7, 30, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+
+        # Today's losses: -120pts * $5 = -$600
+        await _insert_trade(
+            db,
+            status="closed",
+            pnl_points=-120.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+
+        await _insert_trade(
+            db,
+            status="open",
+            entry_price=6000.0,
+            backtest_run_id=bt_run_id,
+        )
+
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6000.0,
+            time_context=tc,
+            daily_loss_limit=500.0,
+            backtest_run_id=bt_run_id,
+        )
+
+        # +$150 carryover + -$600 today = -$450, below $500 limit → NOT triggered
+        assert result.circuit_breaker_triggered is False
+
+    @pytest.mark.asyncio
+    async def test_cb_cross_ticker_losses_included(self, db):
+        """Cross-ticker losses are included in DLL calculation.
+
+        MNQ and MES losses combined should trigger the circuit breaker
+        even though each ticker alone is below the limit.
+        """
+        config = SystemConfig()
+        service = TradeMonitoringService(db, config)
+
+        bt_run_id = uuid4()
+        await _insert_backtest_run(db, bt_run_id)
+
+        # MNQ loss: -150pts * $2 = -$300
+        await _insert_trade(
+            db,
+            ticker="MNQ",
+            status="closed",
+            pnl_points=-150.0,
+            closed_at=datetime(2026, 2, 10, 8, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+
+        # MES loss: -50pts * $5 = -$250
+        await _insert_trade(
+            db,
+            status="closed",
+            pnl_points=-50.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+            backtest_run_id=bt_run_id,
+        )
+
+        # Open MES trade
+        await _insert_trade(
+            db,
+            status="open",
+            entry_price=6000.0,
+            backtest_run_id=bt_run_id,
+        )
+
+        tc = TimeContext(ticker="MES", current_time=datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+
+        result = await service.check_exits(
+            ticker="MES",
+            current_price=6000.0,
+            time_context=tc,
+            daily_loss_limit=500.0,
+            backtest_run_id=bt_run_id,
+        )
+
+        # -$300 (MNQ) + -$250 (MES) = -$550 > $500 limit → triggered
+        assert result.circuit_breaker_triggered is True
+        assert len(result.exits) == 1
+        assert result.exits[0].reason == "daily_loss_circuit_breaker"
+
+    @pytest.mark.asyncio
     async def test_cb_isolates_backtest_runs(self, db):
         """Losses from a different backtest run should NOT trigger the CB.
 

@@ -2773,6 +2773,7 @@ class TradeService:
                     if is_long
                     else entry_price + exit_settings.stop_loss.initial
                 )
+                sl["level"] = "Profile"
             elif exit_settings.stop_loss.price is not None:
                 # Already-resolved absolute price (e.g., from manual trades)
                 sl["price"] = exit_settings.stop_loss.price

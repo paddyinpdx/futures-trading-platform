@@ -374,28 +374,29 @@ class TestGetByDate:
             )
         )
 
-        results = await repo.get_by_date(date(2026, 2, 10), "MES")
+        results = await repo.get_by_date(date(2026, 2, 10))
         assert len(results) == 1
         assert results[0]["exec_id"] == "date-fill-1"
 
     @pytest.mark.asyncio
-    async def test_filters_by_ticker(self, db):
-        """get_by_date only returns fills for the requested ticker."""
+    async def test_returns_all_tickers(self, db):
+        """get_by_date returns fills for all tickers on the date."""
         repo = TradeExecutionIBKRRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
         await repo.upsert(_make_execution_data(exec_id="ticker-mes", ticker="MES", executed_at=ts))
         await repo.upsert(_make_execution_data(exec_id="ticker-mnq", ticker="MNQ", executed_at=ts))
 
-        results = await repo.get_by_date(date(2026, 2, 10), "MES")
-        assert len(results) == 1
-        assert results[0]["ticker"] == "MES"
+        results = await repo.get_by_date(date(2026, 2, 10))
+        assert len(results) == 2
+        tickers = {r["ticker"] for r in results}
+        assert tickers == {"MES", "MNQ"}
 
     @pytest.mark.asyncio
     async def test_returns_empty_for_date_with_no_fills(self, db):
         """get_by_date returns empty list when no fills exist for the date."""
         repo = TradeExecutionIBKRRepository(db)
-        results = await repo.get_by_date(date(2099, 1, 1), "MES")
+        results = await repo.get_by_date(date(2099, 1, 1))
         assert results == []
 
     @pytest.mark.asyncio
@@ -416,7 +417,7 @@ class TestGetByDate:
             )
         )
 
-        results = await repo.get_by_date(date(2026, 2, 10), "MES")
+        results = await repo.get_by_date(date(2026, 2, 10))
         assert len(results) == 2
         assert results[0]["exec_id"] == "order-1"
         assert results[1]["exec_id"] == "order-2"
@@ -429,11 +430,12 @@ class TestGetDailyPnl:
     async def test_returns_zeros_for_date_with_no_fills(self, db):
         """Date with no fills returns zero P&L and zero unlinked count."""
         repo = TradeExecutionIBKRRepository(db)
-        result = await repo.get_daily_pnl(date(2099, 1, 1), "MES")
+        result = await repo.get_daily_pnl(date(2099, 1, 1))
 
         assert result.realized_pnl == 0.0
         assert result.commission == 0.0
         assert result.net_pnl == 0.0
+        assert result.points == 0.0
         assert result.unlinked_fill_count == 0
 
     @pytest.mark.asyncio
@@ -461,7 +463,7 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.realized_pnl == 150.0
         assert result.commission == 5.0
         assert result.net_pnl == 145.0
@@ -480,12 +482,12 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.net_pnl == pytest.approx(191.75)
 
     @pytest.mark.asyncio
-    async def test_filters_by_ticker(self, db):
-        """Only fills matching the requested ticker are included."""
+    async def test_aggregates_all_tickers(self, db):
+        """Fills from all tickers are included in the P&L."""
         repo = TradeExecutionIBKRRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
@@ -510,9 +512,10 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
-        assert result.realized_pnl == 100.0
-        assert result.commission == 2.0
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
+        assert result.realized_pnl == 600.0
+        assert result.commission == 5.0
+        assert result.net_pnl == 595.0
 
     @pytest.mark.asyncio
     async def test_filters_by_date(self, db):
@@ -538,7 +541,7 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.realized_pnl == 100.0
 
     @pytest.mark.asyncio
@@ -557,7 +560,7 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.unlinked_fill_count == 2
 
     @pytest.mark.asyncio
@@ -589,7 +592,7 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.unlinked_fill_count == 1
 
     @pytest.mark.asyncio
@@ -609,12 +612,12 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.unlinked_fill_count == 0
 
     @pytest.mark.asyncio
-    async def test_unlinked_count_filtered_by_ticker(self, db):
-        """Unlinked fill count respects ticker filter."""
+    async def test_unlinked_count_includes_all_tickers(self, db):
+        """Unlinked fill count includes all tickers."""
         repo = TradeExecutionIBKRRepository(db)
         ts = datetime(2026, 2, 10, 15, 30, 0, tzinfo=timezone.utc)
 
@@ -625,8 +628,8 @@ class TestGetDailyPnl:
             _make_execution_data(exec_id="orphan-mnq", ticker="MNQ", trade_id=None, executed_at=ts)
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
-        assert result.unlinked_fill_count == 1
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
+        assert result.unlinked_fill_count == 2
 
     @pytest.mark.asyncio
     async def test_handles_negative_pnl(self, db):
@@ -653,7 +656,7 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.realized_pnl == -150.0
         assert result.commission == 10.0
         assert result.net_pnl == -160.0
@@ -671,7 +674,7 @@ class TestGetDailyPnl:
             )
         )
 
-        result = await repo.get_daily_pnl(date(2026, 2, 10), "MES")
+        result = await repo.get_daily_pnl(date(2026, 2, 10))
         assert result.realized_pnl == 0.0
         assert result.commission == 0.0
         assert result.net_pnl == 0.0

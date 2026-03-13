@@ -621,7 +621,9 @@ export function PositionCard({
                       </div>
                       {position.price_stop_loss != null && (
                         <div className='text-xs text-right'>
-                          {position.stop_level
+                          {position.stop_level === 'Profile'
+                            ? <span className='text-muted-foreground'>Profile</span>
+                            : position.stop_level
                             ? (
                               <span className='text-red-500'>
                                 {formatLevelDisplayName(position.stop_level)}
@@ -745,7 +747,9 @@ export function PositionCard({
                       </div>
                       {position.price_stop_loss != null && (
                         <div className='text-sm text-right'>
-                          {position.stop_level
+                          {position.stop_level === 'Profile'
+                            ? <span className='text-muted-foreground'>Profile</span>
+                            : position.stop_level
                             ? (
                               <span className='text-red-500'>
                                 {formatLevelDisplayName(position.stop_level)}

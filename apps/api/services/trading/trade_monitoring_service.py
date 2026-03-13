@@ -159,27 +159,20 @@ class TradeMonitoringService:
         # =================================================================
         # DAILY LOSS CIRCUIT BREAKER: Highest priority — close ALL trades
         # when combined daily P&L (realized + unrealized) exceeds limit.
-        # P&L baseline: only trades opened today. Carryover trades from
-        # previous days are excluded — their lifetime P&L would artificially
-        # buffer the daily loss calculation.
+        # Calendar day-based, cross-ticker: includes carryover trades.
         # =================================================================
         if daily_loss_limit is not None:
             today_start = current_timestamp.replace(hour=0, minute=0, second=0, microsecond=0)
 
-            # Get realized P&L excluding carryover trades
+            # Get realized P&L for all trades closed today (including carryover)
             realized_pnl = await self.repos.trades.get_daily_realized_pnl(
-                today_start, backtest_run_id, opened_after=today_start
+                today_start, backtest_run_id
             )
 
-            # Get only today's open trades for P&L calculation
-            todays_open_trades = await self.repos.trades.get_open_trades_by_ticker(
-                ticker=ticker, backtest_run_id=backtest_run_id, today_start=today_start
-            )
-
-            # Combined P&L: realized + unrealized + partial exits (today's trades only)
+            # Combined P&L: realized + unrealized for all open trades
             combined_pnl = await self.repos.trades.get_daily_combined_pnl(
                 today_start=today_start,
-                open_trades=todays_open_trades,
+                open_trades=open_trades,
                 current_price=current_price,
                 ticker=ticker,
                 realized_pnl=realized_pnl,

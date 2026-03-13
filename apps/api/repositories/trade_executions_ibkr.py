@@ -17,18 +17,20 @@ from .base import BaseRepository
 class BrokerDailyPnlResult:
     """Result of a daily P&L query."""
 
-    __slots__ = ("realized_pnl", "commission", "net_pnl", "unlinked_fill_count")
+    __slots__ = ("realized_pnl", "commission", "net_pnl", "points", "unlinked_fill_count")
 
     def __init__(
         self,
         realized_pnl: float,
         commission: float,
         net_pnl: float,
+        points: float,
         unlinked_fill_count: int,
     ) -> None:
         self.realized_pnl = realized_pnl
         self.commission = commission
         self.net_pnl = net_pnl
+        self.points = points
         self.unlinked_fill_count = unlinked_fill_count
 
 
@@ -165,8 +167,8 @@ class TradeExecutionIBKRRepository(BaseRepository):
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
-    async def get_by_date(self, target_date: date, ticker: str) -> list[TradeExecutionIBKRRow]:
-        """Get all executions for a date (in PT), filtered by ticker."""
+    async def get_by_date(self, target_date: date) -> list[TradeExecutionIBKRRow]:
+        """Get all executions for a date (in PT), all tickers."""
         rows = await self.fetch(
             f"""
             SELECT e.id, e.trade_id, e.exec_id, e.order_id, e.perm_id, e.acct_number,
@@ -177,11 +179,9 @@ class TradeExecutionIBKRRepository(BaseRepository):
             FROM trade_executions_ibkr e
             LEFT JOIN trades t ON e.trade_id = t.id
             WHERE DATE(e.executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
-              AND e.ticker = $2
             ORDER BY e.executed_at ASC
             """,
             target_date,
-            ticker,
         )
         return cast(list[TradeExecutionIBKRRow], rows)
 
@@ -206,33 +206,38 @@ class TradeExecutionIBKRRepository(BaseRepository):
             return {"vwap": float(row["vwap"]), "total_qty": float(row["total_qty"])}
         return None
 
-    async def get_daily_pnl(self, target_date: date, ticker: str) -> BrokerDailyPnlResult:
-        """Sum realized_pnl and commission for a date (in PT) and ticker."""
-        row = await self.fetchrow(
+    async def get_daily_pnl(self, target_date: date) -> BrokerDailyPnlResult:
+        """Sum realized_pnl and commission for a date (in PT), all tickers."""
+        from utils.instruments import get_contract_multiplier
+
+        # Per-ticker aggregates for correct points computation across mixed tickers
+        rows = await self.fetch(
             f"""
-            SELECT
-                COALESCE(SUM(realized_pnl), 0) as realized_pnl,
-                COALESCE(SUM(commission), 0) as commission
+            SELECT ticker,
+                   COALESCE(SUM(realized_pnl), 0) as realized_pnl,
+                   COALESCE(SUM(commission), 0) as commission
             FROM trade_executions_ibkr
             WHERE DATE(executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
-              AND ticker = $2
+            GROUP BY ticker
             """,
             target_date,
-            ticker,
         )
-        realized = float(row["realized_pnl"]) if row else 0.0
-        commission = float(row["commission"]) if row else 0.0
+        realized = sum(float(r["realized_pnl"]) for r in rows)
+        commission = sum(float(r["commission"]) for r in rows)
+        points = 0.0
+        for r in rows:
+            net = float(r["realized_pnl"]) - float(r["commission"])
+            mult = get_contract_multiplier(r["ticker"])
+            points += net / mult if mult else 0.0
 
         unlinked = await self.fetchrow(
             f"""
             SELECT COUNT(*) as cnt
             FROM trade_executions_ibkr
             WHERE DATE(executed_at AT TIME ZONE '{TIMEZONE_PT}') = $1
-              AND ticker = $2
               AND trade_id IS NULL
             """,
             target_date,
-            ticker,
         )
         unlinked_count = int(unlinked["cnt"]) if unlinked else 0
 
@@ -240,6 +245,7 @@ class TradeExecutionIBKRRepository(BaseRepository):
             realized_pnl=realized,
             commission=commission,
             net_pnl=realized - commission,
+            points=round(points, 2),
             unlinked_fill_count=unlinked_count,
         )
 

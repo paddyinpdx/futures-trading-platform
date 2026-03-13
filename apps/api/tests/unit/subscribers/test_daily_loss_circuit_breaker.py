@@ -427,6 +427,111 @@ class TestDailyLossCircuitBreakerPassThrough:
     @pytest.mark.asyncio
     @patch(_BUILD_PAIRS)
     @patch(_EVENT_BUS)
+    async def test_carryover_trade_included_in_dll(self, mock_bus, mock_pairs, db):
+        """Carryover trades (opened yesterday, closed today) ARE counted in DLL.
+
+        DLL is calendar day-based: any trade closed today counts, regardless of
+        when it was opened. A carryover trade with +$200 profit closed today
+        offsets today's -$500 loss → combined -$300 < -$400 limit → no trigger.
+        """
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
+        mock_pairs.return_value = {("REV", "MES")}
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # Carryover trade: opened yesterday, closed today with profit
+        # +40pts * 5 = +$200
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=40.0,
+            opened_at=datetime(2026, 2, 9, 12, 0, tzinfo=PT),
+            closed_at=datetime(2026, 2, 10, 7, 30, tzinfo=PT),
+        )
+
+        # Today's losing trade: -100pts * 5 = -$500
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-100.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
+        )
+
+        result = await subscriber.handle(event)
+
+        # +$200 carryover + -$500 today = -$300, below $400 limit → NOT triggered
+        assert "daily_loss_limit_reached" not in result.get("reason", "")
+
+    @pytest.mark.asyncio
+    @patch(_BUILD_PAIRS)
+    @patch(_EVENT_BUS)
+    async def test_cross_ticker_losses_counted_in_dll(self, mock_bus, mock_pairs, db):
+        """Cross-ticker losses are counted in DLL.
+
+        DLL is cross-ticker: MNQ losses count when evaluating an MES alert.
+        MNQ loss -40pts * 2 (MNQ multiplier) = -$80, MES loss -60pts * 5 = -$300.
+        Combined: -$380. Below $400 limit → no trigger.
+
+        But if MNQ loss were bigger: -100pts * 2 = -$200 + MES -60pts * 5 = -$300
+        → combined -$500 > -$400 → trigger.
+        """
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        settings = make_profile_settings(daily_loss_limit=400.0)
+        profile_svc = make_profile_config_service(settings)
+        mock_pairs.return_value = {("REV", "MES")}
+        mock_bus.return_value.publish = AsyncMock()
+
+        alert_id, _ = await insert_alert_and_qualification(db)
+
+        # MNQ loss: -100pts * 2 = -$200
+        await insert_test_trade(
+            db,
+            ticker="MNQ",
+            status="closed",
+            pnl_points=-100.0,
+            closed_at=datetime(2026, 2, 10, 8, 30, tzinfo=PT),
+        )
+
+        # MES loss: -60pts * 5 = -$300
+        await insert_test_trade(
+            db,
+            status="closed",
+            pnl_points=-60.0,
+            closed_at=datetime(2026, 2, 10, 9, 0, tzinfo=PT),
+        )
+
+        tc = _make_time_context(datetime(2026, 2, 10, 10, 30, tzinfo=PT))
+        event = _make_event(alert_id=alert_id, time_context=tc)
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: profile_svc,
+            get_price_provider=lambda: None,
+        )
+
+        result = await subscriber.handle(event)
+
+        # -$200 (MNQ) + -$300 (MES) = -$500 > -$400 limit → triggered
+        assert result["action"] == "disqualified"
+        assert result["reason"] == "daily_loss_limit_reached"
+
+    @pytest.mark.asyncio
+    @patch(_BUILD_PAIRS)
+    @patch(_EVENT_BUS)
     async def test_yesterday_losses_not_counted(self, mock_bus, mock_pairs, db):
         """Losses from yesterday should NOT count toward today's circuit breaker.
 

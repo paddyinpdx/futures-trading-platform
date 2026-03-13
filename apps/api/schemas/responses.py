@@ -663,7 +663,6 @@ class BrokerExecutionsResponse(BaseModel):
     """Response from GET /broker/executions."""
 
     date: str = Field(description="Date (YYYY-MM-DD)")
-    ticker: str = Field(description="Ticker filter")
     executions: list[TradeExecutionItem] = Field(description="All IBKR fills for the day")
     count: int = Field(description="Number of executions")
 
@@ -679,7 +678,6 @@ class BrokerDailyPnlResponse(BaseModel):
     """Response from GET /broker/daily-pnl."""
 
     date: str = Field(description="Date (YYYY-MM-DD)")
-    ticker: str = Field(description="Ticker filter")
     realized_pnl: float = Field(description="Total realized P&L from IBKR fills")
     commission: float = Field(description="Total commission paid")
     net_pnl: float = Field(description="Realized P&L minus commission")

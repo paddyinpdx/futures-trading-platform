@@ -53,7 +53,6 @@ interface IBKRExecutionsDialogProps {
   isOpen: boolean
   onClose: () => void
   date: string
-  ticker: string
 }
 
 function formatTime(timestamp: string): string {
@@ -87,14 +86,14 @@ function isEntryFill(ex: IBKRExecution): boolean {
   return isLong ? ex.side === 'BOT' : ex.side === 'SLD'
 }
 
-export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExecutionsDialogProps) {
+export function IBKRExecutionsDialog({ isOpen, onClose, date }: IBKRExecutionsDialogProps) {
   const [executions, setExecutions] = useState<IBKRExecution[]>([])
   const [openPosition, setOpenPosition] = useState<OpenPositionData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!isOpen || !date || !ticker) return
+    if (!isOpen || !date) return
 
     let cancelled = false
 
@@ -103,9 +102,9 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
       setError(null)
       try {
         // Sync latest fills, then fetch today's fills and open position in parallel
-        await api.syncBrokerExecutions(ticker).catch(() => {})
+        await api.syncBrokerExecutions().catch(() => {})
         const [execResponse, posResponse] = await Promise.all([
-          api.getBrokerExecutions(date, ticker),
+          api.getBrokerExecutions(date),
           api.getOpenPositionFills().catch(() => null),
         ])
         if (!cancelled) {
@@ -135,7 +134,7 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date, ticker }: IBKRExec
     return () => {
       cancelled = true
     }
-  }, [isOpen, date, ticker])
+  }, [isOpen, date])
 
   const totalCommission = executions.reduce(
     (sum, ex) => sum + (ex.commission ?? 0),

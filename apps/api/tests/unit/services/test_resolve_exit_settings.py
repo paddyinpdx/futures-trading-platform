@@ -66,6 +66,7 @@ class TestResolveExitSettingsFromConfig:
         assert "stop_loss" in result
         # bullish: price = entry_price - initial = 100.0 - 10.0 = 90.0
         assert result["stop_loss"]["price"] == 90.0
+        assert result["stop_loss"]["level"] == "Profile"
 
     def test_typed_exit_settings_stop_loss_bearish(self, resolver):
         """Test typed ExitSettings with stop loss for bearish trade."""
@@ -79,6 +80,7 @@ class TestResolveExitSettingsFromConfig:
         assert "stop_loss" in result
         # bearish: price = entry_price + initial = 100.0 + 10.0 = 110.0
         assert result["stop_loss"]["price"] == 110.0
+        assert result["stop_loss"]["level"] == "Profile"
 
     def test_typed_exit_settings_with_take_profit(self, resolver):
         """Test typed ExitSettings with take_profit settings (passed through)."""
@@ -169,6 +171,7 @@ class TestResolveExitSettingsFromConfig:
         assert result is not None
         # bullish: price = 100.0 - 10.0 = 90.0
         assert result["stop_loss"]["price"] == 90.0
+        assert result["stop_loss"]["level"] == "Profile"
 
     def test_dict_with_take_profit(self, resolver):
         """Test raw dict with take_profit (passed through as-is)."""

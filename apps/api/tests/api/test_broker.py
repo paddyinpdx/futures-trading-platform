@@ -153,38 +153,27 @@ class TestTradeExecutionsEndpoint:
 
 
 class TestBrokerExecutionsEndpoint:
-    """Tests for GET /broker/executions?date=...&ticker=..."""
+    """Tests for GET /broker/executions?date=..."""
 
     @pytest.mark.asyncio
     async def test_returns_empty_for_date_with_no_fills(self, client):
         """Date with no fills returns empty list and count=0."""
         response = await client.get(
             "broker/executions",
-            params={"date": "2099-01-01", "ticker": "MES"},
+            params={"date": "2099-01-01"},
         )
         assert response.status_code == 200
 
         data = response.json()
         assert data["date"] == "2099-01-01"
-        assert data["ticker"] == "MES"
         assert data["executions"] == []
         assert data["count"] == 0
-
-    @pytest.mark.asyncio
-    async def test_missing_ticker_returns_422(self, client):
-        """Missing required ticker param returns validation error."""
-        response = await client.get(
-            "broker/executions",
-            params={"date": "2026-02-10"},
-        )
-        assert response.status_code == 422
 
     @pytest.mark.asyncio
     async def test_missing_date_returns_422(self, client):
         """Missing required date param returns validation error."""
         response = await client.get(
             "broker/executions",
-            params={"ticker": "MES"},
         )
         assert response.status_code == 422
 
@@ -218,7 +207,7 @@ class TestBrokerExecutionsEndpoint:
         try:
             response = await client.get(
                 "broker/executions",
-                params={"date": "2026-02-10", "ticker": "MES"},
+                params={"date": "2026-02-10"},
             )
             assert response.status_code == 200
 
@@ -237,65 +226,16 @@ class TestBrokerExecutionsEndpoint:
             await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
 
     @pytest.mark.asyncio
-    async def test_filters_by_ticker(self, client, db_pool):
-        """Fills for a different ticker are not returned."""
-        exec_id_mes = f"ticker-mes-{uuid4().hex[:8]}"
-        exec_id_mnq = f"ticker-mnq-{uuid4().hex[:8]}"
-        ts = datetime(2026, 2, 10, 16, 0, 0, tzinfo=timezone.utc)
-
-        for exec_id, ticker in [(exec_id_mes, "MES"), (exec_id_mnq, "MNQ")]:
-            await db_pool.execute(
-                """
-                INSERT INTO trade_executions_ibkr (
-                    exec_id, order_id, perm_id, acct_number,
-                    ticker, side, quantity, price, avg_price, cum_qty,
-                    exchange, executed_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-                """,
-                exec_id,
-                400,
-                500,
-                "DU12345",
-                ticker,
-                "BUY",
-                Decimal("1.00"),
-                Decimal("6000.0000"),
-                Decimal("6000.0000"),
-                Decimal("1.00"),
-                "CME",
-                ts,
-            )
-
-        try:
-            response = await client.get(
-                "broker/executions",
-                params={"date": "2026-02-10", "ticker": "MES"},
-            )
-            assert response.status_code == 200
-
-            data = response.json()
-            tickers_returned = {ex["ticker"] for ex in data["executions"]}
-            assert "MNQ" not in tickers_returned, (
-                "Should not return MNQ fills when filtering for MES"
-            )
-        finally:
-            await db_pool.execute(
-                "DELETE FROM trade_executions_ibkr WHERE exec_id = ANY($1::text[])",
-                [exec_id_mes, exec_id_mnq],
-            )
-
-    @pytest.mark.asyncio
     async def test_response_structure(self, client):
         """Response has the expected wrapper fields."""
         response = await client.get(
             "broker/executions",
-            params={"date": "2026-02-10", "ticker": "MES"},
+            params={"date": "2026-02-10"},
         )
         assert response.status_code == 200
 
         data = response.json()
         assert "date" in data
-        assert "ticker" in data
         assert "executions" in data
         assert "count" in data
         assert isinstance(data["executions"], list)
@@ -332,7 +272,7 @@ class TestBrokerExecutionsEndpoint:
         try:
             response = await client.get(
                 "broker/executions",
-                params={"date": "2026-02-10", "ticker": "MES"},
+                params={"date": "2026-02-10"},
             )
             assert response.status_code == 200
 
@@ -352,13 +292,12 @@ class TestBrokerDailyPnlEndpoint:
         """Date with no fills returns zero P&L."""
         response = await client.get(
             "broker/daily-pnl",
-            params={"date": "2099-01-01", "ticker": "MES"},
+            params={"date": "2099-01-01"},
         )
         assert response.status_code == 200
 
         data = response.json()
         assert data["date"] == "2099-01-01"
-        assert data["ticker"] == "MES"
         assert data["realized_pnl"] == 0.0
         assert data["commission"] == 0.0
         assert data["net_pnl"] == 0.0
@@ -366,20 +305,10 @@ class TestBrokerDailyPnlEndpoint:
         assert data["unlinked_fill_count"] == 0
 
     @pytest.mark.asyncio
-    async def test_missing_ticker_returns_422(self, client):
-        """Missing required ticker param returns validation error."""
-        response = await client.get(
-            "broker/daily-pnl",
-            params={"date": "2026-02-10"},
-        )
-        assert response.status_code == 422
-
-    @pytest.mark.asyncio
     async def test_missing_date_returns_422(self, client):
         """Missing required date param returns validation error."""
         response = await client.get(
             "broker/daily-pnl",
-            params={"ticker": "MES"},
         )
         assert response.status_code == 422
 
@@ -388,13 +317,12 @@ class TestBrokerDailyPnlEndpoint:
         """Response has all expected fields with correct types."""
         response = await client.get(
             "broker/daily-pnl",
-            params={"date": "2026-02-10", "ticker": "MES"},
+            params={"date": "2026-02-10"},
         )
         assert response.status_code == 200
 
         data = response.json()
         assert "date" in data
-        assert "ticker" in data
         assert "realized_pnl" in data
         assert "commission" in data
         assert "net_pnl" in data
@@ -461,7 +389,7 @@ class TestBrokerDailyPnlEndpoint:
         try:
             response = await client.get(
                 "broker/daily-pnl",
-                params={"date": "2026-02-10", "ticker": "MES"},
+                params={"date": "2026-02-10"},
             )
             assert response.status_code == 200
 
@@ -511,7 +439,7 @@ class TestBrokerDailyPnlEndpoint:
         try:
             response = await client.get(
                 "broker/daily-pnl",
-                params={"date": "2026-02-10", "ticker": "MES"},
+                params={"date": "2026-02-10"},
             )
             assert response.status_code == 200
 
@@ -529,7 +457,7 @@ class TestBrokerDailyPnlEndpoint:
         # Get baseline unlinked count on a far-future date (no existing data)
         baseline_resp = await client.get(
             "broker/daily-pnl",
-            params={"date": "2098-06-15", "ticker": "MES"},
+            params={"date": "2098-06-15"},
         )
         assert baseline_resp.status_code == 200
         baseline_count = baseline_resp.json()["unlinked_fill_count"]
@@ -564,7 +492,7 @@ class TestBrokerDailyPnlEndpoint:
         try:
             response = await client.get(
                 "broker/daily-pnl",
-                params={"date": "2098-06-15", "ticker": "MES"},
+                params={"date": "2098-06-15"},
             )
             assert response.status_code == 200
             assert response.json()["unlinked_fill_count"] == 0, (
@@ -572,51 +500,3 @@ class TestBrokerDailyPnlEndpoint:
             )
         finally:
             await db_pool.execute("DELETE FROM trade_executions_ibkr WHERE exec_id = $1", exec_id)
-
-    @pytest.mark.asyncio
-    async def test_filters_by_ticker(self, client, db_pool):
-        """Only fills for the requested ticker are included in P&L."""
-        exec_id_mes = f"ticker-pnl-mes-{uuid4().hex[:8]}"
-        exec_id_mnq = f"ticker-pnl-mnq-{uuid4().hex[:8]}"
-        ts = datetime(2026, 2, 10, 18, 0, 0, tzinfo=timezone.utc)
-
-        for exec_id, ticker, pnl in [(exec_id_mes, "MES", 100.0), (exec_id_mnq, "MNQ", 999.0)]:
-            await db_pool.execute(
-                """
-                INSERT INTO trade_executions_ibkr (
-                    exec_id, order_id, perm_id, acct_number,
-                    ticker, side, quantity, price, avg_price, cum_qty,
-                    exchange, realized_pnl, commission, executed_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-                """,
-                exec_id,
-                100,
-                200,
-                "DU12345",
-                ticker,
-                "SELL",
-                Decimal("1.00"),
-                Decimal("6000.0000"),
-                Decimal("6000.0000"),
-                Decimal("1.00"),
-                "CME",
-                Decimal(str(pnl)),
-                Decimal("2.0000"),
-                ts,
-            )
-
-        try:
-            response = await client.get(
-                "broker/daily-pnl",
-                params={"date": "2026-02-10", "ticker": "MES"},
-            )
-            assert response.status_code == 200
-
-            data = response.json()
-            # Should NOT include MNQ's 999.0 pnl
-            assert data["realized_pnl"] < 999.0
-        finally:
-            await db_pool.execute(
-                "DELETE FROM trade_executions_ibkr WHERE exec_id = ANY($1::text[])",
-                [exec_id_mes, exec_id_mnq],
-            )
