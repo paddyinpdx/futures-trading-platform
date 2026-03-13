@@ -515,20 +515,14 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
               </div>
             )}
             <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
-              {displayedClosedPositions.map((position) => {
-                const opened = new Date(position.opened_at)
-                const openedDate = `${opened.getFullYear()}-${
-                  String(opened.getMonth() + 1).padStart(2, '0')
-                }-${String(opened.getDate()).padStart(2, '0')}`
-                return (
-                  <PositionCard
-                    key={position.id}
-                    position={position}
-                    isClosed={true}
-                    isCarriedOver={openedDate !== globalDate}
-                  />
-                )
-              })}
+              {displayedClosedPositions.map((position) => (
+                <PositionCard
+                  key={position.id}
+                  position={position}
+                  isClosed={true}
+                  isCarriedOver={position.is_carried_over ?? false}
+                />
+              ))}
             </div>
           </div>
         )

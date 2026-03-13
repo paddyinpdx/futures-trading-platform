@@ -78,6 +78,8 @@ export interface Position {
   // EMA exit info (from /trades/open)
   ema_level?: number | null
   ema_exit_enabled?: boolean
+  // Server-computed carry-over flag (trade opened on a prior trading day)
+  is_carried_over?: boolean
 }
 
 export interface PositionsPnL {

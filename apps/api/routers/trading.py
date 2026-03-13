@@ -659,31 +659,29 @@ async def get_closed_trades(
     all_ids = trade_ids + carried_ids + carried_in_ids
     exits_by_trade = await repos.trades.get_exits_for_trades(all_ids)
 
-    trades = []
-    for trade in closed_trades:
-        # Get exits first so we can pass them to transform for correct points summation
+    def _build_closed_result(trade: TradeRowWithContext) -> dict[str, object]:
         exits = exits_by_trade.get(trade["id"], [])
         result = transform_closed_position(trade, exits)
-
-        # Add exits breakdown to response if this was a trade with partial exits
         if exits:
             result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
             ticker = trade.get("ticker", "")
             mult = get_contract_multiplier(ticker) if ticker else 1
             result["exits"] = [transform_partial_exit(e, mult) for e in exits]
+        return result
 
+    trades = []
+    for trade in closed_trades:
+        result = _build_closed_result(trade)
+        # Server-computed carry-over flag: opened before this day's start
+        opened_at = trade.get("opened_at")
+        result["is_carried_over"] = opened_at is not None and opened_at < ctx.day_start
         trades.append(result)
 
     # Transform carried-over trades (opened this date, closed on a later date)
     carried_over = []
     for trade in closed_carried_over:
-        exits = exits_by_trade.get(trade["id"], [])
-        result = transform_closed_position(trade, exits)
-        if exits:
-            result["initial_quantity"] = trade.get("initial_quantity") or trade.get("quantity", 1)
-            ticker = trade.get("ticker", "")
-            mult = get_contract_multiplier(ticker) if ticker else 1
-            result["exits"] = [transform_partial_exit(e, mult) for e in exits]
+        result = _build_closed_result(trade)
+        result["is_carried_over"] = True
         carried_over.append(result)
 
     # Combine: trades opened today that are still open + trades carried in from prior days

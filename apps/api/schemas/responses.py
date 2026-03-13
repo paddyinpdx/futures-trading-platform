@@ -1308,6 +1308,12 @@ class ClosedPosition(BaseModel):
         default=None, description="Trade mode: live, paper, or sim"
     )
 
+    # Carry-over flag (server-computed: trade opened before the viewed day's start)
+    is_carried_over: Optional[bool] = Field(
+        default=None,
+        description="True if trade was opened on a prior trading day but closed on the viewed day",
+    )
+
     class Config:
         extra = "forbid"
 

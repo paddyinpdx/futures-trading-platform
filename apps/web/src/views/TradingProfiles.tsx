@@ -628,52 +628,59 @@ export function TradingProfiles() {
                 </p>
                 <div className='space-y-3'>
                   {/* Level Congestion */}
-                  <div className='flex items-center gap-3 min-h-[32px]'>
-                    <input
-                      type='checkbox'
-                      checked={editedSettings.qualification?.gates?.level_congestion?.enabled
-                        ?? false}
-                      onChange={(e) =>
-                        updateQualification({
-                          gates: {
-                            ...editedSettings.qualification?.gates,
-                            level_congestion: {
-                              ...editedSettings.qualification?.gates?.level_congestion,
-                              enabled: e.target.checked,
+                  <div className='space-y-2'>
+                    <div className='flex items-center gap-3 min-h-[32px]'>
+                      <input
+                        type='checkbox'
+                        checked={editedSettings.qualification?.gates?.level_congestion?.enabled
+                          ?? false}
+                        onChange={(e) =>
+                          updateQualification({
+                            gates: {
+                              ...editedSettings.qualification?.gates,
+                              level_congestion: {
+                                ...editedSettings.qualification?.gates?.level_congestion,
+                                enabled: e.target.checked,
+                              },
                             },
-                          },
-                        })}
-                      className='h-4 w-4'
-                    />
-                    <Label
-                      path='qualification.gates.level_congestion'
-                      className='text-sm font-medium text-white w-40'
-                    >
-                      Level Congestion
-                    </Label>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className='cursor-help shrink-0 inline-flex'>
-                            <Info size={14} className='text-blue-400' />
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                          <p className='font-medium mb-1'>Level Congestion Gate</p>
-                          <p>
-                            Blocks trades when significant structural levels (daily MAs, prior RTH
-                            high/low, settlement, FVG zones) are clustered nearby in the opposing
-                            direction. Uses a 4-tier system: Tier 1/2 levels block individually
-                            within congestion distance; Tier 3/4 levels block only when 2+ cluster
-                            within cluster distance. Disabled by default.
-                          </p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
+                          })}
+                        className='h-4 w-4'
+                      />
+                      <Label
+                        path='qualification.gates.level_congestion'
+                        className='text-sm font-medium text-white'
+                      >
+                        Level Congestion
+                      </Label>
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className='cursor-help shrink-0 inline-flex'>
+                              <Info size={14} className='text-blue-400' />
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                            <p className='font-medium mb-1'>Level Congestion Gate</p>
+                            <p>
+                              Blocks trades when significant structural levels (daily MAs, prior RTH
+                              high/low, settlement, FVG zones) are clustered nearby in the opposing
+                              direction. Uses a 4-tier system: Tier 1/2 levels block individually
+                              within congestion distance; Tier 3/4 levels block only when 2+ cluster
+                              within cluster distance. Disabled by default.
+                            </p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    </div>
                     {editedSettings.qualification?.gates?.level_congestion?.enabled && (
-                      <div className='flex items-center gap-3 text-sm'>
-                        <label className='flex items-center gap-1.5'>
-                          <span className='text-muted-foreground'>Congestion dist:</span>
+                      <>
+                        <div className='flex items-center gap-1.5 text-sm pl-7'>
+                          <Label
+                            path='qualification.gates.level_congestion.congestion_distance'
+                            className='text-sm text-white'
+                          >
+                            Congestion dist:
+                          </Label>
                           <input
                             type='number'
                             value={editedSettings.qualification?.gates?.level_congestion
@@ -696,9 +703,14 @@ export function TradingProfiles() {
                             min='0.1'
                             step='0.5'
                           />
-                        </label>
-                        <label className='flex items-center gap-1.5'>
-                          <span className='text-muted-foreground'>Cluster dist:</span>
+                        </div>
+                        <div className='flex items-center gap-1.5 text-sm pl-7'>
+                          <Label
+                            path='qualification.gates.level_congestion.cluster_distance'
+                            className='text-sm text-white'
+                          >
+                            Cluster dist:
+                          </Label>
                           <input
                             type='number'
                             value={editedSettings.qualification?.gates?.level_congestion
@@ -721,101 +733,110 @@ export function TradingProfiles() {
                             min='0.1'
                             step='0.5'
                           />
-                        </label>
-                      </div>
-                    )}
-                    {editedSettings.qualification?.gates?.level_congestion?.enabled && (
-                      <div className='flex items-center gap-3 text-sm ml-[calc(1rem+16px+0.75rem)]'>
-                        <input
-                          type='checkbox'
-                          checked={editedSettings.qualification?.gates?.level_congestion
-                            ?.cross_ticker?.enabled ?? false}
-                          onChange={(e) => {
-                            const siblingTicker = editedSettings.position?.ticker === 'MNQ'
-                              ? 'MES'
-                              : 'MNQ'
-                            updateQualification({
-                              gates: {
-                                ...editedSettings.qualification?.gates,
-                                level_congestion: {
-                                  ...editedSettings.qualification?.gates?.level_congestion,
-                                  enabled: editedSettings.qualification?.gates?.level_congestion
-                                    ?.enabled ?? false,
-                                  cross_ticker: {
-                                    enabled: e.target.checked,
-                                    ticker: siblingTicker,
-                                    weight: editedSettings.qualification?.gates?.level_congestion
-                                      ?.cross_ticker?.weight ?? 0.5,
-                                  },
-                                },
-                              },
-                            })
-                          }}
-                          className='h-4 w-4'
-                        />
-                        <span className='text-sm text-white'>Cross-ticker levels</span>
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className='cursor-help shrink-0 inline-flex'>
-                                <Info size={14} className='text-blue-400' />
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
-                              <p className='font-medium mb-1'>Cross-Ticker Levels</p>
-                              <p>
-                                Include structural levels from the sibling instrument
-                                ({editedSettings.position?.ticker === 'MNQ' ? 'MES' : 'MNQ'}) in the
-                                congestion check. Sibling levels are converted to the traded
-                                ticker's price space using the real-time price ratio.
-                              </p>
-                              <p className='mt-1'>
-                                <strong>Weight</strong>{' '}
-                                controls how much cross-ticker levels count. At 0.50, a cross-ticker
-                                level must be twice as close as a native level to block. At 1.00,
-                                they are treated identically. Lower = more muting.
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                        {editedSettings.qualification?.gates?.level_congestion?.cross_ticker
-                          ?.enabled && (
-                          <label className='flex items-center gap-1.5'>
-                            <span className='text-muted-foreground'>Weight:</span>
-                            <input
-                              type='number'
-                              value={editedSettings.qualification?.gates?.level_congestion
-                                ?.cross_ticker?.weight ?? 0.5}
-                              onChange={(e) => {
-                                const val = e.target.value ? parseFloat(e.target.value) : 0.5
-                                updateQualification({
-                                  gates: {
-                                    ...editedSettings.qualification?.gates,
-                                    level_congestion: {
-                                      ...editedSettings.qualification?.gates?.level_congestion,
-                                      enabled: editedSettings.qualification?.gates?.level_congestion
-                                        ?.enabled ?? false,
-                                      cross_ticker: {
-                                        enabled:
-                                          editedSettings.qualification?.gates?.level_congestion
-                                            ?.cross_ticker?.enabled ?? false,
-                                        ticker:
-                                          editedSettings.qualification?.gates?.level_congestion
-                                            ?.cross_ticker?.ticker ?? '',
-                                        weight: val,
-                                      },
+                        </div>
+                        <div className='flex items-center gap-3 text-sm pl-7'>
+                          <input
+                            type='checkbox'
+                            checked={editedSettings.qualification?.gates?.level_congestion
+                              ?.cross_ticker?.enabled ?? false}
+                            onChange={(e) => {
+                              const siblingTicker = editedSettings.position?.ticker === 'MNQ'
+                                ? 'MES'
+                                : 'MNQ'
+                              updateQualification({
+                                gates: {
+                                  ...editedSettings.qualification?.gates,
+                                  level_congestion: {
+                                    ...editedSettings.qualification?.gates?.level_congestion,
+                                    enabled: editedSettings.qualification?.gates?.level_congestion
+                                      ?.enabled ?? false,
+                                    cross_ticker: {
+                                      enabled: e.target.checked,
+                                      ticker: siblingTicker,
+                                      weight: editedSettings.qualification?.gates?.level_congestion
+                                        ?.cross_ticker?.weight ?? 0.5,
                                     },
                                   },
-                                })
-                              }}
-                              className='w-16 px-2 py-1 border rounded bg-background text-sm'
-                              min='0.05'
-                              max='1'
-                              step='0.05'
-                            />
-                          </label>
-                        )}
-                      </div>
+                                },
+                              })
+                            }}
+                            className='h-4 w-4'
+                          />
+                          <Label
+                            path='qualification.gates.level_congestion.cross_ticker'
+                            className='text-sm text-white'
+                          >
+                            Use cross-ticker levels
+                          </Label>
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className='cursor-help shrink-0 inline-flex'>
+                                  <Info size={14} className='text-blue-400' />
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent className='bg-blue-600 text-white border-blue-600 max-w-sm'>
+                                <p className='font-medium mb-1'>Cross-Ticker Levels</p>
+                                <p>
+                                  Include structural levels from the sibling instrument
+                                  ({editedSettings.position?.ticker === 'MNQ' ? 'MES' : 'MNQ'}) in
+                                  the congestion check. Sibling levels are converted to the traded
+                                  ticker's price space using the real-time price ratio.
+                                </p>
+                                <p className='mt-1'>
+                                  <strong>Weight</strong>{' '}
+                                  controls how much cross-ticker levels count. At 0.50, a
+                                  cross-ticker level must be twice as close as a native level to
+                                  block. At 1.00, they are treated identically. Lower = more muting.
+                                </p>
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                          {editedSettings.qualification?.gates?.level_congestion?.cross_ticker
+                            ?.enabled && (
+                            <label className='flex items-center gap-1.5'>
+                              <Label
+                                path='qualification.gates.level_congestion.cross_ticker.weight'
+                                className='text-sm text-white'
+                              >
+                                Weight:
+                              </Label>
+                              <input
+                                type='number'
+                                value={editedSettings.qualification?.gates?.level_congestion
+                                  ?.cross_ticker?.weight ?? 0.5}
+                                onChange={(e) => {
+                                  const val = e.target.value ? parseFloat(e.target.value) : 0.5
+                                  updateQualification({
+                                    gates: {
+                                      ...editedSettings.qualification?.gates,
+                                      level_congestion: {
+                                        ...editedSettings.qualification?.gates?.level_congestion,
+                                        enabled:
+                                          editedSettings.qualification?.gates?.level_congestion
+                                            ?.enabled ?? false,
+                                        cross_ticker: {
+                                          enabled:
+                                            editedSettings.qualification?.gates?.level_congestion
+                                              ?.cross_ticker?.enabled ?? false,
+                                          ticker:
+                                            editedSettings.qualification?.gates?.level_congestion
+                                              ?.cross_ticker?.ticker ?? '',
+                                          weight: val,
+                                        },
+                                      },
+                                    },
+                                  })
+                                }}
+                                className='w-16 px-2 py-1 border rounded bg-background text-sm'
+                                min='0.05'
+                                max='1'
+                                step='0.05'
+                              />
+                            </label>
+                          )}
+                        </div>
+                      </>
                     )}
                   </div>
 
@@ -838,7 +859,7 @@ export function TradingProfiles() {
                     />
                     <Label
                       path='qualification.gates.opposing_conviction'
-                      className='text-sm font-medium text-white w-40'
+                      className='text-sm font-medium text-white'
                     >
                       Opposing Conviction
                     </Label>
@@ -884,7 +905,7 @@ export function TradingProfiles() {
                     />
                     <Label
                       path='qualification.gates.consecutive_loss_pause'
-                      className='text-sm font-medium text-white w-40'
+                      className='text-sm font-medium text-white'
                     >
                       Loss Pause
                     </Label>
@@ -977,8 +998,8 @@ export function TradingProfiles() {
                     ] as const).map(([key, label]) => {
                       const windows = getWindows(key)
                       return (
-                        <div key={key} className='space-y-1'>
-                          <div className='flex items-center gap-[14px] text-sm'>
+                        <div key={key} className='space-y-2'>
+                          <div className='flex items-center gap-3 text-sm'>
                             <input
                               type='checkbox'
                               checked={getAlertTypeEnabled(key)}
@@ -1000,13 +1021,13 @@ export function TradingProfiles() {
                             )}
                           </div>
                           {windows.map((w, i) => (
-                            <div key={i} className='flex items-center gap-2 ml-8 text-sm'>
+                            <div key={i} className='flex items-center gap-1.5 text-sm pl-7'>
                               <input
                                 type='checkbox'
                                 checked={w.enabled ?? true}
                                 onChange={(e) =>
                                   updateWindow(key, i, { enabled: e.target.checked })}
-                                className='h-3.5 w-3.5'
+                                className='h-4 w-4'
                                 title='Enable/disable this window'
                               />
                               <input
@@ -1014,30 +1035,30 @@ export function TradingProfiles() {
                                 value={w.start}
                                 onChange={(e) =>
                                   updateWindow(key, i, { start: e.target.value })}
-                                className='px-1.5 py-0.5 border rounded bg-background text-xs w-[90px]'
+                                className='px-2 py-1 border rounded bg-background text-sm w-[90px]'
                               />
-                              <span className='text-muted-foreground text-xs'>to</span>
+                              <span className='text-muted-foreground'>to</span>
                               <input
                                 type='time'
                                 value={w.end}
                                 onChange={(e) => updateWindow(key, i, { end: e.target.value })}
-                                className='px-1.5 py-0.5 border rounded bg-background text-xs w-[90px]'
+                                className='px-2 py-1 border rounded bg-background text-sm w-[90px]'
                               />
-                              <span className='text-muted-foreground text-xs'>PT</span>
+                              <span className='text-muted-foreground'>PT</span>
                               <input
                                 type='text'
                                 value={w.label ?? ''}
                                 onChange={(e) =>
                                   updateWindow(key, i, { label: e.target.value || undefined })}
                                 placeholder='Label'
-                                className='px-1.5 py-0.5 border rounded bg-background text-xs w-[360px]'
+                                className='px-2 py-1 border rounded bg-background text-sm flex-1'
                               />
                               <button
                                 type='button'
                                 onClick={() => removeWindow(key, i)}
                                 className='text-red-500 hover:text-red-400'
                               >
-                                <X size={12} />
+                                <X size={14} />
                               </button>
                             </div>
                           ))}

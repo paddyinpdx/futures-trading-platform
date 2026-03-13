@@ -243,6 +243,7 @@ class TestDataHelper:
         entry_price: float = 5995.0,
         source: str = "REV",
         exit_price: float | None = None,
+        opened_at: datetime | None = None,
         closed_at: datetime | None = None,
         pnl_points: float | None = None,
         exit_reason: str = "price_stop",
@@ -301,13 +302,13 @@ class TestDataHelper:
                 entry_price, exit_price, exit_settings, status,
                 peak_pnl_pts, max_drawdown_pts, tighter_stop_triggered, price_source,
                 quantity, initial_quantity, remaining_quantity,
-                closed_at, pnl_points, backtest_run_id
+                opened_at, closed_at, pnl_points, backtest_run_id
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9,
                 $10, $11, $12, $13,
                 $14, $15, $16,
-                $17, $18, $19
+                COALESCE($17, now()), $18, $19, $20
             )
             """,
             trade_id,
@@ -333,6 +334,7 @@ class TestDataHelper:
             quantity,
             quantity,
             0 if status == "closed" else quantity,
+            opened_at,
             closed_at,
             Decimal(str(pnl_points)) if pnl_points is not None else None,
             bt_run_uuid,

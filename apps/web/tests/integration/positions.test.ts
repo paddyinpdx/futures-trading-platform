@@ -32,6 +32,22 @@ describeIntegration('Trades API - Open Trades', () => {
     expect(data).toHaveProperty('count')
     expect(Array.isArray(data.trades)).toBe(true)
   })
+
+  it('should include is_carried_over flag on closed trades', async () => {
+    const response = await fetch(`${TEST_API_BASE}/trades/closed`)
+    expect(response.ok).toBe(true)
+
+    const data = await response.json()
+    // Every trade in both arrays should have is_carried_over as a boolean
+    for (const trade of data.trades) {
+      expect(trade).toHaveProperty('is_carried_over')
+      expect(typeof trade.is_carried_over).toBe('boolean')
+    }
+    for (const trade of data.carried_over ?? []) {
+      expect(trade).toHaveProperty('is_carried_over')
+      expect(trade.is_carried_over).toBe(true)
+    }
+  })
 })
 
 describeIntegration('Trades API - Pending', () => {
