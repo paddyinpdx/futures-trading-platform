@@ -487,6 +487,10 @@ async def get_current_price(
 
 @router.get("/open", response_model=OpenTradesResponse, summary="List Open Trades")
 async def get_open_trades(
+    exclude_backtest: bool = Query(
+        default=False,
+        description="When true, show only non-backtest open trades. When false, show latest backtest run's open trades if one exists.",
+    ),
     db=Depends(get_db),
     engine=Depends(get_trading_engine),
     repos: Repositories = Depends(get_repositories),
@@ -504,8 +508,15 @@ async def get_open_trades(
         transform_target_fields,
     )
 
-    # Live context: show non-backtest open trades only
-    trades = await repos.trades.get_non_backtest_trades(["open"])
+    if exclude_backtest:
+        trades = await repos.trades.get_non_backtest_trades(["open"])
+    else:
+        today = datetime.now(engine.tz).date()
+        latest_run = await repos.backtest_runs.get_latest_for_date(today)
+        if latest_run:
+            trades = await repos.trades.get_trades_by_run(["open"], latest_run["id"])
+        else:
+            trades = await repos.trades.get_non_backtest_trades(["open"])
 
     # Batch fetch partial exits for all trades
     trade_ids = [trade["id"] for trade in trades]

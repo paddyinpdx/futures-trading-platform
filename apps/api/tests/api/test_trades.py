@@ -5,6 +5,7 @@ Tests the trading router which handles trade CRUD operations,
 pending orders, and trade parameter updates.
 """
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -254,3 +255,69 @@ class TestManualTradeLimitOrders:
         )
 
         assert response.status_code == 422  # Validation error
+
+
+class TestBacktestOpenPositions:
+    """Tests for backtest open trades visibility on Dashboard.
+
+    Regression test: when viewing today with the backtest toggle on,
+    open trades from the backtest run must appear. The /trades/closed
+    endpoint returns them in open_positions, but /trades/open only
+    returns non-backtest trades — so the Dashboard (which uses /trades/open
+    for today) silently drops them.
+    """
+
+    @pytest.mark.asyncio
+    async def test_backtest_open_trade_visible_in_closed_endpoint(self, client, test_data):
+        """GET /trades/closed with backtest toggle returns open backtest trades in open_positions."""
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        run_id = await test_data.insert_backtest_run(date_start=today)
+
+        await test_data.create_trade(
+            direction="short",
+            status="open",
+            entry_price=24500.0,
+            backtest_run_id=run_id,
+            opened_at=datetime.now(timezone.utc),
+        )
+
+        response = await client.get(
+            "trades/closed",
+            params={"date": today, "exclude_backtest": False, "backtest_run_id": run_id},
+        )
+        assert response.status_code == 200
+        data = response.json()
+
+        open_positions = data.get("open_positions", [])
+        assert len(open_positions) >= 1, (
+            "Backtest open trade should appear in /trades/closed open_positions"
+        )
+
+    @pytest.mark.asyncio
+    async def test_open_endpoint_includes_backtest_trades_when_toggled(self, client, test_data):
+        """GET /trades/open?exclude_backtest=false returns backtest open trades.
+
+        Regression: commit d96ed594 unified the Dashboard's today path to always
+        use /trades/open via fetchAll(), but this endpoint was hardcoded to
+        non-backtest trades only. Backtest open trades became invisible in the
+        Open Positions section even though stats correctly counted them.
+        """
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        run_id = await test_data.insert_backtest_run(date_start=today)
+
+        trade_id = await test_data.create_trade(
+            direction="short",
+            status="open",
+            entry_price=24500.0,
+            backtest_run_id=run_id,
+            opened_at=datetime.now(timezone.utc),
+        )
+
+        response = await client.get("trades/open", params={"exclude_backtest": False})
+        assert response.status_code == 200
+        data = response.json()
+
+        open_trade_ids = [t["id"] for t in data.get("trades", [])]
+        assert trade_id in open_trade_ids, (
+            "Backtest open trade must be returned by /trades/open?exclude_backtest=false"
+        )

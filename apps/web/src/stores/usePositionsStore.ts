@@ -54,8 +54,9 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
   fetchOpenPositions: async () => {
     set({ loading: true, error: null })
     try {
+      const { excludeBacktest } = get()
       const { positions, current_price, open_price, open_price_timestamp, ticker_prices } =
-        await api.getOpenPositions()
+        await api.getOpenPositions(excludeBacktest || undefined)
       set({ openPositions: positions, loading: false })
       // Update system store with current SPX price and opening price
       if (current_price) {
@@ -126,7 +127,7 @@ export const usePositionsStore = create<PositionsStore>((set, get) => ({
       const excludeParam = excludeBacktest || undefined
       const [openPositionsData, closedPositionsData, pendingOrdersData, statsData] = await Promise
         .all([
-          api.getOpenPositions(),
+          api.getOpenPositions(excludeParam),
           api.getClosedPositions(undefined, excludeParam),
           api.getPendingOrders(),
           api.getTradeStats(undefined, excludeParam),

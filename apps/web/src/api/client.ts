@@ -107,7 +107,7 @@ class KeryxAPI {
   }
 
   // Positions
-  async getOpenPositions(): Promise<{
+  async getOpenPositions(excludeBacktest?: boolean): Promise<{
     positions: Position[]
     current_price: number
     open_price: number | null
@@ -120,6 +120,9 @@ class KeryxAPI {
       }
     }
   }> {
+    const params = new URLSearchParams()
+    if (excludeBacktest !== undefined) params.set('exclude_backtest', String(excludeBacktest))
+    const query = params.toString()
     const response = await this.request<{
       trades: Position[]
       count: number
@@ -132,7 +135,7 @@ class KeryxAPI {
           reference_type: string
         }
       }
-    }>('/trades/open')
+    }>(`/trades/open${query ? `?${query}` : ''}`)
     return {
       positions: response.trades,
       current_price: 0, // Prices now come via WebSocket
