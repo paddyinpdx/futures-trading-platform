@@ -699,13 +699,10 @@ async def clear_date_range_for_backfill(
     start_of_day = min_ts.replace(hour=0, minute=0, second=0, microsecond=0)
     end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    # For trade_alerts, use the repository method which handles FK constraints
+    # trade_alerts are never deleted here — they use ON CONFLICT upsert in store_trade_alert.
+    # Deleting them would cascade-destroy qualifications and trades.
     if row_type == "trade_alerts":
-        if not sources:
-            return 0
-        return await repos.alerts.delete_trade_alerts_by_source_and_ticker(
-            sources, tickers, start_of_day, end_of_day
-        )
+        return 0
 
     if row_type == "levels":
         if not sources:
@@ -882,12 +879,17 @@ async def commit_csv_upload(
             code="NO_VALID_ROWS",
         )
 
-    # Delete existing records for the same source(s), ticker(s), and date range before inserting
-    # This ensures uploads replace old data rather than accumulating duplicates
-    # IMPORTANT: We filter by BOTH source AND ticker so MES and MNQ data can coexist
+    # Delete existing records for the same source(s), ticker(s), and date range before inserting.
+    # This ensures uploads replace old data rather than accumulating duplicates.
+    # We filter by BOTH source AND ticker so MES and MNQ data can coexist.
     total_deleted = 0
     for row_type, rows in parsed_rows_by_type.items():
         if not rows:
+            continue
+
+        # trade_alerts use upsert (ON CONFLICT DO UPDATE) — no deletion needed.
+        # Deleting them would destroy qualifications and trades via FK cascade.
+        if row_type == "trade_alerts":
             continue
 
         # Exclude fill rows from deletion scope — they invalidate zones, not create them

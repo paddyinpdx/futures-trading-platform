@@ -1390,6 +1390,9 @@ class ZoneItem(BaseModel):
     tv_alert_message: Optional[str] = Field(
         default=None, description="Raw TradingView alert message (contains TVID)"
     )
+    invalidated_at: Optional[Any] = Field(
+        default=None, description="When the zone was invalidated (null if still active)"
+    )
 
 
 class ZonesResponse(BaseModel):

@@ -6,8 +6,8 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, extractTvid, formatDateForTitle } from '@/lib/utils'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { Upload } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Search, Upload } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 
 const ZONE_DAYS_OPTIONS = [7, 14, 30, 60, 90, 120, 180, 240]
 
@@ -27,11 +27,18 @@ export function Zones() {
   const [demandFilter, setDemandFilter] = useState<'relevant' | 'all'>('relevant')
   const [supportFilter, setSupportFilter] = useState<'relevant' | 'all'>('relevant')
   const [showUpload, setShowUpload] = useState(false)
+  const [showInvalidated, setShowInvalidated] = useState(() =>
+    localStorage.getItem('zones-show-invalidated') === 'true'
+  )
+  const [tvidFilter, setTvidFilter] = useState('')
 
   // Persist settings to localStorage
   useEffect(() => {
     localStorage.setItem('zones-days-back', zoneDaysBack.toString())
   }, [zoneDaysBack])
+  useEffect(() => {
+    localStorage.setItem('zones-show-invalidated', showInvalidated.toString())
+  }, [showInvalidated])
 
   useEffect(() => {
     const fetchData = async () => {
@@ -56,7 +63,12 @@ export function Zones() {
         const endDateParam = globalDate
 
         for (const ticker of tickers) {
-          const zonesData = await api.getZones(ticker, startDateParam, endDateParam)
+          const zonesData = await api.getZones(
+            ticker,
+            startDateParam,
+            endDateParam,
+            showInvalidated,
+          )
           allZones.push(...zonesData.map(z => ({ ...z, ticker })))
         }
 
@@ -69,7 +81,7 @@ export function Zones() {
     }
 
     fetchData()
-  }, [zoneDaysBack, globalDate])
+  }, [zoneDaysBack, globalDate, showInvalidated])
 
   const getZoneStyle = (zone: Zone) => {
     const type = zone.zone_type.toLowerCase()
@@ -168,9 +180,16 @@ export function Zones() {
   const renderTvidBadge = (zone: Zone) => {
     const tvid = zone.tv_alert_message ? extractTvid(zone.tv_alert_message) : '000000'
     return (
-      <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
-        {tvid}
-      </span>
+      <div className='flex items-center gap-1.5'>
+        {zone.invalidated_at && (
+          <span className='px-1.5 py-0.5 rounded bg-red-500/20 border border-red-500/30 text-[10px] font-bold text-red-400'>
+            Invalidated
+          </span>
+        )}
+        <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+          {tvid}
+        </span>
+      </div>
     )
   }
 
@@ -188,13 +207,20 @@ export function Zones() {
   }
 
   // Filter zones (API already handles date filtering)
-  const filteredZones = zones.filter((zone) => {
-    // Filter out zones smaller than 0.75 points
-    const zoneSize = zone.top - zone.bottom
-    if (zoneSize < 0.75) return false
+  const filteredZones = useMemo(() =>
+    zones.filter((zone) => {
+      // Filter out zones smaller than 0.75 points
+      const zoneSize = zone.top - zone.bottom
+      if (zoneSize < 0.75) return false
 
-    return true
-  })
+      // TVID filter (client-side)
+      if (tvidFilter) {
+        const tvid = zone.tv_alert_message ? extractTvid(zone.tv_alert_message) : ''
+        if (!tvid.includes(tvidFilter)) return false
+      }
+
+      return true
+    }), [zones, tvidFilter])
 
   // Helper to classify zone type (handles bull_fvg, bear_fvg, supply, demand, etc.)
   const isSupplyZone = (zone: Zone) => {
@@ -286,6 +312,35 @@ export function Zones() {
 
         {/* Controls */}
         <div className='flex items-center gap-4'>
+          {/* TVID filter */}
+          <div className='relative'>
+            <Search className='absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground' />
+            <input
+              type='text'
+              placeholder='TVID'
+              value={tvidFilter}
+              onChange={(e) => setTvidFilter(e.target.value)}
+              className='pl-7 pr-7 py-1.5 w-28 text-sm bg-card border border-border rounded font-mono placeholder:text-muted-foreground/50'
+            />
+            {tvidFilter && (
+              <button
+                onClick={() => setTvidFilter('')}
+                className='absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs'
+              >
+                ✕
+              </button>
+            )}
+          </div>
+          {/* Show Invalidated toggle */}
+          <label className='flex items-center gap-2 cursor-pointer select-none'>
+            <input
+              type='checkbox'
+              checked={showInvalidated}
+              onChange={(e) => setShowInvalidated(e.target.checked)}
+              className='rounded border-border'
+            />
+            <span className='text-sm text-muted-foreground'>Show Invalidated</span>
+          </label>
           <Button
             variant='outline'
             size='sm'
@@ -402,6 +457,7 @@ export function Zones() {
                         'flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all',
                         style.borderColor,
                         style.bgColor,
+                        zone.invalidated_at && 'opacity-50',
                       )}
                     >
                       <span className='text-xs text-muted-foreground font-mono whitespace-nowrap'>
@@ -511,6 +567,7 @@ export function Zones() {
                         'flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all',
                         style.borderColor,
                         style.bgColor,
+                        zone.invalidated_at && 'opacity-50',
                       )}
                     >
                       {/* DateTime */}
@@ -628,6 +685,7 @@ export function Zones() {
                         'flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all',
                         style.borderColor,
                         style.bgColor,
+                        zone.invalidated_at && 'opacity-50',
                       )}
                     >
                       {/* DateTime */}
@@ -745,6 +803,7 @@ export function Zones() {
                         'flex items-center gap-3 px-3 py-2.5 bg-card border-l-4 border-y border-r rounded-md text-sm hover:bg-accent transition-all',
                         style.borderColor,
                         style.bgColor,
+                        zone.invalidated_at && 'opacity-50',
                       )}
                     >
                       <span className='text-xs text-muted-foreground font-mono whitespace-nowrap'>

@@ -476,13 +476,21 @@ class KeryxAPI {
     return response.items
   }
 
-  async getZones(ticker: string, startDate?: string, endDate?: string): Promise<Zone[]> {
+  async getZones(
+    ticker: string,
+    startDate?: string,
+    endDate?: string,
+    includeInvalidated?: boolean,
+  ): Promise<Zone[]> {
     let path = `/zones/current?ticker=${ticker}`
     if (startDate) {
       path += `&start_date=${startDate}`
     }
     if (endDate) {
       path += `&end_date=${endDate}`
+    }
+    if (includeInvalidated) {
+      path += '&include_invalidated=true'
     }
     const response = await this.request<{ items: Zone[]; count: number }>(path)
     return response.items

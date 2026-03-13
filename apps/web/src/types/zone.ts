@@ -8,4 +8,5 @@ export interface Zone {
   ticker?: string
   health?: number
   tv_alert_message?: string
+  invalidated_at?: string | null
 }

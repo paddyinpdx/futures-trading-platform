@@ -27,35 +27,62 @@ export function formatExitReason(reason: string): string {
   return toTitleCase(reason)
 }
 
-const EXIT_REASON_COLORS: Record<string, string> = {
-  target: 'green-600',
-  stop_loss: 'red-600',
-  tighter_stop: 'amber-600',
-  ema_exit: 'cyan-600',
-  lost_ema: 'cyan-600',
-  eod_close: 'gray-500',
-  close_eod_due_to_margin_reqts: 'amber-600',
-  direction_change: 'sky-500',
-  manual: 'gray-500',
-  partial_close: 'green-600',
+// Full Tailwind classes — dynamic construction (e.g. `text-${color}`) gets purged.
+const EXIT_REASON_TEXT: Record<string, string> = {
+  target: 'text-green-600',
+  stop_loss: 'text-red-600',
+  tighter_stop: 'text-amber-600',
+  ema_exit: 'text-cyan-600',
+  lost_ema: 'text-cyan-600',
+  eod_close: 'text-gray-500',
+  close_eod_due_to_margin_reqts: 'text-amber-600',
+  direction_change: 'text-sky-500',
+  manual: 'text-gray-500',
+  partial_close: 'text-green-600',
 }
 
-function _resolveColor(reason: string, fallback: string): string {
-  return EXIT_REASON_COLORS[reason]
-    || (reason.startsWith('tp:') ? 'green-600' : fallback)
+const EXIT_REASON_BADGE: Record<string, string> = {
+  target: 'border-green-600 text-green-600',
+  stop_loss: 'border-red-600 text-red-600',
+  tighter_stop: 'border-amber-600 text-amber-600',
+  ema_exit: 'border-cyan-600 text-cyan-600',
+  lost_ema: 'border-cyan-600 text-cyan-600',
+  eod_close: 'border-gray-500 text-gray-500',
+  close_eod_due_to_margin_reqts: 'border-amber-600 text-amber-600',
+  direction_change: 'border-sky-500 text-sky-500',
+  manual: 'border-gray-500 text-gray-500',
+  partial_close: 'border-green-600 text-green-600',
+}
+
+const TP_TEXT = 'text-green-600'
+const TP_BADGE = 'border-green-600 text-green-600'
+const SL_TEXT = 'text-red-600'
+const SL_BADGE = 'border-red-600 text-red-600'
+const FALLBACK_TEXT = 'text-muted-foreground'
+const FALLBACK_BADGE = 'border-muted-foreground text-muted-foreground'
+
+function resolvePrefixedText(reason: string): string {
+  if (reason.startsWith('tp:')) return TP_TEXT
+  if (reason.startsWith('sl:')) return SL_TEXT
+  return FALLBACK_TEXT
+}
+
+function resolvePrefixedBadge(reason: string): string {
+  if (reason.startsWith('tp:')) return TP_BADGE
+  if (reason.startsWith('sl:')) return SL_BADGE
+  return FALLBACK_BADGE
 }
 
 /**
  * Get text color class for exit reason (used in Dashboard inline display)
  */
 export function getExitReasonColor(reason: string): string {
-  return `text-${_resolveColor(reason, 'muted-foreground')}`
+  return EXIT_REASON_TEXT[reason] || resolvePrefixedText(reason)
 }
 
 /**
  * Get badge color classes for exit reason (used in Backtest badges)
  */
 export function getExitReasonBadgeColor(reason: string): string {
-  const color = _resolveColor(reason, 'muted-foreground')
-  return `border-${color} text-${color}`
+  return EXIT_REASON_BADGE[reason] || resolvePrefixedBadge(reason)
 }

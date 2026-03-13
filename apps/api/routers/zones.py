@@ -19,11 +19,14 @@ async def get_current_zones(
     ticker: str = Query(..., description="Ticker symbol (e.g., MES, MNQ)"),
     start_date: str = Query(default=None, description="Start date (YYYY-MM-DD) in PT"),
     end_date: str = Query(default=None, description="End date (YYYY-MM-DD) in PT"),
+    include_invalidated: bool = Query(default=False, description="Include invalidated zones"),
     repos: Repositories = Depends(get_repositories),
 ):
-    """Zones for a given ticker that haven't been invalidated."""
+    """Zones for a given ticker, optionally including invalidated ones."""
     parsed_start = parse_date_param(start_date, "start_date")
     parsed_end = parse_date_param(end_date, "end_date")
 
-    zones = await repos.zones.get_current_zones(ticker, parsed_start, parsed_end)
+    zones = await repos.zones.get_current_zones(
+        ticker, parsed_start, parsed_end, include_invalidated
+    )
     return {"items": zones, "count": len(zones)}

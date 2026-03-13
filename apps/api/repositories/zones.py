@@ -16,16 +16,20 @@ class ZoneRepository(BaseRepository):
     """Repository for FVG zone data access."""
 
     async def get_current_zones(
-        self, ticker: str, start_date: Optional[date] = None, end_date: Optional[date] = None
+        self,
+        ticker: str,
+        start_date: Optional[date] = None,
+        end_date: Optional[date] = None,
+        include_invalidated: bool = False,
     ) -> List[ZoneSummaryRow]:
         """
-        Get zones for a given ticker that haven't been invalidated.
-        Optionally filter by date range in PT timezone.
+        Get zones for a given ticker, optionally including invalidated ones.
 
         Args:
             ticker: The ticker symbol
             start_date: Optional start date filter (PT timezone)
             end_date: Optional end date filter (PT timezone)
+            include_invalidated: If True, include invalidated zones
 
         Returns:
             List of ZoneSummaryRow with zone_type, direction, top, bottom, timestamp
@@ -33,7 +37,9 @@ class ZoneRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         # Build WHERE clause with date range
-        where_conditions = ["ticker = $1", "invalidated_at IS NULL"]
+        where_conditions = ["ticker = $1"]
+        if not include_invalidated:
+            where_conditions.append("invalidated_at IS NULL")
         params: list[Union[str, date]] = [ticker]
         date_conditions, date_params, _ = self.build_date_range_conditions(
             "created_at", start_date, end_date, param_idx=2
@@ -51,7 +57,8 @@ class ZoneRepository(BaseRepository):
                 created_at AS timestamp,
                 'zones' as source,
                 health,
-                tv_alert_message
+                tv_alert_message,
+                invalidated_at
             FROM zones
             WHERE {where_clause}
             ORDER BY created_at DESC
