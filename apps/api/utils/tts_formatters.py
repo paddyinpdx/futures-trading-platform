@@ -85,9 +85,7 @@ def format_qualification_result_for_tts(
 
     # Check full reason first (e.g. "opposing_conviction:bulls_still_strong"), then base
     base_reason = reason.split(":")[0] if reason else "unknown"
-    spoken = _SKIP_REASON_SPEECH.get(reason) or _SKIP_REASON_SPEECH.get(
-        base_reason, base_reason.replace("_", " ")
-    )
+    spoken = _SKIP_REASON_SPEECH.get(reason) or _SKIP_REASON_SPEECH.get(base_reason, base_reason)
     verb = "blocked" if base_reason in _GATE_REASONS else "ignored"
     return f"{source}{dir_str} trade alert {verb}. {spoken.capitalize()}."
 
@@ -131,8 +129,7 @@ def format_partial_close_for_tts(
     """
     pnl_word = "profit" if pnl_dollars >= 0 else "loss"
 
-    # Make exit reason TTS-friendly: "target_1" -> "target 1"
-    reason_text = exit_reason.replace("_", " ")
+    reason_text = exit_reason
 
     return (
         f"Closed {quantity} contracts {ticker} {direction} at {reason_text}. "

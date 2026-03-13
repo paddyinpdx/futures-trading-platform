@@ -101,7 +101,8 @@ class TestFormatQualificationResultForTts:
         msg = format_qualification_result_for_tts(
             "REV", "bullish", "some_new_gate", qualified=False
         )
-        assert msg == "REV bullish trade alert ignored. Some new gate."
+        # Underscores left as-is; normalize_for_speech() handles them globally
+        assert msg == "REV bullish trade alert ignored. Some_new_gate."
 
 
 class TestFormatPendingTradeForTts:
@@ -146,7 +147,8 @@ class TestFormatPartialCloseForTts:
             pnl_points=-3.5,
             pnl_dollars=-17.50,
         )
-        assert "tighter stop" in msg
+        # Underscores left as-is; normalize_for_speech() handles them globally
+        assert "tighter_stop" in msg
         assert "short" in msg
         assert "3.5 points" in msg
         assert "18 dollar loss" in msg  # abs(-17.50) rounded to 18

@@ -190,13 +190,16 @@ def normalize_for_speech(text: str) -> str:
     # Replace with "cloze" which forces the correct /kloʊz/ ("market close", "close a trade")
     result = re.sub(r"\bclose\b", "cloze", result, flags=re.IGNORECASE)
 
-    # 10. COMMON SYMBOLS
+    # 10. UNDERSCORES: "daily_loss_circuit_breaker" → "daily loss circuit breaker"
+    result = result.replace("_", " ")
+
+    # 11. COMMON SYMBOLS
     result = result.replace("&", " and ")
     result = result.replace("+", " plus ")
     result = result.replace("->", " to ")
     result = result.replace("=>", " implies ")
 
-    # 10. CLEAN UP: Collapse multiple spaces
+    # 12. CLEAN UP: Collapse multiple spaces
     result = re.sub(r"\s+", " ", result).strip()
 
     return result
