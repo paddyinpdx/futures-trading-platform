@@ -26,7 +26,7 @@ from services.trading.trade_service import TradeService
 PT = PT_TZ
 
 
-def _profile_settings(rev_as_exit: bool = True, only_close_rev: bool = True) -> dict:
+def _profile_settings(rev_as_exit: bool = True) -> dict:
     return {
         "position": {"ticker": "MES", "quantity": 1},
         "qualification": {
@@ -37,7 +37,6 @@ def _profile_settings(rev_as_exit: bool = True, only_close_rev: bool = True) -> 
             "exit_settings": {"stop_loss": {"initial": 10.0}},
             "max_open_contracts_rth": 5,
             "last_entry_time_during_rth": "12:30",
-            "only_close_rev_on_dir_change": only_close_rev,
             "rev_as_exit": rev_as_exit,
         },
     }

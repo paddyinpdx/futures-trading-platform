@@ -100,11 +100,6 @@ export interface TradingProfileSettings {
           weight: number
         }
       }
-      consecutive_loss_pause?: {
-        enabled: boolean
-        max_consecutive_losses?: number
-        pause_on_first_fvgrev_loss?: boolean
-      }
     }
   }
   management: {
@@ -116,7 +111,6 @@ export interface TradingProfileSettings {
     daily_loss_limit?: number | null
     allow_opening_trades_during_extended_hours?: boolean
     close_trades_at_end_of_rth?: boolean
-    only_close_rev_on_dir_change?: boolean
     rev_exit_outside_windows?: boolean
     last_entry_time_during_rth?: string | null
     restrictions?: RestrictionCriterion[]

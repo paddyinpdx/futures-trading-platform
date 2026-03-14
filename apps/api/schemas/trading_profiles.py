@@ -208,21 +208,6 @@ class OpposingConvictionGateSettings(BaseModel):
     )
 
 
-class ConsecutiveLossPauseGateSettings(BaseModel):
-    """Consecutive loss pause gate - blocks trades after consecutive losses on the day."""
-
-    enabled: bool = Field(False, description="Enable consecutive loss pause gate")
-    max_consecutive_losses: int = Field(
-        2,
-        ge=1,
-        description="Block trades after N consecutive losses on the calendar day (PT)",
-    )
-    pause_on_first_fvgrev_loss: bool = Field(
-        True,
-        description="Block trades when the first closed trade of the day is FVGREV with pnl <= 0",
-    )
-
-
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default.
 
@@ -238,9 +223,6 @@ class TradeGatesSettings(BaseModel):
     )
     opposing_conviction: OpposingConvictionGateSettings = Field(
         default_factory=lambda: OpposingConvictionGateSettings(enabled=False)
-    )
-    consecutive_loss_pause: ConsecutiveLossPauseGateSettings = Field(
-        default_factory=lambda: ConsecutiveLossPauseGateSettings(enabled=False)
     )
 
 
@@ -530,12 +512,6 @@ class ManagementSettings(BaseModel):
         description="Auto-close all open trades 1 minute before market close. "
         "When disabled, trades carry over past RTH.",
     )
-    only_close_rev_on_dir_change: bool = Field(
-        default=True,
-        description="When enabled, direction changes only close trades from the same source family "
-        "(e.g., a new REV trade closes opposite REV/REVM trades but not FVGREV). "
-        "When disabled, all opposite-direction trades are closed regardless of source.",
-    )
     rev_as_exit: bool = Field(
         default=False,
         description="When enabled, REV/REVM alerts only close opposing FVGREV trades "
@@ -558,8 +534,9 @@ class ManagementSettings(BaseModel):
     def migrate_legacy_fields(cls, data: Any) -> Any:
         """Migrate/strip legacy fields from stored profiles."""
         if isinstance(data, dict):
-            # Strip removed eod_risk_close (dead code, never read by any service)
+            # Strip removed fields
             data.pop("eod_risk_close", None)
+            data.pop("only_close_rev_on_dir_change", None)
             # Migrate old allow_extended_hours to new split fields
             if "allow_extended_hours" in data:
                 old = data.pop("allow_extended_hours")

@@ -30,7 +30,6 @@ from uuid import UUID
 import asyncpg
 import pytz
 
-from constants.market import same_source_family
 from context import TimeContext
 from domain import Trade
 from domain.types import (
@@ -1806,17 +1805,14 @@ class TradeService:
             ):
                 continue
 
-            trade_source = trade.get("alert_source")
-            # Close trades from FVGREV or same source family (REV/REVM)
-            if trade_source == "FVGREV" or same_source_family(source, trade_source):
-                closed = await self.close_trade(
-                    trade["id"],
-                    exit_price,
-                    "direction_change",
-                    time_context=time_context,
-                )
-                if closed is not None:
-                    closed_count += 1
+            closed = await self.close_trade(
+                trade["id"],
+                exit_price,
+                "direction_change",
+                time_context=time_context,
+            )
+            if closed is not None:
+                closed_count += 1
 
         return closed_count
 
@@ -2127,14 +2123,6 @@ class TradeService:
         backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
         open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
 
-        # Source-family filtering: when enabled, only close trades from same source family
-        source_filtered = False
-        incoming_source = alert.get("source")
-        config_service = get_profile_config_service()
-        if config_service:
-            mgmt = await config_service.get_management_settings()
-            source_filtered = mgmt.only_close_rev_on_dir_change
-
         opposite_direction = "bearish" if direction == "bullish" else "bullish"
         direction_change_count = 0
         for existing_trade in open_trades:
@@ -2142,10 +2130,6 @@ class TradeService:
                 opposite_direction,
                 "short" if direction == "bullish" else "long",
             ):
-                if source_filtered and not same_source_family(
-                    incoming_source, existing_trade.get("alert_source")
-                ):
-                    continue  # Skip — different source family
                 closed = await self.close_trade(
                     existing_trade["id"],
                     float(entry_price),
