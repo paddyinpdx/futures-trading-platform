@@ -20,35 +20,56 @@ import { memo, useEffect, useRef, useState } from 'react'
  * Candle times from the API are naive ET (no timezone suffix).
  * Trade times from the API are UTC (with +00:00 suffix).
  */
+/** Convert any ISO timestamp to UTC epoch seconds for lightweight-charts */
 function toChartTime(isoString: string): number {
-  if (
-    !isoString.includes('+') && !isoString.includes('Z') && !isoString.match(/\d{2}:\d{2}:\d{2}-/)
-  ) {
-    // Naive timestamps from candles endpoint are PT (America/Los_Angeles)
-    const month = new Date(isoString + 'Z').getUTCMonth()
-    const ptOffset = (month >= 2 && month <= 10) ? '-07:00' : '-08:00' // PDT / PST
-    return Math.floor(new Date(isoString + ptOffset).getTime() / 1000)
-  }
   return Math.floor(new Date(isoString).getTime() / 1000)
 }
 
+interface CandleInfo {
+  time: number
+  high: number
+  low: number
+}
+
 /**
- * Snap a UTC epoch second to the nearest candle time in the set.
- * Returns the epoch unchanged if no candle is within tolerance (5 min),
- * which will cause timeToCoordinate to return null (triggering off-chart handling).
+ * Snap a trade event to the best matching candle.
+ * For exits: prefer the candle whose price range contains the exit price
+ * (looking backward from the timestamp). Falls back to nearest-time snap.
+ * Returns epoch unchanged if no match within tolerance (off-chart handling).
  */
-function snapToCandle(epoch: number, candleTimes: number[]): number {
-  if (candleTimes.length === 0) return epoch
-  const MAX_SNAP_SECONDS = 5 * 60 // 5 minutes
-  let best = candleTimes[0]
+function snapToCandle(epoch: number, candles: CandleInfo[], price?: number): number {
+  if (candles.length === 0) return epoch
+  const MAX_SNAP_SECONDS = 5 * 60
+
+  // If we have a price, find the last candle before/at the timestamp whose range contains the price
+  if (price !== undefined) {
+    let bestPriceMatch: number | null = null
+    for (let i = candles.length - 1; i >= 0; i--) {
+      const c = candles[i]
+      if (c.time > epoch + MAX_SNAP_SECONDS) continue
+      if (c.time < epoch - MAX_SNAP_SECONDS * 6) break // don't look back more than 30 min
+      if (price >= c.low && price <= c.high) {
+        // This candle's range contains the exit price — use the one closest to the timestamp
+        if (
+          bestPriceMatch === null || Math.abs(c.time - epoch) < Math.abs(bestPriceMatch - epoch)
+        ) {
+          bestPriceMatch = c.time
+        }
+      }
+    }
+    if (bestPriceMatch !== null) return bestPriceMatch
+  }
+
+  // Fallback: nearest candle by time within tolerance
+  let best = candles[0].time
   let bestDist = Math.abs(epoch - best)
-  for (const ct of candleTimes) {
-    const dist = Math.abs(epoch - ct)
+  for (const c of candles) {
+    const dist = Math.abs(c.time - epoch)
     if (dist < bestDist) {
-      best = ct
+      best = c.time
       bestDist = dist
     }
-    if (ct > epoch) break
+    if (c.time > epoch) break
   }
   return bestDist <= MAX_SNAP_SECONDS ? best : epoch
 }
@@ -339,8 +360,14 @@ function drawLabel(
   const boxH = 16
   const gap = 14
 
-  const boxY = position === 'above' ? y - gap - boxH : y + gap
-  const bx = x - boxW / 2
+  const canvasH = ctx.canvas.height / (window.devicePixelRatio || 1)
+  const canvasW = ctx.canvas.width / (window.devicePixelRatio || 1)
+  let boxY = position === 'above' ? y - gap - boxH : y + gap
+  if (boxY < 2) boxY = 2
+  if (boxY + boxH > canvasH - 2) boxY = canvasH - boxH - 2
+  let bx = x - boxW / 2
+  if (bx < 2) bx = 2
+  if (bx + boxW > canvasW - 2) bx = canvasW - boxW - 2
 
   // Record bounding box for hover detection
   if (!skipRecord) {
@@ -398,8 +425,14 @@ function drawTwoToneLabel(
   const boxH = 16
   const gap = 14
 
-  const boxY = position === 'above' ? y - gap - boxH : y + gap
-  const bx = x - boxW / 2
+  const canvasH = ctx.canvas.height / (window.devicePixelRatio || 1)
+  const canvasW = ctx.canvas.width / (window.devicePixelRatio || 1)
+  let boxY = position === 'above' ? y - gap - boxH : y + gap
+  if (boxY < 2) boxY = 2
+  if (boxY + boxH > canvasH - 2) boxY = canvasH - boxH - 2
+  let bx = x - boxW / 2
+  if (bx < 2) bx = 2
+  if (bx + boxW > canvasW - 2) bx = canvasW - boxW - 2
 
   // Record for hover detection
   _labelRects.push({
@@ -670,8 +703,12 @@ export const PriceActionChart = memo(function PriceActionChart({
           // VWAP data may not be available — non-critical
         }
 
-        // Collect candle times for snapping trade times
-        const candleTimes = chartCandles.map((c) => c.time as number)
+        // Collect candle info for snapping trade times (with OHLC for price-aware snapping)
+        const candleInfos: CandleInfo[] = chartCandles.map((c) => ({
+          time: c.time as number,
+          high: c.high,
+          low: c.low,
+        }))
 
         // Build trade annotations
         const annotations: TradeAnnotation[] = []
@@ -705,7 +742,7 @@ export const PriceActionChart = memo(function PriceActionChart({
               const prefix = `${idPrefix} ${exit.quantity}x`
               const pts = `${exit.points >= 0 ? '+' : ''}${exit.points.toFixed(1)}pts`
               exitAnnotations.push({
-                time: snapToCandle(toChartTime(exit.closed_at), candleTimes),
+                time: snapToCandle(toChartTime(exit.closed_at), candleInfos, exit.exit_price),
                 price: exit.exit_price,
                 label: `${prefix} ${pts}`,
                 prefixLabel: prefix,
@@ -717,7 +754,7 @@ export const PriceActionChart = memo(function PriceActionChart({
             const prefix = `${idPrefix} ${trade.quantity}x`
             const pts = `${trade.points >= 0 ? '+' : ''}${trade.points.toFixed(1)}pts`
             exitAnnotations.push({
-              time: snapToCandle(toChartTime(trade.closed_at), candleTimes),
+              time: snapToCandle(toChartTime(trade.closed_at), candleInfos, trade.exit_price),
               price: trade.exit_price,
               label: `${prefix} ${pts}`,
               prefixLabel: prefix,
@@ -727,7 +764,7 @@ export const PriceActionChart = memo(function PriceActionChart({
           }
 
           annotations.push({
-            entryTime: snapToCandle(toChartTime(trade.opened_at), candleTimes),
+            entryTime: snapToCandle(toChartTime(trade.opened_at), candleInfos, trade.entry_price),
             entryPrice: trade.entry_price,
             exits: exitAnnotations,
             color,

@@ -33,8 +33,8 @@ class CandleRepository(BaseRepository):
 
         query = f"""
             SELECT
-                date_trunc('hour', created_at AT TIME ZONE 'America/Los_Angeles')
-                    + (EXTRACT(minute FROM created_at AT TIME ZONE 'America/Los_Angeles')::int / {interval})
+                date_trunc('hour', created_at)
+                    + (EXTRACT(minute FROM created_at)::int / {interval})
                     * interval '{interval} min' as time,
                 (array_agg(price ORDER BY created_at))[1] as open,
                 max(price) as high,
