@@ -2,24 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from events import PriceUpdatedEvent
 from subscribers.on_compression_subscriber import OnCompressionSubscriber
-
-
-@dataclass
-class FakePriceEvent:
-    ticker: str
-    price: float
-    timestamp: datetime
-    source: Optional[str] = None
-    time_context: Optional[object] = None
-    backtest_run_id: Optional[str] = None
 
 
 def _make_subscriber() -> tuple[OnCompressionSubscriber, MagicMock]:
@@ -60,7 +49,7 @@ class TestDayReset:
             mock_instance.compute_on_range = AsyncMock(return_value=None)
             MockDetector.return_value = mock_instance
 
-            event1 = FakePriceEvent(
+            event1 = PriceUpdatedEvent(
                 ticker="MNQ",
                 price=25000.0,
                 timestamp=datetime(2026, 3, 14, 14, 30, 0, tzinfo=timezone.utc),
@@ -68,7 +57,7 @@ class TestDayReset:
             await sub.handle(event1)
             assert sub._current_date == datetime(2026, 3, 14).date()
 
-            event2 = FakePriceEvent(
+            event2 = PriceUpdatedEvent(
                 ticker="MNQ",
                 price=25100.0,
                 timestamp=datetime(2026, 3, 15, 14, 30, 0, tzinfo=timezone.utc),
@@ -87,7 +76,7 @@ class TestDayReset:
             mock_instance.compute_on_range = AsyncMock(return_value=None)
             MockDetector.return_value = mock_instance
 
-            event = FakePriceEvent(
+            event = PriceUpdatedEvent(
                 ticker="MNQ",
                 price=25000.0,
                 timestamp=datetime(2026, 3, 14, 14, 30, 0, tzinfo=timezone.utc),
@@ -127,7 +116,7 @@ class TestPreOpenAnnouncement:
 
             mock_push.return_value = None
 
-            event = FakePriceEvent(
+            event = PriceUpdatedEvent(
                 ticker="MNQ",
                 price=25030.0,
                 timestamp=datetime(2026, 3, 14, 14, 30, 0, tzinfo=timezone.utc),
@@ -163,7 +152,7 @@ class TestPreOpenAnnouncement:
             mock_instance.compute_on_range = AsyncMock(return_value=mock_range)
             MockDetector.return_value = mock_instance
 
-            event = FakePriceEvent(
+            event = PriceUpdatedEvent(
                 ticker="MNQ",
                 price=25050.0,
                 timestamp=datetime(2026, 3, 14, 14, 30, 0, tzinfo=timezone.utc),
