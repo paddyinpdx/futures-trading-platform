@@ -1243,6 +1243,9 @@ class ExitSettingsDict(TypedDict, total=False):
     # EMA-based exit
     ema_exit: Optional[EMAExitSettingsDict]
 
+    # Time-based exit rules
+    time_based: NotRequired[dict[str, object]]
+
     # Alert-based stop loss (REV opt-in, FVGREV always on)
     use_alert_stop: Optional[bool]
 

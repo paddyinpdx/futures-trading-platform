@@ -1,7 +1,7 @@
 // dprint-ignore-file
 // TODO: Fix dprint instability - complex nested ternaries in JSX className attributes
 // cause "formatting not stable" errors. Filed issue: https://github.com/dprint/dprint-plugin-typescript/issues/XXX
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
@@ -244,6 +244,7 @@ export function Backtest() {
 
   // Prior run selection (dropdown value before clicking Load)
   const [selectedPriorRunId, setSelectedPriorRunId] = useState<string>('')
+  const runIdInputRef = useRef<HTMLInputElement>(null)
 
   // Profile snapshot state (fetched on-demand)
   const [configSnapshotLoading, setConfigSnapshotLoading] = useState(false)
@@ -370,10 +371,23 @@ export function Backtest() {
   }, [])
 
   // Handle loading a prior run from the dropdown
-  const handleLoadPriorRun = useCallback(async () => {
-    if (!selectedPriorRunId) return
-    const runMeta = recentRuns.find(r => r.id === selectedPriorRunId)
-    if (!runMeta) return
+  const handleLoadPriorRun = useCallback(async (runIdOverride?: string) => {
+    const targetId = runIdOverride || selectedPriorRunId
+    if (!targetId) return
+    let runMeta = recentRuns.find(r => r.id === targetId)
+
+    // Not in recentRuns — fetch from API (supports full UUID or short prefix)
+    if (!runMeta) {
+      try {
+        const fetched = await api.getBacktestRun(targetId, true)
+        runMeta = fetched as BacktestRun
+        // Update selectedPriorRunId with resolved full ID
+        setSelectedPriorRunId(runMeta.id)
+      } catch {
+        console.error('Failed to load run by ID:', targetId)
+        return
+      }
+    }
 
     setIsRehydrating(true)
     store.setDateRange(runMeta.date_range_start, runMeta.date_range_end)
@@ -417,7 +431,7 @@ export function Backtest() {
     } else {
       // Single run — fetch lightweight (summary + config, no heavy JSONB)
       try {
-        const run = await api.getBacktestRun(selectedPriorRunId, true)
+        const run = await api.getBacktestRun(runMeta.id, true)
         store.setConfigSnapshot(run.config_snapshot ?? null)
         if (run.summary) {
           const results = buildResultFromSummary(run, run.summary)
@@ -437,7 +451,7 @@ export function Backtest() {
     // Lazy-load heavy fields (equity_metrics, data_availability) in background
     // Only needed for single runs (group runs already fetched full data above)
     if (!runMeta.group_id) {
-      api.getBacktestRunDetails(selectedPriorRunId).then((details) => {
+      api.getBacktestRunDetails(runMeta.id).then((details) => {
         const { runs } = useBacktestStore.getState()
         if (!runs[0]?.result) return
         const updated = { ...runs[0].result }
@@ -750,7 +764,10 @@ export function Backtest() {
               <label className="text-sm text-muted-foreground shrink-0">Load Prior Backtest:</label>
               <Select
                 value={selectedPriorRunId}
-                onChange={(e) => setSelectedPriorRunId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedPriorRunId(e.target.value)
+                  if (runIdInputRef.current) runIdInputRef.current.value = ''
+                }}
                 disabled={loading || isRehydrating}
                 className="h-10 py-1 text-sm w-auto min-w-[360px]"
               >
@@ -821,8 +838,28 @@ export function Backtest() {
                   return entries.map(e => e.node)
                 })()}
               </Select>
+              <span className="text-muted-foreground text-sm">or</span>
+              <input
+                ref={runIdInputRef}
+                type="text"
+                placeholder="Short Run ID"
+                className="h-10 px-3 py-1 text-sm w-[140px] rounded-md border border-input bg-background"
+                onChange={(e) => {
+                  const input = e.target.value.trim()
+                  setSelectedPriorRunId(input || '')
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const input = e.currentTarget.value.trim()
+                    if (input) {
+                      handleLoadPriorRun(input)
+                    }
+                  }
+                }}
+                disabled={loading || isRehydrating}
+              />
               <Button
-                onClick={handleLoadPriorRun}
+                onClick={() => handleLoadPriorRun()}
                 disabled={!selectedPriorRunId || loading || isRehydrating}
                 className="bg-green-600 hover:bg-green-700 text-white px-4"
               >

@@ -147,6 +147,40 @@ class BacktestRunRepository(BaseRepository):
         row = await self.fetchrow(query, run_id)
         return self._parse_run(cast(BacktestRunRow, row) if row else None)
 
+    async def get_by_id_prefix(
+        self, prefix: str, lightweight: bool = False
+    ) -> Optional[BacktestRunRow]:
+        """Get a backtest run by ID prefix (8+ characters)."""
+        like_pattern = prefix + "%"
+        if lightweight:
+            query = """
+                SELECT id, profile_name, config_snapshot,
+                       date_range_start, date_range_end,
+                       ticker, quantity,
+                       status, started_at, completed_at, error_message,
+                       NULL::jsonb AS data_availability,
+                       NULL::jsonb AS equity_metrics,
+                       summary,
+                       group_id
+                FROM backtest_runs
+                WHERE id::text LIKE $1
+                LIMIT 1
+            """
+        else:
+            query = """
+                SELECT id, profile_name, config_snapshot,
+                       date_range_start, date_range_end,
+                       ticker, quantity,
+                       status, started_at, completed_at, error_message,
+                       data_availability, equity_metrics, summary,
+                       group_id
+                FROM backtest_runs
+                WHERE id::text LIKE $1
+                LIMIT 1
+            """
+        row = await self.fetchrow(query, like_pattern)
+        return self._parse_run(cast(BacktestRunRow, row) if row else None)
+
     async def get_details(self, run_id: UUID) -> Optional[dict[str, JsonValue]]:
         """Get only the heavy JSONB fields (data_availability, equity_metrics) for a run."""
         query = """

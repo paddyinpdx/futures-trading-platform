@@ -29,6 +29,7 @@ from ._exit_rules import (
     check_stop_loss,
     check_take_profit,
     check_tighter_stop,
+    check_time_based_exit,
 )
 from ._take_profit_targets import collect_targets
 
@@ -284,6 +285,31 @@ def evaluate_trade(
         except Exception as e:  # noqa: BLE001 - exit settings parse failure
             log_error(f"Failed to parse exit_settings for trade {trade['id']}: {e}")
             return result
+
+        # Check time-based exit (early adverse excursion)
+        # Priority: BEFORE stop loss — exits at market price to avoid the full
+        # stop loss hit. E.g., exit at -10 pts after 5 min instead of -50 stop.
+        if exit_settings.time_based and exit_settings.time_based.enabled:
+            eae = exit_settings.time_based.early_adverse_exit
+            if eae and eae.enabled:
+                opened_at = trade.get("opened_at")
+                if opened_at is not None:
+                    tb_result = check_time_based_exit(
+                        pnl_points=pnl_points,
+                        peak_pnl_points=peak_pnl,
+                        opened_at=opened_at,
+                        current_time=current_time,
+                        minutes=eae.minutes,
+                        adverse_points=eae.adverse_points,
+                    )
+                    if tb_result.triggered:
+                        result.exit = TradeExitDecision(
+                            trade_id=trade["id"],
+                            trade=trade,
+                            reason="time_based_adverse",
+                            exit_underlying=Decimal(str(current_price)),
+                        )
+                        return result
 
         # Check stop_loss — read resolved absolute price
         stop_price: float | None = None

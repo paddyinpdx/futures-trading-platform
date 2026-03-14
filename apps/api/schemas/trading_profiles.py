@@ -348,6 +348,30 @@ class TakeProfitSettings(BaseModel):
     )
 
 
+class TimeBasedExitSettings(BaseModel):
+    """Time-based early exit — close or tighten based on post-entry behavior.
+
+    Research finding: trades going 10+ pts adverse in the first 5 minutes
+    have only 38.5% win rate (vs 67% for clean trades). This provides an
+    early warning signal to cut losers faster than the standard stop loss.
+    """
+
+    enabled: bool = Field(False, description="Whether time-based exit rules are enabled")
+    early_adverse_exit: Optional["EarlyAdverseExitSettings"] = Field(
+        None, description="Close trade if adverse excursion exceeds threshold after N minutes"
+    )
+
+
+class EarlyAdverseExitSettings(BaseModel):
+    """Close trade if it's too far against you after a time window."""
+
+    enabled: bool = Field(True, description="Whether early adverse exit is active")
+    minutes: float = Field(5.0, ge=1, le=30, description="Minutes after entry to evaluate")
+    adverse_points: float = Field(
+        10.0, ge=1, description="Close if trade is this many points adverse after the time window"
+    )
+
+
 class EMAExitSettings(BaseModel):
     """EMA exit configuration - exit when price crosses EMA against position.
 
@@ -420,6 +444,11 @@ class ExitSettings(BaseModel):
     # EMA-based exit
     ema_exit: Optional[EMAExitSettings] = Field(
         None, description="Exit when price crosses EMA against position direction"
+    )
+
+    # Time-based exit rules
+    time_based: Optional[TimeBasedExitSettings] = Field(
+        None, description="Time-based early exit rules (close/tighten based on post-entry behavior)"
     )
 
     # Alert-based stop loss

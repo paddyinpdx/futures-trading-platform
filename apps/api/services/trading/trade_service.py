@@ -2794,6 +2794,8 @@ class TradeService:
             )
         if exit_settings.ema_exit:
             resolved["ema_exit"] = cast(EMAExitSettingsDict, exit_settings.ema_exit.model_dump())
+        if exit_settings.time_based and exit_settings.time_based.enabled:
+            resolved["time_based"] = exit_settings.time_based.model_dump()
         if exit_settings.use_alert_stop is not None:
             resolved["use_alert_stop"] = exit_settings.use_alert_stop
 

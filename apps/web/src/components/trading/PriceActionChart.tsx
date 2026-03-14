@@ -533,6 +533,15 @@ export const PriceActionChart = memo(function PriceActionChart({
         timeVisible: true,
         secondsVisible: false,
         borderColor: '#374151',
+        tickMarkFormatter: (time: number) => {
+          const d = new Date(time * 1000)
+          return d.toLocaleTimeString('en-US', {
+            timeZone: 'America/Los_Angeles',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          })
+        },
       },
       rightPriceScale: {
         borderColor: '#374151',

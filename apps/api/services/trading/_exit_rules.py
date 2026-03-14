@@ -159,6 +159,58 @@ def check_take_profit(
     return StopTargetResult(triggered=False)
 
 
+def check_time_based_exit(
+    pnl_points: float,
+    peak_pnl_points: float,
+    opened_at: datetime,
+    current_time: datetime,
+    minutes: float,
+    adverse_points: float,
+) -> StopTargetResult:
+    """
+    Check if trade should exit based on time + adverse excursion.
+
+    After `minutes` since entry, if the trade is `adverse_points` or more
+    against the position AND never bounced significantly, trigger exit.
+
+    Trades that reached meaningful profit (peak > adverse threshold) are
+    excluded — those are retracements, not failed entries.
+
+    Research basis: trades 10+ pts adverse after 5 minutes have only 38.5%
+    win rate vs 67% for clean trades.
+
+    Args:
+        pnl_points: Current P&L in points (negative = adverse)
+        peak_pnl_points: Best P&L reached so far (from peak_pnl_pts)
+        opened_at: Trade entry timestamp
+        current_time: Current timestamp
+        minutes: Minutes after entry to start checking
+        adverse_points: Adverse points threshold (positive number)
+
+    Returns:
+        StopTargetResult with triggered=True if exit condition met
+    """
+    elapsed_seconds = (current_time - opened_at).total_seconds()
+    if elapsed_seconds < minutes * 60:
+        return StopTargetResult(triggered=False)
+
+    # Skip if trade already bounced significantly — this is a retracement,
+    # not a failed entry. Let the tighter stop / TP handle it.
+    if peak_pnl_points >= adverse_points:
+        return StopTargetResult(triggered=False)
+
+    # pnl_points is negative when trade is adverse
+    if pnl_points <= -adverse_points:
+        log_debug(
+            f"Time-based exit: {elapsed_seconds / 60:.1f}min elapsed, "
+            f"pnl={pnl_points:.1f} pts, peak={peak_pnl_points:.1f} "
+            f"(threshold: -{adverse_points})"
+        )
+        return StopTargetResult(triggered=True)
+
+    return StopTargetResult(triggered=False)
+
+
 def check_tighter_stop(
     trigger_points: float,
     stop_points: float,

@@ -390,15 +390,26 @@ async def list_backtest_runs(
 
 @router.get("/runs/{run_id}", response_model=BacktestRunResponse, summary="Backtest Run")
 async def get_backtest_run(
-    run_id: UUID,
+    run_id: str,
     lightweight: bool = Query(
         False,
         description="Skip large JSONB fields (data_availability, equity_metrics)",
     ),
     repos: Repositories = Depends(get_repositories),
 ):
-    """Details of a specific backtest run."""
-    run = await repos.backtest_runs.get_by_id(run_id, lightweight=lightweight)
+    """Details of a specific backtest run. Accepts full UUID or short prefix (8+ chars)."""
+    # Try full UUID first
+    try:
+        full_id = UUID(run_id)
+        run = await repos.backtest_runs.get_by_id(full_id, lightweight=lightweight)
+    except ValueError:
+        # Short prefix — resolve via prefix match
+        if len(run_id) < 8:
+            raise HTTPException(
+                status_code=400, detail="Run ID prefix must be at least 8 characters"
+            )
+        run = await repos.backtest_runs.get_by_id_prefix(run_id, lightweight=lightweight)
+
     if not run:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return run

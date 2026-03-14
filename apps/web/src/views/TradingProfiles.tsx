@@ -1470,25 +1470,19 @@ export function TradingProfiles() {
                               <input
                                 type='number'
                                 min='1'
-                                max='5'
+                                max='2'
                                 value={editedSettings.management.exit_settings.take_profit
                                   .key_level?.max_targets ?? 1}
                                 onChange={(e) => {
-                                  const n = Math.max(1, Math.min(5, parseInt(e.target.value) || 1))
+                                  const n = Math.max(1, Math.min(2, parseInt(e.target.value) || 1))
                                   const tp = editedSettings.management.exit_settings!.take_profit!
                                   const oldDist = tp.key_level?.distribution ?? [100]
                                   // Build new distribution: keep existing entries, pad or trim
                                   let newDist: number[]
                                   if (n === 1) {
                                     newDist = [100]
-                                  } else if (n === 2) {
-                                    newDist = [30, 70]
-                                  } else if (n === 3) {
-                                    newDist = [30, 60, 10]
-                                  } else if (n === 4) {
-                                    newDist = [20, 40, 30, 10]
                                   } else {
-                                    newDist = [15, 30, 25, 20, 10]
+                                    newDist = [30, 70]
                                   }
                                   // Preserve existing distribution if length matches
                                   if (oldDist.length === n) newDist = oldDist
@@ -1551,98 +1545,7 @@ export function TradingProfiles() {
                           </div>
                         )}
 
-                        {/* Remainder */}
-                        <div className='flex items-center gap-2'>
-                          <input
-                            type='checkbox'
-                            checked={editedSettings.management.exit_settings.take_profit.remainder
-                              ?.enabled ?? false}
-                            disabled={!editedSettings.management.exit_settings.take_profit.key_level
-                              ?.enabled}
-                            onChange={(e) => {
-                              const tp = editedSettings.management.exit_settings!.take_profit!
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  take_profit: {
-                                    ...tp,
-                                    remainder: {
-                                      enabled: e.target.checked,
-                                      points: tp.remainder?.points ?? 40,
-                                    },
-                                  },
-                                },
-                              })
-                            }}
-                            className='h-4 w-4'
-                          />
-                          {editedSettings.management.exit_settings.take_profit.remainder?.enabled
-                            ? (
-                              <>
-                                <Label path='management.exit_settings.take_profit.remainder'>
-                                  Close remaining at
-                                </Label>
-                                <input
-                                  type='number'
-                                  min='1'
-                                  step='1'
-                                  value={editedSettings.management.exit_settings.take_profit
-                                    .remainder?.points ?? 40}
-                                  onChange={(e) => {
-                                    const pts = Math.max(1, parseFloat(e.target.value) || 40)
-                                    const tp = editedSettings.management.exit_settings!.take_profit!
-                                    updateManagement({
-                                      exit_settings: {
-                                        ...editedSettings.management.exit_settings,
-                                        take_profit: {
-                                          ...tp,
-                                          remainder: {
-                                            ...tp.remainder!,
-                                            enabled: true,
-                                            points: pts,
-                                          },
-                                        },
-                                      },
-                                    })
-                                  }}
-                                  className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
-                                />
-                                <span className='text-sm text-muted-foreground'>
-                                  pts past last target (or open)
-                                </span>
-                                <TooltipProvider>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <span className='cursor-help shrink-0 inline-flex'>
-                                        <Info size={14} className='text-amber-400' />
-                                      </span>
-                                    </TooltipTrigger>
-                                    <TooltipContent className='bg-amber-600 text-white border-amber-600 max-w-sm'>
-                                      <p className='font-medium mb-1'>
-                                        Remainder TP may never fire
-                                      </p>
-                                      <p>
-                                        When KL TP distribution sums to 100% of contracts (e.g. [30,
-                                        60, 10] on 3 contracts), all contracts are consumed by key
-                                        level targets before the remainder target is reached.
-                                        Remainder TP only fires when KL TP doesn't consume all
-                                        contracts — e.g., fewer key levels found than max targets,
-                                        or distribution leaves contracts unassigned.
-                                      </p>
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </>
-                            )
-                            : (
-                              <Label
-                                path='management.exit_settings.take_profit.remainder'
-                                className='text-sm text-muted-foreground/50'
-                              >
-                                Close remaining position at fixed profit target
-                              </Label>
-                            )}
-                        </div>
+                        {/* Remainder TP hidden — dead config with 2 TPs at 100% distribution */}
                       </div>
                     )}
                   </div>
