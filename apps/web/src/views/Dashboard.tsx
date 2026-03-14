@@ -1,6 +1,6 @@
 import { api } from '@/api/client'
 import type { Position } from '@/api/types'
-import { EquityCurveChart } from '@/components/trading/EquityCurveChart'
+import { ChartsPanel } from '@/components/trading/ChartsPanel'
 import { PositionCard } from '@/components/trading/PositionCard'
 import { StatsGrid } from '@/components/trading/StatsGrid'
 import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
@@ -54,7 +54,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     backtestRunId,
     setBacktestRunId,
   } = usePositionsStore()
-  const { globalDate, isGlobalDateToday } = useSystemStore()
+  const { globalDate, isGlobalDateToday, activeProfileTicker } = useSystemStore()
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
 
@@ -300,8 +300,16 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         exitBreakdown={stats?.exit_breakdown}
       />
 
-      {/* Equity Curve Chart - memoised to avoid re-rendering on P&L updates */}
-      <EquityCurveChart equityCurve={stats?.equity_curve ?? EMPTY_EQUITY_CURVE} />
+      {/* Charts Panel - Price Action + Equity Curve tabs */}
+      <ChartsPanel
+        ticker={activeProfileTicker ?? 'MES'}
+        date={globalDate}
+        closedTrades={displayedClosedPositions}
+        openTrades={isToday ? openPositions : historicalOpenPositions}
+        carriedOverTrades={displayedCarriedOver}
+        equityCurve={stats?.equity_curve ?? EMPTY_EQUITY_CURVE}
+        backtestRunId={backtestRunId ?? undefined}
+      />
 
       {/* Pending Orders Grid - only show for today */}
       {isToday && (

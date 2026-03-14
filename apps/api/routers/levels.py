@@ -15,6 +15,7 @@ from domain.types import LevelDict
 from repositories import Repositories
 from schemas.responses import LevelsResponse
 from utils.dependencies import get_repositories
+from utils.validation import parse_date_param
 
 router = APIRouter(prefix="/levels", tags=["Levels"])
 
@@ -69,3 +70,19 @@ async def get_current_levels(
         items.append(_add_icons(cast(LevelDict, level)))
 
     return {"items": items, "count": len(items)}
+
+
+@router.get("/time-series", summary="Level Time Series")
+async def get_level_time_series(
+    ticker: str = Query(..., description="Ticker symbol"),
+    date: str = Query(..., description="Date (YYYY-MM-DD)"),
+    names: str = Query(..., description="Comma-separated level names (e.g., rvw_d,2dvw)"),
+    repos: Repositories = Depends(get_repositories),
+):
+    """Get the full time series for specific levels on a date (PT timezone)."""
+    parsed_date = parse_date_param(date, "date")
+    if not parsed_date:
+        return {"items": [], "count": 0}
+    name_list = [n.strip() for n in names.split(",") if n.strip()]
+    rows = await repos.levels.get_level_time_series(ticker, name_list, parsed_date)
+    return {"items": rows, "count": len(rows)}

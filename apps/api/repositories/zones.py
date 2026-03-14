@@ -65,7 +65,31 @@ class ZoneRepository(BaseRepository):
         """
         return cast(List[ZoneSummaryRow], await self.fetch(query, *params))
 
-    async def get_zones_containing_price(self, ticker: str, price: float) -> List[ZoneSummaryRow]:
+    async def get_zones_by_tvids(self, tvids: list[str]) -> list[ZoneSummaryRow]:
+        """Get zones matching a list of TVIDs extracted from tv_alert_message."""
+        if not tvids:
+            return []
+        # tv_alert_message format: FVGNEW|TVID|ticker|...
+        # Match any zone whose TVID field matches
+        placeholders = ", ".join(f"${i + 1}" for i in range(len(tvids)))
+        query = f"""
+            SELECT
+                name as zone_type,
+                name as direction,
+                top_price as top,
+                bottom_price as bottom,
+                created_at AS timestamp,
+                'zones' as source,
+                health,
+                tv_alert_message,
+                invalidated_at
+            FROM zones
+            WHERE split_part(tv_alert_message, '|', 2) IN ({placeholders})
+            ORDER BY created_at DESC
+        """
+        return cast(List[ZoneSummaryRow], await self.fetch(query, *tvids))
+
+    async def get_zones_containing_price(self, ticker: str, price: float) -> list[ZoneSummaryRow]:
         """
         Get active zones that contain a given price (price is between top and bottom).
         Useful for trade alert qualification.

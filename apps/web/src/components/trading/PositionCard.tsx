@@ -15,7 +15,7 @@ import {
 import { cn, formatLevelDisplayName, formatPrice, SHORT_PERIOD_VWAP_LEVELS } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
-import { AlertTriangle, Pencil } from 'lucide-react'
+import { AlertTriangle, FileText, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { PnLDisplay } from './PnLDisplay'
 import { PriceTargetEditor } from './PriceTargetEditor'
@@ -257,20 +257,27 @@ export function PositionCard({
               : `${entryTime} • ${formatDuration(position.opened_at)}`}
           </div>
           <div className='flex items-center gap-2'>
-            <div
-              className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
-              onClick={(e) => {
-                e.stopPropagation()
-                setShowLogs(true)
-              }}
-              title='Click to view trade logs (right-click to copy ID)'
-              onContextMenu={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                navigator.clipboard.writeText(position.id)
-              }}
-            >
-              ID: {position.id.substring(0, 8)}
+            <div className='flex items-center gap-1.5'>
+              <div
+                className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
+                onClick={(e) => {
+                  e.stopPropagation()
+                  navigator.clipboard.writeText(position.id)
+                }}
+                title='Click to copy ID'
+              >
+                ID: {position.id.substring(0, 8)}
+              </div>
+              <span title='View trade logs'>
+                <FileText
+                  size={11}
+                  className='text-muted-foreground/40 cursor-pointer hover:text-muted-foreground transition-colors'
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setShowLogs(true)
+                  }}
+                />
+              </span>
             </div>
             {position.trade_alert?.tvid && position.trade_alert.tvid !== '000000'
               && ['REV', 'REVM', 'FVGREV'].includes(position.trade_alert?.source ?? '') && (

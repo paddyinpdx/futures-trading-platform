@@ -1,0 +1,885 @@
+import { api } from '@/api/client'
+import type { Position } from '@/types/position'
+import {
+  type CandlestickData,
+  CandlestickSeries,
+  ColorType,
+  createChart,
+  type IChartApi,
+  type ISeriesApi,
+  LineSeries,
+  LineStyle,
+  type Time,
+} from 'lightweight-charts'
+import { memo, useEffect, useRef, useState } from 'react'
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+/**
+ * Convert a timestamp to UTC epoch seconds for lightweight-charts.
+ * Candle times from the API are naive ET (no timezone suffix).
+ * Trade times from the API are UTC (with +00:00 suffix).
+ */
+function toChartTime(isoString: string): number {
+  if (
+    !isoString.includes('+') && !isoString.includes('Z') && !isoString.match(/\d{2}:\d{2}:\d{2}-/)
+  ) {
+    // Naive timestamps from candles endpoint are PT (America/Los_Angeles)
+    const month = new Date(isoString + 'Z').getUTCMonth()
+    const ptOffset = (month >= 2 && month <= 10) ? '-07:00' : '-08:00' // PDT / PST
+    return Math.floor(new Date(isoString + ptOffset).getTime() / 1000)
+  }
+  return Math.floor(new Date(isoString).getTime() / 1000)
+}
+
+/**
+ * Snap a UTC epoch second to the nearest candle time in the set.
+ * Returns the epoch unchanged if no candle is within tolerance (5 min),
+ * which will cause timeToCoordinate to return null (triggering off-chart handling).
+ */
+function snapToCandle(epoch: number, candleTimes: number[]): number {
+  if (candleTimes.length === 0) return epoch
+  const MAX_SNAP_SECONDS = 5 * 60 // 5 minutes
+  let best = candleTimes[0]
+  let bestDist = Math.abs(epoch - best)
+  for (const ct of candleTimes) {
+    const dist = Math.abs(epoch - ct)
+    if (dist < bestDist) {
+      best = ct
+      bestDist = dist
+    }
+    if (ct > epoch) break
+  }
+  return bestDist <= MAX_SNAP_SECONDS ? best : epoch
+}
+
+// ── Label hover state ────────────────────────────────────────────────────────
+
+interface LabelRect {
+  x: number
+  y: number
+  w: number
+  h: number
+  text: string
+  color: string
+  position: 'above' | 'below'
+}
+
+// ── KDL Level Colors (matching TradingView indicator) ────────────────────────
+
+const LEVEL_COLORS: Record<string, { color: string; dashed?: boolean }> = {
+  prior_rth_high: { color: '#00e676' },
+  prior_rth_low: { color: '#ef5350' },
+  settlement: { color: '#800000' },
+  prior_halfback: { color: '#2962FF' },
+  on_high: { color: '#00e676', dashed: true },
+  on_low: { color: '#ef5350', dashed: true },
+  prior_rth_close: { color: '#787b86' },
+  prior_rth_open: { color: '#787b86', dashed: true },
+}
+
+const LEVEL_DISPLAY_NAMES: Record<string, string> = {
+  prior_rth_high: 'Prior RTH High',
+  prior_rth_low: 'Prior RTH Low',
+  settlement: 'Settlement',
+  prior_halfback: 'Halfback',
+  on_high: 'ON High',
+  on_low: 'ON Low',
+  prior_rth_close: 'Prior RTH Close',
+  prior_rth_open: 'Prior RTH Open',
+}
+
+function getLevelStyle(name: string): { color: string; lineStyle: LineStyle } {
+  const style = LEVEL_COLORS[name]
+  if (style) {
+    return { color: style.color, lineStyle: style.dashed ? LineStyle.Dashed : LineStyle.Solid }
+  }
+  return { color: '#9CA3AF', lineStyle: LineStyle.Solid }
+}
+
+// ── Trade overlay drawing ────────────────────────────────────────────────────
+
+interface ZoneAnnotation {
+  top: number
+  bottom: number
+  type: 'demand' | 'supply'
+  role: 'source' | 'target' // source = FVGREV originated here, target = TP target
+}
+
+interface ExitAnnotation {
+  time: number
+  price: number
+  label: string // full label text
+  prefixLabel: string // trade ID + qty portion (uses trade color)
+  ptsLabel: string // pts portion (uses exit-specific color)
+  ptsColor: string // green/red based on exit P&L
+}
+
+interface TradeAnnotation {
+  entryTime: number
+  entryPrice: number
+  exits: ExitAnnotation[]
+  color: string
+  label: string
+  isLong: boolean
+  isOpen: boolean
+}
+
+/**
+ * Custom plugin that draws trade annotations (labels with background, dotted
+ * entry→exit lines, arrow markers) directly on the chart canvas.
+ */
+/** Cast lightweight-charts Coordinate to number for canvas methods */
+const n = (coord: unknown): number => coord as number
+
+function drawZones(
+  ctx: CanvasRenderingContext2D,
+  _chart: IChartApi,
+  series: ISeriesApi<'Candlestick'>,
+  zones: ZoneAnnotation[],
+) {
+  const canvasWidth = ctx.canvas.width / (window.devicePixelRatio || 1)
+
+  for (const zone of zones) {
+    const topY = series.priceToCoordinate(zone.top)
+    const bottomY = series.priceToCoordinate(zone.bottom)
+    if (topY === null || bottomY === null) continue
+
+    const isDemand = zone.type === 'demand'
+    const isSource = zone.role === 'source'
+    const zoneColor = isDemand ? '#22c55e' : '#ef4444'
+
+    ctx.save()
+    ctx.fillStyle = zoneColor
+    ctx.globalAlpha = isSource ? 0.12 : 0.08
+    ctx.fillRect(0, Math.min(n(topY), n(bottomY)), canvasWidth, Math.abs(n(bottomY) - n(topY)))
+
+    // Border lines
+    ctx.globalAlpha = isSource ? 0.5 : 0.3
+    ctx.strokeStyle = zoneColor
+    ctx.lineWidth = 1
+    ctx.setLineDash(isSource ? [] : [4, 3])
+    ctx.beginPath()
+    ctx.moveTo(0, n(topY))
+    ctx.lineTo(canvasWidth, n(topY))
+    ctx.moveTo(0, n(bottomY))
+    ctx.lineTo(canvasWidth, n(bottomY))
+    ctx.stroke()
+    ctx.restore()
+  }
+}
+
+function drawTradeOverlay(
+  ctx: CanvasRenderingContext2D,
+  chart: IChartApi,
+  series: ISeriesApi<'Candlestick'>,
+  trades: TradeAnnotation[],
+) {
+  const timeScale = chart.timeScale()
+  _labelRects = []
+
+  const canvasWidth = ctx.canvas.width / (window.devicePixelRatio || 1)
+
+  for (const trade of trades) {
+    const rawEntryX = timeScale.timeToCoordinate(trade.entryTime as Time)
+    const rawEntryY = series.priceToCoordinate(trade.entryPrice)
+    if (rawEntryY === null) continue
+    const ey = n(rawEntryY)
+
+    // If entry is off-chart (e.g., carryover from prior day), clamp to left edge
+    const entryOffChart = rawEntryX === null
+    let ex: number
+    if (entryOffChart) {
+      const hasVisibleExit = trade.exits.some(
+        (exit) => series.priceToCoordinate(exit.price) !== null,
+      )
+      if (!hasVisibleExit && !trade.isOpen) continue
+      ex = 10
+    } else {
+      ex = n(rawEntryX)
+    }
+    // Use ex/ey as plain numbers from here
+    const entryX = ex
+    const entryY = ey
+
+    // ── Dotted lines from entry to each exit ──
+    for (const exit of trade.exits) {
+      const rawExLineX = timeScale.timeToCoordinate(exit.time as Time)
+      const rawExLineY = series.priceToCoordinate(exit.price)
+      if (rawExLineY === null) continue
+      const exLineX = rawExLineX === null ? canvasWidth - 70 : n(rawExLineX)
+      const exLineY = n(rawExLineY)
+
+      ctx.save()
+      ctx.strokeStyle = exit.ptsColor
+      ctx.lineWidth = 1.5
+      ctx.setLineDash([4, 3])
+      ctx.globalAlpha = 0.6
+      ctx.beginPath()
+      ctx.moveTo(entryX, entryY)
+      ctx.lineTo(exLineX, exLineY)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // ── Entry arrow (skip if entry is off-chart) ──
+    if (entryOffChart) {
+      // Just draw the label, no arrow for off-chart entries
+    } else {
+      ctx.save()
+      ctx.fillStyle = trade.color
+      const arrowSize = 7
+      ctx.beginPath()
+      if (trade.isLong) {
+        ctx.moveTo(entryX, entryY)
+        ctx.lineTo(entryX - arrowSize, entryY + arrowSize * 1.8)
+        ctx.lineTo(entryX + arrowSize, entryY + arrowSize * 1.8)
+      } else {
+        ctx.moveTo(entryX, entryY)
+        ctx.lineTo(entryX - arrowSize, entryY - arrowSize * 1.8)
+        ctx.lineTo(entryX + arrowSize, entryY - arrowSize * 1.8)
+      }
+      ctx.closePath()
+      ctx.fill()
+      ctx.restore()
+    }
+
+    // ── Entry label with background ──
+    const entryLabel = entryOffChart ? `← ${trade.label}` : trade.label
+    drawLabel(ctx, entryX, entryY, entryLabel, trade.color, trade.isLong ? 'below' : 'above')
+
+    // ── Exit markers and labels ──
+    for (const exit of trade.exits) {
+      const rawExX = timeScale.timeToCoordinate(exit.time as Time)
+      const rawExY = series.priceToCoordinate(exit.price)
+      if (rawExY === null) continue
+
+      const exitOffChart = rawExX === null
+      const exX = exitOffChart ? canvasWidth - 70 : n(rawExX)
+      const exY = n(rawExY)
+
+      // Draw X marker
+      ctx.save()
+      ctx.strokeStyle = trade.color
+      ctx.lineWidth = 2.5
+      const xSize = 5
+      ctx.beginPath()
+      ctx.moveTo(exX - xSize, exY - xSize)
+      ctx.lineTo(exX + xSize, exY + xSize)
+      ctx.moveTo(exX + xSize, exY - xSize)
+      ctx.lineTo(exX - xSize, exY + xSize)
+      ctx.stroke()
+      ctx.restore()
+
+      if (exit.label) {
+        const suffix = exitOffChart ? ' →' : ''
+        drawTwoToneLabel(
+          ctx,
+          exX,
+          exY,
+          exit.prefixLabel + suffix,
+          exit.ptsLabel,
+          trade.color,
+          exit.ptsColor,
+          trade.isLong ? 'above' : 'below',
+        )
+      }
+    }
+
+    // Open trade: dashed line to right edge
+    if (trade.isOpen && trade.exits.length === 0) {
+      ctx.save()
+      ctx.strokeStyle = '#fbbf24'
+      ctx.lineWidth = 1
+      ctx.setLineDash([3, 3])
+      ctx.globalAlpha = 0.5
+      ctx.beginPath()
+      ctx.moveTo(entryX, entryY)
+      ctx.lineTo(ctx.canvas.width - 60, entryY)
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  // Redraw hovered label on top so it's fully visible
+  if (_hoveredLabel >= 0 && _hoveredLabel < _labelRects.length) {
+    const r = _labelRects[_hoveredLabel]
+    drawLabel(
+      ctx,
+      r.x + r.w / 2,
+      r.position === 'above' ? r.y + r.h + 14 : r.y - 14,
+      r.text,
+      r.color,
+      r.position,
+      true,
+    )
+  }
+}
+
+/** All label rects from the last draw, for hover detection */
+let _labelRects: LabelRect[] = []
+let _hoveredLabel: number = -1
+
+function drawLabel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  text: string,
+  color: string,
+  position: 'above' | 'below',
+  skipRecord?: boolean,
+) {
+  ctx.save()
+  ctx.font = '11px Inter, system-ui, sans-serif'
+  ctx.textAlign = 'center'
+
+  const metrics = ctx.measureText(text)
+  const padding = 4
+  const boxW = metrics.width + padding * 2
+  const boxH = 16
+  const gap = 14
+
+  const boxY = position === 'above' ? y - gap - boxH : y + gap
+  const bx = x - boxW / 2
+
+  // Record bounding box for hover detection
+  if (!skipRecord) {
+    _labelRects.push({ x: bx, y: boxY, w: boxW, h: boxH, text, color, position })
+  }
+
+  // Background
+  ctx.fillStyle = '#1a1a2e'
+  ctx.globalAlpha = 0.85
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1
+  ctx.setLineDash([])
+  ctx.beginPath()
+  const radius = 3
+  ctx.moveTo(bx + radius, boxY)
+  ctx.lineTo(bx + boxW - radius, boxY)
+  ctx.quadraticCurveTo(bx + boxW, boxY, bx + boxW, boxY + radius)
+  ctx.lineTo(bx + boxW, boxY + boxH - radius)
+  ctx.quadraticCurveTo(bx + boxW, boxY + boxH, bx + boxW - radius, boxY + boxH)
+  ctx.lineTo(bx + radius, boxY + boxH)
+  ctx.quadraticCurveTo(bx, boxY + boxH, bx, boxY + boxH - radius)
+  ctx.lineTo(bx, boxY + radius)
+  ctx.quadraticCurveTo(bx, boxY, bx + radius, boxY)
+  ctx.closePath()
+  ctx.fill()
+  ctx.globalAlpha = 1
+  ctx.stroke()
+
+  // Text
+  ctx.fillStyle = color
+  ctx.textBaseline = 'middle'
+  ctx.fillText(text, x, boxY + boxH / 2)
+  ctx.restore()
+}
+
+/** Draw a label with two text colors: prefix in one color, pts in another */
+function drawTwoToneLabel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  prefix: string,
+  pts: string,
+  prefixColor: string,
+  ptsColor: string,
+  position: 'above' | 'below',
+) {
+  ctx.save()
+  ctx.font = '11px Inter, system-ui, sans-serif'
+
+  const fullText = `${prefix} ${pts}`
+  const fullWidth = ctx.measureText(fullText).width
+  const prefixWidth = ctx.measureText(prefix + ' ').width
+  const padding = 4
+  const boxW = fullWidth + padding * 2
+  const boxH = 16
+  const gap = 14
+
+  const boxY = position === 'above' ? y - gap - boxH : y + gap
+  const bx = x - boxW / 2
+
+  // Record for hover detection
+  _labelRects.push({
+    x: bx,
+    y: boxY,
+    w: boxW,
+    h: boxH,
+    text: fullText,
+    color: prefixColor,
+    position,
+  })
+
+  // Background
+  ctx.fillStyle = '#1a1a2e'
+  ctx.globalAlpha = 0.85
+  ctx.strokeStyle = prefixColor
+  ctx.lineWidth = 1
+  ctx.setLineDash([])
+  ctx.beginPath()
+  const radius = 3
+  ctx.moveTo(bx + radius, boxY)
+  ctx.lineTo(bx + boxW - radius, boxY)
+  ctx.quadraticCurveTo(bx + boxW, boxY, bx + boxW, boxY + radius)
+  ctx.lineTo(bx + boxW, boxY + boxH - radius)
+  ctx.quadraticCurveTo(bx + boxW, boxY + boxH, bx + boxW - radius, boxY + boxH)
+  ctx.lineTo(bx + radius, boxY + boxH)
+  ctx.quadraticCurveTo(bx, boxY + boxH, bx, boxY + boxH - radius)
+  ctx.lineTo(bx, boxY + radius)
+  ctx.quadraticCurveTo(bx, boxY, bx + radius, boxY)
+  ctx.closePath()
+  ctx.fill()
+  ctx.globalAlpha = 1
+  ctx.stroke()
+
+  // Two-tone text
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'left'
+  const textX = bx + padding
+  const textY = boxY + boxH / 2
+
+  ctx.fillStyle = prefixColor
+  ctx.fillText(prefix + ' ', textX, textY)
+
+  ctx.fillStyle = ptsColor
+  ctx.fillText(pts, textX + prefixWidth, textY)
+
+  ctx.restore()
+}
+
+// ── Component ────────────────────────────────────────────────────────────────
+
+interface PriceActionChartProps {
+  ticker: string
+  date: string
+  closedTrades: Position[]
+  openTrades: Position[]
+  carriedOverTrades: Position[]
+  backtestRunId?: string
+  onPrevDay?: () => void
+  onNextDay?: () => void // undefined = no forward (today)
+}
+
+export const PriceActionChart = memo(function PriceActionChart({
+  ticker,
+  date,
+  closedTrades,
+  openTrades,
+  carriedOverTrades,
+  onPrevDay,
+  onNextDay,
+}: PriceActionChartProps) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const chartRef = useRef<IChartApi | null>(null)
+  const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
+  const overlayRef = useRef<HTMLCanvasElement | null>(null)
+  const tradesRef = useRef<TradeAnnotation[]>([])
+  const zonesRef = useRef<ZoneAnnotation[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [empty, setEmpty] = useState(false)
+
+  useEffect(() => {
+    if (!containerRef.current) return
+
+    let cancelled = false
+    const container = containerRef.current
+
+    const chart = createChart(container, {
+      layout: {
+        background: { type: ColorType.Solid, color: '#1a1a2e' },
+        textColor: '#9CA3AF',
+      },
+      grid: {
+        vertLines: { color: '#2a2a3e' },
+        horzLines: { color: '#2a2a3e' },
+      },
+      timeScale: {
+        timeVisible: true,
+        secondsVisible: false,
+        borderColor: '#374151',
+      },
+      rightPriceScale: {
+        borderColor: '#374151',
+      },
+      crosshair: {
+        mode: 0,
+      },
+      localization: {
+        timeFormatter: (time: number) => {
+          const d = new Date(time * 1000)
+          return d.toLocaleTimeString('en-US', {
+            timeZone: 'America/Los_Angeles',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          })
+        },
+      },
+    })
+
+    chartRef.current = chart
+
+    const candleSeries = chart.addSeries(CandlestickSeries, {
+      upColor: '#22c55e',
+      downColor: '#ef4444',
+      borderDownColor: '#ef4444',
+      borderUpColor: '#22c55e',
+      wickDownColor: '#ef4444',
+      wickUpColor: '#22c55e',
+    })
+    seriesRef.current = candleSeries
+
+    // Create overlay canvas for trade annotations
+    const overlay = document.createElement('canvas')
+    overlay.style.position = 'absolute'
+    overlay.style.top = '0'
+    overlay.style.left = '0'
+    overlay.style.width = '100%'
+    overlay.style.height = '100%'
+    overlay.style.pointerEvents = 'none'
+    overlay.style.zIndex = '10'
+    container.style.position = 'relative'
+    container.appendChild(overlay)
+    overlayRef.current = overlay
+
+    // Redraw overlay on chart updates
+    const redrawOverlay = () => {
+      if (!overlay || !chartRef.current || !seriesRef.current) return
+      const rect = container.getBoundingClientRect()
+      const dpr = window.devicePixelRatio || 1
+      overlay.width = rect.width * dpr
+      overlay.height = rect.height * dpr
+      overlay.style.width = `${rect.width}px`
+      overlay.style.height = `${rect.height}px`
+      const ctx = overlay.getContext('2d')
+      if (!ctx) return
+      ctx.scale(dpr, dpr)
+      ctx.clearRect(0, 0, rect.width, rect.height)
+      drawZones(ctx, chartRef.current, seriesRef.current, zonesRef.current)
+      drawTradeOverlay(ctx, chartRef.current, seriesRef.current, tradesRef.current)
+    }
+
+    chart.timeScale().subscribeVisibleLogicalRangeChange(redrawOverlay)
+    chart.subscribeCrosshairMove(redrawOverlay)
+
+    // Hover detection: check if mouse is over a label, redraw with it on top
+    const handleMouseMove = (e: MouseEvent) => {
+      const rect = container.getBoundingClientRect()
+      const mx = e.clientX - rect.left
+      const my = e.clientY - rect.top
+      let found = -1
+      // Check in reverse so topmost (last drawn) labels are checked first
+      for (let i = _labelRects.length - 1; i >= 0; i--) {
+        const r = _labelRects[i]
+        if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) {
+          found = i
+          break
+        }
+      }
+      if (found !== _hoveredLabel) {
+        _hoveredLabel = found
+        redrawOverlay()
+      }
+    }
+    container.addEventListener('mousemove', handleMouseMove)
+
+    const fetchData = async () => {
+      setLoading(true)
+      setError(null)
+      setEmpty(false)
+
+      try {
+        const [candles, levels] = await Promise.all([
+          api.getCandles(ticker, date),
+          api.getLevels(ticker, date),
+        ])
+
+        if (cancelled) return
+
+        if (!candles || candles.length === 0) {
+          setEmpty(true)
+          setLoading(false)
+          return
+        }
+
+        const chartCandles: CandlestickData<Time>[] = candles.map((c) => ({
+          time: toChartTime(c.time) as Time,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        }))
+
+        candleSeries.setData(chartCandles)
+
+        // Add KDL level lines
+        const kdlLevels = levels.filter((l) => l.source === 'KDL')
+        for (const level of kdlLevels) {
+          const style = getLevelStyle(level.name)
+          candleSeries.createPriceLine({
+            price: level.price,
+            color: style.color,
+            lineWidth: 1,
+            lineStyle: style.lineStyle,
+            axisLabelVisible: true,
+            title: LEVEL_DISPLAY_NAMES[level.name] ?? level.display_name ?? level.name,
+          })
+        }
+
+        // Add VWAP line series (daily = black, 2-day = orange)
+        try {
+          const vwapData = await api.getLevelTimeSeries(ticker, date, ['rvw_d', '2dvw'])
+          const vwapByName = new Map<string, { time: number; value: number }[]>()
+          for (const row of vwapData) {
+            if (!vwapByName.has(row.name)) vwapByName.set(row.name, [])
+            vwapByName.get(row.name)!.push({
+              time: toChartTime(row.time) as number,
+              value: row.price,
+            })
+          }
+
+          // Daily VWAP — black
+          const dailyVwap = vwapByName.get('rvw_d')
+          if (dailyVwap && dailyVwap.length > 0) {
+            const dailySeries = chart.addSeries(LineSeries, {
+              color: '#ffffff',
+              lineWidth: 2,
+              title: '1D VWAP',
+              priceLineVisible: false,
+              lastValueVisible: true,
+            })
+            dailySeries.setData(dailyVwap.map((d) => ({ time: d.time as Time, value: d.value })))
+          }
+
+          // 2-Day VWAP — orange
+          const twoDayVwap = vwapByName.get('2dvw')
+          if (twoDayVwap && twoDayVwap.length > 0) {
+            const twoDaySeries = chart.addSeries(LineSeries, {
+              color: '#ff9800',
+              lineWidth: 2,
+              title: '2D VWAP',
+              priceLineVisible: false,
+              lastValueVisible: true,
+            })
+            twoDaySeries.setData(twoDayVwap.map((d) => ({ time: d.time as Time, value: d.value })))
+          }
+        } catch {
+          // VWAP data may not be available — non-critical
+        }
+
+        // Collect candle times for snapping trade times
+        const candleTimes = chartCandles.map((c) => c.time as number)
+
+        // Build trade annotations
+        const annotations: TradeAnnotation[] = []
+        const allTrades = [
+          ...closedTrades.map((t) => ({ ...t, _type: 'closed' as const })),
+          ...openTrades.map((t) => ({ ...t, _type: 'open' as const })),
+          ...carriedOverTrades.map((t) => ({ ...t, _type: 'carryover' as const })),
+        ]
+
+        for (const trade of allTrades) {
+          if (!trade.opened_at) continue
+          const isWin = trade.pnl_dollars >= 0
+          const isLong = trade.direction === 'long'
+          const source = trade.trade_alert?.source ?? 'Manual'
+          const dir = isLong ? 'L' : 'S'
+          const typeTag = trade._type === 'carryover'
+            ? ' CO'
+            : trade._type === 'open'
+            ? ' OPEN'
+            : ''
+          const idPrefix = trade.id.slice(0, 8)
+          const color = trade._type === 'open' ? '#fbbf24' : isWin ? '#00e676' : '#ff1744'
+
+          // Build exits from partial exits (if available) or single exit
+          const exitAnnotations: ExitAnnotation[] = []
+          const allExits = trade.exits ?? trade.partial_exits ?? []
+
+          if (allExits.length > 0) {
+            for (const exit of allExits) {
+              if (!exit.closed_at) continue
+              const prefix = `${idPrefix} ${exit.quantity}x`
+              const pts = `${exit.points >= 0 ? '+' : ''}${exit.points.toFixed(1)}pts`
+              exitAnnotations.push({
+                time: snapToCandle(toChartTime(exit.closed_at), candleTimes),
+                price: exit.exit_price,
+                label: `${prefix} ${pts}`,
+                prefixLabel: prefix,
+                ptsLabel: pts,
+                ptsColor: exit.points >= 0 ? '#00e676' : '#ff1744',
+              })
+            }
+          } else if (trade.closed_at && trade.exit_price) {
+            const prefix = `${idPrefix} ${trade.quantity}x`
+            const pts = `${trade.points >= 0 ? '+' : ''}${trade.points.toFixed(1)}pts`
+            exitAnnotations.push({
+              time: snapToCandle(toChartTime(trade.closed_at), candleTimes),
+              price: trade.exit_price,
+              label: `${prefix} ${pts}`,
+              prefixLabel: prefix,
+              ptsLabel: pts,
+              ptsColor: trade.points >= 0 ? '#00e676' : '#ff1744',
+            })
+          }
+
+          annotations.push({
+            entryTime: snapToCandle(toChartTime(trade.opened_at), candleTimes),
+            entryPrice: trade.entry_price,
+            exits: exitAnnotations,
+            color,
+            label: `${idPrefix} ${source} ${dir}${typeTag}`,
+            isLong,
+            isOpen: trade._type === 'open',
+          })
+        }
+
+        tradesRef.current = annotations
+
+        // Collect zone TVIDs referenced by trades
+        const sourceZids = new Set<string>() // FVGREV origin zones
+        const targetZids = new Set<string>() // TP target zones
+
+        for (const trade of allTrades) {
+          // FVGREV source ZID (field 11 in pipe-delimited tv_alert_message)
+          if (trade.trade_alert?.source === 'FVGREV' && trade.trade_alert.tv_alert_message) {
+            const zid = trade.trade_alert.tv_alert_message.split('|')[11]?.trim()
+            if (zid) sourceZids.add(zid)
+          }
+
+          // TP target zone TVIDs (pending targets)
+          if (trade.targets) {
+            for (const target of trade.targets) {
+              if (target.level.tvid && target.level.name.startsWith('fvg_')) {
+                targetZids.add(target.level.tvid)
+              }
+            }
+          }
+
+          // Filled exit zone TVIDs
+          for (const exit of (trade.exits ?? trade.partial_exits ?? [])) {
+            if (exit.level_tvid) targetZids.add(exit.level_tvid)
+          }
+        }
+
+        // Fetch matching zones by TVID
+        const allTvids = [...new Set([...sourceZids, ...targetZids])]
+        const zones = allTvids.length > 0 ? await api.getZonesByTvids(allTvids) : []
+
+        const zoneAnnotations: ZoneAnnotation[] = zones.map((z) => {
+          const tvid = z.tv_alert_message?.split('|')[1] ?? ''
+          return {
+            top: z.top,
+            bottom: z.bottom,
+            type: z.zone_type as 'demand' | 'supply',
+            role: sourceZids.has(tvid) ? 'source' as const : 'target' as const,
+          }
+        })
+
+        zonesRef.current = zoneAnnotations
+        if (annotations.length > 0) {
+          console.log(
+            `[PriceActionChart] ${annotations.length} trades, ${zoneAnnotations.length} zones, ${chartCandles.length} candles`,
+          )
+        }
+
+        chart.timeScale().fitContent()
+        // Trigger initial overlay draw after chart has laid out
+        setTimeout(redrawOverlay, 100)
+        setTimeout(redrawOverlay, 300)
+
+        setLoading(false)
+      } catch (err) {
+        if (cancelled) return
+        console.error('Failed to load price action chart:', err)
+        setError('Failed to load chart data')
+        setLoading(false)
+      }
+    }
+
+    fetchData()
+
+    // Handle resize
+    const resizeObserver = new ResizeObserver(() => {
+      const rect = container.getBoundingClientRect()
+      chart.applyOptions({ width: rect.width, height: rect.height })
+      redrawOverlay()
+    })
+    resizeObserver.observe(container)
+
+    return () => {
+      cancelled = true
+      resizeObserver.disconnect()
+      container.removeEventListener('mousemove', handleMouseMove)
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(redrawOverlay)
+      chart.remove()
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay)
+      chartRef.current = null
+      seriesRef.current = null
+      overlayRef.current = null
+    }
+  }, [ticker, date, closedTrades, openTrades, carriedOverTrades])
+
+  return (
+    <div className='relative w-full' style={{ height: 750 }}>
+      {loading && (
+        <div className='absolute inset-0 flex items-center justify-center bg-[#1a1a2e] z-20'>
+          <p className='text-muted-foreground'>Loading chart...</p>
+        </div>
+      )}
+      {error && (
+        <div className='absolute inset-0 flex items-center justify-center bg-[#1a1a2e] z-20'>
+          <p className='text-destructive'>{error}</p>
+        </div>
+      )}
+      {empty && !loading && (
+        <div className='absolute inset-0 flex items-center justify-center bg-[#1a1a2e] z-20'>
+          <p className='text-muted-foreground'>No candle data available for {date}</p>
+        </div>
+      )}
+      <div ref={containerRef} className='w-full h-full' />
+      {/* Day navigation arrows */}
+      {onPrevDay && (
+        <button
+          onClick={onPrevDay}
+          className='absolute left-0 top-0 bottom-0 w-[50px] z-30 flex items-center justify-center
+            opacity-0 hover:opacity-100 transition-opacity duration-200 cursor-pointer'
+          style={{ background: 'linear-gradient(to right, rgba(255,255,255,0.08), transparent)' }}
+          title='Previous day'
+        >
+          <svg width='24' height='48' viewBox='0 0 24 48' fill='none'>
+            <path
+              d='M20 4L4 24L20 44'
+              stroke='rgba(255,255,255,0.5)'
+              strokeWidth='3'
+              strokeLinecap='round'
+              strokeLinejoin='round'
+            />
+          </svg>
+        </button>
+      )}
+      {onNextDay && (
+        <button
+          onClick={onNextDay}
+          className='absolute right-[80px] top-0 bottom-0 w-[50px] z-30 flex items-center justify-center
+            opacity-0 hover:opacity-100 transition-opacity duration-200 cursor-pointer'
+          style={{ background: 'linear-gradient(to left, rgba(255,255,255,0.08), transparent)' }}
+          title='Next day'
+        >
+          <svg width='24' height='48' viewBox='0 0 24 48' fill='none'>
+            <path
+              d='M4 4L20 24L4 44'
+              stroke='rgba(255,255,255,0.5)'
+              strokeWidth='3'
+              strokeLinecap='round'
+              strokeLinejoin='round'
+            />
+          </svg>
+        </button>
+      )}
+    </div>
+  )
+})

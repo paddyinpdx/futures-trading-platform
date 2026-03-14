@@ -53,6 +53,8 @@ const AXIS_STYLE = { fontSize: '11px' } as const
 interface EquityCurveChartProps {
   /** Raw equity curve from the stats API: [timestamp_ms, cumulative_equity][] */
   equityCurve: [number, number][]
+  /** When true, renders without Card wrapper (used inside ChartsPanel) */
+  embedded?: boolean
 }
 
 /**
@@ -64,6 +66,7 @@ interface EquityCurveChartProps {
  */
 export const EquityCurveChart = memo(function EquityCurveChart({
   equityCurve,
+  embedded,
 }: EquityCurveChartProps) {
   // Transform + downsample for rendering
   const chartData = useMemo(() => {
@@ -105,48 +108,54 @@ export const EquityCurveChart = memo(function EquityCurveChart({
 
   if (chartData.length === 0) return null
 
+  const chart = (
+    <ResponsiveContainer width='100%' height={250}>
+      <AreaChart data={chartData}>
+        <CartesianGrid strokeDasharray='3 3' stroke='#374151' />
+        <XAxis
+          dataKey='time'
+          stroke='#9CA3AF'
+          style={AXIS_STYLE}
+          interval='preserveStartEnd'
+        />
+        <YAxis
+          stroke='#9CA3AF'
+          style={AXIS_STYLE}
+          tickFormatter={yTickFormatter}
+        />
+        <ChartTooltip
+          contentStyle={TOOLTIP_CONTENT_STYLE}
+          labelStyle={TOOLTIP_LABEL_STYLE}
+          labelFormatter={tooltipLabelFormatter}
+          formatter={tooltipFormatter}
+        />
+        <ReferenceLine y={0} stroke='#6B7280' strokeDasharray='3 3' />
+        <defs>
+          <linearGradient id='equityGradient' x1='0' y1='0' x2='0' y2='1'>
+            <stop offset='5%' stopColor='#3B82F6' stopOpacity={0.3} />
+            <stop offset='95%' stopColor='#3B82F6' stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <Area
+          type='monotone'
+          dataKey='equity'
+          stroke='#3B82F6'
+          strokeWidth={2}
+          fill='url(#equityGradient)'
+        />
+      </AreaChart>
+    </ResponsiveContainer>
+  )
+
+  if (embedded) return chart
+
   return (
     <Card>
       <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
         <CardTitle className='text-sm font-medium'>Equity Curve</CardTitle>
       </CardHeader>
       <CardContent>
-        <ResponsiveContainer width='100%' height={250}>
-          <AreaChart data={chartData}>
-            <CartesianGrid strokeDasharray='3 3' stroke='#374151' />
-            <XAxis
-              dataKey='time'
-              stroke='#9CA3AF'
-              style={AXIS_STYLE}
-              interval='preserveStartEnd'
-            />
-            <YAxis
-              stroke='#9CA3AF'
-              style={AXIS_STYLE}
-              tickFormatter={yTickFormatter}
-            />
-            <ChartTooltip
-              contentStyle={TOOLTIP_CONTENT_STYLE}
-              labelStyle={TOOLTIP_LABEL_STYLE}
-              labelFormatter={tooltipLabelFormatter}
-              formatter={tooltipFormatter}
-            />
-            <ReferenceLine y={0} stroke='#6B7280' strokeDasharray='3 3' />
-            <defs>
-              <linearGradient id='equityGradient' x1='0' y1='0' x2='0' y2='1'>
-                <stop offset='5%' stopColor='#3B82F6' stopOpacity={0.3} />
-                <stop offset='95%' stopColor='#3B82F6' stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <Area
-              type='monotone'
-              dataKey='equity'
-              stroke='#3B82F6'
-              strokeWidth={2}
-              fill='url(#equityGradient)'
-            />
-          </AreaChart>
-        </ResponsiveContainer>
+        {chart}
       </CardContent>
     </Card>
   )

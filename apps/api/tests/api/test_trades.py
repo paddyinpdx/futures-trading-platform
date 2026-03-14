@@ -8,6 +8,8 @@ pending orders, and trade parameter updates.
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import pytz
+
 import pytest
 
 
@@ -302,7 +304,8 @@ class TestBacktestOpenPositions:
         non-backtest trades only. Backtest open trades became invisible in the
         Open Positions section even though stats correctly counted them.
         """
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        # Use PT date to match the endpoint's timezone (America/Los_Angeles)
+        today = datetime.now(pytz.timezone("America/Los_Angeles")).strftime("%Y-%m-%d")
         run_id = await test_data.insert_backtest_run(date_start=today)
 
         trade_id = await test_data.create_trade(
@@ -335,7 +338,8 @@ class TestCloseAllBacktestTrades:
     @pytest.mark.asyncio
     async def test_close_all_closes_backtest_trades_when_toggled(self, client, test_data):
         """POST trades/close-all?exclude_backtest=false closes backtest open trades."""
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        # Use PT date to match the endpoint's timezone (America/Los_Angeles)
+        today = datetime.now(pytz.timezone("America/Los_Angeles")).strftime("%Y-%m-%d")
         run_id = await test_data.insert_backtest_run(date_start=today)
 
         await test_data.create_trade(

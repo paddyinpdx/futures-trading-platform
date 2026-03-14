@@ -4,7 +4,7 @@ Zones Router
 Handles FVG (Fair Value Gap) zones queries.
 """
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 
 from repositories import Repositories
 from schemas.responses import ZonesResponse
@@ -29,4 +29,14 @@ async def get_current_zones(
     zones = await repos.zones.get_current_zones(
         ticker, parsed_start, parsed_end, include_invalidated
     )
+    return {"items": zones, "count": len(zones)}
+
+
+@router.post("/by-tvids", response_model=ZonesResponse, summary="Get Zones by TVIDs")
+async def get_zones_by_tvids(
+    tvids: list[str] = Body(..., description="List of zone TVIDs to look up"),
+    repos: Repositories = Depends(get_repositories),
+):
+    """Look up zones by their TVIDs (from tv_alert_message)."""
+    zones = await repos.zones.get_zones_by_tvids(tvids)
     return {"items": zones, "count": len(zones)}

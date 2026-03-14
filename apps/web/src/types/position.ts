@@ -14,6 +14,7 @@ export interface PartialExit {
 export interface TradeAlertInfo {
   source: string | null
   tvid: string
+  tv_alert_message?: string | null
 }
 
 /** Stop loss information */

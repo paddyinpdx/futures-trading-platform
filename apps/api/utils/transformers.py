@@ -261,6 +261,7 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "trade_alert": {
             "source": trade.get("alert_source"),
             "tvid": _extract_tvid(cast(Optional[str], trade.get("tv_alert_message"))),
+            "tv_alert_message": trade.get("tv_alert_message"),
         },
         "price_source": trade.get("price_source", "live"),
         # Instrument type and contract multiplier (derived from ticker)

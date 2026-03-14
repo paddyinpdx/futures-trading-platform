@@ -4,6 +4,7 @@ Pydantic models for API responses.
 These provide OpenAPI documentation and type safety for response data.
 """
 
+from datetime import datetime
 from typing import Any, Literal, Optional
 
 TradeDirection = Literal["long", "short"]
@@ -1550,6 +1551,27 @@ class TPPreviewResponse(BaseModel):
     ticker: str
     distribution: list[int] = Field(description="Profile distribution percentages used")
     initial_quantity: int = Field(description="Position quantity from profile")
+
+
+# --- Candle Responses ---
+
+
+class CandleItem(BaseModel):
+    """A single OHLC candle."""
+
+    time: datetime = Field(description="Candle timestamp in US/Eastern timezone")
+    open: float = Field(description="Opening price")
+    high: float = Field(description="Highest price")
+    low: float = Field(description="Lowest price")
+    close: float = Field(description="Closing price")
+    volume: int = Field(description="Tick count in this candle")
+
+
+class CandlesResponse(BaseModel):
+    """OHLC candle data for a ticker on a given date."""
+
+    items: list[CandleItem] = Field(description="List of candles")
+    count: int = Field(description="Number of candles returned")
 
 
 # Rebuild models with forward references

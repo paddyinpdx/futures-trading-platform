@@ -21,6 +21,7 @@ from routers.alerts import router as alerts_router
 from routers.alerts_backfill import router as alerts_backfill_router
 from routers.backtest import router as backtest_router
 from routers.broker import router as broker_router
+from routers.candles import router as candles_router
 from routers.gaps import router as gaps_router
 from routers.levels import router as levels_router
 from routers.settings import router as settings_router
@@ -254,6 +255,7 @@ openapi_tags = [
     {"name": "Alerts"},
     {"name": "Backtest"},
     {"name": "Broker"},
+    {"name": "Candles"},
     {"name": "Gaps"},
     {"name": "Health"},
     {"name": "Levels"},
@@ -351,6 +353,7 @@ app.include_router(settings_router)
 app.include_router(trading_router)
 app.include_router(alerts_router)
 app.include_router(broker_router)
+app.include_router(candles_router)
 app.include_router(levels_router)
 app.include_router(zones_router)
 app.include_router(gaps_router)

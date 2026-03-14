@@ -6,6 +6,7 @@ export type {
   BacktestRunListResponse,
   DataAvailabilityResponse,
 } from '../types/backtest'
+export type { Candle } from '../types/candle'
 export type { Level } from '../types/level'
 export type { PartialExit, Position, PositionsPnL, Target } from '../types/position'
 export type {

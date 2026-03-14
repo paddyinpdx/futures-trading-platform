@@ -6,6 +6,7 @@ import type {
   BacktestRequest,
   BacktestRun,
   BacktestRunListResponse,
+  Candle,
   DataAvailabilityResponse,
   Level,
   MarketStatus,
@@ -473,6 +474,14 @@ class KeryxAPI {
     return this.request('/alerts/check-qual-data', undefined, false, silent)
   }
 
+  // Candles
+  async getCandles(ticker: string, date: string, interval = 5): Promise<Candle[]> {
+    const res = await this.request<{ items: Candle[]; count: number }>(
+      `/candles/${ticker}?date=${date}&interval=${interval}`,
+    )
+    return res.items
+  }
+
   // Levels
   async getLevels(ticker: string, date?: string): Promise<Level[]> {
     let path = `/levels/current?ticker=${ticker}`
@@ -500,6 +509,28 @@ class KeryxAPI {
       path += '&include_invalidated=true'
     }
     const response = await this.request<{ items: Zone[]; count: number }>(path)
+    return response.items
+  }
+
+  async getLevelTimeSeries(
+    ticker: string,
+    date: string,
+    names: string[],
+  ): Promise<{ name: string; price: number; time: string }[]> {
+    const res = await this.request<
+      { items: { name: string; price: number; time: string }[]; count: number }
+    >(
+      `/levels/time-series?ticker=${ticker}&date=${date}&names=${names.join(',')}`,
+    )
+    return res.items
+  }
+
+  async getZonesByTvids(tvids: string[]): Promise<Zone[]> {
+    if (tvids.length === 0) return []
+    const response = await this.request<{ items: Zone[]; count: number }>('/zones/by-tvids', {
+      method: 'POST',
+      body: JSON.stringify(tvids),
+    })
     return response.items
   }
 

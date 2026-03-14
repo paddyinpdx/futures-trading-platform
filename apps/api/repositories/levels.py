@@ -461,6 +461,27 @@ class LevelRepository(BaseRepository):
         )
         return {row["name"]: row["day_count"] for row in rows}
 
+    async def get_level_time_series(
+        self, ticker: str, names: list[str], target_date: date
+    ) -> list[dict[str, object]]:
+        """Get all data points for specific level names on a date (PT timezone)."""
+        if not names:
+            return []
+        ticker = self.normalize_ticker(ticker)
+        placeholders = ", ".join(f"${i + 3}" for i in range(len(names)))
+        query = f"""
+            SELECT
+                name,
+                price,
+                created_at AT TIME ZONE 'America/Los_Angeles' as time
+            FROM levels
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND name IN ({placeholders})
+            ORDER BY name, created_at
+        """
+        return await self.fetch(query, ticker, target_date, *names)
+
     async def get_levels_for_date(
         self, ticker: str, check_date: date
     ) -> dict[str, LevelLookupDict]:
