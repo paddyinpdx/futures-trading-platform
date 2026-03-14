@@ -15,6 +15,7 @@ import pytest
 
 from subscribers.price_subscriber import _EMATracker, TradeRippingSubscriber
 from events.types import PriceUpdatedEvent, TradePartialCloseEvent, TradeClosedEvent
+from context.time import TimeContext
 
 
 # =============================================================================
@@ -120,7 +121,7 @@ def _make_partial_close_event(
     ticker: str = "MNQ",
     direction: str = "short",
     exit_price: float = 25000.0,
-    time_context: object | None = None,
+    time_context: TimeContext | None = None,
 ) -> TradePartialCloseEvent:
     return TradePartialCloseEvent(
         trade_id=trade_id,
@@ -141,7 +142,7 @@ def _make_price_event(
     ticker: str = "MNQ",
     price: float = 25000.0,
     timestamp: datetime | None = None,
-    time_context: object | None = None,
+    time_context: TimeContext | None = None,
 ) -> PriceUpdatedEvent:
     return PriceUpdatedEvent(
         ticker=ticker,
