@@ -24,6 +24,7 @@ Usage:
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import TYPE_CHECKING, Callable, Optional, cast
 
 import asyncpg
@@ -534,6 +535,267 @@ class TradePartialCloseSubscriber:
             log_error(f"Error in TradePartialCloseSubscriber: {e}")  # noqa: E501
 
 
+class _EMATracker:
+    """Maintains running 5m EMAs (8 and 21 period) from price ticks.
+
+    Seeded from recent price history when started, then updated incrementally
+    on each 5m bar close. Tracks slope of the 8 EMA (pts per bar).
+    """
+
+    def __init__(self, period_short: int = 8, period_long: int = 21):
+        self.period_short = period_short
+        self.period_long = period_long
+        self.ema_short: float | None = None
+        self.ema_long: float | None = None
+        self.prev_ema_short: float | None = None
+        self._mult_short = 2.0 / (period_short + 1)
+        self._mult_long = 2.0 / (period_long + 1)
+        # 5m bar building
+        self._current_bar_5m: int = -1
+        self._bar_close: float = 0.0
+
+    def seed(self, closes: list[float]) -> None:
+        """Seed EMAs from a list of 5m candle closes (oldest first)."""
+        if len(closes) < self.period_long:
+            # Not enough data — use SMA as seed
+            seed_len = min(len(closes), self.period_long)
+            self.ema_short = sum(closes[:seed_len]) / seed_len
+            self.ema_long = self.ema_short
+        else:
+            # Proper SMA seed then EMA forward
+            self.ema_short = sum(closes[: self.period_short]) / self.period_short
+            self.ema_long = sum(closes[: self.period_long]) / self.period_long
+            for close in closes[self.period_long :]:
+                self.ema_short = close * self._mult_short + self.ema_short * (1 - self._mult_short)
+                self.ema_long = close * self._mult_long + self.ema_long * (1 - self._mult_long)
+        self.prev_ema_short = self.ema_short
+
+    def update_tick(self, price: float, current_time: datetime) -> bool:
+        """Process a price tick. Returns True if a 5m bar just closed."""
+        bar_5m = (current_time.hour * 60 + current_time.minute) // 5
+        self._bar_close = price
+
+        if self._current_bar_5m == -1:
+            self._current_bar_5m = bar_5m
+            return False
+
+        if bar_5m != self._current_bar_5m:
+            # 5m bar transition — update EMAs with the bar close
+            self._current_bar_5m = bar_5m
+            if self.ema_short is not None and self.ema_long is not None:
+                self.prev_ema_short = self.ema_short
+                self.ema_short = price * self._mult_short + self.ema_short * (1 - self._mult_short)
+                self.ema_long = price * self._mult_long + self.ema_long * (1 - self._mult_long)
+                return True
+        return False
+
+    @property
+    def slope(self) -> float | None:
+        """8 EMA slope in pts per bar (absolute value)."""
+        if self.ema_short is None or self.prev_ema_short is None:
+            return None
+        return abs(self.ema_short - self.prev_ema_short)
+
+    @property
+    def gap(self) -> float | None:
+        """Gap between 8 EMA and 21 EMA (absolute value)."""
+        if self.ema_short is None or self.ema_long is None:
+            return None
+        return abs(self.ema_short - self.ema_long)
+
+
+class TradeRippingSubscriber:
+    """Detects strongly trending trades after TP1 and sends push + TTS notifications.
+
+    After a trade hits its first TP, starts computing 5m EMAs from price ticks.
+    When the 8 EMA slope is steep and price is far from the 21 EMA, sends
+    TTS + push notification. Repeats at intervals (50 pts MNQ / 20 pts MES).
+
+    EMA computation is self-contained — no dependency on ema_exit or levels table.
+    Seeded from recent price history on TP1, then maintained incrementally.
+    """
+
+    # 8 EMA slope threshold: pts/bar (MES base, ×2.5 for NQ)
+    _MES_SLOPE_THRESHOLD = 3.0
+    # Price-to-21EMA gap threshold (MES base, ×2.5 for NQ)
+    _MES_EMA_GAP_THRESHOLD = 12.0
+    # Notification repeat interval in pts
+    _MES_REPEAT_PTS = 20.0
+    _MNQ_REPEAT_PTS = 50.0
+    # Stop checking after N consecutive non-ripping 5m bars
+    _COOLDOWN_BARS = 6
+
+    def __init__(
+        self,
+        get_trading_engine: Optional[Callable[[], "TradeService | None"]] = None,
+    ):
+        self.get_trading_engine = get_trading_engine
+        # Per-trade state
+        self._trackers: dict[str, _EMATracker] = {}
+        self._trade_info: dict[str, dict[str, object]] = {}  # direction, entry_price, ticker
+        self._last_notified_price: dict[str, float] = {}
+        self._non_ripping_bars: dict[str, int] = {}
+
+    def _is_nq(self, ticker: str) -> bool:
+        return "NQ" in ticker.upper()
+
+    def _scale(self, ticker: str) -> float:
+        return 2.5 if self._is_nq(ticker) else 1.0
+
+    async def handle_partial_close(self, event: TradePartialCloseEvent) -> None:
+        """On TP hit: seed EMAs from recent prices and start tracking."""
+        if event.time_context is not None:
+            return
+
+        trade_id = str(event.trade_id)
+        if trade_id in self._trackers:
+            return  # Already tracking (2nd TP hit etc.)
+
+        trading_engine = self.get_trading_engine() if self.get_trading_engine else None
+        if not trading_engine:
+            return
+
+        try:
+            # Seed EMA from recent 5m candle closes (~3 hours = ~36 bars)
+            closes = await trading_engine.repos.prices.get_recent_5m_closes(event.ticker)
+
+            tracker = _EMATracker()
+            if closes:
+                tracker.seed(closes)
+            else:
+                # No price history — seed with current price
+                tracker.ema_short = event.exit_price
+                tracker.ema_long = event.exit_price
+                tracker.prev_ema_short = event.exit_price
+
+            self._trackers[trade_id] = tracker
+            self._trade_info[trade_id] = {
+                "direction": event.direction,
+                "entry_price": event.exit_price,  # Will be overwritten on first tick
+                "ticker": event.ticker,
+            }
+            self._non_ripping_bars[trade_id] = 0
+
+            # Get actual entry price from trade record
+            trade = await trading_engine.trade_repo.get_trade_by_id(
+                __import__("uuid").UUID(trade_id)
+            )
+            if trade:
+                self._trade_info[trade_id]["entry_price"] = float(trade["entry_price"])
+
+            log_info(
+                f"Ripping tracker started: {event.ticker} {event.direction} "
+                f"trade {trade_id[:8]} (seeded from {len(closes)} bars)"
+            )
+        except Exception as e:  # noqa: BLE001
+            log_error(f"Failed to start ripping tracker: {e}")
+
+    async def handle_trade_closed(self, event: "TradeClosedEvent") -> None:
+        """Clean up all state when a trade closes."""
+        trade_id = str(event.trade["id"])
+        self._trackers.pop(trade_id, None)
+        self._trade_info.pop(trade_id, None)
+        self._last_notified_price.pop(trade_id, None)
+        self._non_ripping_bars.pop(trade_id, None)
+
+    async def handle_price_update(self, event: PriceUpdatedEvent) -> None:
+        """Update EMAs and check ripping on each price tick (live only)."""
+        if event.time_context is not None:
+            return
+
+        if not self._trackers:
+            return
+
+        # Process each tracked trade
+        to_remove: list[str] = []
+        for trade_id, tracker in self._trackers.items():
+            info = self._trade_info.get(trade_id)
+            if not info or info.get("ticker") != event.ticker:
+                continue
+
+            bar_closed = tracker.update_tick(event.price, event.timestamp)
+
+            if not bar_closed:
+                continue  # Only check on 5m bar closes
+
+            # Check ripping criteria
+            direction = str(info["direction"])
+            entry_price = float(info["entry_price"])  # type: ignore[arg-type]
+            ticker = event.ticker
+            scale = self._scale(ticker)
+
+            slope = tracker.slope
+            if slope is None or tracker.ema_short is None or tracker.ema_long is None:
+                continue
+
+            # Directional gap: price should be trending away from 21 EMA
+            if direction in ("long", "bullish"):
+                ema_gap = event.price - tracker.ema_long
+            else:
+                ema_gap = tracker.ema_long - event.price
+
+            slope_threshold = self._MES_SLOPE_THRESHOLD * scale
+            gap_threshold = self._MES_EMA_GAP_THRESHOLD * scale
+
+            is_ripping = slope >= slope_threshold and ema_gap >= gap_threshold
+
+            if is_ripping:
+                self._non_ripping_bars[trade_id] = 0
+
+                # Check repeat interval
+                repeat_pts = self._MNQ_REPEAT_PTS if self._is_nq(ticker) else self._MES_REPEAT_PTS
+                last_price = self._last_notified_price.get(trade_id)
+
+                should_notify = last_price is None or abs(event.price - last_price) >= repeat_pts
+
+                if should_notify:
+                    self._last_notified_price[trade_id] = event.price
+
+                    if direction in ("long", "bullish"):
+                        pnl = event.price - entry_price
+                    else:
+                        pnl = entry_price - event.price
+
+                    sign = "+" if pnl >= 0 else ""
+                    dir_label = "Long" if direction in ("long", "bullish") else "Short"
+
+                    announce(
+                        f"{ticker} {dir_label} is ripping. "
+                        f"Currently {sign}{pnl:.0f} points from entry.",
+                        icons="🚀",
+                    )
+
+                    try:
+                        await send_push(
+                            f"{ticker} Ripping",
+                            f"{dir_label} trade {sign}{pnl:.0f} pts from entry\n"
+                            f"Price: {event.price:.2f} | Entry: {entry_price:.2f}\n"
+                            f"Slope: {slope:.1f} pts/bar | Gap: {ema_gap:.0f} pts",
+                        )
+                    except Exception:  # noqa: BLE001
+                        log_error("Failed to send ripping push notification")
+
+                    log_info(
+                        f"Ripping notification: {ticker} {dir_label} "
+                        f"{sign}{pnl:.0f} pts, slope={slope:.1f}, gap={ema_gap:.0f}"
+                    )
+            else:
+                # Not ripping this bar — count toward cooldown
+                self._non_ripping_bars[trade_id] = self._non_ripping_bars.get(trade_id, 0) + 1
+                if self._non_ripping_bars[trade_id] >= self._COOLDOWN_BARS:
+                    log_debug(
+                        f"Ripping tracker stopped for {trade_id[:8]}: "
+                        f"{self._COOLDOWN_BARS} non-ripping bars"
+                    )
+                    to_remove.append(trade_id)
+
+        for trade_id in to_remove:
+            self._trackers.pop(trade_id, None)
+            self._trade_info.pop(trade_id, None)
+            self._last_notified_price.pop(trade_id, None)
+            self._non_ripping_bars.pop(trade_id, None)
+
+
 class TradeSettingsChangedSubscriber:
     """Handles TradeSettingsChangedEvent: WebSocket broadcast only (no TTS for settings changes)."""
 
@@ -807,6 +1069,20 @@ def register_subscribers(
     )
     event_bus.subscribe(
         "TradePartialCloseEvent", trade_partial_close.handle, skip_during_backtest=True
+    )
+
+    # Ripping trade detection — TTS + push when trade is trending hard after TP1
+    trade_ripping = TradeRippingSubscriber(
+        get_trading_engine=get_trading_engine,
+    )
+    event_bus.subscribe(
+        "TradePartialCloseEvent", trade_ripping.handle_partial_close, skip_during_backtest=True
+    )
+    event_bus.subscribe(
+        "TradeClosedEvent", trade_ripping.handle_trade_closed, skip_during_backtest=True
+    )
+    event_bus.subscribe(
+        "PriceUpdatedEvent", trade_ripping.handle_price_update, skip_during_backtest=True
     )
 
     trade_updated = TradeSettingsChangedSubscriber()

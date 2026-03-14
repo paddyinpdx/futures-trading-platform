@@ -538,3 +538,34 @@ class PriceRepository(BaseRepository):
             start,
         )
         return [(r["created_at"], float(r["price"])) for r in rows]
+
+    async def get_recent_5m_closes(self, ticker: str, hours: int = 3) -> list[float]:
+        """Get recent 5-minute candle closes for EMA seeding.
+
+        Args:
+            ticker: Ticker symbol
+            hours: How far back to look (default 3 hours = ~36 bars)
+
+        Returns:
+            List of close prices ordered oldest-first
+        """
+        rows = await self.fetch(
+            """
+            WITH five_min AS (
+                SELECT
+                    date_trunc('minute', created_at)
+                        - (EXTRACT(MINUTE FROM created_at)::int % 5) * interval '1 minute'
+                        AS bar_time,
+                    (array_agg(price ORDER BY created_at DESC))[1] AS close
+                FROM prices
+                WHERE ticker = $1
+                AND created_at >= NOW() - make_interval(hours => $2)
+                GROUP BY bar_time
+                ORDER BY bar_time
+            )
+            SELECT close FROM five_min
+            """,
+            ticker,
+            hours,
+        )
+        return [float(r["close"]) for r in rows]
