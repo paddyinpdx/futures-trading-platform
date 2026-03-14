@@ -25,13 +25,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-import pytz
-
 import asyncpg
 
+from constants.market import PT_TZ
 from utils.logger import log_debug, log_info
-
-PT = pytz.timezone("America/Los_Angeles")
 
 # NQ tickers move ~2.5x more than ES
 _NQ_SCALE = 2.5
@@ -82,8 +79,10 @@ class OnCompressionDetector:
     """
 
     # Classification thresholds (MES base, auto-scaled for NQ)
-    _MES_TIGHT_THRESHOLD = 20.0  # ON range below this = tight
-    _MES_WIDE_THRESHOLD = 50.0  # ON range above this = wide
+    # MNQ tight = 210 pts, MNQ wide = 350 pts
+    # Empirical: confirmed BO days had ON ranges of 160, 190, 208 pts MNQ
+    _MES_TIGHT_THRESHOLD = 84.0  # ON range below this = tight
+    _MES_WIDE_THRESHOLD = 140.0  # ON range above this = wide
 
     # Breakout confirmation
     _CONFIRM_WINDOW_SECONDS = 30  # seconds of price data for confirmation
@@ -139,10 +138,10 @@ class OnCompressionDetector:
             OnRange with classification, or None if insufficient data
         """
         # ON session: previous day 15:00 PT → trading day 06:30 PT
-        on_start = PT.localize(
+        on_start = PT_TZ.localize(
             datetime.combine(trading_date - timedelta(days=1), datetime.min.time().replace(hour=15))
         )
-        on_end = PT.localize(
+        on_end = PT_TZ.localize(
             datetime.combine(trading_date, datetime.min.time().replace(hour=6, minute=30))
         )
 

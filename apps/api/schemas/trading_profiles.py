@@ -95,7 +95,7 @@ class AlertTypesSettings(BaseModel):
     def strip_removed_alert_types(cls, data: Any) -> Any:
         """Silently drop removed alert types from stored JSONB."""
         if isinstance(data, dict):
-            for key in ("mac", "orb", "hls", "fvgmo"):
+            for key in ("mac", "orb", "hls", "fvgmo", "on_bo"):
                 data.pop(key, None)
         return data
 

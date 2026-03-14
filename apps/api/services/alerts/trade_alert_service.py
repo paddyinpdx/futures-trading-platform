@@ -87,6 +87,7 @@ class TradeAlertService:
         alert: TradeAlertRequest,
         publish_event: bool = True,
         time_context: Optional["TimeContext"] = None,
+        backtest_run_id: Optional[str] = None,
     ) -> tuple[UUID, bool]:
         """
         Store a trade alert and optionally publish TradeAlertStoredEvent.
@@ -140,6 +141,7 @@ class TradeAlertService:
                 icons=alert.icons,
                 timestamp=datetime.now(pytz.UTC),
                 time_context=time_context,
+                backtest_run_id=backtest_run_id,
                 metadata=cast(TradeAlertMetadataDict, alert.metadata) if alert.metadata else None,
             )
             await get_event_bus().publish("TradeAlertStoredEvent", event)

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { GapWarningBanner } from './components/common/GapWarningBanner'
+import { OnCompressionBanner } from './components/common/OnCompressionBanner'
 import { AppShell } from './components/layout/AppShell'
 import { useWebSocket } from './hooks/useWebSocket'
 import { useAuthStore } from './stores/useAuthStore'
@@ -11,6 +12,7 @@ function AuthenticatedApp() {
   return (
     <>
       <GapWarningBanner />
+      <OnCompressionBanner />
       <AppShell>
         <MainView />
       </AppShell>

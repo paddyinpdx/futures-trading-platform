@@ -32,28 +32,28 @@ class TestOnRangeClassification:
 
     def test_tight_mnq(self) -> None:
         detector = OnCompressionDetector("MNQ")
-        # MNQ tight threshold = 20 * 2.5 = 50 pts
+        # MNQ tight threshold = 84 * 2.5 = 210 pts
         detector.on_range = OnRange(
-            high=25050.0,
+            high=25200.0,
             low=25010.0,
-            depth=40.0,
+            depth=190.0,
             bar_count=100,
             classification="tight",
-            threshold_tight=50.0,
+            threshold_tight=210.0,
         )
         assert detector.on_range.classification == "tight"
-        assert detector.on_range.depth < 50.0
+        assert detector.on_range.depth < 210.0
 
     def test_tight_mes(self) -> None:
         detector = OnCompressionDetector("MES")
-        # MES tight threshold = 20 pts
+        # MES tight threshold = 84 pts
         detector.on_range = OnRange(
-            high=6010.0,
+            high=6070.0,
             low=6000.0,
-            depth=10.0,
+            depth=70.0,
             bar_count=100,
             classification="tight",
-            threshold_tight=20.0,
+            threshold_tight=84.0,
         )
         assert detector.on_range.classification == "tight"
 

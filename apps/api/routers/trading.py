@@ -23,6 +23,7 @@ from domain.types import (
     TradeRowWithContext,
 )
 from repositories import Repositories
+from constants.market import PT_TZ
 from schemas.responses import (
     CancelTradeResponse,
     CloseAllResponse,
@@ -30,6 +31,7 @@ from schemas.responses import (
     ManualTradeOpenedResponse,
     MarketDateCheckResponse,
     MarketStatusResponse,
+    OnCompressionInfo,
     OpenTradesResponse,
     PendingTradeResponse,
     PendingTradesResponse,
@@ -104,17 +106,43 @@ def _parse_date(date_str: str) -> date:
 async def check_market_status(
     ticker: str = Query(..., description="Ticker symbol (e.g., MES, MNQ)"),
     date: Optional[str] = Query(default=None, description="Date in YYYY-MM-DD format"),
+    db=Depends(get_db),
 ) -> MarketStatusResponse | MarketDateCheckResponse:
     """
     Get market status - either current status or for a specific date.
 
     This is the SINGLE SOURCE OF TRUTH for market open/closed status.
     Frontend should use this instead of local isMarketOpen() functions.
+    Includes overnight compression classification when available.
     """
     if date is None:
         # Return current market status
         status = get_market_status(ticker)
-        return MarketStatusResponse(**status)
+        response = MarketStatusResponse(**status)
+
+        # ON compression: read from subscriber cache first, fall back to DB query
+        try:
+            from subscribers.on_compression_subscriber import get_cached_on_range
+
+            on_range = get_cached_on_range(ticker)
+            if on_range is None:
+                # Cache miss (e.g., first call before subscriber runs) — compute directly
+                from services.detection.on_compression import OnCompressionDetector
+
+                detector = OnCompressionDetector(ticker)
+                on_range = await detector.compute_on_range(db, datetime.now(PT_TZ).date())
+
+            if on_range is not None:
+                response.on_compression = OnCompressionInfo(
+                    classification=on_range.classification,
+                    depth=round(on_range.depth, 1),
+                    high=round(on_range.high, 2),
+                    low=round(on_range.low, 2),
+                )
+        except Exception as e:
+            log_debug(f"ON compression unavailable for {ticker}: {e}")
+
+        return response
 
     # Check specific date
     from datetime import datetime as dt

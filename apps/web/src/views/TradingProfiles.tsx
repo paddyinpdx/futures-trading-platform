@@ -893,13 +893,6 @@ export function TradingProfiles() {
                   {/* Trade Alerts */}
                   <div className='space-y-[21px]'>
                     <Label className='text-sm font-medium'>Trade Alerts</Label>
-                    <p className='text-xs text-muted-foreground mt-[5px]'>
-                      Only enabled trade alerts matching the position ticker will be processed.
-                    </p>
-                    <p className='text-xs text-muted-foreground'>
-                      With Max Open Positions = 1, multiple alert types compete for the same slot.
-                      It's often better to enable only one type at a time.
-                    </p>
 
                     {/* Alert type checkboxes with inline window editors */}
                     {([

@@ -15,6 +15,15 @@ export interface MarketStatus {
   reason: string | null
   /** Whether today is an FOMC meeting day */
   is_fomc_day: boolean
+  /** Overnight session compression classification */
+  on_compression: OnCompressionInfo | null
+}
+
+export interface OnCompressionInfo {
+  classification: 'tight' | 'normal' | 'wide'
+  depth: number
+  high: number
+  low: number
 }
 
 export interface IBKRHealth {
