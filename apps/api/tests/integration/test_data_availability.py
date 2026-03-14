@@ -250,12 +250,6 @@ class TestExtractRequirementsIntegration:
                 ],
                 "exit_settings": {
                     "stop_loss": {"initial": 15.0},  # Points against trade (always positive)
-                    "ema_exit": {
-                        "enabled": True,
-                        "timeframe": "5m",
-                        "period": 21,
-                        "reclaim_minutes": 5,
-                    },
                 },
             },
         }

@@ -33,7 +33,6 @@ import pytz
 from context import TimeContext
 from domain import Trade
 from domain.types import (
-    EMAExitSettingsDict,
     ExitSettingsDict,
     JsonValue,
     ParsedTradeAlertDict,
@@ -2343,20 +2342,6 @@ class TradeService:
         # Determine if this is a manual trade
         is_manual = trade_alert_qualification_id is None
 
-        # Get EMA at open if EMA exit is enabled
-        ema_at_open = None
-        ema_exit_settings: Optional[EMAExitSettingsDict] = None
-        if exit_settings_resolved and exit_settings_resolved.get("ema_exit"):
-            ema_exit_settings = exit_settings_resolved["ema_exit"]
-        if ema_exit_settings and ema_exit_settings.get("enabled", True):
-            timeframe = ema_exit_settings.get("timeframe", "5m")
-            period = ema_exit_settings.get("period", 8)
-            ema_at_open = await self._monitoring._get_ema_level(
-                ticker, timeframe, period, time_context
-            )
-            if ema_at_open is not None:
-                log_debug(f"EMA at open: {ticker} {timeframe}{period}EMA = ${ema_at_open:.2f}")
-
         # Build trade data dict
         trade_data: TradeCreateInput = {
             "ticker": ticker,
@@ -2372,7 +2357,6 @@ class TradeService:
             "exit_settings": exit_settings_json,
             "opened_at": simulation_timestamp,
             "backtest_run_id": UUID(backtest_run_id) if backtest_run_id else None,
-            "ema_at_open": Decimal(str(ema_at_open)) if ema_at_open else None,
             "alert_source": alert.get("source"),
         }
 
@@ -2501,20 +2485,6 @@ class TradeService:
                     f"TARGET {i}: {lt['level']} @ {lt['points']:.1f} pts, qty={lt['quantity']}",
                     context_time,
                 )
-
-        # Log initial EMA state if EMA exit is enabled
-        if ema_at_open is not None and ema_exit_settings:
-            timeframe = ema_exit_settings.get("timeframe", "5m")
-            period = ema_exit_settings.get("period", 8)
-            await logger.log_ema_initial_state(
-                trade_id=trade["id"],
-                timeframe=timeframe,
-                period=period,
-                ema_price=ema_at_open,
-                entry_price=float(entry_price),
-                direction=direction,
-                context_time=context_time,
-            )
 
         # Publish TradeOpenedEvent (subscribers handle WebSocket broadcast, TTS, positions snapshot)
         # Skip during backtesting to avoid noise
@@ -2776,8 +2746,6 @@ class TradeService:
             resolved["take_profit"] = cast(
                 TakeProfitSettingsDict, exit_settings.take_profit.model_dump()
             )
-        if exit_settings.ema_exit:
-            resolved["ema_exit"] = cast(EMAExitSettingsDict, exit_settings.ema_exit.model_dump())
         if exit_settings.time_based and exit_settings.time_based.enabled:
             resolved["time_based"] = exit_settings.time_based.model_dump()
         if exit_settings.use_alert_stop is not None:

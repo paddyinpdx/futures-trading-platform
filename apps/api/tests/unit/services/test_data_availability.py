@@ -105,35 +105,6 @@ class TestExtractRequirementsFromProfile:
         )
         assert spx_price_req is None
 
-    def test_extracts_ema_exit_as_level(self):
-        """Should extract EMA exit as a level requirement."""
-        # Use the modern exit_settings.ema_exit structure
-        profile = _make_profile(
-            {
-                "management": {
-                    "exit_settings": {
-                        "stop_loss": {"initial": 10.0},
-                        "ema_exit": {
-                            "enabled": True,
-                            "timeframe": "5m",
-                            "period": 8,
-                            "reclaim_minutes": 10,
-                            "loss_buffer_points": 3.0,
-                        },
-                    },
-                },
-            }
-        )
-
-        requirements = extract_requirements_from_profile(profile)
-
-        level_reqs = [r for r in requirements if r.data_type == DataType.LEVELS]
-        # Check that the EMA exit level is present (other qualification levels may also be extracted)
-        ema_req = next((r for r in level_reqs if r.name == "5m8EMA"), None)
-        assert ema_req is not None, "5m8EMA level requirement should be extracted"
-        assert ema_req.ticker == "MES"
-        assert ema_req.priority == Priority.EXIT_CONDITIONS
-
     # NOTE: Tests for ExitCondition-based level/zone extraction removed.
     # stop_loss.initial is now a simple positive float (points against trade).
     # Level-based and zone-based exit conditions no longer exist.
@@ -150,17 +121,11 @@ class TestExtractRequirementsFromProfile:
 
     def test_priority_order_in_extraction(self):
         """Requirements should be in priority order: trade_alerts first, then exit conditions."""
-        # Use the modern exit_settings.ema_exit structure
         profile = _make_profile(
             {
                 "management": {
                     "exit_settings": {
                         "stop_loss": {"initial": 10.0},
-                        "ema_exit": {
-                            "enabled": True,
-                            "timeframe": "5m",
-                            "period": 8,
-                        },
                     },
                 },
             }
@@ -173,13 +138,9 @@ class TestExtractRequirementsFromProfile:
         assert requirements[0].data_type == DataType.TRADE_ALERTS
         assert requirements[0].priority == Priority.TRADE_ALERTS
 
-        # Remaining should be exit conditions (EMA level, level sources, conditions, zones)
+        # Remaining should be exit conditions (level sources, conditions, zones)
         remaining = requirements[1:]
         assert all(r.priority == Priority.EXIT_CONDITIONS for r in remaining)
-
-        # EMA exit condition should be present
-        ema_reqs = [r for r in requirements if "ema" in r.source.lower()]
-        assert len(ema_reqs) >= 1
 
 
 class TestBacktestAvailabilityReport:

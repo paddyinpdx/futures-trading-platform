@@ -877,7 +877,7 @@ def extract_requirements_from_profile(
     # --- Priority 2: Exit conditions (levels/zones only, not prices) ---
     # NOTE: Prices removed from DA check (2026-02-08). Price gap detection is now
     # done during backtest event replay and reported post-run.
-    # Note: Current ExitSettings (stop_loss, take_profit, ema_exit)
+    # Note: Current ExitSettings (stop_loss, take_profit)
     # don't have level/zone-based requirements. This call is a no-op but kept for
     # future extensibility if level-based exits are added.
     _extract_from_exit_settings(
@@ -918,28 +918,16 @@ def _extract_from_exit_settings(
     Extract requirements from an ExitSettings object.
 
     Most exit settings use simple numeric values (points, percentages) and don't
-    require specific database lookups. The exception is ema_exit which requires
-    the EMA level from the levels table.
+    require specific database lookups.
 
     Exit types and their requirements:
     - stop_loss: StopLossSettings (no DB requirement)
     - take_profit: TakeProfitSettings (no DB requirement)
-    - ema_exit: EMAExitSettings (DOES require EMA level from DB)
     - targets: Take-profit targets (no DB requirement)
     """
-    # EMA exit requires the EMA level from the database
-    if exit_settings.ema_exit and exit_settings.ema_exit.enabled:
-        ema = exit_settings.ema_exit
-        # Build level name like "5m8EMA" from timeframe and period
-        level_name = f"{ema.timeframe}{ema.period}EMA"
-        req = DataRequirement(
-            data_type=DataType.LEVELS,
-            ticker=default_ticker,
-            name=level_name,
-            source=f"{source_prefix}.ema_exit",
-            priority=Priority.EXIT_CONDITIONS,
-        )
-        requirements[(req.data_type, req.ticker, req.name)] = req
+    # Currently no exit settings require DB lookups.
+    # Kept for future extensibility if level-based exits are added.
+    pass
 
 
 def _count_trading_days(start_date: date, end_date: date, ticker: str) -> int:

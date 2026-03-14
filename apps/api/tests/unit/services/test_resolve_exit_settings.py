@@ -18,7 +18,6 @@ import pytest
 pydantic = pytest.importorskip("pydantic", reason="pydantic required")
 
 from schemas.trading_profiles import (
-    EMAExitSettings,
     ExitSettings,
     KeyLevelSettings,
     RemainderSettings,
@@ -109,26 +108,6 @@ class TestResolveExitSettingsFromConfig:
         assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
         assert result["stop_loss"]["tighter"]["stop_points"] == 5.0
 
-    def test_typed_exit_settings_with_ema_exit(self, resolver):
-        """Test typed ExitSettings with EMA exit (passed through)."""
-        exit_settings = ExitSettings(
-            stop_loss=StopLossSettings(initial=10.0),
-            ema_exit=EMAExitSettings(
-                enabled=True,
-                timeframe="5m",
-                period=8,
-                reclaim_minutes=10,
-                loss_buffer_points=3.0,
-            ),
-        )
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
-
-        assert "ema_exit" in result
-        assert result["ema_exit"]["enabled"] is True
-        assert result["ema_exit"]["timeframe"] == "5m"
-        assert result["ema_exit"]["period"] == 8
-
     def test_typed_exit_settings_all_options(self, resolver):
         """Test typed ExitSettings with all options set."""
         exit_settings = ExitSettings(
@@ -141,20 +120,12 @@ class TestResolveExitSettingsFromConfig:
                 key_level=KeyLevelSettings(enabled=True, max_targets=3, distribution=[30, 60, 10]),
                 remainder=RemainderSettings(enabled=True, points=40.0),
             ),
-            ema_exit=EMAExitSettings(
-                enabled=True,
-                timeframe="5m",
-                period=8,
-                reclaim_minutes=10,
-                loss_buffer_points=3.0,
-            ),
         )
 
         result = resolver(exit_settings, entry_price=100.0, direction="bullish")
 
         assert "stop_loss" in result
         assert "take_profit" in result
-        assert "ema_exit" in result
 
     # =========================================================================
     # RAW DICT INPUT (from config_snapshot JSONB)
@@ -196,21 +167,6 @@ class TestResolveExitSettingsFromConfig:
         assert result["take_profit"]["min_level_distance_points"] == 20.0
         assert result["take_profit"]["key_level"]["enabled"] is True
         assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
-
-    def test_dict_with_ema_exit(self, resolver):
-        """Test raw dict with EMA exit (passed through as-is)."""
-        exit_settings = {
-            "stop_loss": {"initial": 10.0},
-            "ema_exit": {
-                "enabled": True,
-                "timeframe": "5m",
-                "period": 8,
-            },
-        }
-
-        result = resolver(exit_settings, entry_price=100.0, direction="bullish")
-
-        assert result["ema_exit"]["enabled"] is True
 
     # =========================================================================
     # EDGE CASES
@@ -385,13 +341,6 @@ class TestResolveExitSettings:
                             },
                             "remainder": {"enabled": True, "points": 40.0},
                         },
-                        "ema_exit": {
-                            "enabled": True,
-                            "timeframe": "5m",
-                            "period": 8,
-                            "reclaim_minutes": 10,
-                            "loss_buffer_points": 3.0,
-                        },
                     },
                 },
             },
@@ -409,13 +358,11 @@ class TestResolveExitSettings:
 
         assert "stop_loss" in result
         assert "take_profit" in result
-        assert "ema_exit" in result
 
         # Verify take_profit sub-settings are passed through
         assert result["take_profit"]["key_level"]["enabled"] is True
         assert result["take_profit"]["remainder"]["points"] == 40.0
         assert result["stop_loss"]["tighter"]["trigger_points"] == 15.0
-        assert result["ema_exit"]["timeframe"] == "5m"
 
 
 class TestProfileNameRequired:

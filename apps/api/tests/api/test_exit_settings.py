@@ -114,39 +114,6 @@ class TestProfileWithExitSettings:
         await client.delete("/trading-profiles/test_with_take_profit")
 
     @pytest.mark.asyncio
-    async def test_create_profile_with_ema_exit(self, client):
-        """Create a profile with EMA exit settings."""
-        profile_data = make_profile_with_exits(
-            "test_with_ema",
-            exit_settings={
-                "stop_loss": {"initial": 10.0},
-                "ema_exit": {
-                    "enabled": True,
-                    "timeframe": "5m",
-                    "period": 8,
-                    "reclaim_minutes": 10,
-                },
-            },
-        )
-
-        # Cleanup first in case profile exists from previous run
-        await client.delete("/trading-profiles/test_with_ema")
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code in [200, 201], f"Failed: {response.text}"
-
-        data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
-
-        assert exit_settings["stop_loss"]["initial"] == 10.0
-        assert exit_settings["ema_exit"]["enabled"] is True
-        assert exit_settings["ema_exit"]["timeframe"] == "5m"
-        assert exit_settings["ema_exit"]["period"] == 8
-
-        # Cleanup
-        await client.delete("/trading-profiles/test_with_ema")
-
-    @pytest.mark.asyncio
     async def test_update_profile_exit_settings(self, client):
         """Update exit_settings on an existing profile."""
         # First create
@@ -412,86 +379,6 @@ class TestShortPositionExitSettings:
         assert exit_settings["stop_loss"]["tighter"]["enabled"] is True
 
         await client.delete("/trading-profiles/test_short_exits")
-
-    @pytest.mark.asyncio
-    async def test_short_profile_with_ema_exit(self, client):
-        """Create a short trading profile with EMA exit.
-
-        For shorts, EMA exit triggers when price RECLAIMS the EMA from below.
-        """
-        profile_data = make_profile_with_exits(
-            "test_short_ema",
-            exit_settings={
-                "stop_loss": {"initial": 10.0},
-                "ema_exit": {
-                    "enabled": True,
-                    "timeframe": "5m",
-                    "period": 8,
-                    "reclaim_minutes": 10,
-                    "loss_buffer_points": 3.0,
-                },
-            },
-        )
-
-        await client.delete("/trading-profiles/test_short_ema")
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code in [200, 201], f"Failed: {response.text}"
-
-        data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
-
-        assert exit_settings["ema_exit"]["enabled"] is True
-        assert exit_settings["ema_exit"]["period"] == 8
-        assert exit_settings["ema_exit"]["loss_buffer_points"] == 3.0
-
-        await client.delete("/trading-profiles/test_short_ema")
-
-    @pytest.mark.asyncio
-    async def test_short_profile_full_exit_strategy(self, client):
-        """Create a complete short trading profile with all exit types."""
-        profile_data = make_profile_with_exits(
-            "test_short_full_strategy",
-            exit_settings={
-                "stop_loss": {
-                    "initial": 12.0,  # 12 pts above entry
-                    "tighter": {
-                        "enabled": True,
-                        "trigger_points": 15.0,
-                        "stop_points": 5.0,
-                    },
-                },
-                "take_profit": {
-                    "min_level_distance_points": 20.0,
-                    "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
-                    "remainder": {"enabled": True, "points": 40.0},
-                },
-                "ema_exit": {
-                    "enabled": True,
-                    "timeframe": "5m",
-                    "period": 21,
-                    "reclaim_minutes": 5,
-                },
-            },
-        )
-
-        await client.delete("/trading-profiles/test_short_full_strategy")
-
-        response = await client.post("/trading-profiles", json=profile_data)
-        assert response.status_code in [200, 201], f"Failed: {response.text}"
-
-        data = response.json()
-        exit_settings = data["settings"]["management"]["exit_settings"]
-
-        # Verify all exit types are present
-        assert exit_settings["stop_loss"]["initial"] == 12.0
-        assert exit_settings["take_profit"]["key_level"]["enabled"] is True
-        assert exit_settings["take_profit"]["remainder"]["enabled"] is True
-        assert exit_settings["stop_loss"]["tighter"]["enabled"] is True
-        assert exit_settings["ema_exit"]["enabled"] is True
-
-        # Cleanup
-        await client.delete("/trading-profiles/test_short_full_strategy")
 
     @pytest.mark.asyncio
     async def test_update_profile_from_long_to_short_style(self, client):

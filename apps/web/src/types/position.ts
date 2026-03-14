@@ -88,9 +88,6 @@ export interface Position {
   approval_required?: boolean
   backtest_run_id?: string | null
   trade_mode?: 'live' | 'paper' | 'sim'
-  // EMA exit info (from /trades/open)
-  ema_level?: number | null
-  ema_exit_enabled?: boolean
   // Server-computed carry-over flag (trade opened on a prior trading day)
   is_carried_over?: boolean
 }

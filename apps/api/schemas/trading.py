@@ -107,14 +107,3 @@ class ManualTradeRequest(BaseModel):
                     raise ValueError("For short, stop_loss must be above current price")
 
         return self
-
-
-class ExitConditionsUpdate(BaseModel):
-    """Update exit conditions on an open trade.
-
-    Send the list of exit condition identifiers that should be enabled.
-    Conditions NOT in the list that were previously enabled will be disabled.
-    Valid identifiers: ema_exit
-    """
-
-    conditions: list[str]

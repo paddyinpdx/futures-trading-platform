@@ -44,7 +44,6 @@ from schemas.responses import (
     TradeUpdateResponse,
 )
 from schemas.trading import (
-    ExitConditionsUpdate,
     ManualTradeRequest,
     PendingTradeUpdate,
     PriceProfitTargetUpdate,
@@ -529,12 +528,6 @@ async def get_open_trades(
     trade_ids = [trade["id"] for trade in trades]
     exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
 
-    # Batch fetch EMA levels per unique ticker (avoid N+1)
-    unique_tickers: set[str] = {t["ticker"] for t in trades if t.get("ticker")}
-    ema_levels_by_ticker: dict[str, float | None] = {}
-    for ticker_key in unique_tickers:
-        ema_levels_by_ticker[ticker_key] = await repos.levels.get_level_price(ticker_key, "5m8EMA")
-
     result_trades = []
     total_pnl_pct = 0.0
     total_pnl_dollars = 0.0
@@ -601,20 +594,6 @@ async def get_open_trades(
 
         # Add partial exit fields
         position.update(transform_partial_exit_fields(trade, partial_exits))
-
-        # Add EMA exit info
-        position["ema_level"] = ema_levels_by_ticker.get(ticker)
-        exit_settings_raw = trade.get("exit_settings")
-        if isinstance(exit_settings_raw, str):
-            import json as _json
-
-            exit_settings_raw = _json.loads(exit_settings_raw)
-        ema_exit_cfg = (
-            exit_settings_raw.get("ema_exit") if isinstance(exit_settings_raw, dict) else None
-        )
-        position["ema_exit_enabled"] = bool(
-            isinstance(ema_exit_cfg, dict) and ema_exit_cfg.get("enabled")
-        )
 
         result_trades.append(position)
 
@@ -1025,95 +1004,6 @@ async def update_trade_price_stop_loss(
         trade_id=trade_id,
         previous=old_value,
         new_value=new_price,
-    )
-
-
-# Valid exit condition identifiers (keys in ExitSettings that are condition objects)
-_VALID_EXIT_CONDITIONS = {"ema_exit"}
-
-
-@router.patch(
-    "/{trade_id}/exit-conditions",
-    response_model=TradeUpdateResponse,
-    summary="Update Exit Conditions",
-)
-async def update_exit_conditions(
-    trade_id: str,
-    body: ExitConditionsUpdate,
-    db=Depends(get_db),
-    repos: Repositories = Depends(get_repositories),
-) -> TradeUpdateResponse:
-    """
-    Enable/disable exit conditions on an open trade.
-
-    Send the list of condition identifiers to enable. Conditions not in the
-    list that were previously enabled will be disabled.
-
-    Valid identifiers: ema_exit
-    """
-    # Validate condition identifiers
-    invalid = set(body.conditions) - _VALID_EXIT_CONDITIONS
-    if invalid:
-        raise ValidationError(
-            f"Invalid exit condition(s): {', '.join(sorted(invalid))}",
-            code="INVALID_EXIT_CONDITION",
-            details={"invalid": sorted(invalid), "valid": sorted(_VALID_EXIT_CONDITIONS)},
-        )
-
-    trade_uuid = parse_uuid(trade_id, "trade_id")
-    trade = await get_trade_or_error(repos, trade_uuid, required_status="open")
-
-    # Build the exit_settings patch
-    patch: dict[str, object] = {}
-    enabling_ema = "ema_exit" in body.conditions
-
-    # Enable requested conditions with defaults
-    if enabling_ema:
-        patch["ema_exit"] = {
-            "enabled": True,
-            "timeframe": "5m",
-            "period": 8,
-            "reclaim_minutes": 10,
-            "loss_buffer_points": 3.0,
-        }
-
-    # Disable conditions that were previously enabled but are no longer requested
-    import json as _json
-
-    existing_settings = trade.get("exit_settings") or {}
-    if isinstance(existing_settings, str):
-        existing_settings = _json.loads(existing_settings)
-
-    for cond in _VALID_EXIT_CONDITIONS - set(body.conditions):
-        if isinstance(existing_settings, dict):
-            existing_val = existing_settings.get(cond)
-            if isinstance(existing_val, dict) and existing_val.get("enabled"):
-                patch[cond] = {**existing_val, "enabled": False}
-
-    # Look up current EMA level when enabling ema_exit
-    ema_at_open = None
-    if enabling_ema:
-        ticker = trade.get("ticker")
-        if ticker:
-            ema_level = await repos.levels.get_level_price(ticker, "5m8EMA")
-            if ema_level is not None:
-                ema_at_open = ema_level
-
-    updated = await repos.trades.update_exit_conditions(trade_uuid, patch, ema_at_open)
-
-    if not updated:
-        raise TradeNotFoundError(trade_id)
-
-    # Publish settings change event
-    await get_event_bus().publish(
-        "TradeSettingsChangedEvent",
-        TradeSettingsChangedEvent(trade=updated, timestamp=datetime.now(pytz.UTC)),
-    )
-
-    log_info(f"Trade {trade_id} exit conditions updated: {body.conditions}")
-    return TradeUpdateResponse(
-        status="ok",
-        trade_id=trade_id,
     )
 
 

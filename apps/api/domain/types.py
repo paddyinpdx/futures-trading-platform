@@ -1187,14 +1187,6 @@ class TakeProfitSettingsDict(TypedDict, total=False):
     remainder: Optional[RemainderSettingsDict]
 
 
-class EMAExitSettingsDict(TypedDict, total=False):
-    """EMA-based exit configuration."""
-
-    enabled: bool
-    timeframe: str  # e.g., "5m"
-    period: int  # e.g., 8
-
-
 class TargetDict(TypedDict, total=False):
     """Single take-profit target in the unified targets[] list.
 
@@ -1223,9 +1215,6 @@ class ExitSettingsDict(TypedDict, total=False):
 
     # Unified take profit (key level + remainder)
     take_profit: Optional[TakeProfitSettingsDict]
-
-    # EMA-based exit
-    ema_exit: Optional[EMAExitSettingsDict]
 
     # Time-based exit rules
     time_based: NotRequired[dict[str, object]]

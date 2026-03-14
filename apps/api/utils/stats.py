@@ -278,9 +278,6 @@ def compute_exit_breakdown(
             for exit_record in exits:
                 reason = exit_record.get("exit_reason")
                 if reason:
-                    # Normalize EMA variants (e.g., "lost_5m_ema") to "ema_exit"
-                    if reason.startswith("lost_") and "ema" in reason.lower():
-                        reason = "ema_exit"
                     breakdown[reason] = breakdown.get(reason, 0) + 1
     else:
         # Fallback: use injected trade-level exit_reason (when exits_by_trade not provided)
@@ -289,8 +286,6 @@ def compute_exit_breakdown(
             # (not part of TradeRow TypedDict since column was dropped)
             reason = str(trade.get("exit_reason") or "")
             if reason:
-                if reason.startswith("lost_") and "ema" in reason.lower():
-                    reason = "ema_exit"
                 breakdown[reason] = breakdown.get(reason, 0) + 1
 
     return breakdown

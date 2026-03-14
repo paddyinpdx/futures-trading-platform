@@ -175,18 +175,6 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
     if exit_reason.startswith("tp:") and exit_reason not in reason_map:
         reason_text = "take profit"
 
-    # Handle EMA exit reasons with direction-aware messaging
-    # "lost_ema" is the exit reason code, but the message should reflect
-    # what actually happened: longs lose EMA when price drops below,
-    # shorts lose when price rises above
-    if exit_reason == "lost_ema" or exit_reason.startswith("lost_"):
-        if "ema" in exit_reason.lower():
-            is_long = trade.get("direction") in ("long", "bullish")
-            if is_long:
-                reason_text = "price closed below the E M A"
-            else:
-                reason_text = "price closed above the E M A"
-
     ticker = trade.get("ticker", "futures")
     direction = trade.get("direction", "")
 

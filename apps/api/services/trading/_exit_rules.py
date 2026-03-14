@@ -9,16 +9,12 @@ Architecture: 1:1 mapping between UI controls and check functions:
 - Stop Loss     → check_stop_loss()
 - Take Profit   → check_take_profit()
 - Tighter Stop  → check_tighter_stop()
-- EMA Exit      → check_ema_exit()
 """
 
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
-from schemas.trading_profiles import (
-    EMAExitSettings,
-)
 from utils.logger import log_debug
 
 
@@ -45,30 +41,6 @@ class StopTargetResult:
 
     triggered: bool
     exit_price: Optional[float] = None  # The stop/target level to use as exit price
-
-
-@dataclass
-class EMAExitResult:
-    """Result of checking EMA exit with reclaim tracking.
-
-    EMA exit state machine:
-    1. Trade opens on RIGHT side → ema_held=true → monitor for LOSS
-    2. Trade opens on WRONG side → ema_held=false → monitor for RECLAIM
-    3. RECLAIM: price crosses to right side → start timer → held for X min → reclaimed
-    4. LOSS: ema_held=true and price crosses loss_buffer past EMA → exit
-
-    Result actions:
-    - should_exit=True: Exit the trade (lost EMA)
-    - start_reclaim_window=True: Price just crossed to right side, start timer
-    - reclaim_confirmed=True: Held right side for reclaim_minutes, now ema_held
-    - reclaim_failed=True: Was reclaiming but crossed back to wrong side
-    """
-
-    should_exit: bool  # True if should exit (lost EMA with buffer)
-    start_reclaim_window: bool = False  # True if should start reclaim timer
-    reclaim_confirmed: bool = False  # True if reclaim window completed successfully
-    reclaim_failed: bool = False  # True if was reclaiming but crossed back to wrong side
-    price_vs_ema: float = 0.0  # Points from EMA (positive=above, negative=below)
 
 
 # =============================================================================
@@ -254,154 +226,3 @@ def check_tighter_stop(
         return TighterStopResult(triggered=True, stop_points=stop_points)
 
     return TighterStopResult(triggered=False)
-
-
-def check_ema_exit(
-    settings: Optional[EMAExitSettings],
-    direction: str,
-    current_price: float,
-    ema_price: Optional[float],
-    entry_price: Optional[float] = None,
-    ema_at_open: Optional[float] = None,
-    ema_reclaimed: bool = False,
-    ema_reclaim_start: Optional[datetime] = None,
-    current_time: Optional[datetime] = None,
-) -> EMAExitResult:
-    """
-    Check EMA exit state with reclaim window support.
-
-    State machine:
-    1. Trade opens on RIGHT side (or has reclaimed) → monitor for LOSS
-       - If price crosses loss_buffer_points past EMA to wrong side → exit
-    2. Trade opens on WRONG side and hasn't reclaimed → monitor for RECLAIM
-       - If price crosses to right side → start reclaim window
-       - If held right side for reclaim_minutes → reclaimed! → now monitor for loss
-       - If crosses back to wrong side during window → reclaim failed, reset
-
-    For longs: right side = above EMA, wrong side = below EMA
-    For shorts: right side = below EMA, wrong side = above EMA
-
-    Args:
-        settings: EMAExitSettings with enabled flag and config
-        direction: "long"/"bullish" or "short"/"bearish"
-        current_price: Current price
-        ema_price: Current EMA level (None if not available)
-        entry_price: Trade entry price (for determining initial state if ema_at_open set)
-        ema_at_open: The actual EMA price at trade open (not a delta)
-        ema_reclaimed: Whether trade has successfully reclaimed the EMA
-        ema_reclaim_start: When reclaim window started (price crossed to right side)
-        current_time: Current timestamp for calculating elapsed time
-
-    Returns:
-        EMAExitResult with action flags
-    """
-    # Not enabled or no EMA price - no action
-    if settings is None or not settings.enabled:
-        return EMAExitResult(should_exit=False)
-
-    if ema_price is None:
-        return EMAExitResult(should_exit=False)
-
-    # Calculate current price vs EMA
-    price_vs_ema = current_price - ema_price  # Positive = above, negative = below
-    is_long = direction in ("long", "bullish")
-
-    # Determine if price is on right/wrong side
-    # Long: right side = above (positive), wrong side = below (negative)
-    # Short: right side = below (negative), wrong side = above (positive)
-    if is_long:
-        price_on_right_side = price_vs_ema >= 0
-        price_on_wrong_side = price_vs_ema < 0
-    else:
-        price_on_right_side = price_vs_ema <= 0
-        price_on_wrong_side = price_vs_ema > 0
-
-    # Determine if trade "has" the EMA (opened on right side or has reclaimed)
-    ema_held = ema_reclaimed
-    if not ema_held and ema_at_open is not None and entry_price is not None:
-        # Check initial state: did trade open on right side?
-        # ema_at_open is the actual EMA price at entry time
-        # Longs: right side = entry_price >= ema_at_open (opened above EMA)
-        # Shorts: right side = entry_price <= ema_at_open (opened below EMA)
-        if is_long:
-            ema_held = entry_price >= ema_at_open
-        else:
-            ema_held = entry_price <= ema_at_open
-
-    # Get settings
-    reclaim_minutes = settings.reclaim_minutes or 0
-    loss_buffer = getattr(settings, "loss_buffer_points", 3.0) or 3.0
-
-    # STATE 1: Trade HAS the EMA - monitor for LOSS
-    if ema_held:
-        # Calculate how far past EMA price is on wrong side
-        if is_long:
-            # Long: loss when price is loss_buffer below EMA
-            loss_threshold = ema_price - loss_buffer
-            if current_price <= loss_threshold:
-                log_debug(
-                    f"EMA LOST: long price {current_price} <= {loss_threshold} "
-                    f"({loss_buffer} pts below EMA {ema_price})"
-                )
-                return EMAExitResult(should_exit=True, price_vs_ema=price_vs_ema)
-        else:
-            # Short: loss when price is loss_buffer above EMA
-            loss_threshold = ema_price + loss_buffer
-            if current_price >= loss_threshold:
-                log_debug(
-                    f"EMA LOST: short price {current_price} >= {loss_threshold} "
-                    f"({loss_buffer} pts above EMA {ema_price})"
-                )
-                return EMAExitResult(should_exit=True, price_vs_ema=price_vs_ema)
-
-        # Still has EMA - no action
-        return EMAExitResult(should_exit=False, price_vs_ema=price_vs_ema)
-
-    # STATE 2: Trade NEEDS to reclaim the EMA - monitor for RECLAIM
-    # Price is on RIGHT side - check reclaim status
-    if price_on_right_side:
-        # First time crossing to right side - start reclaim window
-        if ema_reclaim_start is None:
-            log_debug(
-                f"EMA reclaim started: {direction} price {current_price} "
-                f"crossed to right side of EMA {ema_price}"
-            )
-            return EMAExitResult(
-                should_exit=False,
-                start_reclaim_window=True,
-                price_vs_ema=price_vs_ema,
-            )
-
-        # Check if reclaim window has expired (successfully held right side)
-        if current_time is not None:
-            elapsed = (current_time - ema_reclaim_start).total_seconds() / 60.0
-            if elapsed >= reclaim_minutes:
-                log_debug(
-                    f"EMA RECLAIMED: held right side for {elapsed:.1f} min >= {reclaim_minutes} min"
-                )
-                return EMAExitResult(
-                    should_exit=False,
-                    reclaim_confirmed=True,
-                    price_vs_ema=price_vs_ema,
-                )
-            else:
-                log_debug(f"EMA reclaim in progress: {elapsed:.1f} / {reclaim_minutes} min")
-
-        # Still in reclaim window, holding right side
-        return EMAExitResult(should_exit=False, price_vs_ema=price_vs_ema)
-
-    # Price is on WRONG side while trying to reclaim
-    if price_on_wrong_side and ema_reclaim_start is not None:
-        # Was trying to reclaim but crossed back to wrong side - failed
-        log_debug(
-            f"EMA reclaim FAILED: {direction} price {current_price} "
-            f"crossed back to wrong side of EMA {ema_price}"
-        )
-        return EMAExitResult(
-            should_exit=False,
-            reclaim_failed=True,
-            price_vs_ema=price_vs_ema,
-        )
-
-    # On wrong side, not trying to reclaim - EMA exit not in play
-    return EMAExitResult(should_exit=False, price_vs_ema=price_vs_ema)

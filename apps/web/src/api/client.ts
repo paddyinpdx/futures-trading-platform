@@ -341,14 +341,6 @@ class KeryxAPI {
     toast.success(`${targets.length} take profit target${targets.length !== 1 ? 's' : ''} set`)
   }
 
-  async updateExitConditions(tradeId: string, conditions: string[]): Promise<void> {
-    await this.request(`/trades/${tradeId}/exit-conditions`, {
-      method: 'PATCH',
-      body: JSON.stringify({ conditions }),
-    }, true)
-    toast.success('Exit conditions updated')
-  }
-
   async updatePriceStopLoss(
     tradeId: string,
     priceStopLoss: number | null,

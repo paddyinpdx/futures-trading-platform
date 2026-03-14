@@ -478,17 +478,13 @@ class TradeItem(BaseModel):
         default=None, description="Whether tighter stop was triggered"
     )
 
-    # EMA tracking
-    ema_reclaimed: Optional[bool] = Field(default=None, description="EMA reclaimed status")
-    ema_reclaim_start: Optional[Any] = Field(default=None, description="EMA reclaim start time")
-
     # Management
     config_snapshot: Optional[dict[str, Any]] = Field(
         default=None, description="Config snapshot at entry"
     )
     exit_settings: Optional[dict[str, Any]] = Field(
         default=None,
-        description="Resolved exit settings (stop_loss, take_profit, ema_exit)",
+        description="Resolved exit settings (stop_loss, take_profit)",
     )
     price_source: Optional[str] = Field(default=None, description="Price source")
     manual: Optional[bool] = Field(default=None, description="Was trade manually created")
@@ -1095,7 +1091,7 @@ class TradeStatsResponse(BaseModel):
                 "avg_win_dollars": 150.00,
                 "avg_loss_dollars": 75.50,
                 "profit_factor": 1.98,
-                "exit_breakdown": {"target": 5, "stop_loss": 2, "ema_exit": 1},
+                "exit_breakdown": {"target": 5, "stop_loss": 2},
                 "source_breakdown": {"REV": 5, "FVGREV": 2},
                 "tag_analysis": {
                     "reversal": {"count": 4, "wins": 3, "total_pnl": 320.00},
@@ -1198,12 +1194,6 @@ class OpenPosition(BaseModel):
     )
     contract_multiplier: Optional[int] = Field(
         default=1, description="Contract multiplier (derived from ticker)"
-    )
-
-    # EMA exit info
-    ema_level: Optional[float] = Field(default=None, description="Current 5m 8 EMA price level")
-    ema_exit_enabled: Optional[bool] = Field(
-        default=False, description="Whether EMA exit condition is active"
     )
 
     # Backtest tracking

@@ -3,7 +3,7 @@ Exit Orchestration - Pure evaluation of exit conditions for a single trade.
 
 Extracts the per-trade decision logic from TradeMonitoringService.check_exits()
 into a pure function that requires no DB access. This enables fast mutation testing
-of the exit priority chain, P&L tracking, and EMA state machine routing.
+of the exit priority chain and P&L tracking.
 
 The service calls evaluate_trade() for each open trade, then applies
 the returned decisions (DB writes, logging, events).
@@ -16,16 +16,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from enum import Enum
 from typing import List, Optional, cast
 from uuid import UUID
 
 from domain.types import ExitSettingsDict, TradeRow
-from schemas.trading_profiles import EMAExitSettings, ExitSettings
+from schemas.trading_profiles import ExitSettings
 from utils.logger import log_error
 
 from ._exit_rules import (
-    check_ema_exit,
     check_stop_loss,
     check_take_profit,
     check_tighter_stop,
@@ -74,15 +72,6 @@ class TradeMonitoringResult:
     is_eod: bool = False
 
 
-class EMATransition(Enum):
-    """EMA state machine transitions returned by evaluate_trade()."""
-
-    LOST = "lost"
-    RECLAIM_STARTED = "reclaim_started"
-    RECLAIM_CONFIRMED = "reclaim_confirmed"
-    RECLAIM_FAILED = "reclaim_failed"
-
-
 @dataclass
 class TradeEvaluation:
     """Result of evaluating a single trade's exit conditions (pure).
@@ -95,7 +84,6 @@ class TradeEvaluation:
     tighter_stop: Optional[tuple[UUID, float]] = None
     peak_pnl_update: Optional[tuple[UUID, Decimal]] = None
     max_drawdown_update: Optional[tuple[UUID, Decimal]] = None
-    ema_transition: Optional[EMATransition] = None
 
 
 # =============================================================================
@@ -111,19 +99,6 @@ def parse_exit_settings_json(trade: TradeRow) -> Optional[dict[str, object]]:
     if not isinstance(exit_settings_dict, dict):
         return None
     return cast(dict[str, object], exit_settings_dict)
-
-
-def get_ema_config(exit_settings_dict: dict[str, object]) -> Optional[tuple[str, int]]:
-    """Extract EMA timeframe and period from exit settings dict.
-
-    Returns (timeframe, period) or None if no EMA exit configured.
-    """
-    ema_cfg = exit_settings_dict.get("ema_exit")
-    if not ema_cfg or not isinstance(ema_cfg, dict):
-        return None
-    if not ema_cfg.get("enabled", True):
-        return None
-    return (str(ema_cfg.get("timeframe", "5m")), int(ema_cfg.get("period", 8)))
 
 
 def evaluate_margin_trim(
@@ -185,7 +160,7 @@ def evaluate_trade(
     current_price: float,
     current_time: datetime,
     is_eod_close_time: bool,
-    ema_level: Optional[float],
+    ema_level: Optional[float] = None,
 ) -> TradeEvaluation:
     """
     Pure function: evaluate all exit conditions for a single trade.
@@ -195,16 +170,15 @@ def evaluate_trade(
     2. Take profit targets (partial closes)
     3. Stop loss (full close)
     4. Tighter stop trigger (move stop, no exit)
-    5. EMA exit (full close)
 
     Circuit breaker is handled separately (aggregate across all trades).
 
     Args:
         trade: Trade row dict from database
         current_price: Current market price
-        current_time: Current timestamp (for EMA reclaim elapsed time)
+        current_time: Current timestamp
         is_eod_close_time: Whether we're past EOD exit time
-        ema_level: Current EMA level (None if unavailable)
+        ema_level: Unused, kept for API compatibility
 
     Returns:
         TradeEvaluation with decisions (no side effects applied)
@@ -350,58 +324,5 @@ def evaluate_trade(
                         entry_price - ts.stop_points if is_long else entry_price + ts.stop_points
                     )
                     result.tighter_stop = (trade["id"], new_stop_price)
-
-        # Check EMA exit
-        if exit_settings.ema_exit:
-            try:
-                ema_settings = (
-                    exit_settings.ema_exit
-                    if isinstance(exit_settings.ema_exit, EMAExitSettings)
-                    else EMAExitSettings(**exit_settings.ema_exit)
-                )
-
-                ema_at_open_raw = trade.get("ema_at_open")
-                ema_at_open: float | None = (
-                    float(ema_at_open_raw) if ema_at_open_raw is not None else None
-                )
-                ema_reclaimed = trade.get("ema_reclaimed", False)
-                ema_reclaim_start = trade.get("ema_reclaim_start")
-
-                ema_result = check_ema_exit(
-                    settings=ema_settings,
-                    direction=direction,
-                    current_price=current_price,
-                    ema_price=ema_level,
-                    entry_price=entry_price,
-                    ema_at_open=ema_at_open,
-                    ema_reclaimed=ema_reclaimed,
-                    ema_reclaim_start=ema_reclaim_start,
-                    current_time=current_time,
-                )
-
-                if ema_result.should_exit:
-                    result.exit = TradeExitDecision(
-                        trade_id=trade["id"],
-                        trade=trade,
-                        reason="lost_ema",
-                        exit_underlying=Decimal(str(current_price)),
-                    )
-                    result.ema_transition = EMATransition.LOST
-                elif ema_result.start_reclaim_window:
-                    result.ema_transition = EMATransition.RECLAIM_STARTED
-                elif ema_result.reclaim_confirmed:
-                    result.ema_transition = EMATransition.RECLAIM_CONFIRMED
-                elif ema_result.reclaim_failed:
-                    result.ema_transition = EMATransition.RECLAIM_FAILED
-
-            except Exception:  # noqa: BLE001 - EMA check failure
-                log_error(f"EMA check failed for trade {trade['id']}: {trade.get('ticker')}")
-                # PROTECTIVE EXIT: EMA is critical protection - exit if check fails
-                result.exit = TradeExitDecision(
-                    trade_id=trade["id"],
-                    trade=trade,
-                    reason="protection_degraded",
-                    exit_underlying=Decimal(str(current_price)),
-                )
 
     return result

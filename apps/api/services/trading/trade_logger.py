@@ -300,58 +300,6 @@ class TradeLogger:
         )
         return await self.log(trade_id, msg, context_time)
 
-    async def log_ema_reclaim_started(
-        self,
-        trade_id: UUID,
-        ema_price: Optional[float],
-        current_price: float,
-        direction: str,
-        context_time: Optional[datetime] = None,
-    ) -> Optional[UUID]:
-        """Log when price crosses to right side and reclaim window starts."""
-        if ema_price is None:
-            return None  # Can't log without EMA price
-        is_long = direction in ("long", "bullish")
-        side = "above" if is_long else "below"
-        return await self.log(
-            trade_id,
-            f"EMA RECLAIM STARTED: price ${current_price:.2f} crossed {side} EMA ${ema_price:.2f}",
-            context_time,
-        )
-
-    async def log_ema_reclaimed(
-        self,
-        trade_id: UUID,
-        elapsed_minutes: float,
-        reclaim_minutes: int,
-        context_time: Optional[datetime] = None,
-    ) -> Optional[UUID]:
-        """Log when EMA is successfully reclaimed after holding right side."""
-        return await self.log(
-            trade_id,
-            f"EMA RECLAIMED: held right side for {elapsed_minutes:.1f} min (required: {reclaim_minutes} min)",
-            context_time,
-        )
-
-    async def log_ema_reclaim_failed(
-        self,
-        trade_id: UUID,
-        ema_price: Optional[float],
-        current_price: float,
-        direction: str,
-        context_time: Optional[datetime] = None,
-    ) -> Optional[UUID]:
-        """Log when reclaim attempt failed (crossed back to wrong side)."""
-        if ema_price is None:
-            return None  # Can't log without EMA price
-        is_long = direction in ("long", "bullish")
-        side = "below" if is_long else "above"
-        return await self.log(
-            trade_id,
-            f"EMA RECLAIM FAILED: price ${current_price:.2f} crossed back {side} EMA ${ema_price:.2f}",
-            context_time,
-        )
-
     async def log_ema_lost(
         self,
         trade_id: UUID,

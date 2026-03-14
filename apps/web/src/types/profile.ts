@@ -5,15 +5,6 @@ export interface PositionSettings {
   quantity: number // Number of contracts/shares
 }
 
-// EMA exit settings
-export interface EMAExitSettings {
-  enabled: boolean
-  timeframe: string // '5m', '1h', etc.
-  period: number // EMA period (8, 21, etc.)
-  reclaim_minutes?: number // Minutes price must hold above EMA
-  loss_buffer_points?: number // Points buffer before EMA exit triggers
-}
-
 // Unified take profit settings
 export interface KeyLevelSettings {
   enabled: boolean
@@ -52,8 +43,6 @@ export interface ExitSettings {
   stop_loss?: StopLossSettings
   // Unified take profit
   take_profit?: TakeProfitSettings
-  // EMA-based exit
-  ema_exit?: EMAExitSettings
 }
 
 export interface RestrictionCriterion {

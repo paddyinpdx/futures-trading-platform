@@ -611,7 +611,7 @@ class TradeRippingSubscriber:
     When the 8 EMA slope is steep and price is far from the 21 EMA, sends
     TTS + push notification. Repeats at intervals (50 pts MNQ / 20 pts MES).
 
-    EMA computation is self-contained — no dependency on ema_exit or levels table.
+    EMA computation is self-contained — no dependency on the levels table.
     Seeded from recent price history on TP1, then maintained incrementally.
     """
 

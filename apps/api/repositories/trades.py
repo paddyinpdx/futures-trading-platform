@@ -1461,74 +1461,6 @@ class TradeRepository(BaseRepository):
             stop_price,
         )
 
-    async def start_ema_reclaim_window(self, trade_id: UUID, start_time: datetime) -> None:
-        """
-        Start the EMA reclaim window when price loses EMA.
-
-        In backtest mode, only updates cache (final state written at trade close).
-
-        Args:
-            trade_id: The trade UUID
-            start_time: When the EMA loss was detected
-        """
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["ema_reclaim_start"] = start_time
-            return
-
-        await self.execute(
-            "UPDATE trades SET ema_reclaim_start = $1 WHERE id = $2",
-            start_time,
-            trade_id,
-        )
-
-    async def mark_ema_reclaimed(self, trade_id: UUID) -> None:
-        """
-        Mark that price has reclaimed the EMA after losing it.
-
-        Clears ema_reclaim_start and sets ema_reclaimed = true.
-        In backtest mode, only updates cache (final state written at trade close).
-
-        Args:
-            trade_id: The trade UUID
-        """
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["ema_reclaimed"] = True
-                cached["ema_reclaim_start"] = None
-            return
-
-        await self.execute(
-            """
-            UPDATE trades
-            SET ema_reclaimed = TRUE, ema_reclaim_start = NULL
-            WHERE id = $1
-            """,
-            trade_id,
-        )
-
-    async def clear_ema_reclaim_start(self, trade_id: UUID) -> None:
-        """
-        Clear the EMA reclaim start time (e.g., after exit or if tracking reset).
-
-        In backtest mode, only updates cache (final state written at trade close).
-
-        Args:
-            trade_id: The trade UUID
-        """
-        if _bt_cache is not None:
-            cached = _bt_cache.get(str(trade_id))
-            if cached:
-                cached["ema_reclaim_start"] = None
-            return
-
-        await self.execute(
-            "UPDATE trades SET ema_reclaim_start = NULL WHERE id = $1",
-            trade_id,
-        )
-
     async def delete_pending_trade(self, trade_id: UUID) -> None:
         """
         Delete a pending trade (when limit order is cancelled or expired).
@@ -1564,7 +1496,7 @@ class TradeRepository(BaseRepository):
         Args:
             trade_data: Dict with trade fields:
                 - ticker, trading_account, direction, entry_price, quantity
-                - exit_settings: JSONB with stop_loss, take_profit, ema_exit config
+                - exit_settings: JSONB with stop_loss, take_profit config
                 - And optional: trade_alert_qualification_id, entry_order_id,
                   live, tags, price_source, config_snapshot, manual
 
@@ -1688,7 +1620,7 @@ class TradeRepository(BaseRepository):
                 - trade_alert_qualification_id, ticker, direction, quantity
                 - entry_price, limit_price
                 - trading_account
-                - exit_settings: JSONB with stop_loss, take_profit, ema_exit config
+                - exit_settings: JSONB with stop_loss, take_profit config
                 - And optional: opened_at (for backtesting with simulation timestamp)
 
         Returns:
@@ -1881,20 +1813,6 @@ class TradeRepository(BaseRepository):
         """
         row = await self.fetchrow(query, alert_id)
         return cast(TradeRow, row) if row else None
-
-    async def update_ema_reclaim_start(self, trade_id: UUID, timestamp: datetime) -> None:
-        """
-        Set the EMA reclaim start timestamp.
-
-        Called when price first crosses to the favorable side of the EMA.
-
-        Args:
-            trade_id: The trade UUID
-            timestamp: When price crossed to favorable side
-        """
-        await self.execute(
-            "UPDATE trades SET ema_reclaim_start = $1 WHERE id = $2", timestamp, trade_id
-        )
 
     async def get_pending_limit_orders(self) -> List[PendingOrderSummaryDict]:
         """
@@ -2381,38 +2299,25 @@ class TradeRepository(BaseRepository):
         self,
         trade_id: UUID,
         exit_settings_patch: dict[str, object],
-        ema_at_open: Optional[float] = None,
     ) -> Optional[TradeRow]:
         """
-        Merge exit condition changes into exit_settings JSONB and optionally set ema_at_open.
+        Merge exit condition changes into exit_settings JSONB.
 
         Args:
             trade_id: The trade UUID
             exit_settings_patch: Dict of top-level exit_settings keys to merge
-                (e.g., {"ema_exit": {"enabled": true, ...}})
-            ema_at_open: If provided, also set the ema_at_open column
 
         Returns:
             Updated trade row or None if not found
         """
         patch_json = json.dumps(exit_settings_patch)
 
-        if ema_at_open is not None:
-            query = """
-                UPDATE trades
-                SET exit_settings = COALESCE(exit_settings, '{}') || $1::jsonb,
-                    ema_at_open = $2
-                WHERE id = $3 AND status = 'open'
-                RETURNING *
-            """
-            row = await self.fetchrow(query, patch_json, Decimal(str(ema_at_open)), trade_id)
-        else:
-            query = """
-                UPDATE trades
-                SET exit_settings = COALESCE(exit_settings, '{}') || $1::jsonb
-                WHERE id = $2 AND status = 'open'
-                RETURNING *
-            """
-            row = await self.fetchrow(query, patch_json, trade_id)
+        query = """
+            UPDATE trades
+            SET exit_settings = COALESCE(exit_settings, '{}') || $1::jsonb
+            WHERE id = $2 AND status = 'open'
+            RETURNING *
+        """
+        row = await self.fetchrow(query, patch_json, trade_id)
 
         return cast(TradeRow, dict(row)) if row else None

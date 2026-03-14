@@ -209,7 +209,6 @@ class TestAllExitTypesPropagate:
         Exit types:
         - stop_loss.initial (float, positive = points against trade)
         - take_profit (TakeProfitSettings - key level TP, remainder)
-        - ema_exit (EMAExitSettings)
         """
         profile_name = f"test_all_exits_{uuid4().hex[:8]}"
         trade_id = uuid4()
@@ -231,13 +230,6 @@ class TestAllExitTypesPropagate:
                     "enabled": True,
                     "points": 15.0,
                 },
-            },
-            "ema_exit": {
-                "enabled": True,
-                "timeframe": "5m",
-                "period": 8,
-                "reclaim_minutes": 10,
-                "loss_buffer_points": 3.0,
             },
         }
 
@@ -299,15 +291,12 @@ class TestAllExitTypesPropagate:
             # 4. CRITICAL: Verify ALL types are present
             assert "stop_loss" in resolved, "stop_loss missing"
             assert "take_profit" in resolved, "take_profit missing"
-            assert "ema_exit" in resolved, "ema_exit missing"
             # 5. Verify actual values (not just existence)
             # initial=10 resolved to price=6040 for bullish entry at 6050
             assert resolved["stop_loss"]["price"] == 6040.0
             assert resolved["take_profit"]["min_level_distance_points"] == 20.0
             assert resolved["take_profit"]["remainder"]["points"] == 15.0
             assert resolved["stop_loss"]["tighter"]["trigger_points"] == 10.0
-            assert resolved["ema_exit"]["period"] == 8
-
             # 6. Create trade and verify DB state
             await db_pool.execute(
                 """
@@ -344,7 +333,6 @@ class TestAllExitTypesPropagate:
             assert db_exit_settings["take_profit"]["min_level_distance_points"] == 20.0
             assert db_exit_settings["take_profit"]["remainder"]["points"] == 15.0
             assert db_exit_settings["stop_loss"]["tighter"]["trigger_points"] == 10.0
-            assert db_exit_settings["ema_exit"]["enabled"] is True
 
         finally:
             await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
@@ -374,7 +362,6 @@ class TestExitSettingsSchemaValidation:
         tested_fields = {
             "stop_loss",
             "take_profit",
-            "ema_exit",
             "use_alert_stop",
         }
 

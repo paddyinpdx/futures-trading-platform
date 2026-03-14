@@ -21,8 +21,6 @@ EXIT_REASON_LABELS: dict[str, str] = {
     "target": "Take Profit",
     "stop_loss": "Stop Loss",
     "tighter_stop": "Tighter Stop",
-    "ema_exit": "Lost EMA",
-    "lost_ema": "Lost EMA",
     "eod_close": "EOD Close",
     "manual": "Manual",
     "direction_change": "Direction Change",

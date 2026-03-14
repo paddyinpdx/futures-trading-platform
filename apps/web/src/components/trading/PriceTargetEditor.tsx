@@ -140,8 +140,6 @@ interface PriceTargetEditorProps {
   currentTarget?: number | null
   currentStop?: number | null
   initialMode?: 'target' | 'stop'
-  emaLevel?: number | null
-  emaExitEnabled?: boolean
   entryPrice?: number
   remainingQuantity?: number
   initialQuantity?: number
@@ -180,8 +178,6 @@ export function PriceTargetEditor({
   direction,
   currentStop,
   initialMode = 'target',
-  emaLevel,
-  emaExitEnabled = false,
   entryPrice,
   remainingQuantity,
   initialQuantity,
@@ -200,8 +196,6 @@ export function PriceTargetEditor({
   const [saving, setSaving] = useState(false)
   const [livePrice, setLivePrice] = useState<number>(currentPrice)
   const [openPrice, setOpenPrice] = useState<number>(currentPrice)
-  const [emaEnabled, setEmaEnabled] = useState(emaExitEnabled)
-  const [togglingEma, setTogglingEma] = useState(false)
   const levelsScrollRef = useRef<HTMLDivElement>(null)
   const [levelsCanScroll, setLevelsCanScroll] = useState(false)
   const zonesScrollRef = useRef<HTMLDivElement>(null)
@@ -267,7 +261,6 @@ export function PriceTargetEditor({
       setLivePrice(effectivePrice)
       setMode(initialMode)
       loadData(effectivePrice)
-      setEmaEnabled(emaExitEnabled)
       // Pre-populate stop value when editing an existing stop
       if (initialMode === 'stop' && currentStop) {
         setSelectedValue(currentStop)
@@ -284,7 +277,7 @@ export function PriceTargetEditor({
       setRemainderQty(1)
       setRemainderPts(40)
     }
-  }, [isOpen, initialMode, emaExitEnabled]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOpen, initialMode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     checkLevelsScroll()
@@ -677,20 +670,6 @@ export function PriceTargetEditor({
   // Check if a level is selected (by level name and price)
   const isLevelSelected = (level: string, price: number) =>
     selections.some(s => s.level === level && s.price === price)
-
-  const handleToggleEma = async () => {
-    setTogglingEma(true)
-    try {
-      const newEnabled = !emaEnabled
-      await api.updateExitConditions(tradeId!, newEnabled ? ['ema_exit'] : [])
-      setEmaEnabled(newEnabled)
-      onUpdate?.()
-    } catch (error) {
-      console.error('Failed to toggle EMA exit:', error)
-    } finally {
-      setTogglingEma(false)
-    }
-  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -1328,37 +1307,6 @@ export function PriceTargetEditor({
                   Total quantity ({totalQtyWithRemainder}) exceeds remaining contracts ({posQty})
                 </div>
               )}
-            </div>
-          )}
-
-          {/* EMA Exit Condition (stop mode only) */}
-          {mode === 'stop' && emaLevel != null && (
-            <div className='border rounded-lg p-4 bg-card'>
-              <label className='text-sm font-semibold mb-2 block'>Exit Condition</label>
-              <label className='flex items-center gap-3 cursor-pointer'>
-                <input
-                  type='checkbox'
-                  checked={emaEnabled}
-                  onChange={handleToggleEma}
-                  disabled={togglingEma}
-                  className='h-4 w-4 rounded border-border'
-                />
-                <div className='flex-1'>
-                  <div className='text-sm font-medium'>
-                    Loss of EMA
-                    {togglingEma && (
-                      <span className='text-xs text-muted-foreground ml-2'>Saving...</span>
-                    )}
-                  </div>
-                  <div className='text-xs text-muted-foreground'>
-                    ${emaLevel.toFixed(2)} &mdash;{' '}
-                    <span className={emaLevel > livePrice ? 'text-green-600' : 'text-red-600'}>
-                      {Math.abs(emaLevel - livePrice).toFixed(1)} pts{' '}
-                      {emaLevel > livePrice ? 'above' : 'below'}
-                    </span>
-                  </div>
-                </div>
-              </label>
             </div>
           )}
         </div>
