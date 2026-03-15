@@ -622,10 +622,6 @@ export function TradingProfiles() {
 
               {/* Qualification Gates */}
               <Section title='Qualification Gates'>
-                <p className='text-xs text-muted-foreground -mt-2'>
-                  Block trades when market conditions have a high probability of trade failures. All
-                  gates disabled by default.
-                </p>
                 <div className='space-y-3'>
                   {/* Level Congestion */}
                   <div className='space-y-2'>
@@ -648,7 +644,7 @@ export function TradingProfiles() {
                       />
                       <Label
                         path='qualification.gates.level_congestion'
-                        className='text-sm font-medium text-white'
+                        className='text-sm font-medium text-muted-foreground'
                       >
                         Level Congestion
                       </Label>
@@ -677,7 +673,7 @@ export function TradingProfiles() {
                         <div className='flex items-center gap-1.5 text-sm pl-7'>
                           <Label
                             path='qualification.gates.level_congestion.congestion_distance'
-                            className='text-sm text-white'
+                            className='text-sm text-muted-foreground'
                           >
                             Congestion dist:
                           </Label>
@@ -707,7 +703,7 @@ export function TradingProfiles() {
                         <div className='flex items-center gap-1.5 text-sm pl-7'>
                           <Label
                             path='qualification.gates.level_congestion.cluster_distance'
-                            className='text-sm text-white'
+                            className='text-sm text-muted-foreground'
                           >
                             Cluster dist:
                           </Label>
@@ -764,7 +760,7 @@ export function TradingProfiles() {
                           />
                           <Label
                             path='qualification.gates.level_congestion.cross_ticker'
-                            className='text-sm text-white'
+                            className='text-sm text-muted-foreground'
                           >
                             Use cross-ticker levels
                           </Label>
@@ -797,7 +793,7 @@ export function TradingProfiles() {
                             <label className='flex items-center gap-1.5'>
                               <Label
                                 path='qualification.gates.level_congestion.cross_ticker.weight'
-                                className='text-sm text-white'
+                                className='text-sm text-muted-foreground'
                               >
                                 Weight:
                               </Label>
@@ -859,7 +855,7 @@ export function TradingProfiles() {
                     />
                     <Label
                       path='qualification.gates.opposing_conviction'
-                      className='text-sm font-medium text-white'
+                      className='text-sm font-medium text-muted-foreground'
                     >
                       Opposing Conviction
                     </Label>
@@ -890,11 +886,8 @@ export function TradingProfiles() {
               {/* Entry Settings */}
               <Section title='Entry Settings'>
                 <div className='space-y-4'>
-                  {/* Trade Alerts */}
+                  {/* Alert type checkboxes with inline window editors */}
                   <div className='space-y-[21px]'>
-                    <Label className='text-sm font-medium'>Trade Alerts</Label>
-
-                    {/* Alert type checkboxes with inline window editors */}
                     {([
                       ['rev', 'Reversals (REV)'],
                       ['fvgrev', 'FVG Reversal (FVGREV)'],
@@ -975,26 +968,6 @@ export function TradingProfiles() {
               {/* Exit Settings */}
               <Section title='Exit Settings'>
                 <div className='space-y-2'>
-                  <div
-                    className='flex items-center gap-2'
-                    title='When enabled, REV/REVM alerts outside their allowed time windows still trigger direction_change exits (closing opposing trades) without opening a new trade.'
-                  >
-                    <input
-                      type='checkbox'
-                      id='rev_exit_outside_windows'
-                      checked={editedSettings.management.rev_exit_outside_windows ?? false}
-                      onChange={(e) =>
-                        updateManagement({ rev_exit_outside_windows: e.target.checked })}
-                      className='h-4 w-4'
-                    />
-                    <Label
-                      htmlFor='rev_exit_outside_windows'
-                      path='management.rev_exit_outside_windows'
-                    >
-                      REV exit-only outside windows
-                    </Label>
-                  </div>
-
                   {/* Stop Loss - points against trade (always positive) */}
                   <div>
                     <div className='flex items-center gap-3 min-h-[32px]'>
@@ -1025,9 +998,9 @@ export function TradingProfiles() {
                       />
                       <Label
                         path='management.exit_settings.stop_loss.initial'
-                        className='text-sm font-medium text-red-600 w-24'
+                        className='text-sm font-medium text-muted-foreground'
                       >
-                        Stop Loss
+                        Stop Loss:
                       </Label>
 
                       {editedSettings.management.exit_settings?.stop_loss?.initial != null && (
@@ -1184,9 +1157,9 @@ export function TradingProfiles() {
                       />
                       <Label
                         path='management.exit_settings.take_profit'
-                        className='text-sm font-medium text-green-600 w-24'
+                        className='text-sm font-medium text-muted-foreground'
                       >
-                        Take Profit
+                        Take Profit:
                       </Label>
                     </div>
 

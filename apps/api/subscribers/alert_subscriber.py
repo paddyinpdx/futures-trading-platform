@@ -279,6 +279,11 @@ class AlertQualifierSubscriber:
             f"Source/ticker validation: alert={alert_pair}, usable={usable_pairs}, "
             f"alert_types={settings.qualification.alert_types}"
         )
+        # REV-family alerts that fail source/ticker or window checks still
+        # flow through as exit_only so they can close opposing trades.
+        rev_exit_only_reason: str | None = None
+        from constants.market import REV_FAMILY
+
         if alert_pair not in usable_pairs:
             # Distinguish "alert type disabled" from "actual ticker mismatch"
             known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
@@ -288,184 +293,147 @@ class AlertQualifierSubscriber:
                 reason = f"alert_ticker_mismatch: {event.ticker} (expected {position_ticker})"
             else:
                 reason = f"alert_type_disabled: {event.source}"
-            log_debug(
-                f"Skipping alert {event.alert_id}: {alert_pair} "
-                f"not in profile's configured pairs: {usable_pairs}"
-            )
-            # Store disqualification record so it appears in the UI with skip reason
-            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
-            backtest_run_uuid = (
-                UUID(effective_backtest_run_id)
-                if isinstance(effective_backtest_run_id, str)
-                else effective_backtest_run_id
-            )
-            qual_id = await alert_repo.store_early_disqualification(
-                alert_id, reason, backtest_run_uuid
-            )
-            await self._publish_disqualified(
-                event,
-                reason=reason,
-                result=None,
-            )
-            return {
-                "action": "disqualified",
-                "reason": reason,
-                "qualification_tags": [],
-                "trade_alert_qualification_id": str(qual_id),
-            }
+
+            # REV-family with disabled alert type: route as exit_only instead of disqualifying
+            if event.source in REV_FAMILY and reason.startswith("alert_type_disabled"):
+                log_debug(f"REV alert type disabled, routing as exit_only: {event.source}")
+                rev_exit_only_reason = reason
+            else:
+                log_debug(
+                    f"Skipping alert {event.alert_id}: {alert_pair} "
+                    f"not in profile's configured pairs: {usable_pairs}"
+                )
+                alert_id = (
+                    UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                )
+                backtest_run_uuid = (
+                    UUID(effective_backtest_run_id)
+                    if isinstance(effective_backtest_run_id, str)
+                    else effective_backtest_run_id
+                )
+                qual_id = await alert_repo.store_early_disqualification(
+                    alert_id, reason, backtest_run_uuid
+                )
+                await self._publish_disqualified(
+                    event,
+                    reason=reason,
+                    result=None,
+                )
+                return {
+                    "action": "disqualified",
+                    "reason": reason,
+                    "qualification_tags": [],
+                    "trade_alert_qualification_id": str(qual_id),
+                }
 
         # =======================================================================
         # ALLOWED TRADING WINDOW CHECK
         # Alert types can restrict trading to specific time windows. This must
         # run before qualification gates so the skip reason is correct (e.g.,
         # "outside_allowed_window" instead of a misleading gate rejection).
+        # REV-family alerts outside windows route as exit_only.
         # =======================================================================
-        alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
-        if alert_type_key:
-            alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
-            if alert_type_cfg and alert_type_cfg.allowed_windows:
-                enabled_windows = [w for w in alert_type_cfg.allowed_windows if w.enabled]
-                if enabled_windows:
-                    tz = pytz.timezone(
-                        profile_config_service.system_config.get("timezone", TIMEZONE_PT)
-                    )
-                    if event.time_context and event.time_context.current_time:
-                        current_time = event.time_context.current_time.astimezone(tz)
-                    else:
-                        current_time = datetime.now(tz)
-                    current_minutes = current_time.hour * 60 + current_time.minute
-
-                    def _in_window(start: int, end: int) -> bool:
-                        if start <= end:
-                            return start <= current_minutes <= end
-                        # Overnight window wraps past midnight (e.g., 15:00→06:30)
-                        return current_minutes >= start or current_minutes <= end
-
-                    in_window = False
-                    for w in enabled_windows:
-                        s_parts = w.start.split(":")
-                        e_parts = w.end.split(":")
-                        start_m = int(s_parts[0]) * 60 + int(s_parts[1])
-                        end_m = int(e_parts[0]) * 60 + int(e_parts[1])
-                        if _in_window(start_m, end_m):
-                            in_window = True
-                            break
-
-                    if not in_window:
-                        hh, mm = divmod(current_minutes, 60)
-                        reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
-
-                        # REV exit outside windows: REV-family alerts that fail
-                        # the window check can still trigger direction_change exits
-                        from constants.market import REV_FAMILY
-
-                        if (
-                            event.source in REV_FAMILY
-                            and settings.management.rev_exit_outside_windows
-                        ):
-                            from services.trading._qualification import (
-                                TradeAlertQualificationResult,
-                            )
-
-                            log_debug(
-                                f"REV exit outside windows: {event.source} "
-                                f"at {hh:02d}:{mm:02d} — routing as exit_only"
-                            )
-                            exit_only_result = TradeAlertQualificationResult(
-                                action="exit_only",
-                                tags=["outside_window_exit_only"],
-                                skip_reason=f"outside_window_exit_only:{hh:02d}:{mm:02d}",
-                            )
-                            alert_id = (
-                                UUID(event.alert_id)
-                                if isinstance(event.alert_id, str)
-                                else event.alert_id
-                            )
-                            qual_id = await alert_repo.store_qualification(
-                                alert_id,
-                                exit_only_result,
-                                backtest_run_id=effective_backtest_run_id,
-                            )
-                            await self._publish_qualified(
-                                event,
-                                ["outside_window_exit_only"],
-                                exit_only_result,
-                                qual_id,
-                            )
-                            return {
-                                "action": "qualified",
-                                "qualification_tags": ["outside_window_exit_only"],
-                                "trade_alert_qualification_id": str(qual_id) if qual_id else None,
-                            }
-
-                        log_debug(
-                            f"Skipping alert {event.alert_id}: {event.source} "
-                            f"outside allowed windows at {hh:02d}:{mm:02d}"
+        if not rev_exit_only_reason:
+            alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
+            if alert_type_key:
+                alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
+                if alert_type_cfg and alert_type_cfg.allowed_windows:
+                    enabled_windows = [w for w in alert_type_cfg.allowed_windows if w.enabled]
+                    if enabled_windows:
+                        tz = pytz.timezone(
+                            profile_config_service.system_config.get("timezone", TIMEZONE_PT)
                         )
-                        alert_id = (
-                            UUID(event.alert_id)
-                            if isinstance(event.alert_id, str)
-                            else event.alert_id
-                        )
-                        backtest_run_uuid = (
-                            UUID(effective_backtest_run_id)
-                            if isinstance(effective_backtest_run_id, str)
-                            else effective_backtest_run_id
-                        )
-                        qual_id = await alert_repo.store_early_disqualification(
-                            alert_id, reason, backtest_run_uuid
-                        )
-                        await self._publish_disqualified(
-                            event,
-                            reason=reason,
-                            result=None,
-                        )
-                        return {
-                            "action": "disqualified",
-                            "reason": reason,
-                            "qualification_tags": [],
-                            "trade_alert_qualification_id": str(qual_id),
-                        }
+                        if event.time_context and event.time_context.current_time:
+                            current_time = event.time_context.current_time.astimezone(tz)
+                        else:
+                            current_time = datetime.now(tz)
+                        current_minutes = current_time.hour * 60 + current_time.minute
+
+                        def _in_window(start: int, end: int) -> bool:
+                            if start <= end:
+                                return start <= current_minutes <= end
+                            # Overnight window wraps past midnight (e.g., 15:00→06:30)
+                            return current_minutes >= start or current_minutes <= end
+
+                        in_window = False
+                        for w in enabled_windows:
+                            s_parts = w.start.split(":")
+                            e_parts = w.end.split(":")
+                            start_m = int(s_parts[0]) * 60 + int(s_parts[1])
+                            end_m = int(e_parts[0]) * 60 + int(e_parts[1])
+                            if _in_window(start_m, end_m):
+                                in_window = True
+                                break
+
+                        if not in_window:
+                            hh, mm = divmod(current_minutes, 60)
+                            reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
+
+                            if event.source in REV_FAMILY:
+                                log_debug(
+                                    f"REV outside window, routing as exit_only: "
+                                    f"{event.source} at {hh:02d}:{mm:02d}"
+                                )
+                                rev_exit_only_reason = reason
+                            else:
+                                log_debug(
+                                    f"Skipping alert {event.alert_id}: {event.source} "
+                                    f"outside allowed windows at {hh:02d}:{mm:02d}"
+                                )
+                                alert_id = (
+                                    UUID(event.alert_id)
+                                    if isinstance(event.alert_id, str)
+                                    else event.alert_id
+                                )
+                                backtest_run_uuid = (
+                                    UUID(effective_backtest_run_id)
+                                    if isinstance(effective_backtest_run_id, str)
+                                    else effective_backtest_run_id
+                                )
+                                qual_id = await alert_repo.store_early_disqualification(
+                                    alert_id, reason, backtest_run_uuid
+                                )
+                                await self._publish_disqualified(
+                                    event,
+                                    reason=reason,
+                                    result=None,
+                                )
+                                return {
+                                    "action": "disqualified",
+                                    "reason": reason,
+                                    "qualification_tags": [],
+                                    "trade_alert_qualification_id": str(qual_id),
+                                }
 
         # =======================================================================
-        # REV-AS-EXIT FAST PATH: skip gates when configured
-        # When rev_as_exit + rev_as_exit_skip_gates are both true, REV/REVM
-        # alerts bypass qualification gates entirely. The close-only logic
-        # in TradeOpeningSubscriber handles the actual trade closing.
-        # When skip_gates is false, REV alerts go through normal qualification
-        # and only qualified alerts trigger exits.
+        # REV EXIT-ONLY FAST PATH
+        # REV-family alerts that failed source/ticker or window checks are
+        # routed as exit_only — they can still close opposing trades but won't
+        # open a new one. Published as qualified with action="exit_only".
         # =======================================================================
-        from constants.market import REV_FAMILY
-
-        if (
-            event.source in REV_FAMILY
-            and settings.management.rev_as_exit
-            and settings.management.rev_as_exit_skip_gates
-        ):
-            # Phase 15B: body ratio gate — block low-quality REV exits before qualification
-            if not _rev_candle_passes_body_gate(event.message):
-                log_debug(
-                    f"REV-as-exit skip_gates blocked by body ratio gate: "
-                    f"{event.source} {event.direction}"
-                )
-                return {"action": "skip", "reason": "rev_exit_body_gate"}
-
+        if rev_exit_only_reason:
             from services.trading._qualification import TradeAlertQualificationResult
 
-            skip_result = TradeAlertQualificationResult(
-                action="trade",
-                tags=["rev_as_exit", "skip_gates"],
+            exit_only_result = TradeAlertQualificationResult(
+                action="exit_only",
+                tags=["rev_exit_only"],
+                skip_reason=rev_exit_only_reason,
             )
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
             qual_id = await alert_repo.store_qualification(
-                alert_id, skip_result, backtest_run_id=effective_backtest_run_id
+                alert_id,
+                exit_only_result,
+                backtest_run_id=effective_backtest_run_id,
             )
             await self._publish_qualified(
-                event, ["rev_as_exit", "skip_gates"], skip_result, qual_id
+                event,
+                ["rev_exit_only"],
+                exit_only_result,
+                qual_id,
             )
             return {
                 "action": "qualified",
-                "qualification_tags": ["rev_as_exit", "skip_gates"],
+                "qualification_tags": ["rev_exit_only"],
                 "trade_alert_qualification_id": str(qual_id) if qual_id else None,
             }
 
@@ -1187,53 +1155,15 @@ class TradeOpeningSubscriber:
                 "trade": None,
             }
 
-        # exit_only action: REV alert outside windows that should only trigger exits
-        # (set by AlertQualifierSubscriber when rev_exit_outside_windows is enabled)
-        if event.qualification_details and event.qualification_details.get("action") == "exit_only":
-            from constants.market import REV_FAMILY as _REV_FAMILY_CHECK
-
-            if event.source in _REV_FAMILY_CHECK:
-                # Phase 15B: body ratio gate — only close opposing if candle is decisive
-                if _rev_candle_passes_body_gate(event.message):
-                    closed_count = await trading_engine.close_opposing_for_rev_exit(
-                        ticker=ticker,
-                        direction=event.direction,
-                        source=event.source,
-                        time_context=effective_time_context,
-                        backtest_run_id=effective_backtest_run_id,
-                    )
-                    if closed_count > 0:
-                        log_info(
-                            f"REV exit outside windows: closed {closed_count} opposing trade(s) "
-                            f"for {event.source} {event.direction}"
-                        )
-                else:
-                    log_debug(
-                        f"REV exit outside windows blocked by body ratio gate: "
-                        f"{event.source} {event.direction}"
-                    )
-                await self._set_skip_reason(
-                    alert_id, "outside_window_exit_only", effective_backtest_run_id
-                )
-                return {
-                    "action": "close_only",
-                    "reason": "outside_window_exit_only",
-                    "trade": None,
-                }
-
-        # REV-as-exit: qualified REV/REVM alert closes opposing trades, no new trade
+        # =======================================================================
+        # REV EXIT: close opposing trades (body ratio gated)
+        # REV-family alerts always attempt to close opposing trades. Whether
+        # they also open a trade depends on qualification action below.
+        # =======================================================================
         from constants.market import REV_FAMILY
 
         if event.source in REV_FAMILY:
-            profile_config_service = self.get_profile_config_service()
-            rev_as_exit = False
-            if profile_config_service:
-                try:
-                    mgmt = await profile_config_service.get_management_settings()
-                    rev_as_exit = mgmt.rev_as_exit
-                except Exception:  # noqa: BLE001
-                    pass
-            if rev_as_exit:
+            if _rev_candle_passes_body_gate(event.message):
                 closed_count = await trading_engine.close_opposing_for_rev_exit(
                     ticker=ticker,
                     direction=event.direction,
@@ -1243,20 +1173,23 @@ class TradeOpeningSubscriber:
                 )
                 if closed_count > 0:
                     log_info(
-                        f"REV-as-exit: closed {closed_count} opposing trade(s) "
+                        f"REV exit: closed {closed_count} opposing trade(s) "
                         f"for {event.source} {event.direction}"
                     )
-                else:
-                    log_debug(
-                        f"REV-as-exit: no opposing trades to close "
-                        f"for {event.source} {event.direction}"
-                    )
-                await self._set_skip_reason(alert_id, "rev_as_exit", effective_backtest_run_id)
+            else:
+                log_debug(f"REV exit blocked by body ratio gate: {event.source} {event.direction}")
+
+            # Should this REV also open a trade?
+            qd = event.qualification_details or {}
+            if qd.get("action", "trade") == "exit_only":
+                skip_reason = str(qd.get("skip_reason", "rev_exit_only"))
+                await self._set_skip_reason(alert_id, skip_reason, effective_backtest_run_id)
                 return {
                     "action": "close_only",
-                    "reason": f"rev_as_exit: closed {closed_count} trade(s)",
+                    "reason": skip_reason,
                     "trade": None,
                 }
+            # Otherwise fall through to normal trade opening
 
         # Open the trade
         try:

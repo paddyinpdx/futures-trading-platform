@@ -483,22 +483,6 @@ class ManagementSettings(BaseModel):
         description="Auto-close all open trades 1 minute before market close. "
         "When disabled, trades carry over past RTH.",
     )
-    rev_as_exit: bool = Field(
-        default=False,
-        description="When enabled, REV/REVM alerts only close opposing FVGREV trades "
-        "(direction_change) without opening a new trade. REV acts purely as an exit signal.",
-    )
-    rev_as_exit_skip_gates: bool = Field(
-        default=False,
-        description="When true, REV-as-exit bypasses qualification gates (opposing conviction, "
-        "level congestion, allowed windows). When false, only qualified REV alerts trigger exits.",
-    )
-    rev_exit_outside_windows: bool = Field(
-        default=False,
-        description="When true, REV/REVM alerts that fail their allowed window check still trigger "
-        "direction_change exits (closing opposing trades) without opening a new trade. "
-        "This is separate from rev_as_exit which makes ALL REV alerts exit-only.",
-    )
 
     @model_validator(mode="before")
     @classmethod
@@ -508,6 +492,9 @@ class ManagementSettings(BaseModel):
             # Strip removed fields
             data.pop("eod_risk_close", None)
             data.pop("only_close_rev_on_dir_change", None)
+            data.pop("rev_as_exit", None)
+            data.pop("rev_as_exit_skip_gates", None)
+            data.pop("rev_exit_outside_windows", None)
             # Migrate old allow_extended_hours to new split fields
             if "allow_extended_hours" in data:
                 old = data.pop("allow_extended_hours")

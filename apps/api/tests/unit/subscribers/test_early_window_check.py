@@ -100,7 +100,7 @@ class TestEarlyWindowCheck:
 
     @pytest.mark.asyncio
     async def test_outside_overnight_window_returns_correct_reason(self, db):
-        """REV at 07:00 with only 15:00-06:30 window → outside_allowed_window."""
+        """REV at 07:00 with only 15:00-06:30 window → exit_only (REV always flows through)."""
         from subscribers.alert_subscriber import AlertQualifierSubscriber
 
         alert_id, _ = await insert_alert_and_qualification(db, source="REV", ticker="MES")
@@ -122,8 +122,9 @@ class TestEarlyWindowCheck:
         with patch(_EVENT_BUS, return_value=mock_bus):
             result = await subscriber.handle(event)
 
-        assert result["action"] == "disqualified"
-        assert result["reason"].startswith("outside_allowed_window")
+        # REV alerts outside windows are routed as exit_only (qualified), not disqualified
+        assert result["action"] == "qualified"
+        assert "rev_exit_only" in result["qualification_tags"]
 
     @pytest.mark.asyncio
     async def test_inside_overnight_window_passes_through(self, db):
@@ -207,3 +208,87 @@ class TestEarlyWindowCheck:
 
         if result.get("reason"):
             assert not result["reason"].startswith("outside_allowed_window")
+
+
+class TestRevExitOnlyRouting:
+    """REV alerts are routed as exit_only when disabled or outside windows."""
+
+    @pytest.mark.asyncio
+    async def test_rev_disabled_routes_as_exit_only(self, db):
+        """REV alert with rev.enabled=false → exit_only (not disqualified)."""
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        alert_id, _ = await insert_alert_and_qualification(db, source="REV", ticker="MES")
+        current_time = PT.localize(datetime(2026, 3, 12, 8, 0))
+        tc = _make_time_context(current_time)
+
+        # REV disabled, FVGREV enabled
+        settings = ProfileSettings(
+            position=PositionSettings(ticker="MES", quantity=1),
+            qualification=QualificationSettings(
+                alert_types=AlertTypesSettings(
+                    rev=AlertTypeConfig(enabled=False),
+                    fvgrev=AlertTypeConfig(enabled=True),
+                ),
+            ),
+            management=ManagementSettings(
+                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
+                max_open_contracts_rth=3,
+            ),
+        )
+        pcs = make_profile_config_service(settings)
+
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock()
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: pcs,
+        )
+        event = _make_event(alert_id, time_context=tc)
+
+        with patch(_EVENT_BUS, return_value=mock_bus):
+            result = await subscriber.handle(event)
+
+        assert result["action"] == "qualified"
+        assert "rev_exit_only" in result["qualification_tags"]
+
+    @pytest.mark.asyncio
+    async def test_non_rev_disabled_is_disqualified(self, db):
+        """FVGREV alert with fvgrev.enabled=false → disqualified (not exit_only)."""
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        alert_id, _ = await insert_alert_and_qualification(db, source="FVGREV", ticker="MES")
+        current_time = PT.localize(datetime(2026, 3, 12, 8, 0))
+        tc = _make_time_context(current_time)
+
+        # FVGREV disabled
+        settings = ProfileSettings(
+            position=PositionSettings(ticker="MES", quantity=1),
+            qualification=QualificationSettings(
+                alert_types=AlertTypesSettings(
+                    rev=AlertTypeConfig(enabled=True),
+                    fvgrev=AlertTypeConfig(enabled=False),
+                ),
+            ),
+            management=ManagementSettings(
+                exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
+                max_open_contracts_rth=3,
+            ),
+        )
+        pcs = make_profile_config_service(settings)
+
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock()
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: pcs,
+        )
+        event = _make_event(alert_id, source="FVGREV", time_context=tc)
+
+        with patch(_EVENT_BUS, return_value=mock_bus):
+            result = await subscriber.handle(event)
+
+        assert result["action"] == "disqualified"
+        assert "alert_type_disabled" in result["reason"]

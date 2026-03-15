@@ -50,6 +50,9 @@ class TestTradeOpeningProfileSettings:
     def _make_subscriber(
         self, db, trading_engine=None, profile_config_service=None
     ) -> TradeOpeningSubscriber:
+        # REV-family alerts always call close_opposing_for_rev_exit, so mock it
+        if trading_engine is not None:
+            trading_engine.close_opposing_for_rev_exit = AsyncMock(return_value=0)
         return TradeOpeningSubscriber(
             get_trading_engine=lambda: trading_engine,
             get_profile_config_service=lambda: profile_config_service,

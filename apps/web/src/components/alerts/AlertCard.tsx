@@ -158,12 +158,6 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason.startsWith('max_trades')) {
     return { text: 'Max Trades Reached', color: 'text-violet-400' }
   }
-  if (reason === 'rev_as_exit') {
-    return { text: 'REV as Exit', color: 'text-cyan-400' }
-  }
-  if (reason === 'outside_window_exit_only' || reason.startsWith('outside_window_exit_only:')) {
-    return { text: 'Exit Only (Outside Window)', color: 'text-cyan-400' }
-  }
   if (reason.startsWith('alert_type_disabled')) {
     return { text: 'Alert Type Disabled', color: 'text-slate-400' }
   }

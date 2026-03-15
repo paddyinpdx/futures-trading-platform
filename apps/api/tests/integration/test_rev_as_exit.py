@@ -1,10 +1,10 @@
 """
-Integration tests for REV-as-exit feature.
+Integration tests for REV exit behavior.
 
-When `rev_as_exit` is enabled, REV/REVM alerts act as exit signals:
-- Close opposing FVGREV trades (direction_change)
+REV/REVM alerts always close opposing trades (direction_change):
+- Close opposing FVGREV trades
 - Close opposing REV/REVM trades (same source family)
-- Do NOT open a new trade
+- Whether they also open a new trade depends on alert_types + allowed_windows
 
 Uses real database (db_pool fixture), real TradeService.
 Only mock: price_provider, ProfileConfigService.
@@ -26,7 +26,7 @@ from services.trading.trade_service import TradeService
 PT = PT_TZ
 
 
-def _profile_settings(rev_as_exit: bool = True) -> dict:
+def _profile_settings() -> dict:
     return {
         "position": {"ticker": "MES", "quantity": 1},
         "qualification": {
@@ -37,7 +37,6 @@ def _profile_settings(rev_as_exit: bool = True) -> dict:
             "exit_settings": {"stop_loss": {"initial": 10.0}},
             "max_open_contracts_rth": 5,
             "last_entry_time_during_rth": "12:30",
-            "rev_as_exit": rev_as_exit,
         },
     }
 
@@ -144,7 +143,7 @@ def _make_service(db_pool, system_config, entry_price: float = 6000.0):
 
 
 class TestRevAsExit:
-    """Tests for rev_as_exit behavior via close_opposing_for_rev_exit()."""
+    """Tests for REV exit behavior via close_opposing_for_rev_exit()."""
 
     @pytest.mark.asyncio
     async def test_rev_closes_opposing_fvgrev_trade(self, db_pool, system_config):
@@ -153,7 +152,7 @@ class TestRevAsExit:
         trade_ids, alert_ids, qual_ids = [], [], []
 
         try:
-            settings = _profile_settings(rev_as_exit=True)
+            settings = _profile_settings()
             await _insert_backtest_run(db_pool, bt_run_id, settings)
 
             tid, aid, qid = await _insert_trade_with_source(
@@ -198,7 +197,7 @@ class TestRevAsExit:
         trade_ids, alert_ids, qual_ids = [], [], []
 
         try:
-            settings = _profile_settings(rev_as_exit=True)
+            settings = _profile_settings()
             await _insert_backtest_run(db_pool, bt_run_id, settings)
 
             tid, aid, qid = await _insert_trade_with_source(
@@ -243,7 +242,7 @@ class TestRevAsExit:
         trade_ids, alert_ids, qual_ids = [], [], []
 
         try:
-            settings = _profile_settings(rev_as_exit=True)
+            settings = _profile_settings()
             await _insert_backtest_run(db_pool, bt_run_id, settings)
 
             tid, aid, qid = await _insert_trade_with_source(
@@ -288,7 +287,7 @@ class TestRevAsExit:
         trade_ids, alert_ids, qual_ids = [], [], []
 
         try:
-            settings = _profile_settings(rev_as_exit=True)
+            settings = _profile_settings()
             await _insert_backtest_run(db_pool, bt_run_id, settings)
 
             tid, aid, qid = await _insert_trade_with_source(
@@ -333,7 +332,7 @@ class TestRevAsExit:
         trade_ids, alert_ids, qual_ids = [], [], []
 
         try:
-            settings = _profile_settings(rev_as_exit=True)
+            settings = _profile_settings()
             await _insert_backtest_run(db_pool, bt_run_id, settings)
 
             # FVGREV short — should be closed
@@ -409,7 +408,7 @@ class TestRevAsExit:
         trade_ids, alert_ids, qual_ids = [], [], []
 
         try:
-            settings = _profile_settings(rev_as_exit=True)
+            settings = _profile_settings()
             await _insert_backtest_run(db_pool, bt_run_id, settings)
 
             service = _make_service(db_pool, system_config)
@@ -438,7 +437,7 @@ class TestRevAsExit:
         trade_ids, alert_ids, qual_ids = [], [], []
 
         try:
-            settings = _profile_settings(rev_as_exit=True)
+            settings = _profile_settings()
             await _insert_backtest_run(db_pool, bt_run_id, settings)
 
             tid, aid, qid = await _insert_trade_with_source(

@@ -80,6 +80,9 @@ class TestTradeOpeningInvariant:
     """Verify that every non-trade outcome writes trade_skip_reason to the DB."""
 
     def _make_subscriber(self, db, trading_engine=None) -> TradeOpeningSubscriber:
+        # REV-family alerts always call close_opposing_for_rev_exit, so mock it
+        if trading_engine is not None:
+            trading_engine.close_opposing_for_rev_exit = AsyncMock(return_value=0)
         return TradeOpeningSubscriber(
             get_trading_engine=lambda: trading_engine,
             get_profile_config_service=lambda: None,
@@ -181,6 +184,61 @@ class TestTradeOpeningInvariant:
         assert skip_reason is not None
         assert "trade_skipped" in skip_reason
         assert "trading_disabled" in skip_reason
+
+    @pytest.mark.asyncio
+    async def test_rev_exit_only_closes_opposing_but_no_trade(self, db):
+        """REV with action=exit_only calls close_opposing but does NOT open a trade."""
+        alert_id, qual_id = await _insert_alert_and_qualification(db)
+        engine = AsyncMock()
+        engine.close_opposing_for_rev_exit = AsyncMock(return_value=2)
+        engine.open_trade_from_qualified_alert = AsyncMock(
+            return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
+        )
+        subscriber = TradeOpeningSubscriber(
+            get_trading_engine=lambda: engine,
+            get_profile_config_service=lambda: None,
+            get_db_pool=lambda: db,
+        )
+        event = _make_event(
+            alert_id,
+            qual_id,
+            qualification_details={
+                "action": "exit_only",
+                "tags": ["rev_exit_only"],
+                "skip_reason": "outside_allowed_window:07:00",
+            },
+        )
+
+        result = await subscriber.handle(event)
+
+        assert result["action"] == "close_only"
+        engine.close_opposing_for_rev_exit.assert_called_once()
+        engine.open_trade_from_qualified_alert.assert_not_called()
+
+        skip_reason = await _get_skip_reason(db, alert_id)
+        assert skip_reason == "outside_allowed_window:07:00"
+
+    @pytest.mark.asyncio
+    async def test_rev_trade_action_opens_trade_after_closing(self, db):
+        """REV with action=trade calls close_opposing AND opens a trade."""
+        alert_id, qual_id = await _insert_alert_and_qualification(db)
+        engine = AsyncMock()
+        engine.close_opposing_for_rev_exit = AsyncMock(return_value=1)
+        engine.open_trade_from_qualified_alert = AsyncMock(
+            return_value={"action": "opened", "trade_id": str(uuid4()), "trade": {}}
+        )
+        subscriber = TradeOpeningSubscriber(
+            get_trading_engine=lambda: engine,
+            get_profile_config_service=lambda: None,
+            get_db_pool=lambda: db,
+        )
+        event = _make_event(alert_id, qual_id)  # default action="trade"
+
+        result = await subscriber.handle(event)
+
+        assert result["action"] == "opened"
+        engine.close_opposing_for_rev_exit.assert_called_once()
+        engine.open_trade_from_qualified_alert.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_engine_exception_sets_skip_reason(self, db):
