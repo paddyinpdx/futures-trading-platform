@@ -296,3 +296,79 @@ class TestTimeContextUsagePattern:
         assert context.current_time == now
         assert context.get_price("SPX") is None  # No data, but doesn't crash
         assert context.get_levels("SPX") == {}  # No data, returns empty dict
+
+
+class TestTimeContextCandles5m:
+    """Tests for pre-built 5-min OHLC candles."""
+
+    @pytest.fixture
+    def context_with_ticks(self):
+        """Create context with tick data spanning multiple 5-min bars."""
+        tz = PT_TZ
+        # Ticks across three 5-min bars: 07:00-07:05, 07:05-07:10, 07:10-07:15
+        prices = [
+            (tz.localize(datetime(2026, 1, 5, 7, 0, 0)), 100.0),
+            (tz.localize(datetime(2026, 1, 5, 7, 1, 0)), 102.0),  # high of bar 1
+            (tz.localize(datetime(2026, 1, 5, 7, 3, 0)), 99.0),  # low of bar 1
+            (tz.localize(datetime(2026, 1, 5, 7, 4, 0)), 101.0),  # close of bar 1
+            (tz.localize(datetime(2026, 1, 5, 7, 5, 0)), 101.5),
+            (tz.localize(datetime(2026, 1, 5, 7, 7, 0)), 103.0),
+            (tz.localize(datetime(2026, 1, 5, 7, 9, 0)), 102.5),  # close of bar 2
+            (tz.localize(datetime(2026, 1, 5, 7, 10, 0)), 104.0),
+            (tz.localize(datetime(2026, 1, 5, 7, 14, 0)), 105.0),  # close of bar 3
+        ]
+        return TimeContext(prices=prices, ticker="MES")
+
+    def test_candles_built_at_construction(self, context_with_ticks):
+        """5-min candles are pre-built in __post_init__."""
+        assert len(context_with_ticks._candles_5m) == 3
+
+    def test_candle_ohlc_values(self, context_with_ticks):
+        """Candles have correct OHLC values."""
+        bar1 = context_with_ticks._candles_5m[0]
+        # bar_close_time, open, high, low, close
+        assert bar1[1] == 100.0  # open
+        assert bar1[2] == 102.0  # high
+        assert bar1[3] == 99.0  # low
+        assert bar1[4] == 101.0  # close
+
+    def test_get_candles_5m_slices_to_current_time(self, context_with_ticks):
+        """get_candles_5m returns only candles up to current_time."""
+        tz = PT_TZ
+        # Set time between bar 2 and bar 3 close
+        context_with_ticks.current_time = tz.localize(datetime(2026, 1, 5, 7, 11, 0))
+        candles = context_with_ticks.get_candles_5m()
+        # Bar 1 closes at 07:05, bar 2 closes at 07:10 — both before 07:11
+        # Bar 3 closes at 07:15 — after 07:11, excluded
+        assert len(candles) == 2
+
+    def test_get_candles_5m_wrong_ticker(self, context_with_ticks):
+        """Returns empty list for wrong ticker."""
+        context_with_ticks.current_time = datetime.now(pytz.UTC)
+        assert context_with_ticks.get_candles_5m("SPX") == []
+
+    def test_get_candles_5m_no_current_time(self, context_with_ticks):
+        """Returns all candles when current_time is not set."""
+        candles = context_with_ticks.get_candles_5m()
+        assert len(candles) == 3
+
+    def test_empty_context_has_no_candles(self):
+        """Context with no prices has no pre-built candles."""
+        context = TimeContext(ticker="MES")
+        assert context._candles_5m == []
+        assert context.get_candles_5m() == []
+
+    def test_warmup_prices_included(self):
+        """Candles are built from warmup_prices + day prices combined."""
+        tz = PT_TZ
+        warmup = [
+            (tz.localize(datetime(2026, 1, 4, 7, 0, 0)), 90.0),
+            (tz.localize(datetime(2026, 1, 4, 7, 4, 0)), 91.0),
+        ]
+        day = [
+            (tz.localize(datetime(2026, 1, 5, 7, 0, 0)), 100.0),
+            (tz.localize(datetime(2026, 1, 5, 7, 4, 0)), 101.0),
+        ]
+        context = TimeContext(ticker="MES", prices=day, warmup_prices=warmup)
+        # 1 candle from warmup + 1 from day
+        assert len(context._candles_5m) == 2

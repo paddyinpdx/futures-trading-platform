@@ -185,6 +185,13 @@ class TimeContext:
     _computed_emas_ts: dict[str, list[datetime]] = field(
         default_factory=dict, init=False, repr=False
     )
+    # Pre-built 5-min OHLC candles from warmup + day prices (computed once in __post_init__)
+    # Format: (bar_close_time, open, high, low, close)
+    _candles_5m: list[tuple[datetime, float, float, float, float]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    # Parallel timestamp list for bisect on candles
+    _candles_5m_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Build bisect indexes from pre-loaded data."""
@@ -206,6 +213,14 @@ class TimeContext:
 
         # Zone created_at timestamps (zones are sorted by created_at)
         self._zone_created_ts = [z["created_at"] for z in self.zones]
+
+        # Pre-build 5-min OHLC candles from warmup + day prices (once, not per-access)
+        if self.prices:
+            from utils.indicators import build_candles_ohlc_from_ticks
+
+            all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
+            self._candles_5m = build_candles_ohlc_from_ticks(all_prices, 5)
+            self._candles_5m_ts = [t for t, _, _, _, _ in self._candles_5m]
 
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
@@ -249,6 +264,30 @@ class TimeContext:
         if idx < 0:
             return None
         return self.prices[idx][1]
+
+    def get_candles_5m(
+        self, ticker: Optional[str] = None
+    ) -> list[tuple[datetime, float, float, float, float]]:
+        """
+        Get pre-built 5-min OHLC candles up to current_time.
+
+        Returns the full candle list sliced to current_time via bisect.
+        Each candle is (bar_close_time, open, high, low, close).
+
+        Args:
+            ticker: Optional ticker (validated against context ticker)
+
+        Returns:
+            List of completed 5-min OHLC candles up to current_time
+        """
+        if ticker and ticker != self.ticker:
+            return []
+
+        if not self.current_time or not self._candles_5m_ts:
+            return self._candles_5m
+
+        idx = bisect_right(self._candles_5m_ts, self.current_time)
+        return self._candles_5m[:idx]
 
     def get_level(self, ticker: str, name: str) -> Optional[float]:
         """
@@ -672,24 +711,21 @@ class TimeContext:
 
         from utils.indicators import (
             ConvictionFadingDetail,
-            build_candle_open_close_from_ticks,
-            build_candles_ohlc_from_ticks,
             compute_conviction_fading_detailed,
         )
 
         cache_key = f"cf_detailed:{sma_period}:{lookback}:{threshold}:{normalize_by_range}"
 
         if cache_key not in self._computed_emas:
-            all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
-
+            # Use pre-built 5-min OHLC candles
             if normalize_by_range:
-                ohlc_candles = build_candles_ohlc_from_ticks(all_prices, 5)
                 candles: (
                     list[tuple[datetime, float, float]]
                     | list[tuple[datetime, float, float, float, float]]
-                ) = ohlc_candles
+                ) = self._candles_5m
             else:
-                candles = build_candle_open_close_from_ticks(all_prices, 5)
+                # Extract (time, open, close) from OHLC for non-normalized mode
+                candles = [(t, o, c) for t, o, _h, _l, c in self._candles_5m]
 
             if not candles:
                 return None
