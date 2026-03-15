@@ -70,6 +70,43 @@ _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
     for source in sources
 }
 
+# Minimum body ratio for REV direction_change exits (Phase 15B).
+# Full-bodied candles (≥70%) have 32.7% WR / +49 avg P&L vs losses below 70%.
+# Pinbars exempt — their signal is the rejection tail, not body.
+_REV_EXIT_MIN_BODY_RATIO = 0.70
+
+
+def _rev_candle_passes_body_gate(message: str) -> bool:
+    """Check if a REV alert's signal candle meets the body ratio threshold.
+
+    Parses OHLC from the pipe-delimited tv_alert_message (fields 7-10 in new format).
+    Pinbar patterns are always allowed (body ratio is irrelevant for rejection candles).
+    Returns True if the gate passes (allow the exit), False to block.
+    """
+    parts = message.split("|")
+    if len(parts) < 11:
+        return True  # Old format — no OHLC data, allow by default
+
+    pattern = parts[4] if len(parts) > 4 else ""
+    if "Pinbar" in pattern:
+        return True  # Pinbars exempt — small body is the pattern
+
+    try:
+        candle_open = float(parts[6])
+        candle_high = float(parts[7])
+        candle_low = float(parts[8])
+        candle_close = float(parts[9])
+    except (ValueError, IndexError):
+        return True  # Can't parse — allow by default
+
+    candle_range = candle_high - candle_low
+    if candle_range <= 0:
+        return True
+
+    body_ratio = abs(candle_close - candle_open) / candle_range
+    return body_ratio >= _REV_EXIT_MIN_BODY_RATIO
+
+
 # =============================================================================
 # Qualification batch mode — wrappers around repositories.alerts batch functions.
 # The backtester uses these to avoid importing repositories directly.
@@ -405,6 +442,14 @@ class AlertQualifierSubscriber:
             and settings.management.rev_as_exit
             and settings.management.rev_as_exit_skip_gates
         ):
+            # Phase 15B: body ratio gate — block low-quality REV exits before qualification
+            if not _rev_candle_passes_body_gate(event.message):
+                log_debug(
+                    f"REV-as-exit skip_gates blocked by body ratio gate: "
+                    f"{event.source} {event.direction}"
+                )
+                return {"action": "skip", "reason": "rev_exit_body_gate"}
+
             from services.trading._qualification import TradeAlertQualificationResult
 
             skip_result = TradeAlertQualificationResult(
@@ -1148,29 +1193,31 @@ class TradeOpeningSubscriber:
             from constants.market import REV_FAMILY as _REV_FAMILY_CHECK
 
             if event.source in _REV_FAMILY_CHECK:
-                closed_count = await trading_engine.close_opposing_for_rev_exit(
-                    ticker=ticker,
-                    direction=event.direction,
-                    source=event.source,
-                    time_context=effective_time_context,
-                    backtest_run_id=effective_backtest_run_id,
-                )
-                if closed_count > 0:
-                    log_info(
-                        f"REV exit outside windows: closed {closed_count} opposing trade(s) "
-                        f"for {event.source} {event.direction}"
+                # Phase 15B: body ratio gate — only close opposing if candle is decisive
+                if _rev_candle_passes_body_gate(event.message):
+                    closed_count = await trading_engine.close_opposing_for_rev_exit(
+                        ticker=ticker,
+                        direction=event.direction,
+                        source=event.source,
+                        time_context=effective_time_context,
+                        backtest_run_id=effective_backtest_run_id,
                     )
+                    if closed_count > 0:
+                        log_info(
+                            f"REV exit outside windows: closed {closed_count} opposing trade(s) "
+                            f"for {event.source} {event.direction}"
+                        )
                 else:
                     log_debug(
-                        f"REV exit outside windows: no opposing trades to close "
-                        f"for {event.source} {event.direction}"
+                        f"REV exit outside windows blocked by body ratio gate: "
+                        f"{event.source} {event.direction}"
                     )
                 await self._set_skip_reason(
                     alert_id, "outside_window_exit_only", effective_backtest_run_id
                 )
                 return {
                     "action": "close_only",
-                    "reason": f"outside_window_exit_only: closed {closed_count} trade(s)",
+                    "reason": "outside_window_exit_only",
                     "trade": None,
                 }
 
