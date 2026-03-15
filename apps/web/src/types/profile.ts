@@ -64,6 +64,7 @@ export interface TimeWindow {
 export interface AlertTypeConfig {
   enabled: boolean
   allowed_windows?: TimeWindow[]
+  quality_bypass_window_threshold?: number | null // REV quality score (0-100) to bypass window
 }
 
 export interface TradingProfileSettings {

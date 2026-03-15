@@ -70,6 +70,13 @@ class AlertTypeConfig(BaseModel):
         default_factory=list,
         description="Time windows when this alert type can trade (PT). Empty = all hours.",
     )
+    quality_bypass_window_threshold: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="REV quality score (0-100) above which alerts bypass the allowed_windows "
+        "restriction. None = disabled (window always enforced). Only applies to REV alerts.",
+    )
 
 
 class AlertTypesSettings(BaseModel):
@@ -264,8 +271,8 @@ class KeyLevelSettings(BaseModel):
         if any(v <= 0 for v in self.distribution):
             msg = "all distribution values must be positive"
             raise ValueError(msg)
-        if sum(self.distribution) != 100:
-            msg = f"distribution must sum to 100, got {sum(self.distribution)}"
+        if sum(self.distribution) > 100:
+            msg = f"distribution must sum to at most 100, got {sum(self.distribution)}"
             raise ValueError(msg)
         return self
 

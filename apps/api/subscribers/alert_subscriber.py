@@ -370,11 +370,52 @@ class AlertQualifierSubscriber:
                             reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
 
                             if event.source in REV_FAMILY:
-                                log_debug(
-                                    f"REV outside window, routing as exit_only: "
-                                    f"{event.source} at {hh:02d}:{mm:02d}"
+                                # Check quality bypass: high-scoring REVs can trade
+                                # outside windows
+                                bypass_threshold = alert_type_cfg.quality_bypass_window_threshold
+                                candles = (
+                                    event.time_context.get_candles_5m()
+                                    if event.time_context
+                                    else []
                                 )
-                                rev_exit_only_reason = reason
+                                if bypass_threshold is not None and candles:
+                                    from services.detection.rev_quality import (
+                                        find_signal_candle,
+                                        score_rev_quality,
+                                    )
+
+                                    tc = event.time_context  # narrowed: candles is non-empty
+                                    alert_time = (
+                                        tc.current_time if tc else None
+                                    ) or event.timestamp
+                                    signal, prior = find_signal_candle(candles, alert_time)
+                                    if signal:
+                                        quality = score_rev_quality(signal, prior)
+                                        if (
+                                            not quality.blocked
+                                            and quality.score >= bypass_threshold
+                                        ):
+                                            log_debug(
+                                                f"REV quality bypass: score={quality.score} "
+                                                f">= threshold={bypass_threshold}, "
+                                                f"allowing outside window at {hh:02d}:{mm:02d}"
+                                            )
+                                            # Don't set rev_exit_only_reason — let it
+                                            # proceed to normal qualification
+                                        else:
+                                            log_debug(
+                                                f"REV outside window, quality={quality.score} "
+                                                f"< threshold={bypass_threshold}, exit_only"
+                                            )
+                                            rev_exit_only_reason = reason
+                                    else:
+                                        rev_exit_only_reason = reason
+                                else:
+                                    log_debug(
+                                        f"REV outside window, routing as exit_only: "
+                                        f"{event.source} at {hh:02d}:{mm:02d}"
+                                    )
+                                    rev_exit_only_reason = reason
                             else:
                                 log_debug(
                                     f"Skipping alert {event.alert_id}: {event.source} "
