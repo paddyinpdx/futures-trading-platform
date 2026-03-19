@@ -2342,6 +2342,11 @@ class TradeService:
         # Determine if this is a manual trade
         is_manual = trade_alert_qualification_id is None
 
+        # Resolve IBKR contract ticker (e.g., "MNQM6") for live trades
+        contract_ticker: str | None = None
+        if self._ibkr and not backtest_run_id:
+            contract_ticker = self._ibkr.get_contract_ticker(ticker)
+
         # Build trade data dict
         trade_data: TradeCreateInput = {
             "ticker": ticker,
@@ -2358,6 +2363,7 @@ class TradeService:
             "opened_at": simulation_timestamp,
             "backtest_run_id": UUID(backtest_run_id) if backtest_run_id else None,
             "alert_source": alert.get("source"),
+            "contract_ticker": contract_ticker,
         }
 
         # Create trade via repository

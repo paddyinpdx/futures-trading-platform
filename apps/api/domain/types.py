@@ -241,6 +241,7 @@ class TradeCreateInput(TypedDict, total=False):
     cancel_pending_price: Optional[Decimal]  # Price that invalidates pending order
     expires_at: Optional[datetime]  # Time-based expiration for pending orders
     alert_source: Optional[str]  # Source (REV, FVGREV, etc.) — not a DB column, for cache only
+    contract_ticker: Optional[str]  # IBKR resolved contract (e.g., "MNQM6")
 
 
 class TradeCloseInput(TypedDict, total=False):
@@ -891,6 +892,7 @@ class TradeExecutionIBKRInput(TypedDict, total=False):
     commission_currency: Optional[str]
     realized_pnl: Optional[float]
     executed_at: datetime
+    contract_ticker: Optional[str]
 
 
 # =============================================================================

@@ -300,6 +300,7 @@ class PriceRepository(BaseRepository):
     async def insert_prices_batch(
         self,
         prices: list[tuple[str, float, str, datetime, Optional[int]]],
+        contract_tickers: Optional[dict[str, str]] = None,
     ) -> int:
         """
         Batch insert prices from mixed tickers using executemany.
@@ -308,6 +309,9 @@ class PriceRepository(BaseRepository):
 
         Args:
             prices: List of (ticker, price, source, timestamp, volume) tuples
+            contract_tickers: Optional mapping of ticker → contract ticker
+                (e.g., {"MNQ": "MNQM6"}). If provided, stores the resolved
+                IBKR contract symbol on each price row.
 
         Returns:
             Count of prices inserted (len of input; ON CONFLICT skips are silent)
@@ -315,14 +319,15 @@ class PriceRepository(BaseRepository):
         if not prices:
             return 0
 
+        ct = contract_tickers or {}
         args = [
-            (self.normalize_ticker(ticker), price, ts, source, volume)
+            (self.normalize_ticker(ticker), price, ts, source, volume, ct.get(ticker))
             for ticker, price, source, ts, volume in prices
         ]
         await self.db.executemany(
             """
-            INSERT INTO prices (ticker, price, created_at, source, volume)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO prices (ticker, price, created_at, source, volume, contract_ticker)
+            VALUES ($1, $2, $3, $4, $5, $6)
             ON CONFLICT (ticker, created_at, source) DO NOTHING
             """,
             args,

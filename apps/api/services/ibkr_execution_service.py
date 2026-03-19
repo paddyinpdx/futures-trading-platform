@@ -76,6 +76,7 @@ class IBKRExecutionService:
 
         symbol = fill.contract.symbol if fill.contract else ""
         keryx_ticker = _IB_TO_KERYX.get(symbol, symbol)
+        contract_ticker = fill.contract.localSymbol if fill.contract else None
 
         # Resolve trade_id from order_id
         trade_id = await self._resolve_trade_id(execution.orderId)
@@ -95,6 +96,7 @@ class IBKRExecutionService:
             "exchange": execution.exchange,
             "order_ref": execution.orderRef or None,
             "executed_at": execution.time or datetime.now(timezone.utc),
+            "contract_ticker": contract_ticker,
         }
 
         # Extract commission from fill's commissionReport if available

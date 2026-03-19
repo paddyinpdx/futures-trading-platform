@@ -12,7 +12,7 @@ from typing import Callable, Optional
 
 import asyncpg
 
-from constants.market import PT_TZ
+from constants.market import PT_TZ, RTH_OPEN_TIME
 from events import PriceUpdatedEvent
 from services.detection.on_compression import OnCompressionDetector, OnRange
 from services.pushover_service import send_push
@@ -59,6 +59,12 @@ class OnCompressionSubscriber:
 
         # Convert timestamp to PT to determine trading date
         ts_pt = timestamp.astimezone(PT_TZ)
+
+        # ON session runs 15:00 PT → 06:30 PT. Don't compute until the session
+        # is complete — otherwise midnight ticks trigger with partial data.
+        if ts_pt.time() < RTH_OPEN_TIME:
+            return
+
         trading_date = ts_pt.date()
 
         # New trading day: reset state
@@ -74,7 +80,7 @@ class OnCompressionSubscriber:
         if ticker in self._computed_tickers:
             return
 
-        # Compute ON range on first tick of the day
+        # Compute ON range on first tick after RTH open (ON session is complete)
         try:
             db_pool = self._get_db_pool()
             detector = OnCompressionDetector(ticker)

@@ -15,25 +15,18 @@ from domain.types import JsonValue
 from schemas.system_config import SystemConfig
 from utils.logger import log_debug, log_warning
 
-# FOMC meeting dates (2 days per meeting, 8 meetings per year)
-# Update annually. Used only for the is_fomc_day informational banner.
+# FOMC decision dates (day 2 of each 2-day meeting — the day the rate decision
+# and press conference happen). Day 1 is unremarkable. Update annually.
+# Used only for the is_fomc_day informational banner.
 FOMC_DATES_2026: frozenset[date] = frozenset(
     {
-        date(2026, 1, 27),
         date(2026, 1, 28),
-        date(2026, 3, 17),
         date(2026, 3, 18),
-        date(2026, 4, 28),
         date(2026, 4, 29),
-        date(2026, 6, 16),
         date(2026, 6, 17),
-        date(2026, 7, 28),
         date(2026, 7, 29),
-        date(2026, 9, 15),
         date(2026, 9, 16),
-        date(2026, 10, 27),
         date(2026, 10, 28),
-        date(2026, 12, 8),
         date(2026, 12, 9),
     }
 )

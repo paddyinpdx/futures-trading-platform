@@ -1579,14 +1579,14 @@ class TradeRepository(BaseRepository):
                 trade_alert_qualification_id, manual,
                 entry_order_id, tags, price_source,
                 config_snapshot, exit_settings, status, opened_at,
-                backtest_run_id, ema_at_open
+                backtest_run_id, ema_at_open, contract_ticker
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $5, $5,
                 $6, $7,
                 $8, $9, $10,
                 $11, $12, 'open', COALESCE($13, NOW()),
-                $14, $15
+                $14, $15, $16
             ) RETURNING *
         """,
             trade_data.get("ticker"),
@@ -1604,6 +1604,7 @@ class TradeRepository(BaseRepository):
             opened_at,  # For backtesting, uses simulation_timestamp
             trade_data.get("backtest_run_id"),  # Link to backtest run
             trade_data.get("ema_at_open"),  # EMA price at trade entry for exit tracking
+            trade_data.get("contract_ticker"),  # IBKR resolved contract (e.g., "MNQM6")
         )
         assert trade is not None  # INSERT RETURNING always returns a row
         result = cast(TradeRow, dict(trade))

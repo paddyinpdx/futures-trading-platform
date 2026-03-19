@@ -233,8 +233,17 @@ class PriceService:
         to_flush = self._downsample_prices(to_flush)
 
         try:
+            # Resolve contract tickers from IBKR client for storage
+            contract_tickers: dict[str, str] = {}
+            ibkr = self._get_ibkr_client_instance()
+            if ibkr:
+                for ticker in PRICE_POLLING_TICKERS:
+                    ct = ibkr.get_contract_ticker(ticker)
+                    if ct:
+                        contract_tickers[ticker] = ct
+
             price_repo = PriceRepository(db_pool)
-            inserted = await price_repo.insert_prices_batch(to_flush)
+            inserted = await price_repo.insert_prices_batch(to_flush, contract_tickers)
             log_debug(f"Flushed {inserted}/{len(to_flush)} prices to DB")
         except Exception as e:  # noqa: BLE001 - DB flush failure
             log_error(f"Failed to flush prices to DB: {e}")

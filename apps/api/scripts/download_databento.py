@@ -109,6 +109,11 @@ def parse_args() -> argparse.Namespace:
         default="2025-04-20",
         help="End date inclusive (YYYY-MM-DD). Default: 2025-04-20",
     )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip interactive confirmations (auto-approve cost and CSV reuse)",
+    )
     return parser.parse_args()
 
 
@@ -143,7 +148,7 @@ async def main():
     if csv_path.exists():
         print(f"CSV already exists: {csv_path}")
         print(f"Size: {csv_path.stat().st_size / 1e6:.1f} MB")
-        response = input("Use existing CSV? (y/n): ")
+        response = "y" if args.yes else input("Use existing CSV? (y/n): ")
         if response.lower() == "y":
             await bulk_ingest_from_csv(csv_path, ticker)
             return
@@ -165,7 +170,7 @@ async def main():
         )
         print(f"\nEstimated cost: ${cost:.2f}")
 
-        response = input("Proceed with download? (y/n): ")
+        response = "y" if args.yes else input("Proceed with download? (y/n): ")
         if response.lower() != "y":
             print("Aborted.")
             return

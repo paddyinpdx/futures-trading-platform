@@ -67,6 +67,8 @@ class IBKRClient:
         self._orders: dict[int, IBTrade] = {}
         # Cache qualified contracts so order methods don't need to re-qualify
         self._qualified_contracts: dict[str, Contract] = {}
+        # Resolved contract tickers (e.g., "MNQM6") from IBKR qualification
+        self._contract_tickers: dict[str, str] = {}
         # Auto-reconnect state
         self._reconnect_task: Optional[asyncio.Task[None]] = None
         self._shutting_down: bool = False
@@ -103,10 +105,7 @@ class IBKRClient:
                     qualified = await self._ib.qualifyContractsAsync(contract)
                     first = qualified[0] if qualified else None
                     if isinstance(first, Contract):
-                        self._qualified_contracts[ticker] = first
-                        ib_ticker = self._ib.reqMktData(first)
-                        self._tickers[ticker] = ib_ticker
-                        log_info(f"Subscribed to IBKR market data: {ticker} → {qualified[0]}")
+                        self._qualify_and_subscribe(ticker, first)
                     else:
                         log_warning(f"Failed to qualify IBKR contract for {ticker}")
                 except Exception as e:  # noqa: BLE001 - IBKR contract qualification
@@ -126,6 +125,26 @@ class IBKRClient:
             self._connected = False
             log_debug(f"Failed to connect to IBKR Gateway: {e}")
             raise
+
+    def get_contract_ticker(self, ticker: str) -> Optional[str]:
+        """Get resolved IBKR contract ticker (e.g., 'MNQM6')."""
+        return self._contract_tickers.get(ticker) or None
+
+    def _qualify_and_subscribe(self, ticker: str, contract: Contract) -> bool:
+        """Qualify a contract, subscribe to market data, and detect rollovers.
+
+        Returns True if subscription succeeded, False otherwise.
+        """
+        self._qualified_contracts[ticker] = contract
+        local_sym = contract.localSymbol or ""
+        prev_sym = self._contract_tickers.get(ticker)
+        self._contract_tickers[ticker] = local_sym
+        ib_ticker = self._ib.reqMktData(contract)
+        self._tickers[ticker] = ib_ticker
+        log_info(f"Subscribed to IBKR market data: {ticker} → {local_sym}")
+        if prev_sym and prev_sym != local_sym:
+            log_info(f"CONTRACT ROLLOVER: {ticker} changed from {prev_sym} → {local_sym}")
+        return True
 
     def get_price(self, ticker: str) -> Optional[float]:
         """
@@ -488,10 +507,7 @@ class IBKRClient:
             qualified = await self._ib.qualifyContractsAsync(contract)
             first = qualified[0] if qualified else None
             if isinstance(first, Contract):
-                self._qualified_contracts[ticker] = first
-                ib_ticker = self._ib.reqMktData(first)
-                self._tickers[ticker] = ib_ticker
-                log_info(f"Resubscribed to IBKR market data: {ticker} → {qualified[0]}")
+                self._qualify_and_subscribe(ticker, first)
                 return True
             else:
                 log_warning(f"Failed to qualify IBKR contract for {ticker} during resubscribe")

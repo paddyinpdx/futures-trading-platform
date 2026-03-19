@@ -36,6 +36,6 @@ class TestLoadFomcDates:
         assert first is FOMC_DATES_2026
 
     def test_expected_count(self):
-        """16 FOMC dates for 2026 (8 meetings x 2 days)."""
+        """8 FOMC decision dates for 2026 (day 2 of each meeting only)."""
         result = load_fomc_dates()
-        assert len(result) == 16
+        assert len(result) == 8

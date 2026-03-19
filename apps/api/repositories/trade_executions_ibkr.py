@@ -61,12 +61,12 @@ class TradeExecutionIBKRRepository(BaseRepository):
                 trade_id, exec_id, order_id, perm_id, acct_number,
                 ticker, side, quantity, price, avg_price, cum_qty,
                 exchange, order_ref, commission, commission_currency,
-                realized_pnl, executed_at
+                realized_pnl, executed_at, contract_ticker
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10, $11,
                 $12, $13, $14, $15,
-                $16, $17
+                $16, $17, $18
             )
             ON CONFLICT (exec_id) DO UPDATE SET
                 commission = COALESCE(EXCLUDED.commission, trade_executions_ibkr.commission),
@@ -92,6 +92,7 @@ class TradeExecutionIBKRRepository(BaseRepository):
             data.get("commission_currency"),
             data.get("realized_pnl"),
             data["executed_at"],
+            data.get("contract_ticker"),
         )
         return row["id"] if row else None
 
