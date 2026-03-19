@@ -996,6 +996,24 @@ class TradeRepository(BaseRepository):
         )
         return cast(TradeRow, row) if row else None
 
+    async def adjust_for_rollover(
+        self,
+        trade_id: UUID,
+        new_entry_price: Decimal,
+        exit_settings_json: str | None,
+    ) -> None:
+        """Adjust a trade's entry price and exit settings for a contract rollover."""
+        await self.execute(
+            """
+            UPDATE trades
+            SET entry_price = $2, exit_settings = $3::jsonb
+            WHERE id = $1
+            """,
+            trade_id,
+            new_entry_price,
+            exit_settings_json,
+        )
+
     async def reconcile_exit_price(
         self,
         trade_id: UUID,

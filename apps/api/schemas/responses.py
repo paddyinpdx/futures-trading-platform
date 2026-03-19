@@ -53,6 +53,10 @@ class HealthResponse(BaseModel):
         default=False, description="Whether today is a trading day (not weekend/holiday)"
     )
     is_fomc_day: bool = Field(default=False, description="Whether today is an FOMC meeting day")
+    active_rollovers: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Active contract rollovers (detected within 3 days, not dismissed)",
+    )
 
 
 # --- Market Status ---

@@ -39,8 +39,33 @@ from services.alerts import (
     LevelProximityAlertService,
 )
 from utils.logger import log_debug, log_error, log_info, log_warning
+from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import normalize_ticker
 from services.tts_service import select_icons
+
+
+def _adjust_context_prices(parsed: dict[str, object], ticker: str) -> None:
+    """Adjust prices in a parsed context alert for active rollover."""
+    adj = get_active_adjustment(ticker)
+    if adj is None:
+        return
+    offset = float(adj.offset_points)
+
+    alert_type = parsed.get("type", "")
+
+    if alert_type == "level" and "price" in parsed:
+        parsed["price"] = float(cast(float, parsed["price"])) + offset
+
+    elif alert_type == "levels" and "levels" in parsed:
+        for _name, entry in cast(dict[str, dict[str, object]], parsed["levels"]).items():
+            if "price" in entry:
+                entry["price"] = float(cast(float, entry["price"])) + offset
+
+    elif alert_type == "zone_new":
+        if "top_price" in parsed:
+            parsed["top_price"] = float(cast(float, parsed["top_price"])) + offset
+        if "bottom_price" in parsed:
+            parsed["bottom_price"] = float(cast(float, parsed["bottom_price"])) + offset
 
 
 async def handle_context_alert(
@@ -73,6 +98,9 @@ async def handle_context_alert(
     ticker = parsed.get("ticker", "unknown")
 
     ticker = normalize_ticker(ticker)
+
+    # Auto-adjust context alert prices for active rollover
+    _adjust_context_prices(parsed, ticker)  # type: ignore[arg-type]  # TypedDict union is dict-compatible
 
     alert_type = parsed["type"]
 
@@ -244,17 +272,31 @@ async def handle_trade_alert(
                     ts_value = ts_raw
                 elif isinstance(ts_raw, str):
                     ts_value = datetime.fromisoformat(ts_raw)
+
+                # Auto-adjust price for active rollover
+                alert_price = float(price)
+                metadata_dict = (
+                    cast(dict[str, object], parsed.get("metadata"))
+                    if parsed.get("metadata")
+                    else {}
+                ) or {}
+                adjusted_price, original_price = adjust_alert_price(ticker, alert_price)
+                if original_price is not None:
+                    metadata_dict["pre_roll_price"] = original_price
+                    log_info(
+                        f"Rollover adjustment: {ticker} {source} "
+                        f"price {original_price:.2f}→{adjusted_price:.2f}"
+                    )
+
                 alert = TradeAlertRequest(
                     ticker=ticker,
                     source=source,
                     message=message,
                     direction=cast(Literal["bullish", "bearish"], direction),
-                    price=float(price),
+                    price=adjusted_price,
                     icons=icons,
                     timestamp=ts_value,
-                    metadata=cast(dict[str, object], parsed.get("metadata"))
-                    if parsed.get("metadata")
-                    else None,
+                    metadata=metadata_dict if metadata_dict else None,
                 )
                 trade_alert_service = TradeAlertService(db_pool)
                 alert_id, is_new = await trade_alert_service.store_trade_alert(alert)

@@ -6,7 +6,7 @@ Handles backtesting operations for historical trading analysis.
 
 import time
 from typing import Optional, cast
-from datetime import date as dt_date
+from datetime import date as dt_date, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -34,6 +34,92 @@ from utils.exceptions import ValidationError
 from utils.logger import log_info
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
+
+
+@router.get("/check-rollover")
+async def check_rollover(
+    ticker: str = Query(description="Ticker to check (e.g., MNQ)"),
+    start: dt_date = Query(description="Start date (YYYY-MM-DD)"),
+    end: dt_date = Query(description="End date (YYYY-MM-DD)"),
+    db=Depends(get_db),
+):
+    """Check if a date range is affected by a contract rollover.
+
+    Uses tiered detection:
+    1. Alert vs stored price comparison (high confidence)
+    2. IBKR vs Databento price comparison (high confidence)
+    3. Roll calendar fallback (low confidence)
+    """
+    from repositories.contract_rollovers import ContractRolloverRepository
+    from utils.roll_calendar import crosses_roll_window
+
+    repo = ContractRolloverRepository(db)
+    threshold = 100.0 if "NQ" in ticker else 20.0
+
+    # Tier 1 & 2: Check for price/alert divergence in DB
+    contaminated_dates: list[str] = []
+    detection_method = "roll_calendar"
+    confidence = "low"
+
+    # Tier 1: Compare trade alert prices against stored prices
+    rows = await repo.find_alert_price_divergence(ticker, start, end, threshold)
+    if rows:
+        contaminated_dates = [str(r["alert_date"]) for r in rows]
+        detection_method = "alert_vs_price"
+        confidence = "high"
+
+    # Tier 2: IBKR vs Databento comparison (if tier 1 found nothing)
+    if not contaminated_dates:
+        rows = await repo.find_source_price_divergence(ticker, start, end, threshold)
+        if rows:
+            contaminated_dates = [str(r["price_date"]) for r in rows]
+            detection_method = "ibkr_vs_databento"
+            confidence = "high"
+
+    # Tier 3: Roll calendar fallback
+    if not contaminated_dates:
+        roll_windows = crosses_roll_window(start, end)
+        if roll_windows:
+            for w in roll_windows:
+                d = w.window_start
+                while d <= w.window_end:
+                    if start <= d <= end:
+                        contaminated_dates.append(str(d))
+                    d += timedelta(days=1)
+            detection_method = "roll_calendar"
+            confidence = "low"
+
+    clean = len(contaminated_dates) == 0
+
+    # Build suggested clean ranges
+    suggested_ranges: list[dict[str, str]] = []
+    if clean:
+        suggested_ranges = [{"start": str(start), "end": str(end)}]
+    else:
+        contam_set = {dt_date.fromisoformat(d) for d in contaminated_dates}
+        range_start = start
+        for d in sorted(contam_set):
+            if d > range_start:
+                prev = d + timedelta(days=-1)
+                suggested_ranges.append({"start": str(range_start), "end": str(prev)})
+            range_start = d + timedelta(days=1)
+        if range_start <= end:
+            suggested_ranges.append({"start": str(range_start), "end": str(end)})
+
+    message = None
+    if not clean:
+        message = (
+            f"Contract rollover detected: data may diverge on {', '.join(contaminated_dates)}."
+        )
+
+    return {
+        "clean": clean,
+        "detection_method": detection_method,
+        "confidence": confidence,
+        "message": message,
+        "contaminated_dates": contaminated_dates,
+        "suggested_ranges": suggested_ranges,
+    }
 
 
 @router.post("", response_model=BacktestResultResponse)

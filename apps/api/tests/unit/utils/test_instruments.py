@@ -124,6 +124,22 @@ class TestNormalizeTicker:
         assert normalize_ticker("SPX") == "SPX"
         assert normalize_ticker("MES") == "MES"
 
+    def test_specific_contract_normalizes_to_base(self):
+        """Specific contract tickers (e.g., MNQM6) normalize to base ticker."""
+        assert normalize_ticker("MNQM6") == "MNQ"
+        assert normalize_ticker("MESH26") == "MES"
+        assert normalize_ticker("MESU6") == "MES"
+        assert normalize_ticker("MNQZ25") == "MNQ"
+
+    def test_specific_contract_with_bang(self):
+        """Specific contract tickers with ! suffix normalize correctly."""
+        assert normalize_ticker("MNQM2026!") == "MNQ"
+        assert normalize_ticker("MESH6!") == "MES"
+
+    def test_non_contract_suffix_passes_through(self):
+        """Non-HMUZ suffixes pass through unchanged (not recognized as contracts)."""
+        assert normalize_ticker("MESA6") == "MESA6"
+
 
 class TestIsTickerChecks:
     """Tests for is_futures_ticker() and is_stocks_ticker()."""

@@ -209,6 +209,60 @@ async def get_db_pool():
                     # Wire finalize callback: fill confirmation → trade close
                     ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
                     log_info("IBKR execution service initialized")
+
+                    # Wire rollover detection callback
+                    _te = trading_engine  # Capture for closure
+
+                    def _on_rollover(ticker: str, old_sym: str, new_sym: str) -> None:
+                        import asyncio
+
+                        from services import rollover_service
+
+                        pool = _get_db_pool()
+                        if pool is None:
+                            return
+                        client = _get_ibkr_client()
+                        old_price = client.get_price(ticker) if client else None
+
+                        async def _handle() -> None:
+                            # Wait briefly for new contract's first price tick
+                            new_price = None
+                            if client:
+                                for _ in range(3):
+                                    await asyncio.sleep(2)
+                                    new_price = client.get_price(ticker)
+                                    if new_price is not None:
+                                        break
+                            rid = await rollover_service.detect_rollover(
+                                pool, ticker, old_sym, new_sym, old_price, new_price
+                            )
+                            if rid:
+                                from services.rollover_service import get_active_adjustment
+
+                                adj = get_active_adjustment(ticker)
+                                if adj:
+                                    await rollover_service.adjust_open_trades(
+                                        _te, ticker, adj.offset_points
+                                    )
+                                # TTS + push notification
+                                msg = (
+                                    f"Contract rollover detected for {ticker}. "
+                                    f"Move TV alerts to new contract until continuous contract updates."
+                                )
+                                from services.tts_service import process_and_broadcast_alert
+
+                                await process_and_broadcast_alert(msg)
+                                from services.pushover_service import send_push
+
+                                await send_push("Contract Rollover", msg)
+
+                        try:
+                            loop = asyncio.get_running_loop()
+                            loop.create_task(_handle())
+                        except RuntimeError:
+                            pass
+
+                    ibkr_client.set_rollover_callback(_on_rollover)
                 except Exception as e:  # noqa: BLE001 - IBKR is optional
                     log_warning(f"IBKRClient not available: {e}")
                     log_info(

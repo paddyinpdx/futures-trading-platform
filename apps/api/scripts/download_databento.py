@@ -14,6 +14,7 @@ downsamples to 5-second intervals, saves to CSV, then bulk loads into database.
 import argparse
 import asyncio
 import os
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -29,6 +30,9 @@ DATABENTO_SYMBOLS = {
     "MNQ": "MNQ.c.0",
 }
 
+# Specific contract: MNQM6, MESH26, MNQM2026, etc.
+_CONTRACT_RE = re.compile(r"^(MES|MNQ)([HMUZ])(\d{1,4})$")
+
 
 async def get_db_connection():
     """Get database connection."""
@@ -41,9 +45,11 @@ async def get_db_connection():
     )
 
 
-async def bulk_ingest_from_csv(csv_path: Path, ticker: str):
+async def bulk_ingest_from_csv(csv_path: Path, ticker: str, contract_ticker: str | None = None):
     """Bulk load prices from CSV using efficient batch inserts."""
     print(f"Loading CSV: {csv_path}")
+    if contract_ticker:
+        print(f"  contract_ticker: {contract_ticker}")
 
     # Read CSV in chunks to handle large files
     chunk_size = 100_000
@@ -61,6 +67,7 @@ async def bulk_ingest_from_csv(csv_path: Path, ticker: str):
                     float(row["close"]),
                     "DATABENTO",
                     int(row["volume"]) if pd.notna(row.get("volume")) else None,
+                    contract_ticker,
                 )
                 for _, row in chunk.iterrows()
             ]
@@ -69,10 +76,10 @@ async def bulk_ingest_from_csv(csv_path: Path, ticker: str):
             # But since we need ON CONFLICT, use executemany with larger batches
             await conn.executemany(
                 """
-                INSERT INTO prices (created_at, ticker, price, source, volume)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO prices (created_at, ticker, price, source, volume, contract_ticker)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 ON CONFLICT (ticker, created_at, source)
-                DO UPDATE SET volume = EXCLUDED.volume
+                DO UPDATE SET volume = EXCLUDED.volume, contract_ticker = EXCLUDED.contract_ticker
                 """,
                 records,
             )
@@ -100,6 +107,11 @@ def parse_args() -> argparse.Namespace:
         help="Ticker to download (default: MES)",
     )
     parser.add_argument(
+        "--contract",
+        default=None,
+        help="Specific contract (e.g., MNQM6). Overrides --ticker. Stores contract_ticker on prices.",
+    )
+    parser.add_argument(
         "--start",
         default="2025-01-01",
         help="Start date (YYYY-MM-DD). Default: 2025-01-01",
@@ -119,8 +131,25 @@ def parse_args() -> argparse.Namespace:
 
 async def main():
     args = parse_args()
-    ticker = args.ticker
-    databento_symbol = DATABENTO_SYMBOLS[ticker]
+
+    # Resolve ticker and Databento symbol from --contract or --ticker
+    contract_ticker: str | None = None
+    if args.contract:
+        match = _CONTRACT_RE.match(args.contract)
+        if not match:
+            print(f"ERROR: Invalid contract format: {args.contract}")
+            print("  Expected format: MNQM6, MESH26, etc.")
+            return
+        ticker = match.group(1)
+        contract_ticker = args.contract
+        # Use raw_symbol for specific contracts
+        databento_symbol = args.contract
+        stype_in = "raw_symbol"
+        print(f"Downloading specific contract: {contract_ticker} (base: {ticker})")
+    else:
+        ticker = args.ticker
+        databento_symbol = DATABENTO_SYMBOLS[ticker]
+        stype_in = "continuous"
 
     # Check for API key
     api_key = os.environ.get("DATABENTO_API_KEY")
@@ -150,7 +179,7 @@ async def main():
         print(f"Size: {csv_path.stat().st_size / 1e6:.1f} MB")
         response = "y" if args.yes else input("Use existing CSV? (y/n): ")
         if response.lower() == "y":
-            await bulk_ingest_from_csv(csv_path, ticker)
+            await bulk_ingest_from_csv(csv_path, ticker, contract_ticker)
             return
 
     print(
@@ -163,7 +192,7 @@ async def main():
         cost = client.metadata.get_cost(
             dataset="GLBX.MDP3",
             symbols=[databento_symbol],
-            stype_in="continuous",
+            stype_in=stype_in,
             schema="ohlcv-1s",
             start=start_date,
             end=api_end_date,
@@ -185,7 +214,7 @@ async def main():
         data = client.timeseries.get_range(
             dataset="GLBX.MDP3",
             symbols=[databento_symbol],
-            stype_in="continuous",
+            stype_in=stype_in,
             schema="ohlcv-1s",
             start=start_date,
             end=api_end_date,
@@ -230,7 +259,7 @@ async def main():
 
     # Now ingest into database
     print("\nIngesting into database...")
-    await bulk_ingest_from_csv(csv_path, ticker)
+    await bulk_ingest_from_csv(csv_path, ticker, contract_ticker)
 
     # Verify
     conn = await get_db_connection()

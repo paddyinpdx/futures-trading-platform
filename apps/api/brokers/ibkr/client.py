@@ -77,6 +77,8 @@ class IBKRClient:
         self._on_commission_callback: Optional[
             Callable[[IBTrade, Fill, CommissionReport], None]
         ] = None
+        # Rollover detection callback: (ticker, old_contract, new_contract) -> None
+        self._on_rollover_callback: Optional[Callable[[str, str, str], None]] = None
 
         # Register disconnect handler
         self._ib.disconnectedEvent += self._on_disconnect
@@ -144,6 +146,12 @@ class IBKRClient:
         log_info(f"Subscribed to IBKR market data: {ticker} → {local_sym}")
         if prev_sym and prev_sym != local_sym:
             log_info(f"CONTRACT ROLLOVER: {ticker} changed from {prev_sym} → {local_sym}")
+            # Schedule async rollover handling (we're in a sync callback context)
+            if self._on_rollover_callback:
+                try:
+                    self._on_rollover_callback(ticker, prev_sym, local_sym)
+                except Exception as e:  # noqa: BLE001 - callback failure must not crash
+                    log_error(f"Rollover callback error: {e}")
         return True
 
     def get_price(self, ticker: str) -> Optional[float]:
@@ -403,6 +411,10 @@ class IBKRClient:
     # =========================================================================
     # Execution / Fill Events
     # =========================================================================
+
+    def set_rollover_callback(self, callback: Callable[[str, str, str], None]) -> None:
+        """Register a callback for contract rollover events."""
+        self._on_rollover_callback = callback
 
     def set_fill_callback(self, callback: FillCallback) -> None:
         """Register a callback for execution fill events."""

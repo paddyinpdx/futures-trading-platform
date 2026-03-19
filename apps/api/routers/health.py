@@ -62,6 +62,13 @@ async def health(
     # Market status (uses pandas_market_calendars + FOMC dates)
     market = get_market_status("MES")
 
+    # Active contract rollovers
+    active_rollovers: list[dict[str, object]] = []
+    if repos is not None:
+        from services.rollover_service import get_active_rollovers
+
+        active_rollovers = await get_active_rollovers(repos.db)
+
     return {
         "status": "running",
         "tts_available": getattr(request.app.state, "polly_client", None) is not None,
@@ -74,4 +81,5 @@ async def health(
         "is_market_open": market["is_open"],
         "is_trading_day": market["is_trading_day"],
         "is_fomc_day": market["is_fomc_day"],
+        "active_rollovers": active_rollovers,
     }

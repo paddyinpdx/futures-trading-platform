@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict PtsubcsxqodkxWF0ECkdbBX4KhdsEyw265TzsMbh4O89UKMWZ0Rb6CzNBiY1ceb
+\restrict wZuPpPUgRbfQVEDpOB8gWvWhnOrUONRZ8AgB6LDw5Q1ftaktfD9Knw1300PBla7
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -121,6 +121,24 @@ ALTER TABLE public.conditions OWNER TO keryx;
 
 COMMENT ON COLUMN public.conditions.tv_alert_message IS 'Original TradingView alert message for debugging/traceability';
 
+
+--
+-- Name: contract_rollovers; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.contract_rollovers (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    ticker text NOT NULL,
+    old_contract text NOT NULL,
+    new_contract text NOT NULL,
+    offset_points numeric(10,2),
+    detected_at timestamp with time zone DEFAULT now() NOT NULL,
+    tv_converged_at timestamp with time zone,
+    dismissed_at timestamp with time zone
+);
+
+
+ALTER TABLE public.contract_rollovers OWNER TO keryx;
 
 --
 -- Name: daily_closes; Type: TABLE; Schema: public; Owner: keryx
@@ -327,7 +345,8 @@ CREATE TABLE public.prices (
     ticker character varying(20) NOT NULL,
     price numeric(10,2) NOT NULL,
     source character varying(20) NOT NULL,
-    volume integer
+    volume integer,
+    contract_ticker text
 );
 
 
@@ -490,7 +509,8 @@ CREATE TABLE public.trade_executions_ibkr (
     commission_currency text,
     realized_pnl numeric(10,4),
     executed_at timestamp with time zone NOT NULL,
-    created_at timestamp with time zone DEFAULT now()
+    created_at timestamp with time zone DEFAULT now(),
+    contract_ticker text
 );
 
 
@@ -628,6 +648,7 @@ CREATE TABLE public.trades (
     exit_order_ids text[] DEFAULT '{}'::text[] NOT NULL,
     closing_initiated_at timestamp with time zone,
     closing_exit_reason text,
+    contract_ticker text,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY['open'::text, 'closing'::text, 'closed'::text, 'pending'::text, 'cancelled'::text, 'expired'::text, 'invalidated'::text])))
@@ -925,7 +946,8 @@ CREATE TABLE public.zones (
     bottom_price numeric(10,2) NOT NULL,
     invalidated_at timestamp with time zone,
     tv_alert_message text,
-    health numeric(5,4) DEFAULT 1.0 NOT NULL
+    health numeric(5,4) DEFAULT 1.0 NOT NULL,
+    deepest_penetration numeric(10,2)
 );
 
 
@@ -936,6 +958,13 @@ ALTER TABLE public.zones OWNER TO keryx;
 --
 
 COMMENT ON COLUMN public.zones.health IS 'Zone health ratio 0.0-1.0. Updated on each 5m bar close. 0 = fully depleted.';
+
+
+--
+-- Name: COLUMN zones.deepest_penetration; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.zones.deepest_penetration IS 'Deepest price penetration into zone across all visits. Demand: lowest low, Supply: highest high. NULL = never visited.';
 
 
 --
@@ -995,6 +1024,14 @@ ALTER TABLE ONLY public.backtest_runs
 
 ALTER TABLE ONLY public.conditions
     ADD CONSTRAINT conditions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: contract_rollovers contract_rollovers_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.contract_rollovers
+    ADD CONSTRAINT contract_rollovers_pkey PRIMARY KEY (id);
 
 
 --
@@ -1493,14 +1530,6 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 
 --
--- Name: trade_alert_qualifications trade_alert_qualifications_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.trade_alert_qualifications
-    ADD CONSTRAINT trade_alert_qualifications_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
-
-
---
 -- Name: trade_executions_ibkr trade_executions_ibkr_trade_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1525,14 +1554,6 @@ ALTER TABLE ONLY public.trade_logs
 
 
 --
--- Name: trades trades_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.trades
-    ADD CONSTRAINT trades_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
-
-
---
 -- Name: trades trades_qualification_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1551,5 +1572,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict PtsubcsxqodkxWF0ECkdbBX4KhdsEyw265TzsMbh4O89UKMWZ0Rb6CzNBiY1ceb
+\unrestrict wZuPpPUgRbfQVEDpOB8gWvWhnOrUONRZ8AgB6LDw5Q1ftaktfD9Knw1300PBla7
 
