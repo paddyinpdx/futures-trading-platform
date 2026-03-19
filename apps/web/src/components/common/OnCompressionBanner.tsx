@@ -3,10 +3,12 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { Zap } from 'lucide-react'
 
 export function OnCompressionBanner() {
-  const { marketStatus } = useSystemStore()
+  const { marketStatus, activeProfileTicker } = useSystemStore()
 
   const compression = marketStatus?.on_compression
   if (!compression || compression.classification !== 'tight') return null
+  // Only show if the ON data matches the active profile ticker
+  if (activeProfileTicker && compression.ticker !== activeProfileTicker) return null
 
   return (
     <TooltipProvider>
