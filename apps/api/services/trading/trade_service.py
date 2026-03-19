@@ -905,7 +905,7 @@ class TradeService:
         ctx = exec_context_label(
             is_backtest=bool(trade.get("backtest_run_id")), ibkr_mode=self._ibkr_mode
         )
-        ticker_val = trade["ticker"]
+        ticker_val = trade.get("contract_ticker") or trade["ticker"]
         direction_val = trade.get("direction", "unknown")
         label = exit_label(reason)
         points = abs(float(exit_price) - float(trade["entry_price"]))
@@ -1063,8 +1063,9 @@ class TradeService:
         label = exit_label(exit_reason)
         initial = trade.get("initial_quantity", trade.get("quantity", 1))
         pnl_sign = "+" if pnl_dollars >= 0 else "-"
+        display_ticker = trade.get("contract_ticker") or ticker
         log_info(
-            f"TradePartialCloseEvent: {ctx} {ticker} {direction} | {label} | "
+            f"TradePartialCloseEvent: {ctx} {display_ticker} {direction} | {label} | "
             f"{quantity}/{initial} contracts | {pnl_sign}{abs(pnl_points):.1f} pts | "
             f"{pnl_sign}${abs(pnl_dollars):.0f} {pnl_icon(pnl_dollars >= 0)}",
             "📤",
@@ -1286,7 +1287,7 @@ class TradeService:
             trade = pc_decision.trade
             partial_close_event = TradePartialCloseEvent(
                 trade_id=str(pc_decision.trade_id),
-                ticker=trade.get("ticker", ""),
+                ticker=str(trade.get("contract_ticker") or trade.get("ticker", "")),
                 direction=trade.get("direction", ""),
                 quantity=pc_decision.quantity,
                 remaining_quantity=partial_result["remaining_quantity"],
@@ -2446,8 +2447,9 @@ class TradeService:
         alert_source = (alert.get("source") or "").upper()
         src_label = f"{alert_source} " if alert_source else ""
         trade_id_short = str(trade["id"])[:8]
+        display_ticker = contract_ticker or ticker
         log_info(
-            f"TradeOpenedEvent: [{trade_id_short}] {ctx} {src_prefix}{src_label}{ticker} {direction} @ ${entry_price:.2f}{exit_info}",
+            f"TradeOpenedEvent: [{trade_id_short}] {ctx} {src_prefix}{src_label}{display_ticker} {direction} @ ${entry_price:.2f}{exit_info}",
             "📈",
         )
 
@@ -2460,7 +2462,7 @@ class TradeService:
             await logger.log_qualification_summary(
                 trade_id=trade["id"],
                 source=alert.get("source") or "MANUAL",
-                ticker=ticker,
+                ticker=contract_ticker or ticker,
                 direction=direction,
                 tags=qualification_result.tags or [],
                 context_time=context_time,
@@ -2470,7 +2472,7 @@ class TradeService:
 
         await logger.log_trade_opened(
             trade_id=trade["id"],
-            ticker=ticker,
+            ticker=contract_ticker or ticker,
             direction=direction,
             entry_price=float(entry_price),
             stop_price=stop_price,

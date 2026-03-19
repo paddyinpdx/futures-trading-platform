@@ -202,6 +202,7 @@ async def get_broker_executions(
                 "order_id": ex["order_id"],
                 "trade_id": str(trade_id_val) if trade_id_val else None,
                 "ticker": ex["ticker"],
+                "contract_ticker": ex.get("contract_ticker"),
                 "side": ex["side"],
                 "quantity": float(ex["quantity"]),
                 "price": float(ex["price"]),

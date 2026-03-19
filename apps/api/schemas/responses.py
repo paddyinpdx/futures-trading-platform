@@ -681,6 +681,9 @@ class TradeExecutionItem(BaseModel):
     order_id: int = Field(description="IBKR order ID")
     trade_id: Optional[str] = Field(default=None, description="Linked Keryx trade UUID")
     ticker: str = Field(description="Keryx ticker (MES, MNQ)")
+    contract_ticker: Optional[str] = Field(
+        default=None, description="IBKR contract ticker (e.g., MNQM6)"
+    )
     side: str = Field(description="BUY or SELL")
     quantity: float = Field(description="Contracts filled")
     price: float = Field(description="Fill price")

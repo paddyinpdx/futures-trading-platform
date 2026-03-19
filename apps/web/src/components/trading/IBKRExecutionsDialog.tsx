@@ -9,6 +9,7 @@ interface IBKRExecution {
   order_id: number
   trade_id: string | null
   ticker: string
+  contract_ticker?: string | null
   side: string
   quantity: number
   price: number
@@ -320,7 +321,9 @@ export function IBKRExecutionsDialog({ isOpen, onClose, date }: IBKRExecutionsDi
                   <tbody className='font-mono'>
                     {executions.map((ex) => (
                       <tr key={ex.id} className='border-b border-border/50'>
-                        <td className='py-1.5 pr-3 text-muted-foreground'>{ex.ticker}</td>
+                        <td className='py-1.5 pr-3 text-muted-foreground'>
+                          {ex.contract_ticker ?? ex.ticker}
+                        </td>
                         <td className='py-1.5 pr-3 text-muted-foreground whitespace-nowrap'>
                           {formatTime(ex.executed_at)}
                         </td>

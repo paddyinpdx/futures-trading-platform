@@ -111,9 +111,10 @@ class IBKRExecutionService:
         try:
             row_id = await self._exec_repo.upsert(data)
             if row_id:
+                display_ticker = contract_ticker or keryx_ticker
                 log_info(
                     f"Stored IBKR fill: {execution.side} {execution.shares} "
-                    f"{keryx_ticker} @ {execution.price} "
+                    f"{display_ticker} @ {execution.price} "
                     f"(execId={execution.execId}, trade_id={trade_id})"
                 )
                 # Reconcile exit price if this fill is for an exit order

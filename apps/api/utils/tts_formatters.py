@@ -105,7 +105,7 @@ def format_trade_open_for_tts(trade: TradeRow) -> str:
     Returns:
         TTS-friendly string
     """
-    ticker = trade.get("ticker", "futures")
+    ticker = trade.get("contract_ticker") or trade.get("ticker", "futures")
     direction = trade.get("direction", "")
     entry_price = trade.get("entry_price", 0)
     return f"Opened {ticker} {direction} at {int(entry_price)}."
@@ -175,7 +175,7 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
     if exit_reason.startswith("tp:") and exit_reason not in reason_map:
         reason_text = "take profit"
 
-    ticker = trade.get("ticker", "futures")
+    ticker = trade.get("contract_ticker") or trade.get("ticker", "futures")
     direction = trade.get("direction", "")
 
     # Always show points and dollars (percentage is misleading for leveraged instruments)
