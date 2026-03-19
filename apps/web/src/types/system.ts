@@ -48,6 +48,18 @@ export interface SystemStatus {
   is_market_open: boolean
   is_trading_day: boolean
   is_fomc_day: boolean
+  active_rollovers: ContractRollover[]
+}
+
+export interface ContractRollover {
+  id: string
+  ticker: string
+  old_contract: string
+  new_contract: string
+  offset_points: number | null
+  detected_at: string
+  tv_converged_at: string | null
+  dismissed_at: string | null
 }
 
 /** Health status for a single data category */

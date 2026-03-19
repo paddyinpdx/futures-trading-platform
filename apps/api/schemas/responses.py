@@ -1229,6 +1229,11 @@ class OpenPosition(BaseModel):
         default=None, description="Trade mode: live, paper, or sim"
     )
 
+    # IBKR contract ticker
+    contract_ticker: Optional[str] = Field(
+        default=None, description="IBKR resolved contract ticker (e.g., MNQM6)"
+    )
+
     class Config:
         extra = "forbid"
 
@@ -1324,6 +1329,11 @@ class ClosedPosition(BaseModel):
     is_carried_over: Optional[bool] = Field(
         default=None,
         description="True if trade was opened on a prior trading day but closed on the viewed day",
+    )
+
+    # IBKR contract ticker
+    contract_ticker: Optional[str] = Field(
+        default=None, description="IBKR resolved contract ticker (e.g., MNQM6)"
     )
 
     class Config:

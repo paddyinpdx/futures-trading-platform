@@ -270,6 +270,7 @@ def transform_base_trade_fields(trade: TradeRowWithContext) -> dict[str, Any]:
         "quantity": trade.get("quantity", 1),
         "initial_quantity": trade.get("initial_quantity") or trade.get("quantity", 1),
         "backtest_run_id": str(backtest_run_id) if backtest_run_id else None,
+        "contract_ticker": trade.get("contract_ticker"),
     }
 
 

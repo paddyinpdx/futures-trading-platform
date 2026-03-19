@@ -90,6 +90,8 @@ export interface Position {
   trade_mode?: 'live' | 'paper' | 'sim'
   // Server-computed carry-over flag (trade opened on a prior trading day)
   is_carried_over?: boolean
+  // IBKR resolved contract ticker (e.g., "MNQM6")
+  contract_ticker?: string | null
 }
 
 export interface PositionsPnL {
