@@ -28,6 +28,8 @@ from typing import Optional
 import asyncpg
 
 from constants.market import PT_TZ
+from repositories.levels import LevelRepository
+from repositories.prices import PriceRepository
 from utils.logger import log_debug, log_info
 
 # NQ tickers move ~2.5x more than ES
@@ -49,9 +51,11 @@ class OnRange:
     high: float
     low: float
     depth: float  # high - low
-    bar_count: int  # number of 5-second ticks in the ON session
+    bar_count: int  # number of price ticks in the ON session
     classification: str  # "tight", "normal", "wide"
     threshold_tight: float  # depth below this = tight
+    midpoint_crossings: int = 0  # times 5-min close crossed midpoint (chop indicator)
+    source: str = "prices"  # "levels" (KDL) or "prices" (fallback)
 
 
 @dataclass
@@ -121,14 +125,22 @@ class OnCompressionDetector:
         self._signal_fired = False
         self._last_price = None
 
+    # Minimum midpoint crossings to qualify as "tight" (horizontal chop, not a grind)
+    _MIN_MIDPOINT_CROSSINGS = 4
+
     async def compute_on_range(
         self,
         db_pool: asyncpg.Pool,
         trading_date: date,
     ) -> Optional[OnRange]:
-        """Compute ON session range from prices table.
+        """Compute ON session range and classify compression quality.
 
-        ON session: 15:00 PT previous day → 06:30 PT trading day.
+        Uses KDL levels (on_high/on_low) for accurate range measurement,
+        falling back to MIN/MAX of prices if levels are unavailable.
+
+        Classification requires BOTH a small range AND horizontal chop
+        (measured by midpoint crossings of 5-min closes). A tight range
+        with a directional grind is classified as "normal", not "tight".
 
         Args:
             db_pool: asyncpg connection pool
@@ -137,7 +149,6 @@ class OnCompressionDetector:
         Returns:
             OnRange with classification, or None if insufficient data
         """
-        # ON session: previous day 15:00 PT → trading day 06:30 PT
         on_start = PT_TZ.localize(
             datetime.combine(trading_date - timedelta(days=1), datetime.min.time().replace(hour=15))
         )
@@ -145,33 +156,36 @@ class OnCompressionDetector:
             datetime.combine(trading_date, datetime.min.time().replace(hour=6, minute=30))
         )
 
-        # Query prices
-        rows = await db_pool.fetch(
-            """
-            SELECT MIN(price) AS low, MAX(price) AS high, COUNT(*) AS cnt
-            FROM prices
-            WHERE ticker = $1
-            AND created_at >= $2
-            AND created_at < $3
-            """,
-            self.ticker,
-            on_start,
-            on_end,
-        )
+        level_repo = LevelRepository(db_pool)
+        price_repo = PriceRepository(db_pool)
 
-        if not rows or rows[0]["cnt"] < 10:
-            log_debug(f"ON compression: insufficient data for {self.ticker} on {trading_date}")
+        # Primary: use KDL levels for accurate ON range (includes wicks)
+        high, low = await level_repo.get_on_range(self.ticker, trading_date)
+        source = "levels"
+
+        # Fallback: compute from raw prices (misses intrabar wicks)
+        if high is None or low is None:
+            high, low, bar_count = await price_repo.get_on_session_stats(
+                self.ticker, on_start, on_end
+            )
+            source = "prices"
+
+        if high is None or low is None:
+            log_debug(f"ON compression: no data for {self.ticker} on {trading_date}")
             return None
 
-        row = rows[0]
-        high = float(row["high"])
-        low = float(row["low"])
         depth = high - low
+
+        # Compute midpoint crossings from 5-min closes (chop detection)
+        crossings = await self._compute_midpoint_crossings(price_repo, on_start, on_end, high, low)
+
+        # Get bar count for metadata
+        _, _, bar_count = await price_repo.get_on_session_stats(self.ticker, on_start, on_end)
 
         tight_threshold = self._MES_TIGHT_THRESHOLD * self._scale
         wide_threshold = self._MES_WIDE_THRESHOLD * self._scale
 
-        if depth <= tight_threshold:
+        if depth <= tight_threshold and crossings >= self._MIN_MIDPOINT_CROSSINGS:
             classification = "tight"
         elif depth >= wide_threshold:
             classification = "wide"
@@ -182,17 +196,47 @@ class OnCompressionDetector:
             high=high,
             low=low,
             depth=depth,
-            bar_count=int(row["cnt"]),
+            bar_count=int(bar_count or 0),
             classification=classification,
             threshold_tight=tight_threshold,
+            midpoint_crossings=crossings,
+            source=source,
         )
 
         log_info(
             f"ON compression: {self.ticker} {trading_date} — "
-            f"range {low:.2f}-{high:.2f} ({depth:.1f} pts, {classification})"
+            f"range {low:.2f}-{high:.2f} ({depth:.1f} pts, {classification}, "
+            f"midX={crossings}, src={source})"
         )
 
         return self.on_range
+
+    async def _compute_midpoint_crossings(
+        self,
+        price_repo: PriceRepository,
+        on_start: datetime,
+        on_end: datetime,
+        high: float,
+        low: float,
+    ) -> int:
+        """Count midpoint crossings of 5-min closes during the ON session.
+
+        High crossing count = horizontal chop (genuine compression).
+        Low crossing count = directional grind within a tight range.
+        """
+        closes = await price_repo.get_5min_closes(self.ticker, on_start, on_end)
+        if len(closes) < 10:
+            return 0
+
+        midpoint = (high + low) / 2
+        crossings = 0
+        above = closes[0] > midpoint
+        for c in closes[1:]:
+            now_above = c > midpoint
+            if now_above != above:
+                crossings += 1
+                above = now_above
+        return crossings
 
     def on_price_tick(
         self,

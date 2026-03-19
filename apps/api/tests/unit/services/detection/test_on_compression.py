@@ -40,6 +40,7 @@ class TestOnRangeClassification:
             bar_count=100,
             classification="tight",
             threshold_tight=210.0,
+            midpoint_crossings=8,
         )
         assert detector.on_range.classification == "tight"
         assert detector.on_range.depth < 210.0
@@ -54,8 +55,23 @@ class TestOnRangeClassification:
             bar_count=100,
             classification="tight",
             threshold_tight=84.0,
+            midpoint_crossings=6,
         )
         assert detector.on_range.classification == "tight"
+
+    def test_tight_range_but_grind_is_normal(self) -> None:
+        """A tight range with few midpoint crossings is a grind, not compression."""
+        detector = OnCompressionDetector("MES")
+        detector.on_range = OnRange(
+            high=6070.0,
+            low=6000.0,
+            depth=70.0,
+            bar_count=100,
+            classification="normal",  # grind — low crossings
+            threshold_tight=84.0,
+            midpoint_crossings=1,
+        )
+        assert detector.on_range.classification == "normal"
 
     def test_nq_scaling(self) -> None:
         mnq = OnCompressionDetector("MNQ")

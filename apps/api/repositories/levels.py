@@ -533,3 +533,27 @@ class LevelRepository(BaseRepository):
             )
             for row in rows
         }
+
+    async def get_on_range(
+        self, ticker: str, trading_date: date
+    ) -> tuple[Optional[float], Optional[float]]:
+        """Get ON high/low from KDL levels for a trading date.
+
+        Returns (on_high, on_low) or (None, None) if not available.
+        """
+        rows = await self.fetch(
+            """
+            SELECT name, price FROM levels
+            WHERE ticker = $1 AND name IN ('on_high', 'on_low')
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+            """,
+            ticker,
+            trading_date,
+        )
+        high = low = None
+        for r in rows:
+            if r["name"] == "on_high":
+                high = float(r["price"])
+            elif r["name"] == "on_low":
+                low = float(r["price"])
+        return high, low

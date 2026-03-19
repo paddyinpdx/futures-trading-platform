@@ -91,7 +91,7 @@ class OnCompressionSubscriber:
                 _cached_on_ranges[ticker] = on_range
                 log_info(
                     f"ON compression: {ticker} range={on_range.classification} "
-                    f"depth={on_range.depth:.1f} pts"
+                    f"depth={on_range.depth:.1f} pts midX={on_range.midpoint_crossings}"
                 )
 
                 # TTS + push for tight ON range

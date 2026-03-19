@@ -574,3 +574,44 @@ class PriceRepository(BaseRepository):
             hours,
         )
         return [float(r["close"]) for r in rows]
+
+    async def get_on_session_stats(
+        self, ticker: str, on_start: datetime, on_end: datetime
+    ) -> tuple[Optional[float], Optional[float], int]:
+        """Get MIN/MAX price and count for an ON session window.
+
+        Returns (high, low, count) or (None, None, 0) if insufficient data.
+        """
+        row = await self.fetchrow(
+            """
+            SELECT MIN(price) AS low, MAX(price) AS high, COUNT(*) AS cnt
+            FROM prices
+            WHERE ticker = $1 AND created_at >= $2 AND created_at < $3
+            """,
+            ticker,
+            on_start,
+            on_end,
+        )
+        if not row or row["cnt"] < 10:
+            return None, None, 0
+        return float(row["high"]), float(row["low"]), int(row["cnt"])
+
+    async def get_5min_closes(self, ticker: str, start: datetime, end: datetime) -> list[float]:
+        """Get 5-minute candle closes for a time range.
+
+        Returns list of close prices in chronological order.
+        """
+        rows = await self.fetch(
+            """
+            SELECT (array_agg(price ORDER BY created_at DESC))[1] AS close
+            FROM prices
+            WHERE ticker = $1 AND created_at >= $2 AND created_at < $3
+            GROUP BY DATE_TRUNC('minute', created_at) -
+                     (EXTRACT(MINUTE FROM created_at)::int % 5) * interval '1 minute'
+            ORDER BY MIN(created_at)
+            """,
+            ticker,
+            start,
+            end,
+        )
+        return [float(r["close"]) for r in rows]
