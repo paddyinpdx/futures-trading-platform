@@ -20,6 +20,7 @@ export interface MarketStatus {
 }
 
 export interface OnCompressionInfo {
+  ticker: string
   classification: 'tight' | 'normal' | 'wide'
   depth: number
   high: number

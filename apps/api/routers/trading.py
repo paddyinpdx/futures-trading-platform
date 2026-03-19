@@ -134,6 +134,7 @@ async def check_market_status(
 
             if on_range is not None:
                 response.on_compression = OnCompressionInfo(
+                    ticker=ticker,
                     classification=on_range.classification,
                     depth=round(on_range.depth, 1),
                     high=round(on_range.high, 2),

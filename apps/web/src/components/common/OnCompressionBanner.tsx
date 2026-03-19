@@ -3,11 +3,10 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { Zap } from 'lucide-react'
 
 export function OnCompressionBanner() {
-  const { marketStatus, activeProfileTicker } = useSystemStore()
+  const { marketStatus } = useSystemStore()
 
   const compression = marketStatus?.on_compression
   if (!compression || compression.classification !== 'tight') return null
-  if (!activeProfileTicker) return null
 
   return (
     <TooltipProvider>
@@ -16,7 +15,7 @@ export function OnCompressionBanner() {
           <div className='bg-green-500 text-white py-2 px-4 text-center font-semibold flex items-center justify-center gap-2 cursor-pointer'>
             <Zap size={20} />
             <span>
-              {activeProfileTicker} overnight range is tight ({compression.depth.toFixed(0)}{' '}
+              {compression.ticker} overnight range is tight ({compression.depth.toFixed(0)}{' '}
               pts). Watch for breakout at the open.
             </span>
             <Zap size={20} />

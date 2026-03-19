@@ -97,6 +97,7 @@ class MarketStatusResponse(BaseModel):
                 "reason": None,
                 "is_fomc_day": False,
                 "on_compression": {
+                    "ticker": "MNQ",
                     "classification": "tight",
                     "depth": 190.0,
                     "high": 25200.00,
@@ -109,6 +110,7 @@ class MarketStatusResponse(BaseModel):
 class OnCompressionInfo(BaseModel):
     """Overnight session compression classification."""
 
+    ticker: str = Field(description="Ticker this ON range was computed for")
     classification: str = Field(description="tight, normal, or wide")
     depth: float = Field(description="ON range in points (high - low)")
     high: float = Field(description="ON session high")
