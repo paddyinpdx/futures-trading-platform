@@ -481,6 +481,60 @@ def compute_sma(closes: list[float], period: int) -> list[float | None]:
     return result
 
 
+def compute_atr(
+    candles: list[tuple[datetime, float, float, float, float]],
+    period: int = 14,
+) -> list[float | None]:
+    """
+    Compute Average True Range from OHLC candles using Wilder's smoothing.
+
+    True Range = max(high - low, |high - prev_close|, |low - prev_close|)
+    ATR uses RMA (Wilder's) smoothing: SMA for first `period`, then
+    ATR[i] = (ATR[i-1] * (period - 1) + TR[i]) / period
+
+    Args:
+        candles: List of (bar_time, open, high, low, close) tuples, chronological.
+        period: ATR period (default 14).
+
+    Returns:
+        List of same length as candles. First `period` values are None
+        (except index period-1 which is the first ATR). Remaining are ATR values.
+    """
+    if not candles or period <= 0:
+        return []
+
+    n = len(candles)
+    result: list[float | None] = [None] * n
+
+    if n < 2:
+        return result
+
+    # Compute True Range for each bar (starting from index 1)
+    tr_values: list[float] = []
+    for i in range(1, n):
+        _, _, high, low, _ = candles[i]
+        prev_close = candles[i - 1][4]  # close of previous bar
+        tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
+        tr_values.append(tr)
+
+    if len(tr_values) < period:
+        return result
+
+    # First ATR = SMA of first `period` TR values
+    first_atr = sum(tr_values[:period]) / period
+    # ATR[period] in result (offset by 1 because TR starts at candle index 1)
+    result[period] = first_atr
+
+    # Wilder's smoothing for remaining values
+    prev_atr = first_atr
+    for i in range(period, len(tr_values)):
+        atr = (prev_atr * (period - 1) + tr_values[i]) / period
+        result[i + 1] = atr  # offset by 1 for candle index
+        prev_atr = atr
+
+    return result
+
+
 def build_daily_closes(
     ticks: list[tuple[datetime, float]],
 ) -> list[tuple[date, float]]:

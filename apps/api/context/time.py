@@ -602,6 +602,99 @@ class TimeContext:
             return None
         return series[idx][1]
 
+    def get_session_atr(self, period: int = 14, min_bars: int = 6) -> Optional[float]:
+        """
+        Compute ATR from 5-min candles scoped to the current trading session.
+
+        Sessions:
+        - RTH: 09:30-16:00 ET (06:30-13:00 PT)
+        - ON: 18:00 ET previous day to 09:30 ET (15:00-06:30 PT)
+
+        If the current session has fewer than `min_bars` candles, falls back to
+        the most recent ATR value from prior same-session candles (available via
+        warmup data). If still insufficient, returns None.
+
+        Uses the same lazy-compute + cache pattern as get_computed_ema().
+
+        Args:
+            period: ATR period (default 14)
+            min_bars: Minimum bars required in current session before fallback
+
+        Returns:
+            Session ATR value at current_time, or None if insufficient data
+        """
+        if not self.current_time or not self._candles_5m:
+            return None
+
+        from bisect import bisect_right as _bisect_right
+
+        cache_key = f"session_atr_{period}_{min_bars}"
+
+        if cache_key not in self._computed_emas:
+            from constants.market import PT_TZ, RTH_CLOSE_TIME, RTH_OPEN_TIME
+
+            rth_start = RTH_OPEN_TIME  # 06:30 PT
+            rth_end = RTH_CLOSE_TIME  # 13:00 PT
+
+            # Build ATR series per session using incremental Wilder's smoothing.
+            # When session switches, reset TR history and ATR state.
+            series: list[tuple[datetime, float]] = []
+            ts_list: list[datetime] = []
+
+            current_session_type: str | None = None
+            prev_close: float | None = None
+            tr_buffer: list[float] = []  # Collects TRs until we have `period` for SMA seed
+            running_atr: float | None = None
+
+            for bar_time, _, high, low, close in self._candles_5m:
+                bar_pt = bar_time.astimezone(PT_TZ).time()
+                session = "RTH" if rth_start <= bar_pt < rth_end else "ON"
+
+                if session != current_session_type:
+                    # Session changed — reset all state
+                    current_session_type = session
+                    prev_close = close
+                    tr_buffer = []
+                    running_atr = None
+                    continue
+
+                # Compute True Range (prev_close is always set — first candle per session continues above)
+                assert prev_close is not None
+                tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
+                prev_close = close
+
+                if running_atr is not None:
+                    # Wilder's incremental smoothing
+                    running_atr = (running_atr * (period - 1) + tr) / period
+                    series.append((bar_time, running_atr))
+                    ts_list.append(bar_time)
+                else:
+                    tr_buffer.append(tr)
+                    if len(tr_buffer) >= period:
+                        # SMA seed for first ATR value
+                        running_atr = sum(tr_buffer) / period
+                        series.append((bar_time, running_atr))
+                        ts_list.append(bar_time)
+                    elif len(tr_buffer) >= min_bars:
+                        # Rough SMA estimate before full period available
+                        approx = sum(tr_buffer) / len(tr_buffer)
+                        series.append((bar_time, approx))
+                        ts_list.append(bar_time)
+
+            self._computed_emas[cache_key] = series
+            self._computed_emas_ts[cache_key] = ts_list
+
+        # Bisect lookup for most recent value at or before current_time
+        series = self._computed_emas[cache_key]
+        if not series:
+            return None
+
+        ts_list = self._computed_emas_ts[cache_key]
+        idx = _bisect_right(ts_list, self.current_time) - 1
+        if idx < 0:
+            return None
+        return series[idx][1]
+
     def get_computed_daily_indicator(
         self, ticker: str, period: int, indicator_type: str = "EMA"
     ) -> Optional[float]:

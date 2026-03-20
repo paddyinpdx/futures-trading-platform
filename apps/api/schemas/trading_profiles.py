@@ -287,12 +287,33 @@ class RemainderSettings(BaseModel):
     )
 
 
+class AtrScaleConfig(BaseModel):
+    """ATR-based scaling for stop distances.
+
+    When set on a stop setting, the stop distance is computed as
+    `max(floor, factor * session_ATR)` instead of using the fixed point value.
+    Session ATR uses 5-min bars scoped to the current session (RTH or ON).
+    """
+
+    factor: float = Field(ge=0.5, le=10.0, description="Session ATR multiplier")
+    period: int = Field(default=14, ge=5, le=50, description="ATR period (5-min bars)")
+    min_bars: int = Field(
+        default=6, ge=1, le=30, description="Min bars in session before fallback to prior session"
+    )
+    floor: Optional[float] = Field(
+        default=None, ge=0, description="Minimum stop in points. Defaults to the fixed value."
+    )
+
+
 class TighterStopSettings(BaseModel):
     """Tighter stop — move stop closer when profit threshold reached."""
 
     enabled: bool = False
     stop_points: float = Field(5.0, ge=0, description="Move stop to X pts against entry")
     trigger_points: float = Field(15.0, ge=1, description="When profit reaches this, tighten stop")
+    atr_scale: Optional[AtrScaleConfig] = Field(
+        None, description="ATR-based scaling for stop_points. When set, stop_points becomes floor."
+    )
 
 
 class StopLossSettings(BaseModel):
@@ -320,6 +341,9 @@ class StopLossSettings(BaseModel):
     )
     tighter: Optional[TighterStopSettings] = Field(
         None, description="Move stop closer when profit threshold reached"
+    )
+    atr_scale: Optional[AtrScaleConfig] = Field(
+        None, description="ATR-based scaling for initial stop. When set, initial becomes floor."
     )
 
 

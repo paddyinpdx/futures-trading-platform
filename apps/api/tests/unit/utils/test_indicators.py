@@ -5,6 +5,7 @@ Tests cover:
 - parse_timeframe_minutes: timeframe string parsing
 - build_candles_from_ticks: tick aggregation into candles
 - compute_ema: EMA calculation with known values
+- compute_atr: ATR calculation with Wilder's smoothing
 """
 
 from datetime import datetime, timedelta
@@ -15,6 +16,7 @@ from constants.market import ET_TZ
 from utils.indicators import (
     build_candles_from_ticks,
     build_candles_ohlc_from_ticks,
+    compute_atr,
     compute_conviction_fading_detailed,
     compute_ema,
     compute_vwap,
@@ -824,3 +826,66 @@ class TestConvictionFadingDetailed:
         assert last.bear_fading is False
         assert last.bull_ratio is None
         assert last.bear_ratio is None
+
+
+# =============================================================================
+# compute_atr
+# =============================================================================
+
+
+class TestComputeAtr:
+    """Tests for compute_atr() — ATR with Wilder's smoothing."""
+
+    def test_empty_candles(self):
+        assert compute_atr([], 14) == []
+
+    def test_single_candle(self):
+        candle = [(datetime(2026, 1, 1, tzinfo=ET), 100.0, 105.0, 95.0, 102.0)]
+        result = compute_atr(candle, 14)
+        assert result == [None]
+
+    def test_insufficient_candles_for_period(self):
+        """With period=14, need at least 15 candles (14 TRs + 1 for prev close)."""
+        base = datetime(2026, 1, 1, tzinfo=ET)
+        candles = [(base + timedelta(minutes=i * 5), 100.0, 105.0, 95.0, 100.0) for i in range(10)]
+        result = compute_atr(candles, 14)
+        assert all(v is None for v in result)
+
+    def test_constant_range_candles(self):
+        """With identical ranges, ATR should equal the constant TR."""
+        base = datetime(2026, 1, 1, tzinfo=ET)
+        # 20 candles, each with H-L = 10, close = open (no gaps)
+        candles = [(base + timedelta(minutes=i * 5), 100.0, 105.0, 95.0, 100.0) for i in range(20)]
+        result = compute_atr(candles, 5)
+        # TR = max(10, |105-100|, |95-100|) = 10 for all bars
+        # SMA of first 5 TRs = 10. All subsequent ATRs = (10*4 + 10)/5 = 10
+        # ATR values start at index 5 (period=5, offset by 1 for TR starting at bar 1)
+        assert result[5] == pytest.approx(10.0)
+        assert result[10] == pytest.approx(10.0)
+        assert result[19] == pytest.approx(10.0)
+        # First 5 values should be None
+        assert all(v is None for v in result[:5])
+
+    def test_increasing_range(self):
+        """ATR should increase when ranges increase (Wilder's smoothing lags)."""
+        base = datetime(2026, 1, 1, tzinfo=ET)
+        # 10 candles with TR=10, then 10 candles with TR=20
+        candles = []
+        for i in range(20):
+            h = 105.0 if i < 10 else 110.0
+            l = 95.0 if i < 10 else 90.0
+            candles.append((base + timedelta(minutes=i * 5), 100.0, h, l, 100.0))
+        result = compute_atr(candles, 5)
+        # At bar 5, ATR = 10 (all TRs are 10)
+        assert result[5] == pytest.approx(10.0)
+        # After switch to TR=20, ATR should rise but lag due to smoothing
+        assert result[15] is not None
+        assert result[15] > 10.0
+        assert result[19] is not None
+        assert result[19] > result[15]  # Still rising toward 20
+
+    def test_result_length_matches_input(self):
+        base = datetime(2026, 1, 1, tzinfo=ET)
+        candles = [(base + timedelta(minutes=i * 5), 100.0, 105.0, 95.0, 100.0) for i in range(30)]
+        result = compute_atr(candles, 14)
+        assert len(result) == 30

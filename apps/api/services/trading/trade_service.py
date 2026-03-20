@@ -2046,7 +2046,7 @@ class TradeService:
         # Fallback to profile_name lookup only for manual trades
         if exit_settings_config:
             exit_settings_resolved = self._resolve_exit_settings_from_config(
-                exit_settings_config, float(entry_price), direction
+                exit_settings_config, float(entry_price), direction, time_context
             )
             log_debug(
                 f"_create_trade: Using exit_settings_config, resolved={exit_settings_resolved is not None}"
@@ -2702,15 +2702,20 @@ class TradeService:
         exit_settings: ExitSettings | ExitSettingsDict | None,
         entry_price: float,
         direction: str,
+        time_context: Optional[TimeContext] = None,
     ) -> ExitSettingsDict | None:
         """
         Get exit settings config for storage, resolving stop_loss.initial (points)
         to stop_loss.price (absolute) using entry_price and direction.
 
+        When atr_scale is configured on the stop loss, the stop distance is computed
+        as max(floor, factor * session_ATR) instead of using the fixed initial value.
+
         Args:
             exit_settings: ExitSettings model, raw dict (from config_snapshot JSONB), or None
             entry_price: Trade entry price for stop price resolution
             direction: Trade direction for stop price resolution
+            time_context: For ATR-scaled stops (backtest provides this, live may be None)
 
         Returns:
             Exit settings dict, or None if empty
@@ -2732,12 +2737,24 @@ class TradeService:
         if exit_settings.stop_loss:
             sl: StopLossSettingsDict = {}
             if exit_settings.stop_loss.initial is not None:
+                stop_points = exit_settings.stop_loss.initial
+                # ATR-scaled stop: max(floor, factor * session_ATR)
+                atr_cfg = exit_settings.stop_loss.atr_scale
+                if atr_cfg and time_context:
+                    session_atr = time_context.get_session_atr(
+                        period=atr_cfg.period, min_bars=atr_cfg.min_bars
+                    )
+                    if session_atr is not None:
+                        floor = atr_cfg.floor if atr_cfg.floor is not None else stop_points
+                        atr_stop = atr_cfg.factor * session_atr
+                        stop_points = max(floor, atr_stop)
+                        log_debug(
+                            f"ATR-scaled stop: factor={atr_cfg.factor} × "
+                            f"session_ATR={session_atr:.1f} = {atr_stop:.1f}pts, "
+                            f"floor={floor:.1f}, resolved={stop_points:.1f}pts"
+                        )
                 is_long = direction in ("long", "bullish")
-                sl["price"] = (
-                    entry_price - exit_settings.stop_loss.initial
-                    if is_long
-                    else entry_price + exit_settings.stop_loss.initial
-                )
+                sl["price"] = entry_price - stop_points if is_long else entry_price + stop_points
                 sl["level"] = "Profile"
             elif exit_settings.stop_loss.price is not None:
                 # Already-resolved absolute price (e.g., from manual trades)
@@ -2745,9 +2762,29 @@ class TradeService:
             if exit_settings.stop_loss.level:
                 sl["level"] = exit_settings.stop_loss.level
             if exit_settings.stop_loss.tighter:
-                sl["tighter"] = cast(
-                    TighterStopSettingsDict, exit_settings.stop_loss.tighter.model_dump()
-                )
+                tighter_dump = exit_settings.stop_loss.tighter.model_dump()
+                # ATR-scaled tighter stop: max(floor, factor * session_ATR)
+                tighter_atr = exit_settings.stop_loss.tighter.atr_scale
+                if tighter_atr and time_context:
+                    session_atr = time_context.get_session_atr(
+                        period=tighter_atr.period, min_bars=tighter_atr.min_bars
+                    )
+                    if session_atr is not None:
+                        floor = (
+                            tighter_atr.floor
+                            if tighter_atr.floor is not None
+                            else exit_settings.stop_loss.tighter.stop_points
+                        )
+                        atr_tighter = tighter_atr.factor * session_atr
+                        tighter_dump["stop_points"] = max(floor, atr_tighter)
+                        log_debug(
+                            f"ATR-scaled tighter stop: factor={tighter_atr.factor} × "
+                            f"session_ATR={session_atr:.1f} = {atr_tighter:.1f}pts, "
+                            f"resolved={tighter_dump['stop_points']:.1f}pts"
+                        )
+                # Drop atr_scale from stored dict — it's config, not runtime state
+                tighter_dump.pop("atr_scale", None)
+                sl["tighter"] = cast(TighterStopSettingsDict, tighter_dump)
             if sl:
                 resolved["stop_loss"] = sl
         if exit_settings.take_profit:
