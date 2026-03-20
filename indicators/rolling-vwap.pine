@@ -264,16 +264,19 @@ plot(price_yearly_vwap, "Yearly VWAP", color_poly_yearly_vwap, display = display
 
 // CSV BACKFILL (any timeframe)
 // ============================================================================
-// Log levels for CSV backfill on any confirmed bar, not just 5m
+// Daily VWAP: every bar (intraday level, updates continuously).
+// W/M/Q/Y VWAPs: once per day (stable, saves CSV rows for deeper history).
+// Live alerts (below) still stream D/W every 5m bar for real-time context.
 // ============================================================================
-if barstate.isconfirmed
+// Daily VWAP: every other bar on 5m chart (~10m intervals) to extend CSV history
+if barstate.isconfirmed and (bar_index % 2 == 0)
     if not na(price_1d_vwap)
         utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D", price_1d_vwap, "Daily VWAP")
-    if not na(price_weekly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
 
 is_new_day_any_tf = timeframe.change('D') and barstate.isconfirmed
 if (is_new_day_any_tf or is_daily_bar)
+    if not na(price_weekly_vwap)
+        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
     if not na(price_monthly_vwap)
         utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
     if not na(price_quarterly_vwap)
