@@ -229,8 +229,8 @@ class TestCircuitBreakerIntegration:
         assert result.circuit_breaker_triggered is True
 
     @pytest.mark.asyncio
-    async def test_cb_closes_all_open_trades(self, db):
-        """When CB fires, ALL open trades should have exit decisions."""
+    async def test_cb_closes_all_losing_open_trades(self, db):
+        """When CB fires, all losing/breakeven open trades should have exit decisions."""
         config = SystemConfig()
         service = TradeMonitoringService(db, config)
 

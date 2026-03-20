@@ -150,8 +150,9 @@ class TradeMonitoringService:
             return result
 
         # =================================================================
-        # DAILY LOSS CIRCUIT BREAKER: Highest priority — close ALL trades
+        # DAILY LOSS CIRCUIT BREAKER: Highest priority — close LOSING trades
         # when combined daily P&L (realized + unrealized) exceeds limit.
+        # Profitable trades are spared (keep their own exit logic).
         # Calendar day-based, cross-ticker: includes carryover trades.
         # =================================================================
         if daily_loss_limit is not None:
@@ -172,22 +173,42 @@ class TradeMonitoringService:
             )
 
             if combined_pnl <= -daily_loss_limit:
+                # Close trades whose remaining position is underwater — trades
+                # currently in profit keep their own exit logic (stops, TPs).
+                # Note: uses remaining-position direction only; banked partial-exit
+                # profits are not considered (a trade +$1000 in partials but -$10
+                # on the remainder still closes to cut underwater exposure).
+                losing_trade_ids: set[str] = set()
+                for trade in open_trades:
+                    entry = float(trade["entry_price"])
+                    direction = trade.get("direction", "long")
+                    unrealized = (
+                        current_price - entry if direction == "long" else entry - current_price
+                    )
+                    if unrealized <= 0:
+                        losing_trade_ids.add(str(trade["id"]))
+
                 log_info(
                     f"🚨 Daily loss circuit breaker triggered: ${abs(combined_pnl):.0f} "
-                    f"combined loss (limit: ${daily_loss_limit:.0f}), closing {len(open_trades)} trades"
+                    f"combined loss (limit: ${daily_loss_limit:.0f}), "
+                    f"closing {len(losing_trade_ids)}/{len(open_trades)} losing trades"
                 )
                 result.circuit_breaker_triggered = True
                 # Log circuit breaker on each affected trade
                 cb_logger = self._trade_logger
                 for trade in open_trades:
+                    is_losing = str(trade["id"]) in losing_trade_ids
+                    status = "CLOSING" if is_losing else "SPARED (in profit)"
                     await cb_logger.log(
                         trade["id"],
-                        f"CIRCUIT BREAKER: daily loss ${abs(combined_pnl):.0f} "
+                        f"CIRCUIT BREAKER {status}: daily loss ${abs(combined_pnl):.0f} "
                         f"exceeded limit ${daily_loss_limit:.0f}",
                         current_timestamp,
                     )
-                # Close ALL open trades (including carryover) to stop all bleeding
+                # Close only losing trades — profitable trades continue with normal exits
                 for trade in open_trades:
+                    if str(trade["id"]) not in losing_trade_ids:
+                        continue
                     result.exits.append(
                         TradeExitDecision(
                             trade_id=trade["id"],
