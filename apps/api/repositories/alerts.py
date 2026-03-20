@@ -432,8 +432,9 @@ class AlertRepository(BaseRepository):
                 """
                 INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                ON CONFLICT (ticker, source, direction, price, created_at)
-                DO UPDATE SET tv_alert_message = EXCLUDED.tv_alert_message,
+                ON CONFLICT (ticker, source, direction, created_at)
+                DO UPDATE SET price = EXCLUDED.price,
+                             tv_alert_message = EXCLUDED.tv_alert_message,
                              metadata = EXCLUDED.metadata
                 RETURNING id
             """,

@@ -86,6 +86,7 @@ See: plans/backtester-event-driven.md for the full design.
 import asyncio
 import json
 import multiprocessing as mp
+from decimal import Decimal
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, time as dt_time, timedelta
 from typing import TYPE_CHECKING, Union, cast
@@ -876,6 +877,31 @@ async def _run_single_day_impl(
 
     trade_alerts: list[TradeAlertForBacktest] = list(raw_trade_alerts)
     timer.stop("load_alerts")
+
+    # Adjust trade alert prices for contract rollover offset.
+    # Trade alerts from TV are in whatever back-adjusted frame they were ingested in.
+    # Apply the cumulative offset to align with the current frame (matching zones/levels
+    # from the most recent CSV backfill, which are in TV's current frame).
+    from context.time import _load_roll_offsets, _apply_rollover_offset_to_prices
+
+    _alert_roll_offsets = await _load_roll_offsets(db_pool, trade_ticker)
+    if _alert_roll_offsets and trade_alerts:
+        alert_prices = [(a["timestamp"], float(a["price"])) for a in trade_alerts]
+        adjusted_prices = _apply_rollover_offset_to_prices(alert_prices, _alert_roll_offsets)
+        for i, alert in enumerate(trade_alerts):
+            offset_applied = adjusted_prices[i][1] - alert_prices[i][1]
+            if offset_applied == 0:
+                continue
+            alert["price"] = Decimal(str(round(adjusted_prices[i][1], 2)))
+            # Adjust metadata prices (zone boundaries, cancel price)
+            meta = alert.get("metadata")
+            if isinstance(meta, str):
+                meta = json.loads(meta)
+            if isinstance(meta, dict):
+                for key in ("zone_low", "zone_high", "cancel_pending_price"):
+                    if key in meta and meta[key] is not None:
+                        meta[key] = round(float(cast(float, meta[key])) + offset_applied, 2)
+                alert["metadata"] = meta
 
     # Skip days with no trade alerts — no trades possible, so TimeContext,
     # event loop, and price coverage analysis are all wasted work.
