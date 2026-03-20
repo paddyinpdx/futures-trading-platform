@@ -22,21 +22,6 @@ import { PriceTargetEditor } from './PriceTargetEditor'
 import { TradeLogsDialog } from './TradeLogsDialog'
 
 /** Check if an exit reason is for an FVG zone (tp:fvg_*) */
-/** Quarterly color for IBKR contract ticker: H=blue, M=green, U=amber, Z=purple */
-function contractTickerColor(contractTicker: string): string {
-  // Month code is typically the 4th character (e.g., MNQM6 → M, MESH26 → H)
-  // Find the first HMUZ character after the base ticker
-  const match = contractTicker.match(/[HMUZ]/)
-  if (!match) return 'text-muted-foreground'
-  const colors: Record<string, string> = {
-    H: 'text-blue-400',
-    M: 'text-emerald-400',
-    U: 'text-amber-400',
-    Z: 'text-purple-400',
-  }
-  return colors[match[0]] ?? 'text-muted-foreground'
-}
-
 function isZoneExit(reason: string): boolean {
   return reason?.startsWith('tp:fvg_')
 }
@@ -238,12 +223,13 @@ export function PositionCard({
         <div className='flex flex-col gap-1'>
           <CardTitle className='text-sm font-medium flex items-center gap-2'>
             {isPending && !isCancelledPending && <span className='text-yellow-500'>PENDING</span>}
-            <span>{position.ticker}</span>
-            {position.contract_ticker && (
-              <span className={contractTickerColor(position.contract_ticker)}>
-                {position.contract_ticker}
-              </span>
-            )}
+            {position.contract_ticker
+              ? (
+                <span className='text-xs px-1.5 py-0.5 rounded bg-slate-700 text-slate-200 font-semibold'>
+                  {position.contract_ticker}
+                </span>
+              )
+              : <span>{position.ticker}</span>}
             {/* Show position fraction for trades with partial exits, otherwise just quantity */}
             {!isPending && hasPartialCloses(position) && !isClosed
               ? (
