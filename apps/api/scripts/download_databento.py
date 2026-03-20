@@ -24,10 +24,13 @@ import pandas as pd
 
 DATA_DIR = Path(__file__).parent.parent / "data" / "databento"
 
-# Databento continuous front-month symbols
+# Databento continuous front-month symbols (volume-based roll)
+# .v.0 = volume-based front month: switches when new contract volume surpasses old.
+# This matches TV and IBKR roll timing (mid-week), unlike .c.0 (calendar) which
+# waits until expiry Friday. See: databento.com/docs/examples/symbology/continuous
 DATABENTO_SYMBOLS = {
-    "MES": "MES.c.0",
-    "MNQ": "MNQ.c.0",
+    "MES": "MES.v.0",
+    "MNQ": "MNQ.v.0",
 }
 
 # Specific contract: MNQM6, MESH26, MNQM2026, etc.

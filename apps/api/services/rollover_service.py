@@ -4,17 +4,21 @@ Contract Rollover Service
 Detects IBKR contract rollovers, computes offsets, and auto-adjusts
 incoming TV alert prices during the mismatch window.
 
+The rollover schedule is pre-populated in the contract_rollovers table.
+When IBKR detects a contract switch, the existing schedule row is updated
+with detected_at and the computed offset.
+
 Module-level state tracks active rollover adjustments per ticker.
 """
 
 import json
-from datetime import datetime
+from datetime import date
 from decimal import Decimal
-from typing import Optional
-from uuid import UUID
+from typing import Optional, cast
 
 from repositories.contract_rollovers import ContractRolloverRepository
 from utils.logger import log_info, log_warning
+
 
 # Per-ticker rollover adjustment state (module-level singleton)
 _active_adjustments: dict[str, "_RolloverAdjustment"] = {}
@@ -23,20 +27,16 @@ _active_adjustments: dict[str, "_RolloverAdjustment"] = {}
 class _RolloverAdjustment:
     """In-memory state for an active rollover adjustment."""
 
-    __slots__ = ("rollover_id", "ticker", "old_contract", "new_contract", "offset_points")
+    __slots__ = ("ticker", "roll_date", "offset_points")
 
     def __init__(
         self,
-        rollover_id: UUID,
         ticker: str,
-        old_contract: str,
-        new_contract: str,
+        roll_date: date,
         offset_points: Decimal,
     ):
-        self.rollover_id = rollover_id
         self.ticker = ticker
-        self.old_contract = old_contract
-        self.new_contract = new_contract
+        self.roll_date = roll_date
         self.offset_points = offset_points
 
 
@@ -57,10 +57,11 @@ async def detect_rollover(
     new_contract: str,
     old_price: Optional[float],
     new_price: Optional[float],
-) -> Optional[UUID]:
-    """Record a rollover detection and activate adjustment mode.
+) -> Optional[int]:
+    """Record a rollover detection on the pre-populated schedule row.
 
     Called from IBKRClient._qualify_and_subscribe() when localSymbol changes.
+    Finds the nearest undetected schedule row and marks it as detected.
 
     Args:
         db_pool: Database connection pool
@@ -71,7 +72,7 @@ async def detect_rollover(
         new_price: First price on new contract (may be None)
 
     Returns:
-        Rollover record UUID, or None on failure
+        Rollover row id, or None on failure
     """
     # Compute offset if both prices available
     offset: Optional[Decimal] = None
@@ -87,26 +88,32 @@ async def detect_rollover(
             f"{old_contract}→{new_contract} (old_price={old_price}, new_price={new_price})"
         )
 
+    # Find and update the nearest undetected schedule row
     repo = ContractRolloverRepository(db_pool)
-    rollover_id = await repo.insert(
-        ticker=ticker,
-        old_contract=old_contract,
-        new_contract=new_contract,
-        offset_points=offset,
-    )
+    row = await repo.get_nearest_undetected(ticker)
+
+    if not row:
+        log_warning(f"No undetected rollover schedule row found for {ticker}")
+        return None
+
+    roll_date_val = cast(date, row["roll_date"])
+
+    notes = f"{old_contract}→{new_contract}"
+    if offset is not None:
+        notes += f" offset={offset} from IBKR prices"
+
+    row_id = await repo.mark_detected(ticker, roll_date_val, offset, notes)
 
     # Activate adjustment mode if we have an offset
     if offset is not None and offset != 0:
         _active_adjustments[ticker] = _RolloverAdjustment(
-            rollover_id=rollover_id,
             ticker=ticker,
-            old_contract=old_contract,
-            new_contract=new_contract,
+            roll_date=roll_date_val,
             offset_points=offset,
         )
         log_info(f"Rollover adjustment activated: {ticker} +{offset} pts")
 
-    return rollover_id
+    return row_id
 
 
 def adjust_alert_price(ticker: str, price: float) -> tuple[float, Optional[float]]:
@@ -156,7 +163,7 @@ async def check_convergence(
         )
         # Mark convergence in DB
         repo = ContractRolloverRepository(db_pool)
-        await repo.mark_tv_converged(adj.rollover_id, datetime.now())
+        await repo.mark_tv_converged(ticker, adj.roll_date)
         # Deactivate adjustment
         del _active_adjustments[ticker]
         return True
@@ -206,6 +213,6 @@ async def adjust_open_trades(
 
 
 async def get_active_rollovers(db_pool) -> list[dict[str, object]]:
-    """Get all active (undismissed, recent) rollovers for health endpoint."""
+    """Get all active (needing attention) rollovers for health endpoint."""
     repo = ContractRolloverRepository(db_pool)
     return await repo.get_active()

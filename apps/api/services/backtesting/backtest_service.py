@@ -481,6 +481,13 @@ async def _run_backtest_impl(
         all_price_coverage: list[dict[str, JsonValue]] = []
         all_context_data: list[dict[str, JsonValue]] = []
         all_equity_metrics: dict[str, JsonValue] = {}
+        # Load rollover schedule for skipping roll dates
+        from repositories.contract_rollovers import ContractRolloverRepository
+
+        _roll_repo = ContractRolloverRepository(db_pool)
+        _roll_schedule = await _roll_repo.get_roll_schedule(run_config.position.ticker)
+        _roll_dates = {row["roll_date"] for row in _roll_schedule}
+
         for i, test_date in enumerate(dates_to_test):
             # Check cancellation between days (in-process set + DB for cross-process)
             if backtest_run_id and is_cancelled(backtest_run_id):
@@ -489,6 +496,25 @@ async def _run_backtest_impl(
             if backtest_run_id and await _check_cancelled_in_db(db_pool, backtest_run_id):
                 log_info(f"Backtest {backtest_run_id} cancelled between days (DB)")
                 break
+
+            # Skip roll dates — positions are force-closed at EOD on the day before
+            # roll_date, and no trades open until rollover is detected. This avoids
+            # phantom P&L from the price discontinuity between contracts.
+            if test_date in _roll_dates:
+                log_info(f"Backtest: skipping {test_date} (contract rollover date)")
+                continue
+
+            # Force EOD close on the day before a roll date (flatten before discontinuity)
+            _original_eod_close = params.get("close_trades_at_end_of_rth", True)
+            next_day_is_roll = any(
+                (test_date + timedelta(days=d)) in _roll_dates
+                for d in range(1, 4)
+                # Check 1-3 days ahead to handle weekends (roll Mon, prev trading day = Fri)
+            )
+            if next_day_is_roll:
+                params["close_trades_at_end_of_rth"] = True
+                if not _original_eod_close:
+                    log_info(f"Backtest: forcing EOD close on {test_date} (pre-rollover)")
 
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
@@ -500,6 +526,10 @@ async def _run_backtest_impl(
                 config,
                 is_last_day=(i == len(dates_to_test) - 1),
             )
+
+            # Restore original EOD close setting after pre-rollover override
+            if next_day_is_roll:
+                params["close_trades_at_end_of_rth"] = _original_eod_close
 
             # Stop processing further days if this day was cancelled
             if result.get("status") == "cancelled":

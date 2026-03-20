@@ -20,7 +20,7 @@ built once at construction time in __post_init__.
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 
 from domain.types import (
     ActiveZoneDict,
@@ -954,6 +954,105 @@ def compute_daily_ma_levels(
     return levels
 
 
+async def _load_roll_offsets(
+    db_pool: "asyncpg.Pool[asyncpg.Record]",
+    ticker: str,
+) -> list[tuple[date, float]]:
+    """Load the rollover schedule with offsets for a ticker.
+
+    Returns list of (roll_date, offset_points) sorted by date.
+    Only includes rows with non-null offsets.
+    Cached in module-level dict — roll schedule doesn't change during a session.
+    """
+    if ticker in _roll_offset_cache:
+        return _roll_offset_cache[ticker]
+
+    from repositories.contract_rollovers import ContractRolloverRepository
+
+    repo = ContractRolloverRepository(db_pool)
+    rows = await repo.get_roll_schedule(ticker)
+    offsets: list[tuple[date, float]] = [
+        (cast(date, row["roll_date"]), float(cast(float, row["offset_points"])))
+        for row in rows
+        if row["offset_points"] is not None
+    ]
+    _roll_offset_cache[ticker] = offsets
+    return offsets
+
+
+def _apply_rollover_offset_to_prices(
+    prices: list[tuple[datetime, float]],
+    roll_offsets: list[tuple[date, float]],
+) -> list[tuple[datetime, float]]:
+    """Adjust raw Databento prices to the current (latest) contract frame.
+
+    For each price, sums all roll offsets that occurred AFTER the price's date.
+    This brings historical raw contract prices into alignment with TV's
+    back-adjusted continuous contract (which zones/levels are stored in).
+
+    Args:
+        prices: List of (timestamp, price) tuples
+        roll_offsets: List of (roll_date, offset) sorted by date
+
+    Returns:
+        New list with adjusted prices (same timestamps)
+    """
+    if not roll_offsets or not prices:
+        return prices
+
+    # Precompute cumulative offset from each roll date forward
+    # cumulative[i] = sum of offsets from roll i onward
+    cumulative: list[tuple[date, float]] = []
+    total = sum(o for _, o in roll_offsets)
+    running = total
+    for roll_date, offset in roll_offsets:
+        cumulative.append((roll_date, running))
+        running -= offset
+    # After the last roll, offset is 0 (current contract)
+
+    def offset_for_date(d: date) -> float:
+        """Get cumulative offset for a price on date d."""
+        for roll_date, cum_offset in cumulative:
+            if d < roll_date:
+                return cum_offset
+        return 0.0  # After all rolls — current contract, no adjustment
+
+    return [(ts, price + offset_for_date(ts.date())) for ts, price in prices]
+
+
+def _apply_rollover_offset_to_daily_closes(
+    daily_closes: list[tuple[date, float]],
+    roll_offsets: list[tuple[date, float]],
+) -> list[tuple[date, float]]:
+    """Same as _apply_rollover_offset_to_prices but for (date, price) tuples."""
+    if not roll_offsets or not daily_closes:
+        return daily_closes
+
+    total = sum(o for _, o in roll_offsets)
+    cumulative: list[tuple[date, float]] = []
+    running = total
+    for roll_date, offset in roll_offsets:
+        cumulative.append((roll_date, running))
+        running -= offset
+
+    def offset_for_date(d: date) -> float:
+        for roll_date, cum_offset in cumulative:
+            if d < roll_date:
+                return cum_offset
+        return 0.0
+
+    return [(d, price + offset_for_date(d)) for d, price in daily_closes]
+
+
+# Module-level cache for roll offsets (per ticker, doesn't change during session)
+_roll_offset_cache: dict[str, list[tuple[date, float]]] = {}
+
+
+def invalidate_roll_offset_cache() -> None:
+    """Clear the roll offset cache (e.g., after a new rollover is detected)."""
+    _roll_offset_cache.clear()
+
+
 async def load_time_context(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     backtest_date: date,
@@ -968,6 +1067,11 @@ async def load_time_context(
 
     Uses PriceService for price loading (from DB).
     All data (prices, levels, zones) uses the same ticker from position.ticker.
+
+    Prices from Databento are adjusted for contract rollovers using the
+    cumulative offset from the contract_rollovers schedule. This brings
+    raw contract-specific prices into alignment with TV's back-adjusted
+    continuous contract frame (which zones/levels are stored in after CSV backfill).
 
     Args:
         db_pool: asyncpg connection pool
@@ -1022,6 +1126,15 @@ async def load_time_context(
 
     # Load daily closes (~300 cal days) for daily MA computation
     daily_closes = await _load_daily_closes(db_pool, ticker, backtest_date, tz)
+
+    # Adjust prices for contract rollovers: Databento prices are raw (unadjusted)
+    # but zones/levels from TV CSV backfill are in TV's back-adjusted frame.
+    # Apply cumulative roll offsets to bring prices into the TV frame.
+    roll_offsets = await _load_roll_offsets(db_pool, ticker)
+    if roll_offsets:
+        prices = _apply_rollover_offset_to_prices(prices, roll_offsets)
+        warmup_prices = _apply_rollover_offset_to_prices(warmup_prices, roll_offsets)
+        daily_closes = _apply_rollover_offset_to_daily_closes(daily_closes, roll_offsets)
 
     # Load levels from database
     # Use pre-computed UTC range instead of DATE(AT TIME ZONE) for index usage

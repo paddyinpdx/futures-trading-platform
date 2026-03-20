@@ -53,14 +53,17 @@ export interface SystemStatus {
 }
 
 export interface ContractRollover {
-  id: string
+  id: number
   ticker: string
-  old_contract: string
-  new_contract: string
+  roll_date: string
+  expiration_date: string
+  expiry_month: string
+  expiry_year: number
   offset_points: number | null
-  detected_at: string
+  detected_at: string | null
   tv_converged_at: string | null
   dismissed_at: string | null
+  notes: string | null
 }
 
 /** Health status for a single data category */

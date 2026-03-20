@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict wZuPpPUgRbfQVEDpOB8gWvWhnOrUONRZ8AgB6LDw5Q1ftaktfD9Knw1300PBla7
+\restrict Sl5L8TaHi064AjI7o18pBe8dcLzhXFjeDYJ47Ut384aK1HrrHzt5VAmbpFtcPSE
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -127,18 +127,43 @@ COMMENT ON COLUMN public.conditions.tv_alert_message IS 'Original TradingView al
 --
 
 CREATE TABLE public.contract_rollovers (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id integer NOT NULL,
     ticker text NOT NULL,
-    old_contract text NOT NULL,
-    new_contract text NOT NULL,
+    roll_date date NOT NULL,
+    expiration_date date NOT NULL,
+    expiry_month character(1) NOT NULL,
+    expiry_year smallint NOT NULL,
     offset_points numeric(10,2),
-    detected_at timestamp with time zone DEFAULT now() NOT NULL,
+    detected_at timestamp with time zone,
     tv_converged_at timestamp with time zone,
-    dismissed_at timestamp with time zone
+    dismissed_at timestamp with time zone,
+    notes text
 );
 
 
 ALTER TABLE public.contract_rollovers OWNER TO keryx;
+
+--
+-- Name: contract_rollovers_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
+--
+
+CREATE SEQUENCE public.contract_rollovers_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+ALTER SEQUENCE public.contract_rollovers_id_seq OWNER TO keryx;
+
+--
+-- Name: contract_rollovers_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: keryx
+--
+
+ALTER SEQUENCE public.contract_rollovers_id_seq OWNED BY public.contract_rollovers.id;
+
 
 --
 -- Name: daily_closes; Type: TABLE; Schema: public; Owner: keryx
@@ -990,6 +1015,13 @@ ALTER SEQUENCE public.zones_id_seq OWNED BY public.zones.id;
 
 
 --
+-- Name: contract_rollovers id; Type: DEFAULT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.contract_rollovers ALTER COLUMN id SET DEFAULT nextval('public.contract_rollovers_id_seq'::regclass);
+
+
+--
 -- Name: daily_closes id; Type: DEFAULT; Schema: public; Owner: keryx
 --
 
@@ -1032,6 +1064,14 @@ ALTER TABLE ONLY public.conditions
 
 ALTER TABLE ONLY public.contract_rollovers
     ADD CONSTRAINT contract_rollovers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: contract_rollovers contract_rollovers_ticker_roll_date_key; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.contract_rollovers
+    ADD CONSTRAINT contract_rollovers_ticker_roll_date_key UNIQUE (ticker, roll_date);
 
 
 --
@@ -1572,5 +1612,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict wZuPpPUgRbfQVEDpOB8gWvWhnOrUONRZ8AgB6LDw5Q1ftaktfD9Knw1300PBla7
+\unrestrict Sl5L8TaHi064AjI7o18pBe8dcLzhXFjeDYJ47Ut384aK1HrrHzt5VAmbpFtcPSE
 
