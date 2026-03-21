@@ -42,10 +42,10 @@ class CandleRepository(BaseRepository):
                     LIMIT 1
                 ) THEN 'IBKR'
                 ELSE 'DATABENTO'
-            END
+            END AS preferred_source
         """
         source_row = await self.fetchrow(source_query, ticker, target_date)
-        preferred_source = str(list(source_row.values())[0]) if source_row else "IBKR"
+        preferred_source = str(source_row["preferred_source"]) if source_row else "IBKR"
 
         query = f"""
             SELECT
