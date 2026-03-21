@@ -125,11 +125,12 @@ class ContractRolloverRepository(BaseRepository):
     async def get_roll_schedule(self, ticker: str) -> list[dict[str, object]]:
         """Get all rollovers for a ticker, ordered by date.
 
-        Used by the backtester to compute cumulative offsets for price adjustment.
+        Used by the backtester to compute cumulative offsets for price adjustment
+        and to determine blackout dates (roll + expiry).
         """
         return await self.fetch(
             """
-            SELECT roll_date, expiry_month, expiry_year, offset_points
+            SELECT roll_date, expiration_date, expiry_month, expiry_year, offset_points
             FROM contract_rollovers
             WHERE ticker = $1
             ORDER BY roll_date ASC

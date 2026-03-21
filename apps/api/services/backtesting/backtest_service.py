@@ -502,7 +502,10 @@ async def _run_backtest_impl(
 
         _roll_repo = ContractRolloverRepository(db_pool)
         _roll_schedule = await _roll_repo.get_roll_schedule(run_config.position.ticker)
-        _roll_dates = {row["roll_date"] for row in _roll_schedule}
+        _roll_dates = {cast(date, row["roll_date"]) for row in _roll_schedule}
+        _expiry_dates = {cast(date, row["expiration_date"]) for row in _roll_schedule}
+        # Skip both roll dates and expiry dates (price discontinuity on both)
+        _blackout_dates = _roll_dates | _expiry_dates
 
         for i, test_date in enumerate(dates_to_test):
             # Check cancellation between days (in-process set + DB for cross-process)
@@ -513,19 +516,18 @@ async def _run_backtest_impl(
                 log_info(f"Backtest {backtest_run_id} cancelled between days (DB)")
                 break
 
-            # Skip roll dates — positions are force-closed at EOD on the day before
-            # roll_date, and no trades open until rollover is detected. This avoids
-            # phantom P&L from the price discontinuity between contracts.
-            if test_date in _roll_dates:
-                log_info(f"Backtest: skipping {test_date} (contract rollover date)")
+            # Skip roll dates and expiry dates — price discontinuity between contracts.
+            # Positions are force-closed at EOD on the day before.
+            if test_date in _blackout_dates:
+                log_info(f"Backtest: skipping {test_date} (contract rollover/expiry)")
                 continue
 
-            # Force EOD close on the day before a roll date (flatten before discontinuity)
+            # Force EOD close on the day before a blackout date (flatten before discontinuity)
             _original_eod_close = params.get("close_trades_at_end_of_rth", True)
             next_day_is_roll = any(
-                (test_date + timedelta(days=d)) in _roll_dates
+                (test_date + timedelta(days=d)) in _blackout_dates
                 for d in range(1, 4)
-                # Check 1-3 days ahead to handle weekends (roll Mon, prev trading day = Fri)
+                # Check 1-3 days ahead to handle weekends
             )
             if next_day_is_roll:
                 params["close_trades_at_end_of_rth"] = True
