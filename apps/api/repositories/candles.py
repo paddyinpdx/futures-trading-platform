@@ -31,6 +31,22 @@ class CandleRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        # Use IBKR prices when available, fall back to Databento.
+        # Mixing sources on rollover dates creates price discontinuities.
+        source_query = """
+            SELECT CASE
+                WHEN EXISTS (
+                    SELECT 1 FROM prices
+                    WHERE ticker = $1 AND source = 'IBKR'
+                      AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+                    LIMIT 1
+                ) THEN 'IBKR'
+                ELSE 'DATABENTO'
+            END
+        """
+        source_row = await self.fetchrow(source_query, ticker, target_date)
+        preferred_source = str(list(source_row.values())[0]) if source_row else "IBKR"
+
         query = f"""
             SELECT
                 date_trunc('hour', created_at)
@@ -44,7 +60,8 @@ class CandleRepository(BaseRepository):
             FROM prices
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND source = $3
             GROUP BY 1
             ORDER BY 1
         """
-        return await self.fetch(query, ticker, target_date)
+        return await self.fetch(query, ticker, target_date, preferred_source)
