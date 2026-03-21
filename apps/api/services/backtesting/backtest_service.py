@@ -503,23 +503,34 @@ async def _run_backtest_impl(
         _roll_repo = ContractRolloverRepository(db_pool)
         _roll_schedule = await _roll_repo.get_roll_schedule(run_config.position.ticker)
 
-        # Determine where IBKR price coverage starts (no Databento .c.0 discontinuity after this)
+        # Determine where IBKR price coverage starts
         _ibkr_start_row = await db_pool.fetchval(
             "SELECT MIN(created_at::date) FROM prices WHERE ticker = $1 AND source = 'IBKR'",
             run_config.position.ticker,
         )
         _ibkr_start = cast(date, _ibkr_start_row) if _ibkr_start_row else date(9999, 1, 1)
 
-        # Always skip roll dates (offset changes for all sources).
-        # Also skip expiry dates in the Databento-only range — .c.0 data has
-        # its price discontinuity at expiry, not at roll date. Once IBKR
-        # coverage exists, expiry is safe (already on the new contract).
+        # Blackout dates (skip entirely) and force-close dates (EOD flatten).
+        #
+        # Databento-only range (.c.0): blackout roll date + expiry (price
+        # discontinuity at expiry Friday). Force-close day before each.
+        #
+        # IBKR range: no blackout needed — contract switches cleanly at Sunday
+        # session open. Force-close on the Friday before the roll Monday so
+        # no positions carry across the weekend/roll boundary.
         _blackout_dates: set[date] = set()
+        _force_close_dates: set[date] = set()
         for row in _roll_schedule:
-            _blackout_dates.add(cast(date, row["roll_date"]))
-            expiry = cast(date, row["expiration_date"])
-            if expiry < _ibkr_start:
-                _blackout_dates.add(expiry)
+            roll_dt = cast(date, row["roll_date"])
+            expiry_dt = cast(date, row["expiration_date"])
+            if roll_dt < _ibkr_start:
+                # Databento .c.0 range: blackout both roll date and expiry
+                _blackout_dates.add(roll_dt)
+                _blackout_dates.add(expiry_dt)
+            else:
+                # IBKR range: force-close Friday before roll Monday (roll_date - 3 days)
+                friday_before_roll = roll_dt - timedelta(days=3)
+                _force_close_dates.add(friday_before_roll)
 
         for i, test_date in enumerate(dates_to_test):
             # Check cancellation between days (in-process set + DB for cross-process)
@@ -536,13 +547,14 @@ async def _run_backtest_impl(
                 log_info(f"Backtest: skipping {test_date} (contract rollover/expiry)")
                 continue
 
-            # Force EOD close on the day before a blackout date (flatten before discontinuity)
+            # Force EOD close before roll boundaries:
+            # - Day before any blackout date (Databento range)
+            # - Specific force-close dates (Friday before IBKR roll Monday)
             _original_eod_close = params.get("close_trades_at_end_of_rth", True)
-            next_day_is_roll = any(
-                (test_date + timedelta(days=d)) in _blackout_dates
-                for d in range(1, 4)
-                # Check 1-3 days ahead to handle weekends
+            next_day_is_blackout = any(
+                (test_date + timedelta(days=d)) in _blackout_dates for d in range(1, 4)
             )
+            next_day_is_roll = next_day_is_blackout or test_date in _force_close_dates
             if next_day_is_roll:
                 params["close_trades_at_end_of_rth"] = True
                 if not _original_eod_close:
