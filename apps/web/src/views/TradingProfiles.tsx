@@ -1255,7 +1255,7 @@ export function TradingProfiles() {
                                   if (n === 1) {
                                     newDist = [100]
                                   } else {
-                                    newDist = [30, 70]
+                                    newDist = [70, 30]
                                   }
                                   // Preserve existing distribution if length matches
                                   if (oldDist.length === n) newDist = oldDist
@@ -1275,13 +1275,76 @@ export function TradingProfiles() {
                                 }}
                                 className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
                               />
-                              <span className='text-sm text-muted-foreground'>
-                                Distribution:
-                              </span>
-                              <span className='text-sm font-mono'>
-                                {(editedSettings.management.exit_settings.take_profit
-                                  .key_level?.distribution ?? [100]).join('/')}%
-                              </span>
+                              {(editedSettings.management.exit_settings.take_profit
+                                  .key_level?.max_targets ?? 1) >= 2
+                                ? (
+                                  <>
+                                    <span className='text-sm text-muted-foreground'>
+                                      Distribution:
+                                    </span>
+                                    <button
+                                      type='button'
+                                      onClick={() => {
+                                        const tp = editedSettings.management.exit_settings!
+                                          .take_profit!
+                                        const dist = tp.key_level?.distribution ?? [30, 70]
+                                        const newFirst = Math.max(5, dist[0] - 5)
+                                        updateManagement({
+                                          exit_settings: {
+                                            ...editedSettings.management.exit_settings,
+                                            take_profit: {
+                                              ...tp,
+                                              key_level: {
+                                                ...tp.key_level!,
+                                                distribution: [newFirst, 100 - newFirst],
+                                              },
+                                            },
+                                          },
+                                        })
+                                      }}
+                                      disabled={(editedSettings.management.exit_settings.take_profit
+                                        .key_level?.distribution?.[0] ?? 30) <= 5}
+                                      className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
+                                    >
+                                      −
+                                    </button>
+                                    <span className='text-sm font-mono min-w-[4rem] text-center'>
+                                      {(editedSettings.management.exit_settings.take_profit
+                                        .key_level?.distribution ?? [30, 70]).join('/')}%
+                                    </span>
+                                    <button
+                                      type='button'
+                                      onClick={() => {
+                                        const tp = editedSettings.management.exit_settings!
+                                          .take_profit!
+                                        const dist = tp.key_level?.distribution ?? [30, 70]
+                                        const newFirst = Math.min(95, dist[0] + 5)
+                                        updateManagement({
+                                          exit_settings: {
+                                            ...editedSettings.management.exit_settings,
+                                            take_profit: {
+                                              ...tp,
+                                              key_level: {
+                                                ...tp.key_level!,
+                                                distribution: [newFirst, 100 - newFirst],
+                                              },
+                                            },
+                                          },
+                                        })
+                                      }}
+                                      disabled={(editedSettings.management.exit_settings.take_profit
+                                        .key_level?.distribution?.[0] ?? 30) >= 95}
+                                      className='px-1.5 py-0.5 border rounded bg-background text-sm disabled:opacity-30'
+                                    >
+                                      +
+                                    </button>
+                                  </>
+                                )
+                                : (
+                                  <span className='text-sm text-muted-foreground'>
+                                    Distribution: 100%
+                                  </span>
+                                )}
                             </div>
                             <div className='flex items-center gap-2'>
                               <Label path='management.exit_settings.take_profit.key_level.min_target_spacing'>
