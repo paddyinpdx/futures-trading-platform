@@ -502,10 +502,24 @@ async def _run_backtest_impl(
 
         _roll_repo = ContractRolloverRepository(db_pool)
         _roll_schedule = await _roll_repo.get_roll_schedule(run_config.position.ticker)
-        _roll_dates = {cast(date, row["roll_date"]) for row in _roll_schedule}
-        _expiry_dates = {cast(date, row["expiration_date"]) for row in _roll_schedule}
-        # Skip both roll dates and expiry dates (price discontinuity on both)
-        _blackout_dates = _roll_dates | _expiry_dates
+
+        # Determine where IBKR price coverage starts (no Databento .c.0 discontinuity after this)
+        _ibkr_start_row = await db_pool.fetchval(
+            "SELECT MIN(created_at::date) FROM prices WHERE ticker = $1 AND source = 'IBKR'",
+            run_config.position.ticker,
+        )
+        _ibkr_start = cast(date, _ibkr_start_row) if _ibkr_start_row else date(9999, 1, 1)
+
+        # Always skip roll dates (offset changes for all sources).
+        # Also skip expiry dates in the Databento-only range — .c.0 data has
+        # its price discontinuity at expiry, not at roll date. Once IBKR
+        # coverage exists, expiry is safe (already on the new contract).
+        _blackout_dates: set[date] = set()
+        for row in _roll_schedule:
+            _blackout_dates.add(cast(date, row["roll_date"]))
+            expiry = cast(date, row["expiration_date"])
+            if expiry < _ibkr_start:
+                _blackout_dates.add(expiry)
 
         for i, test_date in enumerate(dates_to_test):
             # Check cancellation between days (in-process set + DB for cross-process)
