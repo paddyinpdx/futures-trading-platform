@@ -957,6 +957,34 @@ async def commit_csv_upload(
         for d in affected_dates:
             invalidate_cache_for_date(ticker, d)
 
+    # Record backfill history for backtest alignment validation
+    from repositories.backfill_history import BackfillHistoryRepository
+
+    backfill_repo = BackfillHistoryRepository(repos.db)
+    for row_type, rows in parsed_rows_by_type.items():
+        if not rows:
+            continue
+        type_tickers: set[str] = {str(r["ticker"]) for r in rows if r.get("ticker")}
+        type_sources: set[str] = {str(r.get("source", row_type)) for r in rows if r.get("source")}
+        type_timestamps = [r["created_at"] for r in rows]
+        min_date = min(type_timestamps).date()
+        max_date = max(type_timestamps).date()
+        # Record one entry per ticker × source
+        for t in type_tickers:
+            for s in type_sources:
+                source_rows = [r for r in rows if r.get("ticker") == t and r.get("source") == s]
+                if source_rows:
+                    await backfill_repo.record(
+                        ticker=t,
+                        source=s,
+                        data_range_start=min_date,
+                        data_range_end=max_date,
+                        row_count=len(source_rows),
+                    )
+        log_info(
+            f"Recorded backfill history: {row_type} for {type_tickers} ({min_date} to {max_date})"
+        )
+
     # Report detected types in data_type field
     detected_types = list(parsed_rows_by_type.keys())
     type_summary = data_type if data_type != "auto" else f"auto ({', '.join(detected_types)})"

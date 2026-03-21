@@ -477,6 +477,21 @@ async def _run_backtest_impl(
     run_start_time = time.perf_counter()
 
     try:
+        # Validate backfill data alignment before running
+        from services.backtesting.backfill_validator import validate_backfill_for_backtest
+
+        backfill_warnings = await validate_backfill_for_backtest(
+            db_pool,
+            run_config.position.ticker,
+            run_config.date_start,
+            run_config.date_end,
+        )
+        if backfill_warnings:
+            log_warning(
+                f"Backfill warnings for backtest {run_config.date_start} to {run_config.date_end}: "
+                f"{'; '.join(backfill_warnings)}"
+            )
+
         # Run each date
         dates_processed = []
         all_price_coverage: list[dict[str, JsonValue]] = []
@@ -737,13 +752,16 @@ async def _run_backtest_impl(
                 metrics.pop("final_pnl", None)
 
         # Return results with inline summary stats (computed from cache before flush)
-        return {
+        final: dict[str, JsonValue] = {
             "status": "completed",
             "summary": cast(JsonValue, summary),
             "price_coverage": cast(JsonValue, all_price_coverage),
             "context_data": cast(JsonValue, all_context_data) if all_context_data else None,
             "equity_metrics": cast(JsonValue, all_equity_metrics) if all_equity_metrics else None,
         }
+        if backfill_warnings:
+            final["backfill_warnings"] = cast(JsonValue, backfill_warnings)
+        return final
     finally:
         # Flush trades/quals to DB (uses COPY protocol for speed), then clean up
         from repositories.trades import flush_backtest_trades
