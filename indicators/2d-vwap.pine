@@ -112,7 +112,9 @@ if not na(vwapLabel) and not na(vwap2d)
 // ============================================================================
 // KERYX CSV BACKFILL (any timeframe)
 // ============================================================================
-if barstate.isconfirmed and not na(vwap2d) and vwap2d > 0
+// Log every other bar (~10m on 5m chart) to extend CSV history depth.
+// Live alerts (below) still fire every 5m bar.
+if barstate.isconfirmed and (bar_index % 2 == 0) and not na(vwap2d) and vwap2d > 0
     pb_utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "2DVW", "2D", vwap2d, "2-Day VWAP")
 
 // ============================================================================
