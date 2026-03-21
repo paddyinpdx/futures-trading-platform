@@ -39,3 +39,6 @@ scripts/backtesting/*.json
 
 # Vitest HTML report artifacts
 apps/web/html/
+
+# Trade analysis charts
+tmp/trade-charts/
