@@ -19,7 +19,7 @@ TRADE_ALERT_SOURCES = {"REV", "REVM", "FVGREV"}
 CONTEXT_ALERT_SOURCES = {
     "KDL",  # Key Daily Levels
     "VPL",  # Volume Profile Levels (POC, VAH, VAL)
-    "FVGNEW",  # FVG new zone confirmed
+    "FVGNEW",  # FVG new zone confirmed (fires mid-bar)
     "FVGFILL",  # FVG fill notification
     "SUP",  # S/R consolidation zone (support - breakout up)
     "RES",  # S/R consolidation zone (resistance - breakout down)
