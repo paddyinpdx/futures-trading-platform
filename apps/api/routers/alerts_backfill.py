@@ -85,13 +85,21 @@ async def _backfill_zone_health(repos: Repositories, tickers: set[str]) -> tuple
             )
             continue
 
-        # Resample to 5-minute bar closes
-        bars: dict[int, float] = {}
+        # Resample to 5-minute OHLC bars (not just close)
+        # Using only close missed fast traversals where price spiked through
+        # a zone boundary on a wick but closed back inside.
+        bars_ohlc: dict[int, list[float]] = {}  # bucket → [open, high, low, close]
         for ts, price in price_tuples:
             epoch = int(ts.timestamp())
             bucket = epoch - (epoch % _BAR_INTERVAL)
-            bars[bucket] = price
-        sorted_bars = sorted(bars.items())
+            if bucket not in bars_ohlc:
+                bars_ohlc[bucket] = [price, price, price, price]
+            else:
+                bar = bars_ohlc[bucket]
+                bar[1] = max(bar[1], price)  # high
+                bar[2] = min(bar[2], price)  # low
+                bar[3] = price  # close
+        sorted_bars = sorted(bars_ohlc.items())
         bar_buckets = [b for b, _ in sorted_bars]
 
         log_info(
@@ -121,23 +129,27 @@ async def _backfill_zone_health(repos: Repositories, tickers: set[str]) -> tuple
             start_idx = bisect.bisect_left(bar_buckets, zone_bucket)
 
             killed = False
-            for _bucket, close in sorted_bars[start_idx:]:
-                # Fast traversal check
+            for _bucket, ohlc in sorted_bars[start_idx:]:
+                bar_high = ohlc[1]
+                bar_low = ohlc[2]
+                bar_close = ohlc[3]
+
+                # Fast traversal check using high/low (matches TV indicator logic)
                 if direction in ("supply", "resistance"):
-                    if close > top + buffer:
+                    if bar_high > top + buffer:
                         current_hp = 0.0
                         killed = True
                         break
                 else:
-                    if close < bottom - buffer:
+                    if bar_low < bottom - buffer:
                         current_hp = 0.0
                         killed = True
                         break
 
-                # Bar damage if inside zone
-                if bottom <= close <= top:
-                    dist_from_top = top - close
-                    dist_from_bottom = close - bottom
+                # Bar damage if close is inside zone
+                if bottom <= bar_close <= top:
+                    dist_from_top = top - bar_close
+                    dist_from_bottom = bar_close - bottom
                     penetration = min(dist_from_top, dist_from_bottom)
                     damage = (penetration / depth) * 100
                     current_hp = max(0.0, current_hp - damage)
