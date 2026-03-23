@@ -46,6 +46,7 @@ from domain.types import (
     TighterStopSettingsDict,
     TargetDict,
     TickerPriceInfoDict,
+    parse_tp_order_ids,
     TradeActionResultDict,
     TradeAlertWithQualification,
     TradeCreateInput,
@@ -794,6 +795,82 @@ class TradeService:
             )
 
         return result
+
+    async def handle_tp_fill(
+        self, trade_id: UUID, fill_price: float, order_id: str, quantity: int
+    ) -> None:
+        """
+        Handle a TP limit order fill from IBKR.
+
+        Called by IBKRExecutionService when a TP limit order is fully filled.
+        Executes partial_close_trade and adjusts the stop order quantity.
+        """
+        trade = await self.trade_repo.get_trade_by_id(trade_id)
+        if not trade or trade.get("status") != "open":
+            log_warning(
+                f"handle_tp_fill: trade {trade_id} not open "
+                f"(status={trade.get('status') if trade else 'not found'})"
+            )
+            return
+
+        # Resolve which target this fill is for
+        tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
+        tp_meta = tp_oids.get(order_id)
+        level = tp_meta["level"] if tp_meta else "unknown"
+        exit_reason = f"tp:{level}"
+
+        # Execute partial close
+        partial_result = await self.partial_close_trade(
+            trade_id=trade_id,
+            quantity=quantity,
+            exit_price=fill_price,
+            exit_reason=exit_reason,
+            level_tvid=None,
+        )
+
+        # Remove the filled TP order from tracking
+        await self.trade_repo.remove_tp_order_id(trade_id, order_id)
+
+        # Modify stop order quantity to match remaining
+        remaining = partial_result["remaining_quantity"]
+        if remaining > 0 and self._ibkr:
+            stop_oid = trade.get("stop_order_id")
+            if stop_oid:
+                # Re-read for current stop price
+                fresh_trade = await self.trade_repo.get_trade_by_id(trade_id)
+                if fresh_trade:
+                    es_raw = fresh_trade.get("exit_settings")
+                    if isinstance(es_raw, str):
+                        es_raw = json.loads(es_raw)
+                    if isinstance(es_raw, dict):
+                        es_typed = cast(ExitSettingsDict, es_raw)
+                        sl = es_typed.get("stop_loss")
+                        stop_price = sl.get("price") if isinstance(sl, dict) else None
+                        if stop_price is not None:
+                            await self._trade_logger.modify_broker_stop(
+                                self._ibkr,
+                                trade_id,
+                                int(stop_oid),
+                                float(stop_price),
+                                "tp fill",
+                                new_quantity=remaining,
+                            )
+
+        # Publish partial close event
+        event = TradePartialCloseEvent(
+            trade_id=str(trade_id),
+            ticker=str(trade.get("contract_ticker") or trade.get("ticker", "")),
+            direction=trade.get("direction", ""),
+            quantity=quantity,
+            remaining_quantity=remaining,
+            exit_price=fill_price,
+            exit_reason=exit_reason,
+            pnl_points=partial_result["pnl_points"],
+            pnl_dollars=partial_result["pnl_dollars"],
+            timestamp=datetime.now(pytz.UTC),
+            time_context=None,
+        )
+        await get_event_bus().publish("TradePartialCloseEvent", event)
 
     async def _execute_close(
         self,
@@ -1698,6 +1775,21 @@ class TradeService:
                                     await self.trade_repo.update_trade_targets(
                                         trade["id"], targets_list
                                     )
+                                    # Log corrected targets
+                                    level_targets = [
+                                        t
+                                        for t in targets_list
+                                        if isinstance(t, dict)
+                                        and t.get("origin") == "auto"
+                                        and t.get("level") != "remainder"
+                                    ]
+                                    for i, lt in enumerate(level_targets, 1):
+                                        lp = lt.get("level_price")
+                                        price_str = f" (${lp:.2f})" if lp else ""
+                                        await logger.log(
+                                            trade["id"],
+                                            f"TARGET {i} CORRECTED: {lt['level']} @ {lt['points']:.1f} pts{price_str}, qty={lt.get('quantity', '?')}",
+                                        )
 
                     # NOTE: Do NOT append to `updated` here. This trade is still open —
                     # only its entry price was corrected. Callers treat `updated` as
@@ -2380,7 +2472,7 @@ class TradeService:
             stop_price_for_broker = (
                 sl_for_broker.get("price") if isinstance(sl_for_broker, dict) else None
             )
-            entry_oid, stop_oid = await self._place_broker_orders_for_trade(
+            entry_oid, stop_oid, _tp_oids = await self._place_broker_orders_for_trade(
                 trade, stop_price_for_broker
             )
             if entry_oid is None:
@@ -2488,9 +2580,10 @@ class TradeService:
                 if t.get("origin") == "auto" and t.get("level") != "remainder"
             ]
             for i, lt in enumerate(level_targets, 1):
+                price_str = f" (${lt['level_price']:.2f})" if lt.get("level_price") else ""
                 await logger.log(
                     trade["id"],
-                    f"TARGET {i}: {lt['level']} @ {lt['points']:.1f} pts, qty={lt['quantity']}",
+                    f"TARGET {i}: {lt['level']} @ {lt['points']:.1f} pts{price_str}, qty={lt['quantity']}",
                     context_time,
                 )
 
@@ -2538,19 +2631,19 @@ class TradeService:
         self,
         trade: TradeRow,
         stop_price: Optional[float],
-    ) -> tuple[Optional[int], Optional[int]]:
+    ) -> tuple[Optional[int], Optional[int], dict[str, object]]:
         """
-        Place entry market order + stop order for a live trade.
+        Place entry market order + stop order + TP limit orders for a live trade.
 
         Called from _create_trade() and trigger_pending_orders() when
         IBKR is connected.
 
         Returns:
-            (entry_order_id, stop_order_id) — either may be None on failure
+            (entry_order_id, stop_order_id, tp_order_ids) — any may be None/empty on failure
         """
         if not self._ibkr or not self._ibkr.is_connected():
             log_warning("Cannot place broker orders: IBKR not connected")
-            return None, None
+            return None, None, {}
 
         ticker = trade["ticker"]
         direction = trade["direction"]
@@ -2573,7 +2666,7 @@ class TradeService:
             await logger.log_broker_error(
                 trade_id, "entry order", "place_market_order returned None"
             )
-            return None, None
+            return None, None, {}
 
         await logger.log_broker_entry_order(trade_id, entry_action, quantity, entry_order_id)
 
@@ -2610,7 +2703,53 @@ class TradeService:
                     trade_id, stop_action, quantity, stop_price, stop_order_id
                 )
 
-        return entry_order_id, stop_order_id
+        # Place TP limit orders for each resolved target
+        tp_order_ids: dict[str, object] = {}
+        exit_raw = trade.get("exit_settings")
+        if isinstance(exit_raw, str):
+            exit_raw = json.loads(exit_raw)
+        if isinstance(exit_raw, dict):
+            es_typed = cast(ExitSettingsDict, exit_raw)
+            targets_list = es_typed.get("targets", [])
+            if isinstance(targets_list, list):
+                tp_action = "SELL" if direction in ("bullish", "long") else "BUY"
+                for i, t in enumerate(targets_list):
+                    if not isinstance(t, dict):
+                        continue
+                    target: TargetDict = t
+                    level_price = target.get("level_price")
+                    t_qty = target.get("quantity", 0)
+                    # Skip remainder targets (qty=0) and filled targets
+                    if not level_price or not t_qty or target.get("status") == "filled":
+                        continue
+                    tp_oid = await self._ibkr.place_limit_order(
+                        ticker, tp_action, int(t_qty), float(level_price)
+                    )
+                    if tp_oid is not None:
+                        tp_order_ids[str(tp_oid)] = {
+                            "target_index": i,
+                            "level": target.get("level", ""),
+                            "quantity": int(t_qty),
+                        }
+                        target["order_id"] = str(tp_oid)
+                        await logger.log(
+                            trade_id,
+                            f"BROKER TP ORDER: {tp_action} {t_qty} @ ${float(level_price):.2f} "
+                            f"(orderId={tp_oid}) — {target.get('level', '')}",
+                        )
+                    else:
+                        await logger.log_broker_error(
+                            trade_id,
+                            f"tp limit order ({target.get('level', '')})",
+                            "place_limit_order returned None",
+                        )
+
+                # Persist updated targets with order_ids
+                if tp_order_ids:
+                    await self.trade_repo.update_trade_targets(trade_id, targets_list)
+                    await self.trade_repo.update_tp_order_ids(trade_id, tp_order_ids)
+
+        return entry_order_id, stop_order_id, tp_order_ids
 
     async def _cancel_broker_orders_for_trade(self, trade: TradeRow) -> bool:
         """
@@ -2642,6 +2781,15 @@ class TradeService:
             else:
                 log_warning(f"Failed to cancel stop order {stop_oid} for trade {trade_id}")
                 await logger.log_broker_error(trade_id, "cancel stop", f"orderId={stop_oid}")
+
+        # Cancel TP limit orders
+        tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
+        for tp_oid in tp_oids:
+            tp_cancelled = await self._ibkr.cancel_order(int(tp_oid))
+            if tp_cancelled:
+                await logger.log(trade_id, f"BROKER TP CANCELLED: orderId={tp_oid}")
+            else:
+                log_warning(f"Failed to cancel TP order {tp_oid} for trade {trade_id}")
 
         # Place exit market order (opposite action to entry)
         exit_action = "SELL" if direction in ("bullish", "long") else "BUY"

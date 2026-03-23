@@ -14,7 +14,7 @@ from uuid import UUID
 from ib_async import CommissionReport, Fill
 from ib_async import Trade as IBTrade
 
-from domain.types import TradeExecutionIBKRInput
+from domain.types import TradeExecutionIBKRInput, parse_tp_order_ids
 from repositories.base import DbConnection
 from repositories.trade_executions_ibkr import TradeExecutionIBKRRepository
 from repositories.trades import TradeRepository
@@ -24,6 +24,8 @@ from utils.logger import log_debug, log_error, log_info
 
 # Callback type for finalize_close(trade_id, fill_price) -> Optional[TradeRow]
 FinalizeCallback = Callable[[UUID, float], Awaitable[object]]
+# Callback type for TP limit fill: (trade_id, fill_price, order_id, quantity) -> None
+TpFillCallback = Callable[[UUID, float, str, int], Awaitable[object]]
 
 # Reverse map: IB symbol → Keryx ticker
 _IB_TO_KERYX: dict[str, str] = {"MES": "MES", "MNQ": "MNQ"}
@@ -37,10 +39,15 @@ class IBKRExecutionService:
         self._exec_repo = TradeExecutionIBKRRepository(db)
         self._trade_repo = TradeRepository(db)
         self._finalize_callback: Optional[FinalizeCallback] = None
+        self._tp_fill_callback: Optional[TpFillCallback] = None
 
     def set_finalize_callback(self, callback: FinalizeCallback) -> None:
         """Set callback for finalizing trades after IBKR fill confirmation."""
         self._finalize_callback = callback
+
+    def set_tp_fill_callback(self, callback: TpFillCallback) -> None:
+        """Set callback for handling TP limit order fills (partial closes)."""
+        self._tp_fill_callback = callback
 
     def on_fill(self, fill: Fill, *, from_sync: bool = False) -> None:
         """
@@ -196,6 +203,30 @@ class IBKRExecutionService:
 
             # Skip entry orders — not an exit fill
             if order_id_str == trade.get("entry_order_id"):
+                return
+
+            # Check if this is a TP limit order fill
+            tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
+            is_tp = order_id_str in tp_oids
+
+            if is_tp and self._tp_fill_callback:
+                tp_meta = tp_oids[order_id_str]
+                tp_qty = tp_meta["quantity"]
+                if cum_qty >= tp_qty and tp_qty > 0:
+                    # Compute VWAP from stored fills, fall back to avg/fill price
+                    tp_vwap_computed = await self._compute_order_vwap(order_id, trade_id=trade_id)
+                    tp_vwap = tp_vwap_computed or (avg_price if avg_price > 0 else fill_price)
+                    log_info(
+                        f"TP limit fill for trade {trade_id}: "
+                        f"orderId={order_id}, level={tp_meta.get('level')}, "
+                        f"qty={tp_qty}, price=${tp_vwap:.2f}"
+                    )
+                    await self._tp_fill_callback(trade_id, tp_vwap, order_id_str, tp_qty)
+                else:
+                    log_info(
+                        f"Partial TP fill for trade {trade_id}: "
+                        f"cumQty={cum_qty}/{tp_qty} (orderId={order_id})"
+                    )
                 return
 
             # Reconcile stop order fills (slippage) and exit order fills

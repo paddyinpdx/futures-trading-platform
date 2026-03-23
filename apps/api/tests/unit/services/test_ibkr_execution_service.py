@@ -76,6 +76,7 @@ def make_trade_row(
         "pnl_points": pnl_points,
         "quantity": quantity,
         "remaining_quantity": remaining_quantity,
+        "tp_order_ids": {},
     }
 
 

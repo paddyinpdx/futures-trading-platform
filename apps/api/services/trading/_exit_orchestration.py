@@ -230,6 +230,10 @@ def evaluate_trade(
             if remaining_qty <= 0:
                 break
 
+            # Skip targets managed by IBKR limit orders
+            if tp_target.order_id:
+                continue
+
             tp_result = check_take_profit(
                 take_profit_points=tp_target.points,
                 current_price=current_price,

@@ -24,6 +24,7 @@ from ib_async import (
     ExecutionFilter,
     Fill,
     IB,
+    LimitOrder,
     MarketOrder,
     StopOrder,
     Ticker,
@@ -287,6 +288,91 @@ class IBKRClient:
                 f"Failed to place stop order {action} {quantity} {ticker} @ ${stop_price:.2f}: {e}"
             )
             return None
+
+    async def place_limit_order(
+        self, ticker: str, action: str, quantity: int, limit_price: float
+    ) -> Optional[int]:
+        """
+        Place a limit order (used for TP targets).
+
+        Args:
+            ticker: Internal ticker (e.g., "MES")
+            action: "BUY" or "SELL"
+            quantity: Number of contracts
+            limit_price: Limit price
+
+        Returns:
+            IBKR order ID, or None on failure
+        """
+        if not self.is_connected():
+            log_warning(f"Cannot place limit order: not connected (ticker={ticker})")
+            return None
+
+        contract = self._qualified_contracts.get(ticker)
+        if not contract:
+            log_error(f"No qualified contract for {ticker}")
+            return None
+
+        from utils.instruments import round_price_for_ticker
+
+        limit_price = round_price_for_ticker(limit_price, ticker)
+        try:
+            order = LimitOrder(action, quantity, limit_price)
+            ib_trade = self._ib.placeOrder(contract, order)
+            order_id: int = ib_trade.order.orderId
+            self._orders[order_id] = ib_trade
+            log_info(
+                f"IBKR limit order placed: {action} {quantity} {ticker} "
+                f"@ ${limit_price:.2f} (orderId={order_id})"
+            )
+            return order_id
+        except Exception as e:  # noqa: BLE001 - IBKR order placement
+            log_error(
+                f"Failed to place limit order {action} {quantity} {ticker} @ ${limit_price:.2f}: {e}"
+            )
+            return None
+
+    async def modify_limit_order(
+        self, order_id: int, new_limit_price: float, new_quantity: Optional[int] = None
+    ) -> bool:
+        """
+        Modify an existing limit order's price and/or quantity.
+
+        Args:
+            order_id: IBKR order ID of the limit order
+            new_limit_price: New limit price
+            new_quantity: New quantity (if None, keeps existing)
+
+        Returns:
+            True if modification submitted successfully, False on failure
+        """
+        if not self.is_connected():
+            log_warning(f"Cannot modify limit order: not connected (orderId={order_id})")
+            return False
+
+        ib_trade = self._orders.get(order_id)
+        if not ib_trade:
+            log_error(f"Order {order_id} not found in tracked orders")
+            return False
+
+        from utils.instruments import round_to_tick
+
+        new_limit_price = round_to_tick(new_limit_price, 0.25)
+        try:
+            order = ib_trade.order
+            order.lmtPrice = new_limit_price
+            if new_quantity is not None:
+                order.totalQuantity = new_quantity
+            self._ib.placeOrder(ib_trade.contract, order)
+            log_info(
+                f"IBKR limit order modified: orderId={order_id} "
+                f"→ limit=${new_limit_price:.2f}"
+                f"{f', qty={new_quantity}' if new_quantity is not None else ''}"
+            )
+            return True
+        except Exception as e:  # noqa: BLE001 - IBKR order modification
+            log_error(f"Failed to modify limit order {order_id}: {e}")
+            return False
 
     async def modify_stop_order(
         self, order_id: int, new_stop_price: float, new_quantity: Optional[int] = None

@@ -151,6 +151,7 @@ class TradeRow(TypedDict, total=False):
     initial_quantity: int
     # Exit order tracking
     exit_order_ids: list[str]
+    tp_order_ids: JsonValue  # JSONB: {order_id: {target_index, level, quantity}}
 
 
 class TradeRowWithContext(TradeRow):
@@ -1189,6 +1190,25 @@ class TakeProfitSettingsDict(TypedDict, total=False):
     remainder: Optional[RemainderSettingsDict]
 
 
+class TpOrderMetaDict(TypedDict):
+    """Metadata for a single IBKR TP limit order in tp_order_ids JSONB."""
+
+    target_index: int
+    level: str
+    quantity: int
+
+
+def parse_tp_order_ids(raw: object) -> dict[str, TpOrderMetaDict]:
+    """Parse tp_order_ids from DB (may be JSON string, dict, or None)."""
+    import json as _json
+
+    if isinstance(raw, str):
+        raw = _json.loads(raw)
+    if isinstance(raw, dict):
+        return raw
+    return {}
+
+
 class TargetDict(TypedDict, total=False):
     """Single take-profit target in the unified targets[] list.
 
@@ -1203,6 +1223,7 @@ class TargetDict(TypedDict, total=False):
     level_price: NotRequired[float]  # Absolute price of the structural level (auto only)
     level_updated_at: NotRequired[str]  # ISO timestamp when VWAP level last updated
     tvid: NotRequired[str]  # 6-digit TVID from zone's TradingView alert (FVG targets only)
+    order_id: NotRequired[str]  # IBKR limit order ID managing this target
 
 
 class ExitSettingsDict(TypedDict, total=False):

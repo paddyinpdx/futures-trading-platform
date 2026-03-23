@@ -769,6 +769,137 @@ class TestFindByOrderId:
         assert str(trade["id"]) == open_id
 
 
+class TestFindByTpOrderId:
+    """Tests for find_by_order_id() matching on tp_order_ids JSONB keys."""
+
+    @pytest.mark.asyncio
+    async def test_finds_trade_by_tp_order_id(self, db):
+        """find_by_order_id matches on tp_order_ids JSONB key."""
+        trade_id_str = await insert_test_trade(db, entry_order_id="100")
+        repo = TradeRepository(db)
+        trade_uuid = UUID(trade_id_str)
+
+        # Set tp_order_ids
+        await repo.update_tp_order_ids(
+            trade_uuid,
+            {"200": {"target_index": 0, "level": "prior_rth_low", "quantity": 2}},
+        )
+
+        trade = await repo.find_by_order_id("200")
+        assert trade is not None
+        assert str(trade["id"]) == trade_id_str
+
+    @pytest.mark.asyncio
+    async def test_does_not_match_tp_order_value_fields(self, db):
+        """find_by_order_id only matches JSONB keys, not values inside the metadata."""
+        trade_id_str = await insert_test_trade(db, entry_order_id="100")
+        repo = TradeRepository(db)
+        trade_uuid = UUID(trade_id_str)
+
+        await repo.update_tp_order_ids(
+            trade_uuid,
+            {"200": {"target_index": 0, "level": "prior_rth_low", "quantity": 2}},
+        )
+
+        # "prior_rth_low" is a value, not a key — should not match
+        trade = await repo.find_by_order_id("prior_rth_low")
+        assert trade is None
+
+    @pytest.mark.asyncio
+    async def test_finds_among_multiple_tp_orders(self, db):
+        """find_by_order_id matches any of multiple tp_order_ids keys."""
+        trade_id_str = await insert_test_trade(db, entry_order_id="100")
+        repo = TradeRepository(db)
+        trade_uuid = UUID(trade_id_str)
+
+        await repo.update_tp_order_ids(
+            trade_uuid,
+            {
+                "200": {"level": "POC", "quantity": 2},
+                "201": {"level": "D21EMA", "quantity": 1},
+            },
+        )
+
+        trade1 = await repo.find_by_order_id("200")
+        assert trade1 is not None
+        assert str(trade1["id"]) == trade_id_str
+
+        trade2 = await repo.find_by_order_id("201")
+        assert trade2 is not None
+        assert str(trade2["id"]) == trade_id_str
+
+
+class TestTpOrderIdsCrud:
+    """Tests for update_tp_order_ids() and remove_tp_order_id()."""
+
+    @pytest.mark.asyncio
+    async def test_update_tp_order_ids(self, db):
+        """update_tp_order_ids persists JSONB correctly."""
+        trade_id_str = await insert_test_trade(db)
+        repo = TradeRepository(db)
+        trade_uuid = UUID(trade_id_str)
+
+        tp_ids = {"200": {"level": "POC", "quantity": 2}, "201": {"level": "D21EMA", "quantity": 1}}
+        await repo.update_tp_order_ids(trade_uuid, tp_ids)
+
+        row = await db.fetchrow("SELECT tp_order_ids FROM trades WHERE id = $1", trade_uuid)
+        import json
+
+        stored = (
+            json.loads(row["tp_order_ids"])
+            if isinstance(row["tp_order_ids"], str)
+            else row["tp_order_ids"]
+        )
+        assert stored["200"]["level"] == "POC"
+        assert stored["200"]["quantity"] == 2
+        assert stored["201"]["level"] == "D21EMA"
+
+    @pytest.mark.asyncio
+    async def test_remove_tp_order_id(self, db):
+        """remove_tp_order_id removes a single key from the JSONB."""
+        trade_id_str = await insert_test_trade(db)
+        repo = TradeRepository(db)
+        trade_uuid = UUID(trade_id_str)
+
+        tp_ids = {"200": {"level": "POC", "quantity": 2}, "201": {"level": "D21EMA", "quantity": 1}}
+        await repo.update_tp_order_ids(trade_uuid, tp_ids)
+
+        # Remove one
+        await repo.remove_tp_order_id(trade_uuid, "200")
+
+        row = await db.fetchrow("SELECT tp_order_ids FROM trades WHERE id = $1", trade_uuid)
+        import json
+
+        stored = (
+            json.loads(row["tp_order_ids"])
+            if isinstance(row["tp_order_ids"], str)
+            else row["tp_order_ids"]
+        )
+        assert "200" not in stored
+        assert "201" in stored
+        assert stored["201"]["level"] == "D21EMA"
+
+    @pytest.mark.asyncio
+    async def test_remove_last_tp_order_id(self, db):
+        """Removing the last tp_order_id leaves an empty object."""
+        trade_id_str = await insert_test_trade(db)
+        repo = TradeRepository(db)
+        trade_uuid = UUID(trade_id_str)
+
+        await repo.update_tp_order_ids(trade_uuid, {"200": {"level": "POC", "quantity": 1}})
+        await repo.remove_tp_order_id(trade_uuid, "200")
+
+        row = await db.fetchrow("SELECT tp_order_ids FROM trades WHERE id = $1", trade_uuid)
+        import json
+
+        stored = (
+            json.loads(row["tp_order_ids"])
+            if isinstance(row["tp_order_ids"], str)
+            else row["tp_order_ids"]
+        )
+        assert stored == {}
+
+
 class TestAppendExitOrderId:
     """Tests for TradeRepository.append_exit_order_id()."""
 

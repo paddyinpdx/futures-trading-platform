@@ -135,6 +135,13 @@ class DynamicLevelSubscriber:
                 f"DynamicLevel: updated {event.level_name} target on trade "
                 f"{str(trade_id)[:8]} → {event.new_price:.2f}"
             )
+            # Modify IBKR limit orders for changed targets
+            if trading_engine._ibkr and trade.get("entry_order_id"):
+                for t in targets:
+                    oid = t.get("order_id")
+                    lp = t.get("level_price")
+                    if oid and lp and t.get("level") == event.level_name:
+                        await trading_engine._ibkr.modify_limit_order(int(oid), float(lp))
 
         if stop_changed:
             await trading_engine.trade_repo.update_trade_stop_price(

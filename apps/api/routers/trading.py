@@ -21,6 +21,7 @@ from domain.types import (
     TargetDict,
     TradeRow,
     TradeRowWithContext,
+    parse_tp_order_ids,
 )
 from repositories import Repositories
 from constants.market import PT_TZ
@@ -833,7 +834,10 @@ async def cancel_pending_trade(
     summary="Update Take Profit",
 )
 async def update_trade_price_profit_target(
-    trade_id: str, body: PriceProfitTargetUpdate, repos: Repositories = Depends(get_repositories)
+    trade_id: str,
+    body: PriceProfitTargetUpdate,
+    repos: Repositories = Depends(get_repositories),
+    engine=Depends(get_trading_engine),
 ) -> TradeUpdateResponse:
     """
     Update profit targets using unified targets[].
@@ -929,6 +933,24 @@ async def update_trade_price_profit_target(
         )
 
     updated = await repos.trades.update_trade_targets(trade_uuid, merged)
+
+    # Update IBKR TP limit orders: cancel removed auto targets, keep remaining
+    if engine and engine._ibkr and trade.get("entry_order_id"):
+        tp_oids = parse_tp_order_ids(trade.get("tp_order_ids"))
+        if tp_oids:
+            # Find which auto target levels survived the merge
+            surviving_levels = {
+                t.get("level") for t in merged if isinstance(t, dict) and t.get("origin") == "auto"
+            }
+            new_tp_order_ids = dict(tp_oids)
+            for oid, meta in tp_oids.items():
+                level = meta.get("level") if isinstance(meta, dict) else None
+                if level not in surviving_levels:
+                    await engine._ibkr.cancel_order(int(oid))
+                    del new_tp_order_ids[oid]
+                    log_info(f"Cancelled TP order {oid} ({level}) — target removed by edit")
+            if new_tp_order_ids != tp_oids:
+                await repos.trades.update_tp_order_ids(trade_uuid, new_tp_order_ids)
 
     # Log the manual edit to trade_logs
     logger = TradeLogger(repos)

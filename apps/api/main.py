@@ -208,6 +208,8 @@ async def get_db_pool():
                     ibkr_client.set_commission_callback(ibkr_execution_service.on_commission)
                     # Wire finalize callback: fill confirmation → trade close
                     ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
+                    # Wire TP fill callback: limit order fill → partial close
+                    ibkr_execution_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
                     log_info("IBKR execution service initialized")
 
                     # Wire rollover detection callback

@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from collections.abc import Mapping
 from typing import Dict, List, Literal, Optional, Union, cast
 from uuid import UUID, uuid4
 
@@ -457,7 +458,8 @@ class TradeRepository(BaseRepository):
             SELECT * FROM trades
             WHERE (entry_order_id = $1
                OR stop_order_id = $1
-               OR $1 = ANY(exit_order_ids))
+               OR $1 = ANY(exit_order_ids)
+               OR tp_order_ids ? $1)
               AND status IN ('open', 'closing', 'pending', 'closed')
             ORDER BY CASE status
                 WHEN 'open' THEN 0
@@ -477,6 +479,30 @@ class TradeRepository(BaseRepository):
             """
             UPDATE trades
             SET exit_order_ids = array_append(exit_order_ids, $2)
+            WHERE id = $1
+            """,
+            trade_id,
+            order_id,
+        )
+
+    async def update_tp_order_ids(self, trade_id: UUID, tp_order_ids: Mapping[str, object]) -> None:
+        """Set the tp_order_ids JSONB on a trade."""
+        await self.execute(
+            """
+            UPDATE trades
+            SET tp_order_ids = $2::jsonb
+            WHERE id = $1
+            """,
+            trade_id,
+            json.dumps(tp_order_ids),
+        )
+
+    async def remove_tp_order_id(self, trade_id: UUID, order_id: str) -> None:
+        """Remove a single TP order ID from the mapping after fill."""
+        await self.execute(
+            """
+            UPDATE trades
+            SET tp_order_ids = tp_order_ids - $2
             WHERE id = $1
             """,
             trade_id,
