@@ -145,8 +145,6 @@ def _make_fvgrev_alert(
         "source": "FVGREV",
         "metadata": {
             "cancel_pending_price": cancel_pending_price,
-            "zone_low": 6875.0,
-            "zone_high": 6900.0,
             "confirm_time": "08:24",
         },
     }

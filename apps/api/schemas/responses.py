@@ -1463,6 +1463,9 @@ class TradeAlertItem(BaseModel):
     backtest_run_id: Optional[Any] = Field(
         default=None, description="Backtest run UUID if this qualification is from a backtest"
     )
+    zone_id: Optional[int] = Field(
+        default=None, description="Keryx zone DB id (FVGREV only, null if zone never confirmed)"
+    )
 
     class Config:
         extra = "forbid"

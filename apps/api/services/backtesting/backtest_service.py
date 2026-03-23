@@ -939,14 +939,16 @@ async def _run_single_day_impl(
             if offset_applied == 0:
                 continue
             alert["price"] = Decimal(str(round(adjusted_prices[i][1], 2)))
-            # Adjust metadata prices (zone boundaries, cancel price)
+            # Adjust cancel_pending_price (stop reference) for rollover offset
             meta = alert.get("metadata")
             if isinstance(meta, str):
                 meta = json.loads(meta)
             if isinstance(meta, dict):
-                for key in ("zone_low", "zone_high", "cancel_pending_price"):
-                    if key in meta and meta[key] is not None:
-                        meta[key] = round(float(cast(float, meta[key])) + offset_applied, 2)
+                cpp = meta.get("cancel_pending_price")
+                if cpp is not None:
+                    meta["cancel_pending_price"] = round(
+                        float(cast(float, cpp)) + offset_applied, 2
+                    )
                 alert["metadata"] = meta
 
     # Skip days with no trade alerts — no trades possible, so TimeContext,

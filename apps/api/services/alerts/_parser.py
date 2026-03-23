@@ -661,7 +661,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
        - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
     3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
-       - Includes metadata with cancel_pending_price, zone_low, zone_high
+       - Includes metadata with cancel_pending_price; zone boundaries are skipped (zone TVID links to zones table)
 
     Args:
         message: Raw alert message
@@ -746,6 +746,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
 
             elif result["source"] == "FVGREV" and len(p) >= 8:
                 # FVGREV format: TICKER|DIR|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME
+                # ZONE_LOW/ZONE_HIGH (p[5], p[6]) are skipped — zone TVID links to zones table
                 result["direction"] = p[1].lower()
                 result["pattern_type"] = p[3]  # Reason text
                 try:
@@ -756,8 +757,6 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 try:
                     fvg_meta: TradeAlertMetadataDict = {
                         "cancel_pending_price": float(p[4]),  # Extreme (stop reference)
-                        "zone_low": float(p[5]),
-                        "zone_high": float(p[6]),
                         "confirm_time": p[7],
                     }
                     if tvid != "000000":

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Sl5L8TaHi064AjI7o18pBe8dcLzhXFjeDYJ47Ut384aK1HrrHzt5VAmbpFtcPSE
+\restrict O4hzQ6tFMueqvjed1khMBjjgXEpwiTcWIJoq2PJUa6VMro4cuD7HBDaW8xeh7JJ
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -53,6 +53,46 @@ ALTER FUNCTION public.update_updated_at_column() OWNER TO keryx;
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
+
+--
+-- Name: backfill_history; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.backfill_history (
+    id integer NOT NULL,
+    ticker text NOT NULL,
+    source text NOT NULL,
+    data_range_start date NOT NULL,
+    data_range_end date NOT NULL,
+    backfilled_at timestamp with time zone DEFAULT now(),
+    row_count integer,
+    notes text
+);
+
+
+ALTER TABLE public.backfill_history OWNER TO keryx;
+
+--
+-- Name: backfill_history_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
+--
+
+CREATE SEQUENCE public.backfill_history_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+ALTER SEQUENCE public.backfill_history_id_seq OWNER TO keryx;
+
+--
+-- Name: backfill_history_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: keryx
+--
+
+ALTER SEQUENCE public.backfill_history_id_seq OWNED BY public.backfill_history.id;
+
 
 --
 -- Name: backtest_runs; Type: TABLE; Schema: public; Owner: keryx
@@ -674,6 +714,7 @@ CREATE TABLE public.trades (
     closing_initiated_at timestamp with time zone,
     closing_exit_reason text,
     contract_ticker text,
+    tp_order_ids jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
     CONSTRAINT check_remaining_quantity CHECK (((remaining_quantity >= 0) AND (remaining_quantity <= initial_quantity))),
     CONSTRAINT trades_status_check CHECK ((status = ANY (ARRAY['open'::text, 'closing'::text, 'closed'::text, 'pending'::text, 'cancelled'::text, 'expired'::text, 'invalidated'::text])))
@@ -971,8 +1012,7 @@ CREATE TABLE public.zones (
     bottom_price numeric(10,2) NOT NULL,
     invalidated_at timestamp with time zone,
     tv_alert_message text,
-    health numeric(5,4) DEFAULT 1.0 NOT NULL,
-    deepest_penetration numeric(10,2)
+    health numeric(5,4) DEFAULT 1.0 NOT NULL
 );
 
 
@@ -983,13 +1023,6 @@ ALTER TABLE public.zones OWNER TO keryx;
 --
 
 COMMENT ON COLUMN public.zones.health IS 'Zone health ratio 0.0-1.0. Updated on each 5m bar close. 0 = fully depleted.';
-
-
---
--- Name: COLUMN zones.deepest_penetration; Type: COMMENT; Schema: public; Owner: keryx
---
-
-COMMENT ON COLUMN public.zones.deepest_penetration IS 'Deepest price penetration into zone across all visits. Demand: lowest low, Supply: highest high. NULL = never visited.';
 
 
 --
@@ -1012,6 +1045,13 @@ ALTER SEQUENCE public.zones_id_seq OWNER TO keryx;
 --
 
 ALTER SEQUENCE public.zones_id_seq OWNED BY public.zones.id;
+
+
+--
+-- Name: backfill_history id; Type: DEFAULT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.backfill_history ALTER COLUMN id SET DEFAULT nextval('public.backfill_history_id_seq'::regclass);
 
 
 --
@@ -1040,6 +1080,14 @@ ALTER TABLE ONLY public.levels ALTER COLUMN id SET DEFAULT nextval('public.level
 --
 
 ALTER TABLE ONLY public.zones ALTER COLUMN id SET DEFAULT nextval('public.zones_id_seq'::regclass);
+
+
+--
+-- Name: backfill_history backfill_history_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.backfill_history
+    ADD CONSTRAINT backfill_history_pkey PRIMARY KEY (id);
 
 
 --
@@ -1208,6 +1256,13 @@ ALTER TABLE ONLY public.trading_profiles
 
 ALTER TABLE ONLY public.zones
     ADD CONSTRAINT zones_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_backfill_history_ticker_source; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backfill_history_ticker_source ON public.backfill_history USING btree (ticker, source);
 
 
 --
@@ -1396,7 +1451,7 @@ CREATE INDEX idx_trade_alert_qualifications_trade_alert_id ON public.trade_alert
 -- Name: idx_trade_alerts_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USING btree (ticker, source, direction, price, created_at);
+CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USING btree (ticker, source, direction, created_at);
 
 
 --
@@ -1554,19 +1609,19 @@ CREATE TRIGGER update_trading_profiles_updated_at BEFORE UPDATE ON public.tradin
 
 
 --
--- Name: backtest_runs backtest_runs_profile_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
---
-
-ALTER TABLE ONLY public.backtest_runs
-    ADD CONSTRAINT backtest_runs_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name);
-
-
---
 -- Name: trade_alert_qualifications trade_alert_confidences_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
 ALTER TABLE ONLY public.trade_alert_qualifications
     ADD CONSTRAINT trade_alert_confidences_alert_id_fkey FOREIGN KEY (trade_alert_id) REFERENCES public.trade_alerts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: trade_alert_qualifications trade_alert_qualifications_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_alert_qualifications
+    ADD CONSTRAINT trade_alert_qualifications_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
 
 
 --
@@ -1594,6 +1649,14 @@ ALTER TABLE ONLY public.trade_logs
 
 
 --
+-- Name: trades trades_backtest_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trades
+    ADD CONSTRAINT trades_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
+
+
+--
 -- Name: trades trades_qualification_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1612,5 +1675,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Sl5L8TaHi064AjI7o18pBe8dcLzhXFjeDYJ47Ut384aK1HrrHzt5VAmbpFtcPSE
+\unrestrict O4hzQ6tFMueqvjed1khMBjjgXEpwiTcWIJoq2PJUa6VMro4cuD7HBDaW8xeh7JJ
 

@@ -224,7 +224,15 @@ class AlertRepository(BaseRepository):
                     SELECT 1 FROM trades t
                     {traded_filter}
                       AND t.status <> 'pending'
-                ) as traded
+                ) as traded,
+                -- For FVGREV alerts: resolve zone DB id from zone TVID (last pipe segment)
+                CASE WHEN a.source = 'FVGREV' THEN (
+                    SELECT z.id FROM zones z
+                    WHERE split_part(z.tv_alert_message, '|', 2)
+                        = split_part(a.tv_alert_message, '|',
+                            array_length(string_to_array(a.tv_alert_message, '|'), 1))
+                    LIMIT 1
+                ) END as zone_id
             FROM trade_alerts a
             LEFT JOIN effective_quals eq ON eq.trade_alert_id = a.id
             {where_clause}
@@ -422,7 +430,7 @@ class AlertRepository(BaseRepository):
             return existing["id"], False
 
         # No recent duplicate found, insert new trade alert
-        # Get metadata (FVGREV alerts include cancel_pending_price, zone_low, zone_high)
+        # Get metadata (FVGREV alerts include cancel_pending_price, confirm_time)
         # asyncpg requires JSON string for JSONB inserts (auto-deserialization only applies to reads)
         raw_metadata = alert.get("metadata")
         metadata = json.dumps(raw_metadata) if raw_metadata else None

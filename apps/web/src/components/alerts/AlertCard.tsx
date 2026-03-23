@@ -454,36 +454,69 @@ export function AlertCard({ alert }: AlertCardProps) {
         </span>
       )}
 
-      {/* Message — strip source(+tvid)+ticker prefix for trade alerts since they're shown as badges */}
+      {/* Message body + ID badges for trade alerts */}
       {(() => {
         if (!isTradeAlert || !alert.message?.includes('|')) {return (
             <span className='flex-1 min-w-0 font-medium'>{alert.message}</span>
           )}
         const parts = alert.message.split('|')
         const hasTvid = parts.length >= 2 && /^\d{6}$/.test(parts[1])
-        const tvid = hasTvid ? parts[1] : '000000'
-        // New format: SOURCE|TVID|TICKER|... → slice(3); Old format: SOURCE|TICKER|... → slice(2)
-        const msgBody = parts.slice(hasTvid ? 3 : 2).join('|')
+        const isFvgrev = alert.source?.toUpperCase() === 'FVGREV'
+
+        // Strip SOURCE, TVID (if present), and TICKER from the front
+        const bodyParts = parts.slice(hasTvid ? 3 : 2)
+        // For FVGREV: also strip the zone TVID from the last segment
+        if (isFvgrev && bodyParts.length > 0 && /^\d{6}$/.test(bodyParts[bodyParts.length - 1])) {
+          bodyParts.pop()
+        }
+
+        // FVGREV: zone TVID (last segment). REV/REVM: alert TVID (second segment).
+        const displayTvid = isFvgrev
+          ? (parts.length > 0 && /^\d{6}$/.test(parts[parts.length - 1])
+            ? parts[parts.length - 1]
+            : null)
+          : (hasTvid ? parts[1] : null)
+
+        const zoneIdDisplay = alert.zone_id != null ? String(alert.zone_id) : 'NULL'
+        const badgeClass =
+          'px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/50 whitespace-nowrap hover:text-muted-foreground transition-colors cursor-pointer'
+
         return (
-          <span className='flex-1 min-w-0 flex items-center gap-2'>
-            <span className='px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300 whitespace-nowrap'>
-              {tvid}
+          <>
+            <span className='flex-1 min-w-0 font-medium'>{bodyParts.join('|')}</span>
+            <span className='flex items-center gap-1.5 shrink-0'>
+              {isFvgrev && (
+                <button
+                  onClick={() => navigator.clipboard.writeText(zoneIdDisplay)}
+                  className={cn(
+                    badgeClass,
+                    alert.zone_id == null && 'text-yellow-500/70 hover:text-yellow-400',
+                  )}
+                  title={`Click to copy: ${zoneIdDisplay}`}
+                >
+                  Zone ID: {zoneIdDisplay}
+                </button>
+              )}
+              {displayTvid && (
+                <button
+                  onClick={() => navigator.clipboard.writeText(displayTvid)}
+                  className={badgeClass}
+                  title={`Click to copy: ${displayTvid}`}
+                >
+                  {isFvgrev ? 'Zone' : ''} TVID: {displayTvid}
+                </button>
+              )}
+              <button
+                onClick={() => navigator.clipboard.writeText(alert.id)}
+                className={badgeClass}
+                title={`Click to copy: ${alert.id}`}
+              >
+                Alert ID: {alert.id.split('-')[0]}
+              </button>
             </span>
-            <span className='font-medium'>{msgBody}</span>
-          </span>
+          </>
         )
       })()}
-
-      {/* Alert ID Badge */}
-      <button
-        onClick={() => {
-          navigator.clipboard.writeText(alert.id)
-        }}
-        className='px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/50 whitespace-nowrap hover:text-muted-foreground transition-colors cursor-pointer'
-        title={`Click to copy: ${alert.id}`}
-      >
-        ID: {alert.id.split('-')[0]}
-      </button>
 
       {/* Qualification Table Dialog */}
       {hasQualTrace && (

@@ -281,10 +281,10 @@ class TestTradeAlertBackwardCompat:
         assert result["ticker"] == "SPX"
         assert result["direction"] == "bullish"
         assert result["price"] == pytest.approx(6911.5)
-        assert result["metadata"]["zone_low"] == pytest.approx(6875.0)
-        assert result["metadata"]["zone_high"] == pytest.approx(6900.0)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"].get("tvid") is None
+        assert "zone_low" not in result["metadata"]
+        assert "zone_high" not in result["metadata"]
 
 
 # =============================================================================
@@ -343,10 +343,10 @@ class TestTradeAlertWithTvid:
         assert result["direction"] == "bullish"
         assert result["price"] == pytest.approx(6911.5)
         assert result["metadata"]["cancel_pending_price"] == pytest.approx(6905.0)
-        assert result["metadata"]["zone_low"] == pytest.approx(6875.0)
-        assert result["metadata"]["zone_high"] == pytest.approx(6900.0)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"]["tvid"] == "192837"
+        assert "zone_low" not in result["metadata"]
+        assert "zone_high" not in result["metadata"]
 
 
 # =============================================================================

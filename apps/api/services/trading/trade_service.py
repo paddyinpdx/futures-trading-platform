@@ -2301,6 +2301,12 @@ class TradeService:
                         for z in await self.repos.zones.get_current_zones(ticker)
                     ]
 
+                trading_date = (
+                    time_context.current_time.date()
+                    if time_context and time_context.current_time
+                    else datetime.now(self.tz).date()
+                )
+
                 # Read zone health from tracker (works in both live and backtest)
                 tracker = get_zone_health_tracker(ticker)
                 if tracker:
@@ -2316,11 +2322,6 @@ class TradeService:
                 kl_max_targets = int(kl_config.get("max_targets", 1))
                 kl_distribution = kl_config.get("distribution", [100])
                 kl_spacing = float(kl_config.get("min_target_spacing", 15.0))
-                trading_date = (
-                    time_context.current_time.date()
-                    if time_context and time_context.current_time
-                    else datetime.now(self.tz).date()
-                )
                 kl_targets = resolve_key_level_targets(
                     levels=kl_levels,
                     entry_price=float(entry_price),

@@ -336,8 +336,6 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     - cancel_pending_price: price that invalidates setup (alert candle extreme)
     - confirm_time: HH:MM in PT when bar confirms (FVGREV), ISO datetime (REV legacy)
 
-    FVGREV/FVGMO fields:
-    - zone_low, zone_high: FVG zone boundaries
     """
 
     # REV new format (alert candle OHLC)
@@ -350,9 +348,6 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # Legacy REV / FVGREV fields
     cancel_pending_price: float  # Extreme low/high that invalidates setup
     confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
-    zone_low: float  # FVG zone lower boundary (FVGREV only)
-    zone_high: float  # FVG zone upper boundary (FVGREV only)
-
     # TVID for chart-to-Keryx correlation
     tvid: str  # 6-digit zero-padded ID from TradingView indicator
 
