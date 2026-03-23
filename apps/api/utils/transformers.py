@@ -343,8 +343,6 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
                 for target in targets_list:
                     if not isinstance(target, dict):
                         continue
-                    if target.get("status") == "filled":
-                        continue
                     points = safe_float(target.get("points"))
                     qty_raw = target.get("quantity", 0)
                     qty = int(qty_raw) if isinstance(qty_raw, (int, float)) else 0

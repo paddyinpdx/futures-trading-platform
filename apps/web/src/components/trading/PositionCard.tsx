@@ -479,10 +479,85 @@ export function PositionCard({
             </div>
           )}
 
+          {/* Targets + Stop for closed trades (read-only) */}
+          {isClosed && position.targets && position.targets.filter(t => t.quantity > 0).length > 0
+            && (
+              <div className='grid grid-cols-2 gap-2 text-sm border-t pt-2'>
+                <div>
+                  <div className='text-muted-foreground mb-1'>Targets:</div>
+                  <div className='space-y-0.5'>
+                    {position.targets.filter(t => t.quantity > 0).map((
+                      target: Target,
+                      idx: number,
+                    ) => (
+                      <div key={idx}>
+                        <div className='flex items-center gap-1 text-xs'>
+                          <span className='text-muted-foreground'>{target.quantity}×</span>
+                          <span className='font-medium'>${target.price.toFixed(2)}</span>
+                          <span className='text-muted-foreground'>
+                            ({target.points.toFixed(2)} pts)
+                          </span>
+                          {target.status === 'filled' && (
+                            <span className='px-1 py-0.5 rounded bg-green-500/10 text-green-500 border border-green-500/20 text-[10px]'>
+                              filled
+                            </span>
+                          )}
+                        </div>
+                        <div className='text-xs'>
+                          {target.level.name && target.level.name !== 'custom'
+                              && target.level.name !== 'remainder'
+                            ? (
+                              <span className='text-green-600'>
+                                {formatExitReason(`tp:${target.level.name}`)}
+                                {isZoneLevel(target.level.name) && target.level.tvid
+                                  && target.level.tvid !== '000000' && (
+                                  <span className='ml-1 px-1.5 py-0.5 rounded bg-slate-700/50 border border-slate-600/30 text-[10px] font-mono text-slate-300'>
+                                    {target.level.tvid}
+                                  </span>
+                                )}
+                              </span>
+                            )
+                            : target.origin === 'manual'
+                            ? <span className='text-green-600'>Custom</span>
+                            : <span className='text-muted-foreground'>Profile</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className='text-right'>
+                  <div className='text-muted-foreground mb-1'>Stop:</div>
+                  <div className='flex items-center justify-end gap-1 text-xs'>
+                    <span
+                      className={`font-medium ${
+                        position.tighter_stop_triggered ? 'text-amber-500' : ''
+                      }`}
+                    >
+                      {position.stop?.price ? `$${position.stop.price.toFixed(2)}` : 'None'}
+                    </span>
+                    {position.tighter_stop_triggered && (
+                      <span className='px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
+                        TS
+                      </span>
+                    )}
+                  </div>
+                  {position.stop?.price != null && position.stop.level && (
+                    <div className='text-xs text-right'>
+                      <span className='text-red-500'>
+                        {formatLevelDisplayName(position.stop.level)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
           {/* Target/Stop section — only for open trades */}
           {!isClosed && (
             <div className='grid grid-cols-2 gap-2 pb-[5px] text-sm'>
-              {position.targets && position.targets.filter(t => t.quantity > 0).length > 0
+              {position.targets
+                  && position.targets.filter(t => t.quantity > 0 && t.status !== 'filled').length
+                    > 0
                 ? (
                   // Scale-out: tiered targets in col 1, stop in col 2
                   <>
@@ -503,7 +578,7 @@ export function PositionCard({
                         )}
                       </div>
                       <div className='space-y-0.5'>
-                        {position.targets.filter(t => t.quantity > 0).map((
+                        {position.targets.filter(t => t.quantity > 0 && t.status !== 'filled').map((
                           target: Target,
                           idx: number,
                         ) => (

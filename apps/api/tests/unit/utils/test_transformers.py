@@ -394,8 +394,8 @@ class TestTransformTargetFields:
         assert result["stop"]["price"] == 5985.0
         assert result["price_profit_target"] == 6010.0
 
-    def test_filled_targets_skipped(self):
-        """Filled targets should not appear in output."""
+    def test_filled_targets_included_with_status(self):
+        """Filled targets are included so closed trade cards can show them."""
         trade = {
             "entry_price": Decimal("6000.00"),
             "direction": "long",
@@ -408,9 +408,13 @@ class TestTransformTargetFields:
         }
         result = transform_target_fields(trade)
 
-        assert len(result["targets"]) == 1
-        assert result["targets"][0]["level"]["name"] == "custom"
-        assert result["price_profit_target"] == 6040.0
+        assert len(result["targets"]) == 2
+        assert result["targets"][0]["level"]["name"] == "POC"
+        assert result["targets"][0]["status"] == "filled"
+        assert result["targets"][1]["level"]["name"] == "custom"
+        assert result["targets"][1]["status"] == "pending"
+        # price_profit_target uses the first target (filled POC)
+        assert result["price_profit_target"] == 6010.0
 
     def test_handles_json_string_exit_settings(self):
         """Should handle exit_settings as JSON string."""
