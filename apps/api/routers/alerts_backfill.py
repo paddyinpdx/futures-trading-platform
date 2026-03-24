@@ -901,11 +901,6 @@ async def commit_csv_upload(
         if not rows:
             continue
 
-        # trade_alerts use upsert (ON CONFLICT DO UPDATE) — no deletion needed.
-        # Deleting them would destroy qualifications and trades via FK cascade.
-        if row_type == "trade_alerts":
-            continue
-
         # Exclude fill rows from deletion scope — they invalidate zones, not create them
         insert_rows = [r for r in rows if r.get("source") not in _ZONE_FILL_SOURCES]
         if not insert_rows:
