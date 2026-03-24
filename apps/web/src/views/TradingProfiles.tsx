@@ -1125,6 +1125,90 @@ export function TradingProfiles() {
                     )}
                   </div>
 
+                  {/* FVGREV Limit Order on Stop-Exceeds */}
+                  <div>
+                    <div className='flex items-center gap-3 min-h-[32px]'>
+                      <input
+                        type='checkbox'
+                        checked={editedSettings.management.exit_settings?.fvgrev_limit_order
+                          ?.enabled ?? false}
+                        onChange={(e) => {
+                          updateManagement({
+                            exit_settings: {
+                              ...editedSettings.management.exit_settings,
+                              fvgrev_limit_order: e.target.checked
+                                ? {
+                                  enabled: true,
+                                  retracement_levels:
+                                    editedSettings.management.exit_settings?.fvgrev_limit_order
+                                      ?.retracement_levels ?? [0.618, 0.786],
+                                  stop_buffer_pts:
+                                    editedSettings.management.exit_settings?.fvgrev_limit_order
+                                      ?.stop_buffer_pts ?? 15,
+                                }
+                                : undefined,
+                            },
+                          })
+                        }}
+                        className='h-4 w-4'
+                      />
+                      <Label
+                        path='management.exit_settings.fvgrev_limit_order'
+                        className='text-sm font-medium text-muted-foreground'
+                      >
+                        FVGREV Limit Order on Stop-Exceeds
+                      </Label>
+                    </div>
+
+                    {editedSettings.management.exit_settings?.fvgrev_limit_order?.enabled && (
+                      <div className='ml-7 mt-2 space-y-2'>
+                        <div className='flex items-center gap-2'>
+                          <Label
+                            path='management.exit_settings.fvgrev_limit_order.retracement_levels'
+                            className='text-sm text-muted-foreground'
+                          >
+                            Fib levels:
+                          </Label>
+                          <span className='text-sm font-mono'>
+                            {(editedSettings.management.exit_settings.fvgrev_limit_order
+                              .retracement_levels ?? [0.618, 0.786])
+                              .map(l => `${(l * 100).toFixed(1)}%`).join(' → ')}
+                          </span>
+                        </div>
+                        <div className='flex items-center gap-2'>
+                          <Label
+                            path='management.exit_settings.fvgrev_limit_order.stop_buffer_pts'
+                            className='text-sm text-muted-foreground'
+                          >
+                            Stop buffer:
+                          </Label>
+                          <input
+                            type='number'
+                            value={editedSettings.management.exit_settings.fvgrev_limit_order
+                              .stop_buffer_pts ?? 15}
+                            onChange={(e) => {
+                              const flo = editedSettings.management.exit_settings!
+                                .fvgrev_limit_order!
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  fvgrev_limit_order: {
+                                    ...flo,
+                                    stop_buffer_pts: parseFloat(e.target.value) || 15,
+                                  },
+                                },
+                              })
+                            }}
+                            className='w-16 px-2 py-1.5 border rounded bg-background text-sm'
+                            step='1'
+                            min='0'
+                          />
+                          <span className='text-sm text-muted-foreground'>pts beyond extreme</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Take Profit (unified: key level + remainder + tighter stop) */}
                   <div>
                     <div className='flex items-center gap-3 mb-2'>
