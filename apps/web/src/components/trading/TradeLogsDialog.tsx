@@ -154,9 +154,11 @@ function getLogPriority(message: string): number {
   if (message.startsWith('BROKER STOP CANCELLED:')) return 21
   if (message.startsWith('BROKER EXIT:')) return 22
   if (message.startsWith('BROKER STOP:')) return 23
+
+  // Stop adjustments come AFTER fills — they're reactions to fill corrections
   // Check longer prefixes before shorter (BROKER STOP ADJUSTED before BROKER STOP)
   if (message.startsWith('BROKER STOP ADJUSTED:') || message.startsWith('BROKER STOP MODIFIED:')) {
-    return 24
+    return 27
   }
 
   // Fills — results of the broker orders above
