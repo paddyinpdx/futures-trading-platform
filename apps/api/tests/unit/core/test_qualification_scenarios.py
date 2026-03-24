@@ -256,11 +256,13 @@ class TestLevelCongestionCustomDistances:
 
 
 class TestLevelCongestionEstablishmentFilter:
-    """Price establishment filter — skips levels price never established beyond.
+    """Price establishment filter — skips levels that were pierced but not established.
 
-    When price only approaches a level from one side and bounces, the level
-    shouldn't count as congestion. Price must have been meaningfully on the
-    far side of the level recently.
+    Distinguishes two scenarios:
+    - **Pierce-and-reverse**: Price crossed through a level briefly then reversed.
+      The level was pierced but not established — skip it (don't block the trade).
+    - **First approach**: Price is heading toward a level it has never crossed.
+      The level is untested, strong S/R — keep it (block the trade).
     """
 
     def _make_bar_closes(
@@ -281,16 +283,16 @@ class TestLevelCongestionEstablishmentFilter:
             bars.append((ts, p))
         return bars
 
-    def test_level_skipped_when_price_never_established_beyond(self):
-        """D8EMA above price, but price was never 10+ pts above it — skip level."""
+    def test_level_skipped_when_pierced_but_not_established(self):
+        """D8EMA above price, price pierced it (6010) but never 10+ pts above — skip."""
         q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
-        # Price stayed below or barely at the level, never 10 pts above 6008
+        # Price crossed above D8EMA briefly (6010 > 6008) but never reached 6018
         bar_closes = self._make_bar_closes([5990, 5995, 6000, 6005, 6008, 6010, 6005, 6000])
         result = _qualify(
             q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
         )
-        assert result.action == "trade"  # Level skipped — price never established beyond
+        assert result.action == "trade"  # Pierced but not established — skip level
 
     def test_level_blocks_when_price_was_established_beyond(self):
         """D8EMA above price, price was 10+ pts above it recently — blocks."""
@@ -304,16 +306,16 @@ class TestLevelCongestionEstablishmentFilter:
         assert result.action == "skip"  # Level blocks — price was established beyond
         assert "D8EMA" in (result.skip_reason or "")
 
-    def test_bearish_level_skipped_when_price_never_established_below(self):
-        """Settlement below price, price was never 10+ pts below it — skip level."""
+    def test_bearish_level_skipped_when_pierced_but_not_established(self):
+        """Settlement below price, price pierced it (5990) but never 10+ pts below — skip."""
         q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {"settlement": {"price": 5993.0, "display_name": "Settlement"}}
-        # Price stayed above or at the level, never 10 pts below 5993
+        # Price crossed below settlement briefly (5990 < 5993) but never reached 5983
         bar_closes = self._make_bar_closes([6010, 6005, 6000, 5995, 5993, 5990, 5995, 6000])
         result = _qualify(
             q, direction="bearish", price=6000.0, levels=levels, price_series=bar_closes
         )
-        assert result.action == "trade"  # Level skipped
+        assert result.action == "trade"  # Pierced but not established — skip level
 
     def test_bearish_level_blocks_when_established_below(self):
         """Settlement below price, price was 10+ pts below it — blocks."""
@@ -356,11 +358,35 @@ class TestLevelCongestionEstablishmentFilter:
         )
         assert result.action == "skip"  # Blocks — price was 4 pts beyond (> 3 threshold)
 
-    def test_mnq_uses_25pt_established_distance(self):
-        """MNQ defaults to 25 pts established distance (10 * 2.5)."""
+    def test_untested_level_blocks_bullish(self):
+        """D8EMA above price, price never crossed it — untested level blocks."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
+        # Price never went above D8EMA (max 6005 < 6008) — untested, strong resistance
+        bar_closes = self._make_bar_closes([5990, 5995, 6000, 6005, 6003, 6000])
+        result = _qualify(
+            q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "skip"  # Untested level — blocks
+        assert "D8EMA" in (result.skip_reason or "")
+
+    def test_untested_level_blocks_bearish(self):
+        """Settlement below price, price never crossed it — untested level blocks."""
+        q = _make_qualifier({"level_congestion": {"enabled": True}})
+        levels = {"settlement": {"price": 5993.0, "display_name": "Settlement"}}
+        # Price never went below settlement (min 5995 > 5993) — untested, strong support
+        bar_closes = self._make_bar_closes([6010, 6005, 6000, 5997, 5995, 5998, 6000])
+        result = _qualify(
+            q, direction="bearish", price=6000.0, levels=levels, price_series=bar_closes
+        )
+        assert result.action == "skip"  # Untested level — blocks
+        assert "settlement" in (result.skip_reason or "")
+
+    def test_mnq_pierced_not_established_25pt_threshold(self):
+        """MNQ: level pierced but not established beyond 25 pts — skip level."""
         q = _make_qualifier({"level_congestion": {"enabled": True}})
         levels = {"D8EMA": {"price": 22008.0, "display_name": "D8EMA"}}
-        # Price was 20 pts above level — below the 25 pt MNQ threshold
+        # Price crossed above D8EMA (22028 > 22008) but < 25 pt MNQ threshold (22033)
         bar_closes = self._make_bar_closes([22028, 22020, 22010, 22000])
         result = _qualify(
             q,
@@ -370,7 +396,7 @@ class TestLevelCongestionEstablishmentFilter:
             level_ticker="MNQ",
             price_series=bar_closes,
         )
-        assert result.action == "trade"  # Skipped — 20 pts < 25 pt MNQ threshold
+        assert result.action == "trade"  # Pierced but not established — skip level
 
     def test_mnq_blocks_when_established_beyond_25pts(self):
         """MNQ blocks when price was 25+ pts beyond level."""
@@ -853,26 +879,27 @@ class TestAbsorptionCrossesBoundary:
 
         Kills mutant: `> 0` → `> 1` (mutmut_46).
         With > 1, absorption_crosses=1 would skip resampling → bar_closes=None →
-        establishment check is permissive → level blocks. With real code, resampling
-        runs → establishment check filters (price never beyond) → level passes.
+        crossing check has no data → establishment skipped → level blocks.
+        With real code, resampling runs → bar_closes available → price crossed
+        level → establishment check filters (pierced not established) → level passes.
         """
         from datetime import timedelta
 
         q = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 1}})
         levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
-        # Price data BEFORE alert_time — never established beyond D8EMA (6008)
+        # Price pierced above D8EMA (6010 > 6008) but never established (< 6018)
         bar_closes = [
             (ALERT_TIME - timedelta(minutes=30), 5990.0),
             (ALERT_TIME - timedelta(minutes=25), 5995.0),
-            (ALERT_TIME - timedelta(minutes=20), 6000.0),
-            (ALERT_TIME - timedelta(minutes=15), 6002.0),
+            (ALERT_TIME - timedelta(minutes=20), 6010.0),
+            (ALERT_TIME - timedelta(minutes=15), 6009.0),
             (ALERT_TIME - timedelta(minutes=10), 6000.0),
             (ALERT_TIME - timedelta(minutes=5), 5998.0),
         ]
         result = _qualify(
             q, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
         )
-        # Level should be filtered by establishment check (price never beyond D8EMA)
+        # Level pierced but not established → filtered → trade allowed
         assert result.action == "trade"
 
     def test_no_price_series_skips_absorption(self):
@@ -1158,18 +1185,18 @@ class TestCongestionKwargsPassthrough:
         from datetime import timedelta
 
         # Level that would block without absorption, but passes with absorption
-        # if price was never established beyond it
+        # if price pierced it but was never established beyond it
         q_with = _make_qualifier({"level_congestion": {"enabled": True, "absorption_crosses": 3}})
         q_without = _make_qualifier(
             {"level_congestion": {"enabled": True, "absorption_crosses": 0}}
         )
         levels = {"D8EMA": {"price": 6008.0, "display_name": "D8EMA"}}
-        # Price data that never went beyond D8EMA
+        # Price pierced above D8EMA (6010 > 6008) but never established (< 6018)
         bar_closes = [
             (ALERT_TIME - timedelta(minutes=30), 5990.0),
             (ALERT_TIME - timedelta(minutes=25), 5995.0),
-            (ALERT_TIME - timedelta(minutes=20), 6000.0),
-            (ALERT_TIME - timedelta(minutes=15), 6002.0),
+            (ALERT_TIME - timedelta(minutes=20), 6010.0),
+            (ALERT_TIME - timedelta(minutes=15), 6009.0),
             (ALERT_TIME - timedelta(minutes=10), 6000.0),
             (ALERT_TIME - timedelta(minutes=5), 5998.0),
         ]
@@ -1179,8 +1206,8 @@ class TestCongestionKwargsPassthrough:
         result_without = _qualify(
             q_without, direction="bullish", price=6000.0, levels=levels, price_series=bar_closes
         )
-        # With absorption filtering and price never beyond → level filtered → passes
-        # Without absorption (crosses=0) → level blocks via tier
+        # With absorption: resampling runs → pierced but not established → filtered → trade
+        # Without absorption (crosses=0): no resampling → no bar data → untested → blocks
         assert result_with.action == "trade"
         assert result_without.action == "skip"
 

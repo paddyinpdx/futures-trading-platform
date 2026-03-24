@@ -583,6 +583,31 @@ def was_price_established_beyond(
         return any(close <= threshold for _, close in recent)
 
 
+def has_price_crossed_level(
+    level_price: float,
+    bar_closes: list[tuple[datetime, float]],
+    is_long: bool,
+    lookback_bars: int,
+) -> bool:
+    """Check if price recently crossed to the far side of a level.
+
+    Used to distinguish pierce-and-reverse (price crossed through a level
+    briefly) from first-approach (price heading toward an untested level).
+    The establishment filter should only apply to pierced levels — untested
+    levels are strong support/resistance and should not be filtered out.
+
+    For long (level above): did any recent bar close above the level?
+    For short (level below): did any recent bar close below the level?
+    """
+    if not bar_closes or lookback_bars <= 0:
+        return False  # No data = assume not crossed (conservative)
+    recent = bar_closes[-lookback_bars:]
+    if is_long:
+        return any(close > level_price for _, close in recent)
+    else:
+        return any(close < level_price for _, close in recent)
+
+
 def check_congestion(
     levels: LevelsDict,
     direction: str,
@@ -681,16 +706,20 @@ def check_congestion(
         if not candidates:
             return None
 
-    # Filter out levels where price was never established beyond
+    # Filter out levels that were pierced but not established beyond.
+    # Only apply to levels price has actually crossed through (pierce-and-reverse).
+    # Untested levels (price never crossed) are strong S/R — keep them.
     if bar_closes and established_lookback_bars > 0:
         filtered2: list[Candidate] = []
         for name, price, tier, distance in candidates:
-            if not was_price_established_beyond(
+            if has_price_crossed_level(
+                price, bar_closes, is_long, established_lookback_bars
+            ) and not was_price_established_beyond(
                 price, bar_closes, is_long, established_lookback_bars, established_distance
             ):
                 msg = (
                     f"LC gate: {name} at {price} skipped "
-                    f"(price never established {established_distance:.1f}+ pts beyond "
+                    f"(pierced but not established {established_distance:.1f}+ pts beyond "
                     f"in last {established_lookback_bars} bars)"
                 )
                 log_debug(msg)

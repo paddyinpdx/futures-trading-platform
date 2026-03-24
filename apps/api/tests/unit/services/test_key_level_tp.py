@@ -30,6 +30,7 @@ from services.trading._level_tiers import (
     is_level_absorbed,
     is_level_fresh_for_date,
     promote_clusters,
+    has_price_crossed_level,
     was_price_established_beyond,
 )
 
@@ -3836,6 +3837,61 @@ class TestWasPriceEstablishedBeyond:
             )
             is False
         )
+
+
+class TestHasPriceCrossedLevel:
+    """Unit tests for has_price_crossed_level()."""
+
+    def test_empty_bar_closes_returns_false(self):
+        """No data → conservative (False = not crossed)."""
+        assert has_price_crossed_level(6050.0, [], is_long=True, lookback_bars=6) is False
+
+    def test_lookback_bars_zero_returns_false(self):
+        """lookback_bars=0 → conservative (False)."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6060.0)]
+        assert has_price_crossed_level(6050.0, bars, is_long=True, lookback_bars=0) is False
+
+    def test_long_close_above_level_crossed(self):
+        """For long, close above level = crossed."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6051.0)]
+        assert has_price_crossed_level(6050.0, bars, is_long=True, lookback_bars=6) is True
+
+    def test_long_close_at_level_not_crossed(self):
+        """For long, close exactly at level = not crossed (need to be past it)."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6050.0)]
+        assert has_price_crossed_level(6050.0, bars, is_long=True, lookback_bars=6) is False
+
+    def test_long_close_below_level_not_crossed(self):
+        """For long, close below level = not crossed."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6049.0)]
+        assert has_price_crossed_level(6050.0, bars, is_long=True, lookback_bars=6) is False
+
+    def test_short_close_below_level_crossed(self):
+        """For short, close below level = crossed."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6049.0)]
+        assert has_price_crossed_level(6050.0, bars, is_long=False, lookback_bars=6) is True
+
+    def test_short_close_at_level_not_crossed(self):
+        """For short, close exactly at level = not crossed."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6050.0)]
+        assert has_price_crossed_level(6050.0, bars, is_long=False, lookback_bars=6) is False
+
+    def test_short_close_above_level_not_crossed(self):
+        """For short, close above level = not crossed."""
+        bars = [(datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6051.0)]
+        assert has_price_crossed_level(6050.0, bars, is_long=False, lookback_bars=6) is False
+
+    def test_lookback_window_respected(self):
+        """Only checks bars within lookback window."""
+        bars = [
+            (datetime(2026, 1, 5, 9, 0, 0, tzinfo=timezone.utc), 6060.0),  # outside window
+            (datetime(2026, 1, 5, 9, 5, 0, tzinfo=timezone.utc), 6040.0),
+            (datetime(2026, 1, 5, 9, 10, 0, tzinfo=timezone.utc), 6045.0),
+        ]
+        # lookback_bars=2 → only last 2 bars (6040, 6045), both below 6050
+        assert has_price_crossed_level(6050.0, bars, is_long=True, lookback_bars=2) is False
+        # lookback_bars=3 → all 3 bars, includes 6060 > 6050
+        assert has_price_crossed_level(6050.0, bars, is_long=True, lookback_bars=3) is True
 
 
 class TestIsLevelAbsorbedBoundary:
