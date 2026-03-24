@@ -1280,48 +1280,9 @@ export function TradingProfiles() {
                           <span className='text-sm text-muted-foreground'>pts away</span>
                         </div>
 
-                        {/* Key Level */}
-                        <div className='flex items-center gap-2'>
-                          <input
-                            type='checkbox'
-                            checked={editedSettings.management.exit_settings.take_profit.key_level
-                              ?.enabled ?? false}
-                            onChange={(e) => {
-                              const tp = editedSettings.management.exit_settings!.take_profit!
-                              updateManagement({
-                                exit_settings: {
-                                  ...editedSettings.management.exit_settings,
-                                  take_profit: {
-                                    ...tp,
-                                    key_level: {
-                                      enabled: e.target.checked,
-                                      max_targets: tp.key_level?.max_targets ?? 1,
-                                      distribution: tp.key_level?.distribution ?? [100],
-                                      min_target_spacing: tp.key_level?.min_target_spacing ?? 15,
-                                    },
-                                  },
-                                },
-                              })
-                            }}
-                            className='h-4 w-4'
-                          />
-                          {editedSettings.management.exit_settings.take_profit.key_level?.enabled
-                            ? (
-                              <Label path='management.exit_settings.take_profit.key_level'>
-                                Take profit at key levels
-                              </Label>
-                            )
-                            : (
-                              <Label
-                                path='management.exit_settings.take_profit.key_level'
-                                className='text-sm text-muted-foreground/50'
-                              >
-                                Take profit at key levels
-                              </Label>
-                            )}
-                        </div>
+                        {/* Key Level settings (always shown when TP enabled) */}
                         {editedSettings.management.exit_settings.take_profit.key_level?.enabled && (
-                          <div className='ml-6 space-y-2'>
+                          <div className='space-y-2'>
                             <div className='flex items-center gap-2'>
                               <Label path='management.exit_settings.take_profit.key_level.max_targets'>
                                 <span className='text-sm text-muted-foreground'>Targets:</span>
@@ -1475,7 +1436,7 @@ export function TradingProfiles() {
                             path='management.exit_settings.take_profit.fallback_pts'
                             className='text-sm text-muted-foreground'
                           >
-                            Fallback TP if no KL within:
+                            Fallback if no key levels within:
                           </Label>
                           <input
                             type='number'

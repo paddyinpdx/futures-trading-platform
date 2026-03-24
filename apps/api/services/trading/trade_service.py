@@ -2496,7 +2496,9 @@ class TradeService:
                 else:
                     log_debug("Key level TP: no eligible levels found ahead of trade")
 
-            # Fallback TP: if no KL target within fallback_pts, inject synthetic target
+            # Fallback TP: if no KL target within fallback_pts, use fixed-interval
+            # targets matching the profile's distribution (e.g., 2 targets at 70/30
+            # → TP1 at 100pts, TP2 at 200pts)
             fallback_pts = tp_settings.get("fallback_pts")
             if fallback_pts and isinstance(fallback_pts, (int, float)):
                 fallback_pts = float(fallback_pts)
@@ -2505,23 +2507,33 @@ class TradeService:
                     default=None,
                 )
                 if nearest_kl_pts is None or nearest_kl_pts > fallback_pts:
-                    # Replace all KL targets with a single fallback target (full quantity)
+                    # Replace KL targets with fallback targets using profile distribution
                     unified_targets = [t for t in unified_targets if t.get("level") == "remainder"]
-                    unified_targets.insert(
-                        0,
-                        {
-                            "points": fallback_pts,
-                            "quantity": trade_quantity,
-                            "level": "fallback",
-                            "origin": "auto",
-                            "status": "pending",
-                        },
+                    fb_quantities = distribute_contracts(
+                        initial_qty=trade_quantity,
+                        distribution=kl_distribution,
+                        num_found=kl_max_targets,
+                    )
+                    for i, qty in enumerate(fb_quantities):
+                        fb_distance = fallback_pts * (i + 1)
+                        unified_targets.insert(
+                            i,
+                            {
+                                "points": fb_distance,
+                                "quantity": qty,
+                                "level": "fallback",
+                                "origin": "auto",
+                                "status": "pending",
+                            },
+                        )
+                    fb_desc = ", ".join(
+                        f"{q}x @ {fallback_pts * (i + 1)}pts" for i, q in enumerate(fb_quantities)
                     )
                     log_info(
                         f"Fallback TP: nearest KL at {nearest_kl_pts}pts "
-                        f"(> {fallback_pts}pts), using fallback at {fallback_pts}pts"
+                        f"(> {fallback_pts}pts), using [{fb_desc}]"
                         if nearest_kl_pts
-                        else f"Fallback TP: no KL targets found, using fallback at {fallback_pts}pts"
+                        else f"Fallback TP: no KL targets, using [{fb_desc}]"
                     )
 
             # Add remainder target: anchored to last KL target, or entry if none
@@ -3217,16 +3229,23 @@ class TradeService:
             )
             if nearest_kl_pts is None or nearest_kl_pts > fallback_pts:
                 unified_targets = [t for t in unified_targets if t.get("level") == "remainder"]
-                unified_targets.insert(
-                    0,
-                    {
-                        "points": fallback_pts,
-                        "quantity": trade_quantity,
-                        "level": "fallback",
-                        "origin": "tentative",
-                        "status": "pending",
-                    },
+                fb_quantities = distribute_contracts(
+                    initial_qty=trade_quantity,
+                    distribution=kl_distribution,
+                    num_found=kl_max_targets,
                 )
+                for i, qty in enumerate(fb_quantities):
+                    fb_distance = fallback_pts * (i + 1)
+                    unified_targets.insert(
+                        i,
+                        {
+                            "points": fb_distance,
+                            "quantity": qty,
+                            "level": "fallback",
+                            "origin": "tentative",
+                            "status": "pending",
+                        },
+                    )
 
         # Add remainder target
         remainder = tp_settings.get("remainder")
