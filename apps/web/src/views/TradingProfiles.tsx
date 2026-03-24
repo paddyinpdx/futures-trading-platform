@@ -1436,7 +1436,7 @@ export function TradingProfiles() {
                             path='management.exit_settings.take_profit.fallback_pts'
                             className='text-sm text-muted-foreground'
                           >
-                            Fallback if no key levels within:
+                            TP1 fallback if no key levels within:
                           </Label>
                           <input
                             type='number'
@@ -1460,7 +1460,9 @@ export function TradingProfiles() {
                             step='5'
                             min='0'
                           />
-                          <span className='text-sm text-muted-foreground'>pts</span>
+                          <span className='text-sm text-muted-foreground'>
+                            pts (TP2 auto-sets to 1.4x based on backtesting)
+                          </span>
                         </div>
                       </div>
                     )}

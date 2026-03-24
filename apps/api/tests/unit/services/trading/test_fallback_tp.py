@@ -63,7 +63,7 @@ class TestFallbackTPTargetBuilding:
         )
         targets = []
         for i, qty in enumerate(fb_quantities):
-            fb_distance = fallback_pts * (i + 1)
+            fb_distance = fallback_pts if i == 0 else fallback_pts * 1.4
             targets.append(
                 {
                     "points": fb_distance,
@@ -75,8 +75,8 @@ class TestFallbackTPTargetBuilding:
             )
         return targets
 
-    def test_two_targets_at_100pt_intervals(self):
-        """3 contracts, 70/30, fallback=100 → TP1: 2x@100, TP2: 1x@200."""
+    def test_two_targets_tp2_at_1_4x(self):
+        """3 contracts, 70/30, fallback=100 → TP1: 2x@100, TP2: 1x@140."""
         targets = self._build_fallback_targets(
             fallback_pts=100.0,
             trade_quantity=3,
@@ -89,7 +89,7 @@ class TestFallbackTPTargetBuilding:
         assert targets[0]["quantity"] == 2
         assert targets[0]["level"] == "fallback"
 
-        assert targets[1]["points"] == 200.0
+        assert targets[1]["points"] == 140.0
         assert targets[1]["quantity"] == 1
         assert targets[1]["level"] == "fallback"
 
@@ -138,7 +138,7 @@ class TestFallbackTPTargetBuilding:
         assert should_fallback
 
     def test_different_fallback_distances(self):
-        """Different fallback_pts values produce correct intervals."""
+        """Different fallback_pts values produce correct intervals (1x, 1.4x)."""
         targets = self._build_fallback_targets(
             fallback_pts=75.0,
             trade_quantity=3,
@@ -146,4 +146,4 @@ class TestFallbackTPTargetBuilding:
             kl_distribution=[70, 30],
         )
         assert targets[0]["points"] == 75.0
-        assert targets[1]["points"] == 150.0
+        assert targets[1]["points"] == 75.0 * 1.4

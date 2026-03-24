@@ -2515,7 +2515,8 @@ class TradeService:
                         num_found=kl_max_targets,
                     )
                     for i, qty in enumerate(fb_quantities):
-                        fb_distance = fallback_pts * (i + 1)
+                        # TP1 at fallback_pts, TP2 at 1.4x (optimal from BT analysis)
+                        fb_distance = fallback_pts if i == 0 else fallback_pts * 1.4
                         unified_targets.insert(
                             i,
                             {
@@ -2527,7 +2528,8 @@ class TradeService:
                             },
                         )
                     fb_desc = ", ".join(
-                        f"{q}x @ {fallback_pts * (i + 1)}pts" for i, q in enumerate(fb_quantities)
+                        f"{q}x @ {fallback_pts if i == 0 else fallback_pts * 1.4:.0f}pts"
+                        for i, q in enumerate(fb_quantities)
                     )
                     log_info(
                         f"Fallback TP: nearest KL at {nearest_kl_pts}pts "
@@ -3235,7 +3237,7 @@ class TradeService:
                     num_found=kl_max_targets,
                 )
                 for i, qty in enumerate(fb_quantities):
-                    fb_distance = fallback_pts * (i + 1)
+                    fb_distance = fallback_pts if i == 0 else fallback_pts * 1.4
                     unified_targets.insert(
                         i,
                         {
