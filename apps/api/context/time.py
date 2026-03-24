@@ -1141,11 +1141,14 @@ async def load_time_context(
     levels_start, levels_end = date_to_utc_range(backtest_date, tz)
 
     # Also load prior-day levels (stored on day N, relevant for trading day N+1)
+    # For Monday backtests, TV delivers Friday's closing levels on Sat/Sun,
+    # so we expand the range from prev_trading_day through backtest_date start.
     from constants.levels import PRIOR_DAY_LEVELS
     from utils.instruments import get_most_recent_trading_day
 
     prev_trading_day = get_most_recent_trading_day(ticker, backtest_date - timedelta(days=1))
-    prev_start, prev_end = date_to_utc_range(prev_trading_day, tz)
+    prev_start, _ = date_to_utc_range(prev_trading_day, tz)
+    prev_end = levels_start  # covers weekend gap (Fri→Mon)
     prior_day_level_names = list(PRIOR_DAY_LEVELS)
 
     levels_raw = await db_pool.fetch(
