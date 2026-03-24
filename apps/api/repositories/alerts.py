@@ -1296,6 +1296,97 @@ class AlertRepository(BaseRepository):
                 return 0
         return 0
 
+    async def delete_trade_alerts_for_backfill(
+        self,
+        sources: list[str],
+        tickers: list[str],
+        min_ts: datetime,
+        max_ts: datetime,
+    ) -> int:
+        """Delete trade alerts for CSV backfill, preserving live trade records.
+
+        Handles FK constraints safely:
+        1. Deletes backtest trades referencing these alerts' qualifications
+        2. Nulls out qualification reference on live trades (preserves the trade)
+        3. Deletes qualifications (now unreferenced)
+        4. Deletes the alerts
+        """
+        if not sources or not tickers:
+            return 0
+
+        alert_filter = """
+            SELECT taq.id FROM trade_alert_qualifications taq
+            JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
+            WHERE ta.source = ANY($1)
+            AND ta.ticker = ANY($2)
+            AND ta.created_at >= $3
+            AND ta.created_at <= $4
+        """
+
+        # Delete backtest trades (safe — will be re-created by next backtest)
+        await self.execute(
+            f"""
+            DELETE FROM trades WHERE trade_alert_qualification_id IN ({alert_filter})
+            AND backtest_run_id IS NOT NULL
+            """,
+            sources,
+            tickers,
+            min_ts,
+            max_ts,
+        )
+
+        # Null out qualification reference on live trades (preserves the trade record)
+        await self.execute(
+            f"""
+            UPDATE trades SET trade_alert_qualification_id = NULL
+            WHERE trade_alert_qualification_id IN ({alert_filter})
+            AND backtest_run_id IS NULL
+            """,
+            sources,
+            tickers,
+            min_ts,
+            max_ts,
+        )
+
+        # Delete qualifications (now unreferenced by any trades)
+        await self.execute(
+            """
+            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
+                SELECT id FROM trade_alerts
+                WHERE source = ANY($1)
+                AND ticker = ANY($2)
+                AND created_at >= $3
+                AND created_at <= $4
+            )
+            """,
+            sources,
+            tickers,
+            min_ts,
+            max_ts,
+        )
+
+        # Delete the alerts themselves
+        result = await self.execute(
+            """
+            DELETE FROM trade_alerts
+            WHERE source = ANY($1)
+            AND ticker = ANY($2)
+            AND created_at >= $3
+            AND created_at <= $4
+            """,
+            sources,
+            tickers,
+            min_ts,
+            max_ts,
+        )
+
+        if result and result.startswith("DELETE"):
+            try:
+                return int(result.split()[1])
+            except (IndexError, ValueError):
+                return 0
+        return 0
+
     async def get_first_alert_time_per_day(
         self,
         start_date: date,

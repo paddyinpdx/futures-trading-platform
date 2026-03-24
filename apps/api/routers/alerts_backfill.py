@@ -711,10 +711,12 @@ async def clear_date_range_for_backfill(
     start_of_day = min_ts.replace(hour=0, minute=0, second=0, microsecond=0)
     end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    # trade_alerts are never deleted here — they use ON CONFLICT upsert in store_trade_alert.
-    # Deleting them would cascade-destroy qualifications and trades.
     if row_type == "trade_alerts":
-        return 0
+        if not sources:
+            return 0
+        return await repos.alerts.delete_trade_alerts_for_backfill(
+            sources, tickers, start_of_day, end_of_day
+        )
 
     if row_type == "levels":
         if not sources:
