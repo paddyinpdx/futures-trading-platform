@@ -16,6 +16,7 @@ Naming conventions:
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import (
@@ -1737,3 +1738,27 @@ BackfillRow = Union[
     BackfillZoneRow,
     BackfillLevelAlertRow,
 ]
+
+
+# =============================================================================
+# Qualification Data Contract
+# =============================================================================
+
+
+@dataclass
+class QualificationData:
+    """Data gathered for trade alert qualification.
+
+    Both live (DB queries) and backtest (TimeContext) paths must produce
+    this same structure. This typed contract prevents the two paths from
+    drifting apart — mypy catches missing fields at compile time.
+    """
+
+    levels: Mapping[str, LevelValue]
+    fvg_zones: list[FVGZoneDict]
+    price_series: Optional[list[tuple[datetime, float]]]
+    alert_time: Optional[datetime]
+    market_conditions: Optional[MarketConditionsDict]
+    sibling_levels: Optional[Mapping[str, LevelValue]]
+    sibling_price: Optional[float]
+    sibling_ticker: Optional[str]

@@ -35,6 +35,7 @@ from domain.types import (
     NearestLevelDict,
     ParsedTradeAlertDict,
     QualificationConfigDict,
+    QualificationData,
     QualificationHandlerResultDict,
     SystemConfigDict,
     TradeOpeningHandlerResultDict,
@@ -56,9 +57,18 @@ from events import (
     TradeAlertDisqualifiedEvent,
     get_event_bus,
 )
+from repositories.levels import LevelRepository
 from repositories.prices import PriceRepository
+from repositories.zones import ZoneRepository
 from services.price_provider import PriceProvider
-from schemas.trading_profiles import ExitSettings, PositionSettings, ProfileSettings
+from schemas.trading_profiles import (
+    ExitSettings,
+    LevelCongestionGateSettings,
+    OpposingConvictionGateSettings,
+    PositionSettings,
+    ProfileSettings,
+)
+from utils.indicators import ConvictionFadingDetail
 from services.data_availability import ALERT_TYPE_TO_SOURCES, _build_usable_alert_pairs
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
@@ -190,8 +200,6 @@ class AlertQualifierSubscriber:
         """
         from repositories.alerts import AlertRepository
         from utils.qual_batch import record_alert_meta
-        from repositories.levels import LevelRepository
-        from repositories.zones import ZoneRepository
 
         # Record alert metadata for disqual breakdown stats (backtest batch mode)
         if event.backtest_run_id:
@@ -649,201 +657,15 @@ class AlertQualifierSubscriber:
                     "trade_alert_qualification_id": str(qual_id) if qual_id else None,
                 }
 
-            # Get context data - use time_context if provided (backtesting)
-            market_conditions: Optional[MarketConditionsDict] = None
-            price_series: Optional[list[tuple[datetime, float]]] = None
-            alert_time_val: Optional[datetime] = None
-
-            # Read conviction gate config from profile settings
-            oc_cfg = settings.qualification.gates.opposing_conviction
-            oc_sma_period = oc_cfg.sma_period
-            oc_lookback = oc_cfg.lookback
-            oc_normalize = oc_cfg.normalize_by_range
-            oc_threshold = oc_cfg.threshold
-            oc_mode = oc_cfg.mode
-
-            # Cross-ticker sibling data for LC gate
-            sibling_levels: Optional[dict[str, LevelLookupDict]] = None
-            sibling_price: Optional[float] = None
-            sibling_ticker: Optional[str] = None
-            lc_cfg = settings.qualification.gates.level_congestion
-            if lc_cfg.enabled and lc_cfg.cross_ticker.enabled and lc_cfg.cross_ticker.ticker:
-                sibling_ticker = lc_cfg.cross_ticker.ticker
-                # Guard: sibling must differ from position ticker
-                if sibling_ticker == settings.position.ticker:
-                    sibling_ticker = None
-
-            if event.time_context:
-                levels = event.time_context.get_levels(context_ticker)
-                from services.trading._zone_health_tracker import get_excluded_zone_ids
-
-                fvg_zones = event.time_context.get_active_zones(
-                    context_ticker, excluded_ids=get_excluded_zone_ids(context_ticker)
-                )
-                price_series = event.time_context.prices
-                alert_time_val = event.time_context.current_time
-
-                # Fetch sibling levels for cross-ticker LC gate (backtest path)
-                if sibling_ticker and alert_time_val:
-                    from context.time import load_time_context
-
-                    pt_tz_bt = pytz.timezone(TIMEZONE_PT)
-                    backtest_date = alert_time_val.astimezone(pt_tz_bt).date()
-                    sibling_tc = await load_time_context(
-                        db_pool, backtest_date, sibling_ticker, pt_tz_bt
-                    )
-                    # Use _at methods to avoid mutating the cached shared object
-                    sibling_levels = sibling_tc.get_levels_at(alert_time_val, sibling_ticker)
-                    sibling_price = sibling_tc.get_price_at(alert_time_val, sibling_ticker)
-                    if not sibling_levels or not sibling_price:
-                        sibling_levels = None
-                        sibling_price = None
-
-                # Compute conviction fading from price data (no COND indicator dependency)
-                cf_detail = event.time_context.get_computed_conviction_fading_detailed(
-                    context_ticker,
-                    sma_period=oc_sma_period,
-                    lookback=oc_lookback,
-                    threshold=oc_threshold,
-                    normalize_by_range=oc_normalize,
-                )
-                if cf_detail is not None and (
-                    cf_detail.bull_fading is not None or cf_detail.bear_fading is not None
-                ):
-                    market_conditions = cast(MarketConditionsDict, {})
-                    market_conditions["bull_conviction_fading"] = cf_detail.bull_fading
-                    market_conditions["bear_conviction_fading"] = cf_detail.bear_fading
-                    market_conditions["bull_conviction_avg"] = cf_detail.bull_avg
-                    market_conditions["bear_conviction_avg"] = cf_detail.bear_avg
-                    market_conditions["opposing_conviction_details"] = {
-                        "bull_fading": cf_detail.bull_fading,
-                        "bear_fading": cf_detail.bear_fading,
-                        "bull_ratio": round(cf_detail.bull_ratio, 2)
-                        if cf_detail.bull_ratio is not None
-                        else None,
-                        "bear_ratio": round(cf_detail.bear_ratio, 2)
-                        if cf_detail.bear_ratio is not None
-                        else None,
-                        "threshold": oc_threshold,
-                        "candle_time": cf_detail.bar_time.isoformat(),
-                        "mode": oc_mode,
-                        "bull_avg": round(cf_detail.bull_avg, 4)
-                        if cf_detail.bull_avg is not None
-                        else None,
-                        "bear_avg": round(cf_detail.bear_avg, 4)
-                        if cf_detail.bear_avg is not None
-                        else None,
-                    }
-            else:
-                # Live mode - query database via repositories
-                level_repo = LevelRepository(db_pool)
-                zone_repo = ZoneRepository(db_pool)
-                levels = await level_repo.get_levels_as_dict(context_ticker)
-
-                # Inject computed daily MAs into levels (live mode)
-                # Daily MAs are computed from price data, not stored in DB
-                from context.time import _load_daily_closes, compute_daily_ma_levels
-
-                from datetime import timedelta
-
-                pt_tz = pytz.timezone(TIMEZONE_PT)
-                today = datetime.now(pt_tz).date()
-                daily_closes = await _load_daily_closes(db_pool, context_ticker, today, pt_tz)
-                if daily_closes:
-                    session_start = datetime.now(pt_tz).replace(
-                        hour=0, minute=0, second=0, microsecond=0
-                    )
-                    daily_ma_levels = compute_daily_ma_levels(
-                        daily_closes, session_start, context_ticker
-                    )
-                    from domain.types import LevelLookupDict
-
-                    for ma_level in daily_ma_levels:
-                        levels[ma_level["name"]] = LevelLookupDict(
-                            price=ma_level["price"],
-                            display_name=ma_level["display_name"] or ma_level["name"],
-                            created_at=ma_level["timestamp"],
-                            ticker=context_ticker,
-                        )
-
-                zones = await zone_repo.get_current_zones(context_ticker)
-                fvg_zones = [
-                    {
-                        "direction": z["direction"],
-                        "top": float(z["top"]),
-                        "bottom": float(z["bottom"]),
-                        "created_at": z.get("timestamp"),
-                    }
-                    for z in zones
-                ]
-                # Load today + yesterday prices for CF warmup (need 14 five-min candles = 70 min)
-                price_repo = PriceRepository(db_pool)
-
-                # Fetch sibling levels for cross-ticker LC gate (live path)
-                if sibling_ticker:
-                    sib_levels = await level_repo.get_levels_as_dict(sibling_ticker)
-                    sib_price = await price_repo.get_current_price(sibling_ticker)
-                    if sib_levels and sib_price:
-                        sibling_levels = sib_levels
-                        sibling_price = sib_price
-                yesterday = today - timedelta(days=1)
-                yesterday_rows = await price_repo.get_prices_for_date(context_ticker, yesterday)
-                today_rows = await price_repo.get_prices_for_date(context_ticker, today)
-                price_series = [(row["timestamp"], row["price"]) for row in yesterday_rows] + [
-                    (row["timestamp"], row["price"]) for row in today_rows
-                ]
-                alert_time_val = event.timestamp
-
-                # Compute conviction fading from price ticks (no COND indicator dependency)
-                from utils.indicators import (
-                    build_candle_open_close_from_ticks,
-                    build_candles_ohlc_from_ticks,
-                    compute_conviction_fading_detailed,
-                )
-
-                if price_series:
-                    if oc_normalize:
-                        ohlc_candles = build_candles_ohlc_from_ticks(price_series, 5)
-                        cf_candles: (
-                            list[tuple[datetime, float, float]]
-                            | list[tuple[datetime, float, float, float, float]]
-                        ) = ohlc_candles
-                    else:
-                        cf_candles = build_candle_open_close_from_ticks(price_series, 5)
-                    if cf_candles:
-                        cf_results = compute_conviction_fading_detailed(
-                            cf_candles,
-                            sma_period=oc_sma_period,
-                            lookback=oc_lookback,
-                            threshold=oc_threshold,
-                            normalize_by_range=oc_normalize,
-                        )
-                        if cf_results:
-                            cf_detail = cf_results[-1]
-                            market_conditions = cast(MarketConditionsDict, {})
-                            market_conditions["bull_conviction_fading"] = cf_detail.bull_fading
-                            market_conditions["bear_conviction_fading"] = cf_detail.bear_fading
-                            market_conditions["bull_conviction_avg"] = cf_detail.bull_avg
-                            market_conditions["bear_conviction_avg"] = cf_detail.bear_avg
-                            market_conditions["opposing_conviction_details"] = {
-                                "bull_fading": cf_detail.bull_fading,
-                                "bear_fading": cf_detail.bear_fading,
-                                "bull_ratio": round(cf_detail.bull_ratio, 2)
-                                if cf_detail.bull_ratio is not None
-                                else None,
-                                "bear_ratio": round(cf_detail.bear_ratio, 2)
-                                if cf_detail.bear_ratio is not None
-                                else None,
-                                "threshold": oc_threshold,
-                                "candle_time": cf_detail.bar_time.isoformat(),
-                                "mode": oc_mode,
-                                "bull_avg": round(cf_detail.bull_avg, 4)
-                                if cf_detail.bull_avg is not None
-                                else None,
-                                "bear_avg": round(cf_detail.bear_avg, 4)
-                                if cf_detail.bear_avg is not None
-                                else None,
-                            }
+            # Gather levels, zones, prices, and conviction from the appropriate source
+            qdata = await self._gather_qualification_data(
+                event=event,
+                db_pool=db_pool,
+                context_ticker=context_ticker,
+                oc_cfg=settings.qualification.gates.opposing_conviction,
+                lc_cfg=settings.qualification.gates.level_congestion,
+                position_ticker=settings.position.ticker,
+            )
 
             # Create fresh qualifier with current settings (no caching)
             qualifier = self._create_qualifier(settings, profile_config_service.system_config)
@@ -864,17 +686,17 @@ class AlertQualifierSubscriber:
                     "source": event.source,
                     "ticker": alert_ticker,
                 },
-                levels=levels,
+                levels=qdata.levels,
                 current_price=current_price,
-                fvg_zones=cast(list[FVGZoneDict], fvg_zones),
-                market_conditions=market_conditions,
+                fvg_zones=qdata.fvg_zones,
+                market_conditions=qdata.market_conditions,
                 level_ticker=context_ticker,
                 gating_context=gating_context,
-                alert_time=alert_time_val,
-                price_series=price_series,
-                sibling_levels=sibling_levels,
-                sibling_price=sibling_price,
-                sibling_ticker=sibling_ticker,
+                alert_time=qdata.alert_time,
+                price_series=qdata.price_series,
+                sibling_levels=qdata.sibling_levels,
+                sibling_price=qdata.sibling_price,
+                sibling_ticker=qdata.sibling_ticker,
             )
 
             # Store qualification record and capture the ID
@@ -1036,6 +858,207 @@ class AlertQualifierSubscriber:
                 backtest_run_id=event.backtest_run_id,
             ),
         )
+
+    async def _gather_qualification_data(
+        self,
+        event: TradeAlertStoredEvent,
+        db_pool: asyncpg.Pool,
+        context_ticker: str,
+        oc_cfg: OpposingConvictionGateSettings,
+        lc_cfg: LevelCongestionGateSettings,
+        position_ticker: str,
+    ) -> QualificationData:
+        """Gather levels, zones, prices, and conviction for qualification.
+
+        Both backtest (TimeContext) and live (DB) paths produce the same
+        QualificationData structure. This typed contract prevents drift —
+        mypy catches missing fields if one path is updated without the other.
+        """
+        market_conditions: Optional[MarketConditionsDict] = None
+        price_series: Optional[list[tuple[datetime, float]]] = None
+        alert_time_val: Optional[datetime] = None
+        sibling_levels: Optional[dict[str, LevelLookupDict]] = None
+        sibling_price: Optional[float] = None
+
+        # Resolve sibling ticker for cross-ticker LC gate
+        sibling_ticker: Optional[str] = None
+        if lc_cfg.enabled and lc_cfg.cross_ticker.enabled and lc_cfg.cross_ticker.ticker:
+            sibling_ticker = lc_cfg.cross_ticker.ticker
+            if sibling_ticker == position_ticker:
+                sibling_ticker = None
+
+        # OC gate parameters
+        oc_sma_period = oc_cfg.sma_period
+        oc_lookback = oc_cfg.lookback
+        oc_normalize = oc_cfg.normalize_by_range
+        oc_threshold = oc_cfg.threshold
+        oc_mode = oc_cfg.mode
+
+        if event.time_context:
+            levels = event.time_context.get_levels(context_ticker)
+            from services.trading._zone_health_tracker import get_excluded_zone_ids
+
+            fvg_zones = cast(
+                list[FVGZoneDict],
+                event.time_context.get_active_zones(
+                    context_ticker, excluded_ids=get_excluded_zone_ids(context_ticker)
+                ),
+            )
+            price_series = event.time_context.prices
+            alert_time_val = event.time_context.current_time
+
+            # Fetch sibling levels for cross-ticker LC gate (backtest path)
+            if sibling_ticker and alert_time_val:
+                from context.time import load_time_context
+
+                pt_tz_bt = pytz.timezone(TIMEZONE_PT)
+                backtest_date = alert_time_val.astimezone(pt_tz_bt).date()
+                sibling_tc = await load_time_context(
+                    db_pool, backtest_date, sibling_ticker, pt_tz_bt
+                )
+                sibling_levels = sibling_tc.get_levels_at(alert_time_val, sibling_ticker)
+                sibling_price = sibling_tc.get_price_at(alert_time_val, sibling_ticker)
+                if not sibling_levels or not sibling_price:
+                    sibling_levels = None
+                    sibling_price = None
+
+            # Compute conviction fading from price data
+            cf_detail = event.time_context.get_computed_conviction_fading_detailed(
+                context_ticker,
+                sma_period=oc_sma_period,
+                lookback=oc_lookback,
+                threshold=oc_threshold,
+                normalize_by_range=oc_normalize,
+            )
+            if cf_detail is not None and (
+                cf_detail.bull_fading is not None or cf_detail.bear_fading is not None
+            ):
+                market_conditions = self._build_market_conditions(cf_detail, oc_threshold, oc_mode)
+        else:
+            # Live mode - query database via repositories
+            level_repo = LevelRepository(db_pool)
+            zone_repo = ZoneRepository(db_pool)
+            levels = await level_repo.get_levels_as_dict(context_ticker)
+
+            # Inject computed daily MAs into levels (live mode)
+            from context.time import _load_daily_closes, compute_daily_ma_levels
+
+            from datetime import timedelta
+
+            pt_tz = pytz.timezone(TIMEZONE_PT)
+            today = datetime.now(pt_tz).date()
+            daily_closes = await _load_daily_closes(db_pool, context_ticker, today, pt_tz)
+            if daily_closes:
+                session_start = datetime.now(pt_tz).replace(
+                    hour=0, minute=0, second=0, microsecond=0
+                )
+                daily_ma_levels = compute_daily_ma_levels(
+                    daily_closes, session_start, context_ticker
+                )
+                for ma_level in daily_ma_levels:
+                    levels[ma_level["name"]] = LevelLookupDict(
+                        price=ma_level["price"],
+                        display_name=ma_level["display_name"] or ma_level["name"],
+                        created_at=ma_level["timestamp"],
+                        ticker=context_ticker,
+                    )
+
+            zones = await zone_repo.get_current_zones(context_ticker)
+            fvg_zones = [
+                {
+                    "direction": z["direction"],
+                    "top": float(z["top"]),
+                    "bottom": float(z["bottom"]),
+                    "created_at": z.get("timestamp"),
+                }
+                for z in zones
+            ]
+            price_repo = PriceRepository(db_pool)
+
+            # Fetch sibling levels for cross-ticker LC gate (live path)
+            if sibling_ticker:
+                sib_levels = await level_repo.get_levels_as_dict(sibling_ticker)
+                sib_price = await price_repo.get_current_price(sibling_ticker)
+                if sib_levels and sib_price:
+                    sibling_levels = sib_levels
+                    sibling_price = sib_price
+            yesterday = today - timedelta(days=1)
+            yesterday_rows = await price_repo.get_prices_for_date(context_ticker, yesterday)
+            today_rows = await price_repo.get_prices_for_date(context_ticker, today)
+            price_series = [(row["timestamp"], row["price"]) for row in yesterday_rows] + [
+                (row["timestamp"], row["price"]) for row in today_rows
+            ]
+            alert_time_val = event.timestamp
+
+            # Compute conviction fading from price ticks
+            from utils.indicators import (
+                build_candle_open_close_from_ticks,
+                build_candles_ohlc_from_ticks,
+                compute_conviction_fading_detailed,
+            )
+
+            if price_series:
+                if oc_normalize:
+                    ohlc_candles = build_candles_ohlc_from_ticks(price_series, 5)
+                    cf_candles: (
+                        list[tuple[datetime, float, float]]
+                        | list[tuple[datetime, float, float, float, float]]
+                    ) = ohlc_candles
+                else:
+                    cf_candles = build_candle_open_close_from_ticks(price_series, 5)
+                if cf_candles:
+                    cf_results = compute_conviction_fading_detailed(
+                        cf_candles,
+                        sma_period=oc_sma_period,
+                        lookback=oc_lookback,
+                        threshold=oc_threshold,
+                        normalize_by_range=oc_normalize,
+                    )
+                    if cf_results:
+                        cf_detail = cf_results[-1]
+                        market_conditions = self._build_market_conditions(
+                            cf_detail, oc_threshold, oc_mode
+                        )
+
+        return QualificationData(
+            levels=levels,
+            fvg_zones=fvg_zones,
+            price_series=price_series,
+            alert_time=alert_time_val,
+            market_conditions=market_conditions,
+            sibling_levels=sibling_levels,
+            sibling_price=sibling_price,
+            sibling_ticker=sibling_ticker,
+        )
+
+    @staticmethod
+    def _build_market_conditions(
+        cf_detail: ConvictionFadingDetail,
+        oc_threshold: float,
+        oc_mode: str,
+    ) -> MarketConditionsDict:
+        """Build market conditions dict from conviction fading detail."""
+        mc = cast(MarketConditionsDict, {})
+        mc["bull_conviction_fading"] = cf_detail.bull_fading
+        mc["bear_conviction_fading"] = cf_detail.bear_fading
+        mc["bull_conviction_avg"] = cf_detail.bull_avg
+        mc["bear_conviction_avg"] = cf_detail.bear_avg
+        mc["opposing_conviction_details"] = {
+            "bull_fading": cf_detail.bull_fading,
+            "bear_fading": cf_detail.bear_fading,
+            "bull_ratio": round(cf_detail.bull_ratio, 2)
+            if cf_detail.bull_ratio is not None
+            else None,
+            "bear_ratio": round(cf_detail.bear_ratio, 2)
+            if cf_detail.bear_ratio is not None
+            else None,
+            "threshold": oc_threshold,
+            "candle_time": cf_detail.bar_time.isoformat(),
+            "mode": oc_mode,
+            "bull_avg": round(cf_detail.bull_avg, 4) if cf_detail.bull_avg is not None else None,
+            "bear_avg": round(cf_detail.bear_avg, 4) if cf_detail.bear_avg is not None else None,
+        }
+        return mc
 
     async def _build_gating_context(
         self,
