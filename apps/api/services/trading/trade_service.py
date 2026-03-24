@@ -66,6 +66,8 @@ from schemas.trading_profiles import (
 from services.profile_config import get_profile_config_service
 from utils.config import get_trading_account_label
 from utils.exceptions import AlertStopExceedsProfileError, CircuitBreakerBlockedError
+
+from services.trading._entry_logic import compute_fvgrev_entry
 from utils.instruments import get_contract_multiplier
 from utils.tvid import lookup_zone_tvid
 from events import (
@@ -302,7 +304,31 @@ class TradeService:
                     position_config=position_config,
                     profile_name=profile_name,
                 )
-            except (CircuitBreakerBlockedError, AlertStopExceedsProfileError) as e:
+            except CircuitBreakerBlockedError as e:
+                log_info(f"Trade skipped: {e}")
+                return {
+                    "action": "skip",
+                    "alert_id": str(result.alert_id),
+                    "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
+                    if result.trade_alert_qualification_id
+                    else None,
+                    "reason": str(e),
+                }
+            except AlertStopExceedsProfileError as e:
+                # Try FVGREV limit order at fib retracement
+                limit_result = await self._try_fvgrev_limit_order(
+                    e,
+                    alert_id,
+                    alert,
+                    trade_alert_qualification_id=result.trade_alert_qualification_id,
+                    account_name=account_name,
+                    time_context=time_context,
+                    backtest_run_id=backtest_run_id,
+                    position_config=position_config,
+                    profile_name=profile_name,
+                )
+                if limit_result:
+                    return limit_result
                 log_info(f"Trade skipped: {e}")
                 return {
                     "action": "skip",
@@ -420,6 +446,20 @@ class TradeService:
                 "reason": str(e),
             }
         except AlertStopExceedsProfileError as e:
+            # Try FVGREV limit order at fib retracement
+            limit_result = await self._try_fvgrev_limit_order(
+                e,
+                alert_id,
+                alert,
+                trade_alert_qualification_id=trade_alert_qualification_id,
+                account_name=account_name,
+                time_context=time_context,
+                backtest_run_id=backtest_run_id,
+                position_config=position_config,
+                profile_name=profile_name,
+            )
+            if limit_result:
+                return limit_result
             log_info(f"Trade skipped: {e}")
             return {
                 "action": "skip",
@@ -437,6 +477,90 @@ class TradeService:
             if trade_alert_qualification_id
             else None,
             "trade": trade,
+        }
+
+    async def _try_fvgrev_limit_order(
+        self,
+        e: AlertStopExceedsProfileError,
+        alert_id: UUID,
+        alert: ParsedTradeAlertDict,
+        trade_alert_qualification_id: Optional[UUID],
+        account_name: Optional[str],
+        time_context: Optional[TimeContext],
+        backtest_run_id: Optional[str],
+        position_config: Optional[PositionSettings],
+        profile_name: Optional[str],
+    ) -> Optional[TradeActionResultDict]:
+        """Try to place a FVGREV limit order at a fib retracement when stop exceeds profile.
+
+        Returns a result dict if a pending limit was created, or None to fall through to skip.
+        """
+        if e.details.get("source") != "FVGREV":
+            return None
+
+        # Get FVGREV limit order config from profile
+        config_service = get_profile_config_service()
+        if not config_service:
+            return None
+        exit_settings = await config_service.get_exit_settings()
+        fvgrev_config = exit_settings.fvgrev_limit_order
+        if not fvgrev_config or not fvgrev_config.enabled:
+            return None
+
+        cancel_pending_price = e.details.get("cancel_pending_price")
+        if cancel_pending_price is None:
+            return None
+
+        alert_entry = float(alert.get("price") or 0)
+        direction = alert.get("direction") or "bullish"
+        profile_stop = e.details["profile_stop"]
+
+        entry_result = compute_fvgrev_entry(
+            alert_entry=alert_entry,
+            cancel_pending_price=cancel_pending_price,
+            profile_stop_points=profile_stop,
+            direction=direction,
+            retracement_levels=fvgrev_config.retracement_levels,
+            stop_buffer_pts=fvgrev_config.stop_buffer_pts,
+        )
+
+        if entry_result.entry_type != "limit" or entry_result.limit_price is None:
+            return None
+
+        log_info(
+            f"FVGREV limit order: {entry_result.retracement_level} retrace "
+            f"@ ${entry_result.limit_price:.2f}, stop ${entry_result.stop_price:.2f}",
+            "🔜",
+        )
+
+        trade = await self.create_pending_trade(
+            alert_id,
+            alert,
+            limit_price=entry_result.limit_price,
+            cancel_pending_price=cancel_pending_price,
+            price_stop_loss=entry_result.stop_price,
+            trade_alert_qualification_id=trade_alert_qualification_id,
+            account_name=account_name,
+            time_context=time_context,
+            position_config=position_config,
+            profile_name=profile_name,
+            backtest_run_id=backtest_run_id,
+        )
+
+        # Store retracement level in exit_settings for UI badge
+        await self.trade_repo.set_exit_settings_field(
+            trade["id"], "fvgrev_retracement_level", entry_result.retracement_level
+        )
+
+        return {
+            "action": "pending_limit",
+            "trade_id": str(trade["id"]),
+            "alert_id": str(alert_id),
+            "trade_alert_qualification_id": str(trade_alert_qualification_id)
+            if trade_alert_qualification_id
+            else None,
+            "trade": trade,
+            "retracement_level": entry_result.retracement_level,
         }
 
     async def create_pending_trade(
@@ -2190,7 +2314,10 @@ class TradeService:
                 if profile_stop_pts is not None:
                     if extreme_delta > profile_stop_pts:
                         raise AlertStopExceedsProfileError(
-                            extreme_delta, profile_stop_pts, alert_source or ""
+                            extreme_delta,
+                            profile_stop_pts,
+                            alert_source or "",
+                            cancel_pending_price=float(cancel_price),
                         )
                     # extreme_delta <= profile_stop: use profile stop (never tighten)
                     log_info(

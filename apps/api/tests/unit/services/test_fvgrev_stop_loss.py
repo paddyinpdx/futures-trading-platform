@@ -44,34 +44,44 @@ class TestCalculateFvgrevEntry:
         assert result.limit_price is None
 
     def test_case_b_bullish_delta_exceeds_profile_stop(self):
-        """Case B: extreme too far -> limit order, stop at extreme."""
+        """Case B: extreme too far -> limit order at fib retracement."""
         from services.trading._entry_logic import compute_fvgrev_entry
 
+        # 100pt range, 60pt profile stop, buffer 15
         result = compute_fvgrev_entry(
-            alert_entry=6920.0,
-            cancel_pending_price=6905.0,  # 15 pts away > 10 pt stop
-            profile_stop_points=10.0,
+            alert_entry=24400.0,
+            cancel_pending_price=24300.0,
+            profile_stop_points=60.0,
             direction="bullish",
+            retracement_levels=[0.618, 0.786],
+            stop_buffer_pts=15.0,
         )
         assert result.entry_type == "limit"
-        assert result.limit_price == 6915.0  # extreme + profile_stop
-        assert result.entry_price == 6915.0
-        assert result.stop_price == 6905.0  # at the extreme
+        assert result.retracement_level == 0.618
+        # Limit: 24400 - 0.618 * 100 = 24338.2
+        assert result.limit_price == pytest.approx(24338.2, abs=0.1)
+        # Stop: 24300 - 15 = 24285
+        assert result.stop_price == pytest.approx(24285.0, abs=0.1)
 
     def test_case_b_bearish_delta_exceeds_profile_stop(self):
-        """Case B bearish: limit order closer to zone, stop at extreme."""
+        """Case B bearish: limit order at fib retracement."""
         from services.trading._entry_logic import compute_fvgrev_entry
 
+        # 100pt range bearish, 60pt profile stop, buffer 15
         result = compute_fvgrev_entry(
-            alert_entry=6080.0,
-            cancel_pending_price=6095.0,  # 15 pts away > 10 pt stop
-            profile_stop_points=10.0,
+            alert_entry=24300.0,
+            cancel_pending_price=24400.0,
+            profile_stop_points=60.0,
             direction="bearish",
+            retracement_levels=[0.618, 0.786],
+            stop_buffer_pts=15.0,
         )
         assert result.entry_type == "limit"
-        assert result.limit_price == 6085.0  # extreme - profile_stop
-        assert result.entry_price == 6085.0
-        assert result.stop_price == 6095.0  # at the extreme
+        assert result.retracement_level == 0.618
+        # Limit: 24300 + 0.618 * 100 = 24361.8
+        assert result.limit_price == pytest.approx(24361.8, abs=0.1)
+        # Stop: 24400 + 15 = 24415
+        assert result.stop_price == pytest.approx(24415.0, abs=0.1)
 
     def test_exact_boundary_uses_case_a(self):
         """When delta == profile stop, should be Case A (immediate)."""

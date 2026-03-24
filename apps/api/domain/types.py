@@ -306,6 +306,9 @@ class TradeActionResultDict(TypedDict, total=False):
     qualification_tags: Optional[list[str]]
     qualification: Optional[JsonValue]
 
+    # Present for pending_limit (FVGREV fib retracement)
+    retracement_level: Optional[float]
+
     # Present for requires_confirmation
     alert: Optional["ParsedTradeAlertDict"]
 
@@ -1239,6 +1242,12 @@ class ExitSettingsDict(TypedDict, total=False):
 
     # Alert-based stop loss (REV opt-in, FVGREV always on)
     use_alert_stop: Optional[bool]
+
+    # FVGREV limit order on stop-exceeds-profile
+    fvgrev_limit_order: NotRequired[Optional[dict[str, object]]]
+
+    # Retracement level used for a FVGREV limit order (stored on pending trade)
+    fvgrev_retracement_level: NotRequired[Optional[float]]
 
     # Unified take profit targets list
     targets: NotRequired[list[TargetDict]]

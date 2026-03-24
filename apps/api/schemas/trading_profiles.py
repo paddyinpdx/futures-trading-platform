@@ -404,6 +404,24 @@ class RestrictionCriterion(BaseModel):
     )
 
 
+class FVGRevLimitOrderSettings(BaseModel):
+    """Config for FVGREV limit order when stop exceeds profile.
+
+    When an FVGREV alert's extreme distance exceeds the profile stop, cascade through
+    Fibonacci retracement levels to find an entry where stop (extreme + buffer) fits.
+    """
+
+    enabled: bool = Field(default=False, description="Enable FVGREV limit order on stop-exceeds")
+    retracement_levels: list[float] = Field(
+        default=[0.618, 0.786],
+        description="Fib retracement levels to try in order (0 = alert entry, 1 = extreme)",
+    )
+    stop_buffer_pts: float = Field(
+        default=15.0,
+        description="Points beyond extreme for stop loss (added to extreme distance)",
+    )
+
+
 class ExitSettings(BaseModel):
     """
     Exit configuration for a trade or profile.
@@ -441,6 +459,13 @@ class ExitSettings(BaseModel):
         "instead of/in addition to profile stop. When true, stop is tightened to "
         "min(profile_stop, alert_stop). Applies to REV alerts. "
         "FVGREV always uses alert stop regardless of this setting.",
+    )
+
+    # FVGREV limit order on stop-exceeds-profile
+    fvgrev_limit_order: Optional["FVGRevLimitOrderSettings"] = Field(
+        None,
+        description="When FVGREV extreme exceeds profile stop, place a limit order "
+        "at a Fibonacci retracement level where stop (extreme + buffer) fits.",
     )
 
     @model_validator(mode="before")

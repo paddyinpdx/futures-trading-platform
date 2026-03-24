@@ -8,6 +8,7 @@ Verifies that:
   - If no profile stop → extreme is used as fallback
 - REV trades with use_alert_stop: true follow the same logic.
 - REV trades without use_alert_stop use profile stop as-is.
+- FVGREV limit order on stop-exceeds: cascading fib retracement creates pending trade.
 
 Uses real database (db_pool fixture), real TradeService, real Repositories.
 Only mock: price_provider (no live feed in tests).
@@ -745,3 +746,478 @@ class TestRevAlertStop:
 
         finally:
             await _cleanup(db_pool, trade_ids, self.PROFILE)
+
+
+# =============================================================================
+# FVGREV Limit Order on Stop-Exceeds-Profile
+# =============================================================================
+
+# Profile with stop = 60pts and fvgrev_limit_order enabled
+PROFILE_SETTINGS_FVGREV_LIMIT = {
+    "position": {"ticker": "MES", "quantity": 1},
+    "qualification": {
+        "gates": {},
+        "alert_types": {"rev": {"enabled": True}},
+    },
+    "management": {
+        "exit_settings": {
+            "stop_loss": {"initial": 60.0},
+            "fvgrev_limit_order": {
+                "enabled": True,
+                "retracement_levels": [0.618, 0.786],
+                "stop_buffer_pts": 15.0,
+            },
+        },
+        "max_open_contracts_rth": 1,
+        "last_entry_time_during_rth": "12:30",
+    },
+}
+
+# Same as above but fvgrev_limit_order disabled
+PROFILE_SETTINGS_FVGREV_LIMIT_DISABLED = {
+    "position": {"ticker": "MES", "quantity": 1},
+    "qualification": {
+        "gates": {},
+        "alert_types": {"rev": {"enabled": True}},
+    },
+    "management": {
+        "exit_settings": {
+            "stop_loss": {"initial": 60.0},
+            "fvgrev_limit_order": {
+                "enabled": False,
+            },
+        },
+        "max_open_contracts_rth": 1,
+        "last_entry_time_during_rth": "12:30",
+    },
+}
+
+
+def _setup_profile_config(db_pool, system_config, profile_name: str):
+    """Set up a real ProfileConfigService pointing at the test profile."""
+    from services.profile_config import ProfileConfigService, set_profile_config_service
+
+    pcs = ProfileConfigService(db_pool, system_config)
+    pcs.invalidate_cache()
+    set_profile_config_service(pcs)
+    return pcs
+
+
+async def _seed_alert_and_qual(db_pool, alert_id, qual_id, alert: dict) -> None:
+    """Insert trade_alert and qualification rows (FK requirements for trades)."""
+    from decimal import Decimal
+
+    await db_pool.execute(
+        """INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)""",
+        alert_id,
+        alert.get("ticker", "MES"),
+        alert.get("source", "FVGREV"),
+        alert.get("direction", "bullish"),
+        Decimal(str(alert.get("price", 0))),
+        alert.get("message", ""),
+        json.dumps(alert.get("metadata")) if alert.get("metadata") else None,
+    )
+    await db_pool.execute(
+        """INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+           VALUES ($1, $2, '{"action": "trade"}'::jsonb)""",
+        qual_id,
+        alert_id,
+    )
+
+
+async def _cleanup_limit_test(db_pool, trade_ids, alert_id, profile_name) -> None:
+    """Clean up all test data for limit order tests."""
+    from services.profile_config import set_profile_config_service
+
+    for tid in trade_ids:
+        await db_pool.execute("DELETE FROM trades WHERE id = $1", tid)
+    await db_pool.execute(
+        "DELETE FROM trade_alert_qualifications WHERE trade_alert_id = $1", alert_id
+    )
+    await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
+    await db_pool.execute("DELETE FROM trading_profiles WHERE name = $1", profile_name)
+    set_profile_config_service(None)  # type: ignore[arg-type]
+
+
+class TestFVGREVLimitOrderOnStopExceeds:
+    """
+    Integration tests for FVGREV pending limit order when stop exceeds profile.
+
+    Tests the full flow through open_trade_from_qualified_alert():
+    FVGREV alert → _create_trade raises AlertStopExceedsProfileError
+    → _try_fvgrev_limit_order → cascading fib → create_pending_trade → DB row.
+
+    Verifies:
+    - Pending trade has correct limit_price, cancel_pending_price, stop, status
+    - fvgrev_retracement_level stored in exit_settings JSONB
+    - Config disabled → falls back to skip
+    - REV alerts not affected (only FVGREV)
+    - No fib fits → skip
+    - Bearish direction
+    - Exception carries cancel_pending_price for the catch site
+    """
+
+    PROFILE = "test_fvgrev_limit"
+
+    @pytest.mark.asyncio
+    async def test_stop_exceeds_creates_pending_at_618_fib(self, db_pool, system_config):
+        """Mar 23 scenario: 98.75pt range, 60pt profile → pending at 0.618 retrace.
+
+        Verifies full database state: status, limit_price, cancel_pending_price,
+        stop_loss.price in exit_settings, fvgrev_retracement_level, approval_required.
+        """
+        trade_ids = []
+        alert_id = uuid4()
+        qual_id = uuid4()
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_FVGREV_LIMIT)
+            await db_pool.execute(
+                "UPDATE trading_profiles SET is_active = true WHERE name = $1",
+                self.PROFILE,
+            )
+            _setup_profile_config(db_pool, system_config, self.PROFILE)
+
+            service = _make_service(db_pool, system_config, entry_price=24403.75)
+
+            alert = _make_fvgrev_alert(
+                direction="bullish",
+                price=24403.75,
+                cancel_pending_price=24305.0,  # 98.75pt range > 60pt stop
+            )
+            await _seed_alert_and_qual(db_pool, alert_id, qual_id, alert)
+
+            result = await service.open_trade_from_qualified_alert(
+                alert_id=alert_id,
+                alert=alert,
+                trade_alert_qualification_id=qual_id,
+                account_name="Backtest",
+                position_config=POSITION_CONFIG,
+                profile_name=self.PROFILE,
+            )
+
+            assert result["action"] == "pending_limit", (
+                f"Expected pending_limit, got {result['action']}. "
+                f"Reason: {result.get('reason', 'N/A')}"
+            )
+            assert result["retracement_level"] == 0.618
+            trade_ids.append(result["trade"]["id"])
+
+            # Verify full database state
+            row = await db_pool.fetchrow(
+                "SELECT status, limit_price, cancel_pending_price, exit_settings, "
+                "approval_required, direction, ticker "
+                "FROM trades WHERE id = $1",
+                result["trade"]["id"],
+            )
+            assert row is not None, "Pending trade must exist in database"
+            assert row["status"] == "pending"
+            assert row["approval_required"] is False
+            assert row["direction"] == "bullish"
+            assert row["ticker"] == "MES"
+
+            # Limit price: 24403.75 - 0.618 * 98.75 ≈ 24342.74
+            expected_limit = 24403.75 - 0.618 * 98.75
+            assert float(row["limit_price"]) == pytest.approx(expected_limit, abs=0.01), (
+                f"Limit price should be 0.618 retrace (~{expected_limit:.2f}), "
+                f"got {row['limit_price']}"
+            )
+
+            # Cancel pending price = extreme (invalidates if price breaks through)
+            assert float(row["cancel_pending_price"]) == pytest.approx(24305.0), (
+                f"cancel_pending_price should be extreme (24305), got {row['cancel_pending_price']}"
+            )
+
+            # Exit settings: stop and retracement level
+            exit_settings = _parse_jsonb(row["exit_settings"])
+            assert exit_settings is not None
+
+            # Stop: extreme - buffer = 24305 - 15 = 24290
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(24290.0, abs=0.01), (
+                f"Stop should be extreme - buffer (24290), "
+                f"got {exit_settings['stop_loss']['price']}"
+            )
+
+            # Verify required stop distance is within profile limit
+            required_stop = abs(expected_limit - 24290.0)
+            assert required_stop <= 60.0, (
+                f"Required stop ({required_stop:.1f}) must be <= profile stop (60)"
+            )
+
+            # Retracement level stored for UI badge
+            assert exit_settings.get("fvgrev_retracement_level") == 0.618, (
+                f"fvgrev_retracement_level should be 0.618, "
+                f"got {exit_settings.get('fvgrev_retracement_level')}"
+            )
+
+        finally:
+            await _cleanup_limit_test(db_pool, trade_ids, alert_id, self.PROFILE)
+
+    @pytest.mark.asyncio
+    async def test_large_range_falls_through_to_786_fib(self, db_pool, system_config):
+        """200pt range: 0.618 required_stop=91.4 > 60, falls to 0.786 (required=57.8)."""
+        trade_ids = []
+        alert_id = uuid4()
+        qual_id = uuid4()
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_FVGREV_LIMIT)
+            await db_pool.execute(
+                "UPDATE trading_profiles SET is_active = true WHERE name = $1",
+                self.PROFILE,
+            )
+            _setup_profile_config(db_pool, system_config, self.PROFILE)
+            service = _make_service(db_pool, system_config, entry_price=24500.0)
+
+            alert = _make_fvgrev_alert(
+                direction="bullish",
+                price=24500.0,
+                cancel_pending_price=24300.0,  # 200pt range
+            )
+            await _seed_alert_and_qual(db_pool, alert_id, qual_id, alert)
+
+            result = await service.open_trade_from_qualified_alert(
+                alert_id=alert_id,
+                alert=alert,
+                trade_alert_qualification_id=qual_id,
+                account_name="Backtest",
+                position_config=POSITION_CONFIG,
+                profile_name=self.PROFILE,
+            )
+
+            assert result["action"] == "pending_limit"
+            assert result["retracement_level"] == 0.786
+            trade_ids.append(result["trade"]["id"])
+
+            row = await db_pool.fetchrow(
+                "SELECT limit_price, exit_settings FROM trades WHERE id = $1",
+                result["trade"]["id"],
+            )
+            # 0.786 retrace: 24500 - 0.786 * 200 = 24342.8
+            expected_limit = 24500.0 - 0.786 * 200.0
+            assert float(row["limit_price"]) == pytest.approx(expected_limit, abs=0.1)
+
+            exit_settings = _parse_jsonb(row["exit_settings"])
+            # Stop: 24300 - 15 = 24285
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(24285.0, abs=0.1)
+            assert exit_settings.get("fvgrev_retracement_level") == 0.786
+
+            # Verify the required stop is within profile limit
+            required_stop = abs(expected_limit - 24285.0)
+            assert required_stop <= 60.0, (
+                f"Required stop ({required_stop:.1f}) must be <= profile stop (60)"
+            )
+
+        finally:
+            await _cleanup_limit_test(db_pool, trade_ids, alert_id, self.PROFILE)
+
+    @pytest.mark.asyncio
+    async def test_extreme_range_skips_when_no_fib_fits(self, db_pool, system_config):
+        """250pt range: 0.618→110.5pts, 0.786→68.5pts, both > 60 → skip."""
+        alert_id = uuid4()
+        qual_id = uuid4()
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_FVGREV_LIMIT)
+            await db_pool.execute(
+                "UPDATE trading_profiles SET is_active = true WHERE name = $1",
+                self.PROFILE,
+            )
+            _setup_profile_config(db_pool, system_config, self.PROFILE)
+            service = _make_service(db_pool, system_config, entry_price=24550.0)
+
+            alert = _make_fvgrev_alert(
+                direction="bullish",
+                price=24550.0,
+                cancel_pending_price=24300.0,  # 250pt range
+            )
+            await _seed_alert_and_qual(db_pool, alert_id, qual_id, alert)
+
+            result = await service.open_trade_from_qualified_alert(
+                alert_id=alert_id,
+                alert=alert,
+                trade_alert_qualification_id=qual_id,
+                account_name="Backtest",
+                position_config=POSITION_CONFIG,
+                profile_name=self.PROFILE,
+            )
+
+            assert result["action"] == "skip", (
+                f"Expected skip for 250pt range, got {result['action']}"
+            )
+            assert "exceeds profile stop" in result.get("reason", "")
+
+            # Verify NO trade was created
+            count = await db_pool.fetchval(
+                "SELECT COUNT(*) FROM trades WHERE trade_alert_qualification_id = $1",
+                qual_id,
+            )
+            assert count == 0, "No trade should be created when no fib level fits"
+
+        finally:
+            await _cleanup_limit_test(db_pool, [], alert_id, self.PROFILE)
+
+    @pytest.mark.asyncio
+    async def test_config_disabled_falls_through_to_skip(self, db_pool, system_config):
+        """fvgrev_limit_order.enabled=false → stop-exceeds still skips (existing behavior)."""
+        alert_id = uuid4()
+        qual_id = uuid4()
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_FVGREV_LIMIT_DISABLED)
+            await db_pool.execute(
+                "UPDATE trading_profiles SET is_active = true WHERE name = $1",
+                self.PROFILE,
+            )
+            _setup_profile_config(db_pool, system_config, self.PROFILE)
+            service = _make_service(db_pool, system_config, entry_price=24403.75)
+
+            alert = _make_fvgrev_alert(
+                direction="bullish",
+                price=24403.75,
+                cancel_pending_price=24305.0,
+            )
+            await _seed_alert_and_qual(db_pool, alert_id, qual_id, alert)
+
+            result = await service.open_trade_from_qualified_alert(
+                alert_id=alert_id,
+                alert=alert,
+                trade_alert_qualification_id=qual_id,
+                account_name="Backtest",
+                position_config=POSITION_CONFIG,
+                profile_name=self.PROFILE,
+            )
+
+            assert result["action"] == "skip", (
+                f"Expected skip when config disabled, got {result['action']}"
+            )
+
+        finally:
+            await _cleanup_limit_test(db_pool, [], alert_id, self.PROFILE)
+
+    @pytest.mark.asyncio
+    async def test_rev_alert_not_affected_by_fvgrev_limit_order(self, db_pool, system_config):
+        """REV alerts with stop-exceeds should still skip — FVGREV limit is FVGREV-only."""
+        alert_id = uuid4()
+        qual_id = uuid4()
+        try:
+            # Profile: fvgrev_limit_order enabled + use_alert_stop for REV
+            settings = json.loads(json.dumps(PROFILE_SETTINGS_FVGREV_LIMIT))
+            settings["management"]["exit_settings"]["use_alert_stop"] = True
+            await _seed_profile(db_pool, self.PROFILE, settings)
+            await db_pool.execute(
+                "UPDATE trading_profiles SET is_active = true WHERE name = $1",
+                self.PROFILE,
+            )
+            _setup_profile_config(db_pool, system_config, self.PROFILE)
+            service = _make_service(db_pool, system_config, entry_price=24403.75)
+
+            alert = _make_rev_alert_with_stop(
+                direction="bullish",
+                price=24403.75,
+                cancel_pending_price=24305.0,  # 98.75 > 60
+            )
+            await _seed_alert_and_qual(db_pool, alert_id, qual_id, alert)
+
+            result = await service.open_trade_from_qualified_alert(
+                alert_id=alert_id,
+                alert=alert,
+                trade_alert_qualification_id=qual_id,
+                account_name="Backtest",
+                position_config=POSITION_CONFIG,
+                profile_name=self.PROFILE,
+            )
+
+            assert result["action"] == "skip", (
+                f"REV should skip (not pending_limit), got {result['action']}"
+            )
+
+        finally:
+            await _cleanup_limit_test(db_pool, [], alert_id, self.PROFILE)
+
+    @pytest.mark.asyncio
+    async def test_bearish_fvgrev_limit_order(self, db_pool, system_config):
+        """Bearish FVGREV: limit retraces UP, stop above extreme + buffer."""
+        trade_ids = []
+        alert_id = uuid4()
+        qual_id = uuid4()
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_FVGREV_LIMIT)
+            await db_pool.execute(
+                "UPDATE trading_profiles SET is_active = true WHERE name = $1",
+                self.PROFILE,
+            )
+            _setup_profile_config(db_pool, system_config, self.PROFILE)
+            service = _make_service(db_pool, system_config, entry_price=24300.0)
+
+            alert = _make_fvgrev_alert(
+                direction="bearish",
+                price=24300.0,
+                cancel_pending_price=24400.0,  # 100pt range, extreme ABOVE entry
+            )
+            await _seed_alert_and_qual(db_pool, alert_id, qual_id, alert)
+
+            result = await service.open_trade_from_qualified_alert(
+                alert_id=alert_id,
+                alert=alert,
+                trade_alert_qualification_id=qual_id,
+                account_name="Backtest",
+                position_config=POSITION_CONFIG,
+                profile_name=self.PROFILE,
+            )
+
+            assert result["action"] == "pending_limit"
+            assert result["retracement_level"] == 0.618
+            trade_ids.append(result["trade"]["id"])
+
+            row = await db_pool.fetchrow(
+                "SELECT limit_price, cancel_pending_price, exit_settings FROM trades WHERE id = $1",
+                result["trade"]["id"],
+            )
+
+            # Bearish: limit retraces UP: 24300 + 0.618 * 100 = 24361.8
+            expected_limit = 24300.0 + 0.618 * 100.0
+            assert float(row["limit_price"]) == pytest.approx(expected_limit, abs=0.1)
+
+            # Cancel at extreme above
+            assert float(row["cancel_pending_price"]) == pytest.approx(24400.0)
+
+            # Stop: extreme + buffer = 24400 + 15 = 24415
+            exit_settings = _parse_jsonb(row["exit_settings"])
+            assert exit_settings["stop_loss"]["price"] == pytest.approx(24415.0, abs=0.1), (
+                f"Bearish stop should be extreme + buffer (24415), "
+                f"got {exit_settings['stop_loss']['price']}"
+            )
+
+        finally:
+            await _cleanup_limit_test(db_pool, trade_ids, alert_id, self.PROFILE)
+
+    @pytest.mark.asyncio
+    async def test_exception_carries_cancel_pending_price(self, db_pool, system_config):
+        """AlertStopExceedsProfileError must include cancel_pending_price in details.
+
+        This field is essential for _try_fvgrev_limit_order to compute fib entries.
+        """
+        try:
+            await _seed_profile(db_pool, self.PROFILE, PROFILE_SETTINGS_STOP_5)
+            service = _make_service(db_pool, system_config, entry_price=6912.0)
+
+            alert = _make_fvgrev_alert(
+                direction="bullish", price=6912.0, cancel_pending_price=6905.0
+            )
+
+            with pytest.raises(AlertStopExceedsProfileError) as exc_info:
+                await service._create_trade(
+                    alert_id=uuid4(),
+                    alert=alert,
+                    account_name="Backtest",
+                    ticker="MES",
+                    profile_name=self.PROFILE,
+                    position_config=POSITION_CONFIG,
+                )
+
+            assert "cancel_pending_price" in exc_info.value.details, (
+                "AlertStopExceedsProfileError must carry cancel_pending_price "
+                "for the fib retracement catch site"
+            )
+            assert exc_info.value.details["cancel_pending_price"] == pytest.approx(6905.0)
+
+        finally:
+            await db_pool.execute("DELETE FROM trading_profiles WHERE name = $1", self.PROFILE)

@@ -15,6 +15,7 @@ export interface Alert {
   trade_skip_reason?: string | null // Why a qualified alert was blocked from trading
   confidence?: number // Alert confidence score (used for filtering)
   zone_id?: number | null // Keryx zone DB id (FVGREV only, null if zone never confirmed)
+  pending_limit_retracement?: number | null // Fib retracement level of pending FVGREV limit order
 }
 
 export interface SourceFilterInfo {

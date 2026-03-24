@@ -2106,6 +2106,16 @@ class TradeRepository(BaseRepository):
             trade_id,
         )
 
+    async def set_exit_settings_field(self, trade_id: UUID, field: str, value: object) -> None:
+        """Set a top-level field in exit_settings JSONB."""
+        await self.execute(
+            "UPDATE trades SET exit_settings = jsonb_set("
+            f"COALESCE(exit_settings, '{{}}'), '{{{field}}}', $1::jsonb"
+            ") WHERE id = $2",
+            json.dumps(value),
+            trade_id,
+        )
+
     @staticmethod
     def _mark_target_filled_in_dict(
         exit_settings: ExitSettingsDict,

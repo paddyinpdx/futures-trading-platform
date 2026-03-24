@@ -1466,6 +1466,10 @@ class TradeAlertItem(BaseModel):
     zone_id: Optional[int] = Field(
         default=None, description="Keryx zone DB id (FVGREV only, null if zone never confirmed)"
     )
+    pending_limit_retracement: Optional[float] = Field(
+        default=None,
+        description="Fib retracement level of pending FVGREV limit order (e.g. 0.618)",
+    )
 
     class Config:
         extra = "forbid"

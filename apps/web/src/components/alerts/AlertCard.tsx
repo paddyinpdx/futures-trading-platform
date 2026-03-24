@@ -693,6 +693,20 @@ export function AlertCard({ alert }: AlertCardProps) {
             ! Pending
           </button>
         )
+        : alert.pending_limit_retracement
+        ? (
+          <button
+            onClick={() => hasQualTrace && setShowQualification(true)}
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-orange-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            Pending Trade at {(alert.pending_limit_retracement * 100).toFixed(1)}% Retrace
+          </button>
+        )
         : (alert.has_trade || alert.traded)
         ? (
           <button

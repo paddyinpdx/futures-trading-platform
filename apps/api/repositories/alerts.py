@@ -223,8 +223,14 @@ class AlertRepository(BaseRepository):
                 EXISTS (
                     SELECT 1 FROM trades t
                     {traded_filter}
-                      AND t.status <> 'pending'
+                      AND t.status IN ('open', 'closed', 'closing')
                 ) as traded,
+                (SELECT t.exit_settings->>'fvgrev_retracement_level'
+                 FROM trades t
+                 {traded_filter}
+                   AND t.status = 'pending' AND t.approval_required = false
+                 LIMIT 1
+                ) as pending_limit_retracement,
                 -- For FVGREV alerts: resolve zone DB id from zone TVID (last pipe segment)
                 CASE WHEN a.source = 'FVGREV' THEN (
                     SELECT z.id FROM zones z
@@ -349,7 +355,7 @@ class AlertRepository(BaseRepository):
                 EXISTS (
                     SELECT 1 FROM trades t
                     JOIN trade_alert_qualifications c2 ON t.trade_alert_qualification_id = c2.id
-                    WHERE c2.trade_alert_id = a.id AND t.status != 'pending'
+                    WHERE c2.trade_alert_id = a.id AND t.status IN ('open', 'closed', 'closing')
                 ) as traded
             FROM trade_alerts a
             LEFT JOIN trade_alert_qualifications c ON c.trade_alert_id = a.id AND c.backtest_run_id IS NULL

@@ -268,7 +268,12 @@ class AlertStopExceedsProfileError(TradeError):
     """Trade skipped because alert extreme distance exceeds profile stop loss."""
 
     def __init__(
-        self, extreme_delta: float, profile_stop: float, source: str, **kwargs: Any
+        self,
+        extreme_delta: float,
+        profile_stop: float,
+        source: str,
+        cancel_pending_price: float | None = None,
+        **kwargs: Any,
     ) -> None:
         super().__init__(
             message=(
@@ -279,6 +284,7 @@ class AlertStopExceedsProfileError(TradeError):
                 "extreme_delta": extreme_delta,
                 "profile_stop": profile_stop,
                 "source": source,
+                "cancel_pending_price": cancel_pending_price,
             },
             **kwargs,
         )
