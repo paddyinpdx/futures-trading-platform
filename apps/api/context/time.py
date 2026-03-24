@@ -197,11 +197,6 @@ class TimeContext:
     )
     # Parallel timestamp list for bisect on candles
     _candles_5m_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
-    # Conviction-specific candles (yesterday+today raw ticks only, no warmup)
-    _candles_5m_conviction: list[tuple[datetime, float, float, float, float]] = field(
-        default_factory=list, init=False, repr=False
-    )
-    _candles_5m_conviction_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Build bisect indexes from pre-loaded data."""
@@ -231,16 +226,6 @@ class TimeContext:
             all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
             self._candles_5m = build_candles_ohlc_from_ticks(all_prices, 5)
             self._candles_5m_ts = [t for t, _, _, _, _ in self._candles_5m]
-
-        # Conviction candles: yesterday+today raw ticks only (matches live data window).
-        # Warmup-based _candles_5m has downsampled candles (O=H=L=C) that corrupt
-        # conviction body/range ratios. Conviction must use raw ticks only.
-        if self.conviction_prices:
-            self._candles_5m_conviction = build_candles_ohlc_from_ticks(self.conviction_prices, 5)
-            self._candles_5m_conviction_ts = [t for t, _, _, _, _ in self._candles_5m_conviction]
-        else:
-            self._candles_5m_conviction = self._candles_5m
-            self._candles_5m_conviction_ts = self._candles_5m_ts
 
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
@@ -823,69 +808,46 @@ class TimeContext:
             return None
 
         from utils.indicators import (
-            ConvictionFadingDetail,
             compute_conviction_fading_detailed,
         )
 
-        cache_key = f"cf_detailed:{sma_period}:{lookback}:{threshold}:{normalize_by_range}"
+        # Build candles from ticks up to current_time only (no look-ahead).
+        # Live only has ticks up to "now"; backtest must match by filtering.
+        # Not cached — each alert gets candles from its own point in time.
+        from utils.indicators import (
+            build_candle_open_close_from_ticks,
+            build_candles_ohlc_from_ticks,
+        )
 
-        if cache_key not in self._computed_emas:
-            # Use conviction-specific candles (yesterday+today raw ticks only).
-            # This matches live's data window and avoids warmup candle corruption.
-            if normalize_by_range:
-                candles: (
-                    list[tuple[datetime, float, float]]
-                    | list[tuple[datetime, float, float, float, float]]
-                ) = self._candles_5m_conviction
-            else:
-                # Extract (time, open, close) from conviction OHLC for non-normalized mode
-                candles = [(t, o, c) for t, o, _h, _l, c in self._candles_5m_conviction]
-
-            if not candles:
-                return None
-
-            cf_series = compute_conviction_fading_detailed(
-                candles,
-                sma_period=sma_period,
-                lookback=lookback,
-                threshold=threshold,
-                normalize_by_range=normalize_by_range,
-            )
-
-            # Store as list of (timestamp, detail_object) for bisect
-            ts_list: list[datetime] = []
-            detail_list: list[ConvictionFadingDetail] = []
-            for detail in cf_series:
-                ts_list.append(detail.bar_time)
-                detail_list.append(detail)
-
-            # Use _computed_emas for timestamp list (bisect index)
-            # Store detail objects separately in _computed_emas dict using a special key
-            self._computed_emas_ts[cache_key] = ts_list
-            self._computed_emas[cache_key] = [
-                (d.bar_time, 0.0) for d in detail_list
-            ]  # placeholder for ts check
-            # Store actual detail objects via a module-level cache since _computed_emas
-            # expects list[tuple[datetime, float]]. Use object reference via list.
-            # Use a dict keyed by cache_key to support multiple configs
-            if not hasattr(self, "_cf_details_caches"):
-                self._cf_details_caches: dict[str, list[ConvictionFadingDetail]] = {}
-            self._cf_details_caches[cache_key] = detail_list
-
-        ts_list = self._computed_emas_ts.get(cache_key, [])
-        if not ts_list:
+        source_prices = self.conviction_prices if self.conviction_prices else self.prices
+        ticks_so_far = [(ts, price) for ts, price in source_prices if ts <= self.current_time]
+        if not ticks_so_far:
             return None
 
-        idx = bisect_right(ts_list, self.current_time) - 1
-        if idx < 0:
+        if normalize_by_range:
+            ohlc = build_candles_ohlc_from_ticks(ticks_so_far, 5)
+            candles: (
+                list[tuple[datetime, float, float]]
+                | list[tuple[datetime, float, float, float, float]]
+            ) = ohlc
+        else:
+            candles = build_candle_open_close_from_ticks(ticks_so_far, 5)
+
+        if not candles:
             return None
 
-        caches = getattr(self, "_cf_details_caches", {})
-        detail_list = caches.get(cache_key, [])
-        if idx >= len(detail_list):
+        cf_series = compute_conviction_fading_detailed(
+            candles,
+            sma_period=sma_period,
+            lookback=lookback,
+            threshold=threshold,
+            normalize_by_range=normalize_by_range,
+        )
+
+        if not cf_series:
             return None
 
-        return detail_list[idx]
+        return cf_series[-1]
 
 
 # =============================================================================
