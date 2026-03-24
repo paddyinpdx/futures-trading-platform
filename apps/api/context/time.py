@@ -156,6 +156,11 @@ class TimeContext:
     # Pre-loaded daily closes for daily MA computation (date, close_price)
     daily_closes: list[tuple[date, float]] = field(default_factory=list)
 
+    # Raw ticks for yesterday + today only (for conviction fading parity with live).
+    # Live computes conviction from yesterday+today prices; backtest must match.
+    # Distinct from warmup_prices which are downsampled and span 45 days.
+    conviction_prices: list[tuple[datetime, float]] = field(default_factory=list)
+
     # Volume data parallel to prices and warmup_prices (same length, aligned by index).
     # None means volume unavailable for that bar.
     price_volumes: list[Optional[int]] = field(default_factory=list)
@@ -192,6 +197,11 @@ class TimeContext:
     )
     # Parallel timestamp list for bisect on candles
     _candles_5m_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
+    # Conviction-specific candles (yesterday+today raw ticks only, no warmup)
+    _candles_5m_conviction: list[tuple[datetime, float, float, float, float]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _candles_5m_conviction_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Build bisect indexes from pre-loaded data."""
@@ -221,6 +231,16 @@ class TimeContext:
             all_prices = self.warmup_prices + self.prices if self.warmup_prices else self.prices
             self._candles_5m = build_candles_ohlc_from_ticks(all_prices, 5)
             self._candles_5m_ts = [t for t, _, _, _, _ in self._candles_5m]
+
+        # Conviction candles: yesterday+today raw ticks only (matches live data window).
+        # Warmup-based _candles_5m has downsampled candles (O=H=L=C) that corrupt
+        # conviction body/range ratios. Conviction must use raw ticks only.
+        if self.conviction_prices:
+            self._candles_5m_conviction = build_candles_ohlc_from_ticks(self.conviction_prices, 5)
+            self._candles_5m_conviction_ts = [t for t, _, _, _, _ in self._candles_5m_conviction]
+        else:
+            self._candles_5m_conviction = self._candles_5m
+            self._candles_5m_conviction_ts = self._candles_5m_ts
 
     def get_price(self, ticker: Optional[str] = None) -> Optional[float]:
         """
@@ -810,15 +830,16 @@ class TimeContext:
         cache_key = f"cf_detailed:{sma_period}:{lookback}:{threshold}:{normalize_by_range}"
 
         if cache_key not in self._computed_emas:
-            # Use pre-built 5-min OHLC candles
+            # Use conviction-specific candles (yesterday+today raw ticks only).
+            # This matches live's data window and avoids warmup candle corruption.
             if normalize_by_range:
                 candles: (
                     list[tuple[datetime, float, float]]
                     | list[tuple[datetime, float, float, float, float]]
-                ) = self._candles_5m
+                ) = self._candles_5m_conviction
             else:
-                # Extract (time, open, close) from OHLC for non-normalized mode
-                candles = [(t, o, c) for t, o, _h, _l, c in self._candles_5m]
+                # Extract (time, open, close) from conviction OHLC for non-normalized mode
+                candles = [(t, o, c) for t, o, _h, _l, c in self._candles_5m_conviction]
 
             if not candles:
                 return None
@@ -1094,6 +1115,7 @@ async def load_time_context(
             levels=cached.levels,
             zones=cached.zones,
             warmup_prices=cached.warmup_prices,
+            conviction_prices=cached.conviction_prices,
             daily_closes=cached.daily_closes,
             price_volumes=cached.price_volumes,
             warmup_price_volumes=cached.warmup_price_volumes,
@@ -1127,6 +1149,12 @@ async def load_time_context(
     # Load daily closes (~300 cal days) for daily MA computation
     daily_closes = await _load_daily_closes(db_pool, ticker, backtest_date, tz)
 
+    # Load yesterday's raw (non-downsampled) prices for conviction fading parity.
+    # Live computes conviction from yesterday+today raw ticks; backtest must match.
+    # Warmup prices are downsampled (1 tick/5min) and produce degenerate candles.
+    prev_day = backtest_date - timedelta(days=1)
+    yesterday_raw = await _load_historical_prices_direct(db_pool, ticker, prev_day, tz)
+
     # Adjust prices for contract rollovers: Databento prices are raw (unadjusted)
     # but zones/levels from TV CSV backfill are in TV's back-adjusted frame.
     # Apply cumulative roll offsets to bring prices into the TV frame.
@@ -1135,6 +1163,9 @@ async def load_time_context(
         prices = _apply_rollover_offset_to_prices(prices, roll_offsets)
         warmup_prices = _apply_rollover_offset_to_prices(warmup_prices, roll_offsets)
         daily_closes = _apply_rollover_offset_to_daily_closes(daily_closes, roll_offsets)
+        yesterday_raw = _apply_rollover_offset_to_prices(yesterday_raw, roll_offsets)
+
+    conviction_prices = yesterday_raw + prices
 
     # Load levels from database
     # Use pre-computed UTC range instead of DATE(AT TIME ZONE) for index usage
@@ -1240,6 +1271,7 @@ async def load_time_context(
         levels=levels,
         zones=zones,
         warmup_prices=warmup_prices,
+        conviction_prices=conviction_prices,
         daily_closes=daily_closes,
         price_volumes=price_volumes,
         warmup_price_volumes=warmup_price_volumes,
