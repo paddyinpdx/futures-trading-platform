@@ -588,9 +588,10 @@ class TradeRepository(BaseRepository):
         Returns:
             List of pending trade rows (active and cancelled)
         """
-        # Include: active pending orders + cancelled pending orders
+        # Include: active pending orders + cancelled pending orders (live only)
         pending_filter = """
             t.status IN ('pending', 'cancelled', 'expired', 'invalidated')
+            AND t.backtest_run_id IS NULL
         """
         if today_start:
             query = f"""
