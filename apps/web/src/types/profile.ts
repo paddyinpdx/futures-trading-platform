@@ -35,6 +35,7 @@ export interface TakeProfitSettings {
   min_level_distance_points: number
   key_level?: KeyLevelSettings
   remainder?: RemainderSettings
+  fallback_pts?: number | null // If no KL target within this distance, use as fixed TP
 }
 
 export interface FVGRevLimitOrderSettings {

@@ -2496,6 +2496,34 @@ class TradeService:
                 else:
                     log_debug("Key level TP: no eligible levels found ahead of trade")
 
+            # Fallback TP: if no KL target within fallback_pts, inject synthetic target
+            fallback_pts = tp_settings.get("fallback_pts")
+            if fallback_pts and isinstance(fallback_pts, (int, float)):
+                fallback_pts = float(fallback_pts)
+                nearest_kl_pts = min(
+                    (t["points"] for t in unified_targets if t.get("level") != "remainder"),
+                    default=None,
+                )
+                if nearest_kl_pts is None or nearest_kl_pts > fallback_pts:
+                    # Replace all KL targets with a single fallback target (full quantity)
+                    unified_targets = [t for t in unified_targets if t.get("level") == "remainder"]
+                    unified_targets.insert(
+                        0,
+                        {
+                            "points": fallback_pts,
+                            "quantity": trade_quantity,
+                            "level": "fallback",
+                            "origin": "auto",
+                            "status": "pending",
+                        },
+                    )
+                    log_info(
+                        f"Fallback TP: nearest KL at {nearest_kl_pts}pts "
+                        f"(> {fallback_pts}pts), using fallback at {fallback_pts}pts"
+                        if nearest_kl_pts
+                        else f"Fallback TP: no KL targets found, using fallback at {fallback_pts}pts"
+                    )
+
             # Add remainder target: anchored to last KL target, or entry if none
             remainder = tp_settings.get("remainder")
             if remainder and isinstance(remainder, dict) and remainder.get("enabled"):
@@ -3178,6 +3206,27 @@ class TradeService:
                 if kl_target.get("tvid"):
                     target_dict["tvid"] = kl_target["tvid"]
                 unified_targets.append(target_dict)
+
+        # Fallback TP for tentative targets (same logic as _create_trade)
+        fallback_pts = tp_settings.get("fallback_pts")
+        if fallback_pts and isinstance(fallback_pts, (int, float)):
+            fallback_pts = float(fallback_pts)
+            nearest_kl_pts = min(
+                (t["points"] for t in unified_targets if t.get("level") != "remainder"),
+                default=None,
+            )
+            if nearest_kl_pts is None or nearest_kl_pts > fallback_pts:
+                unified_targets = [t for t in unified_targets if t.get("level") == "remainder"]
+                unified_targets.insert(
+                    0,
+                    {
+                        "points": fallback_pts,
+                        "quantity": trade_quantity,
+                        "level": "fallback",
+                        "origin": "tentative",
+                        "status": "pending",
+                    },
+                )
 
         # Add remainder target
         remainder = tp_settings.get("remainder")

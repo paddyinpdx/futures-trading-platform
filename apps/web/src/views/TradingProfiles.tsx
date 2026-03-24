@@ -1233,6 +1233,8 @@ export function TradingProfiles() {
                                     },
                                   remainder: editedSettings.management.exit_settings?.take_profit
                                     ?.remainder ?? { enabled: true, points: 40 },
+                                  fallback_pts: editedSettings.management.exit_settings?.take_profit
+                                    ?.fallback_pts ?? 100,
                                 }
                                 : undefined,
                             },
@@ -1466,6 +1468,39 @@ export function TradingProfiles() {
                         )}
 
                         {/* Remainder TP hidden — dead config with 2 TPs at 100% distribution */}
+
+                        {/* Fallback TP */}
+                        <div className='mt-2 flex items-center gap-2'>
+                          <Label
+                            path='management.exit_settings.take_profit.fallback_pts'
+                            className='text-sm text-muted-foreground'
+                          >
+                            Fallback TP if no KL within:
+                          </Label>
+                          <input
+                            type='number'
+                            value={editedSettings.management.exit_settings?.take_profit
+                              ?.fallback_pts ?? ''}
+                            onChange={(e) => {
+                              const tp = editedSettings.management.exit_settings!.take_profit!
+                              const val = e.target.value ? parseFloat(e.target.value) : null
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  take_profit: {
+                                    ...tp,
+                                    fallback_pts: val,
+                                  },
+                                },
+                              })
+                            }}
+                            placeholder='off'
+                            className='w-20 px-2 py-1.5 border rounded bg-background text-sm'
+                            step='5'
+                            min='0'
+                          />
+                          <span className='text-sm text-muted-foreground'>pts</span>
+                        </div>
                       </div>
                     )}
                   </div>

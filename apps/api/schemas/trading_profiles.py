@@ -359,6 +359,11 @@ class TakeProfitSettings(BaseModel):
     remainder: Optional[RemainderSettings] = Field(
         None, description="Close remaining contracts at fixed points from entry"
     )
+    fallback_pts: Optional[float] = Field(
+        100.0,
+        description="If no KL target within this distance, use as fixed TP. "
+        "Prevents trades from running without any profit target.",
+    )
 
 
 class TimeBasedExitSettings(BaseModel):
