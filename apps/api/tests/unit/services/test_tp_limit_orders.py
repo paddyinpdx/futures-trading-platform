@@ -644,12 +644,20 @@ class TestHandleTpFill:
             tp_order_ids={"200": {"target_index": 0, "level": "D21EMA", "quantity": 1}},
         )
 
-        mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
+        # get_trade_by_id is called 3 times:
+        # 1. handle_tp_fill reads trade (remaining=1)
+        # 2. partial_close_trade reads trade (remaining=1)
+        # 3. _execute_close re-reads after partial (remaining=0)
+        trade_after_partial = {**trade, "remaining_quantity": 0}
+        mock_repos.trades.get_trade_by_id = AsyncMock(
+            side_effect=[trade, trade, trade_after_partial]
+        )
         mock_repos.trades.create_partial_exit = AsyncMock(return_value={"id": uuid4()})
         mock_repos.trades.update_remaining_quantity = AsyncMock()
         mock_repos.trades.get_next_exit_sequence = AsyncMock(return_value=1)
         mock_repos.trades.mark_target_filled = AsyncMock()
-        # close_trade will be called when remaining hits 0
+        # _execute_close mocks (called directly when remaining=0, bypassing close_trade)
+        mock_repos.trades.get_partial_exits_pnl = AsyncMock(return_value=250.0)
         mock_repos.trades.close_trade = AsyncMock(return_value=trade)
         mock_repos.trades.set_closing = AsyncMock()
         mock_repos.trades.append_exit_order_id = AsyncMock()
@@ -660,7 +668,7 @@ class TestHandleTpFill:
         # Partial close created
         mock_repos.trades.create_partial_exit.assert_called_once()
 
-        # Remaining: 1 - 1 = 0 → close_trade called
+        # Remaining: 1 - 1 = 0 → _execute_close called (not close_trade)
         mock_repos.trades.update_remaining_quantity.assert_called_once_with(trade_id, 0)
 
     @pytest.mark.asyncio

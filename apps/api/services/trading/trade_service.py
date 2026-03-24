@@ -1284,22 +1284,18 @@ class TradeService:
         # If no remaining quantity, close the trade entirely
         trade_closed = False
         if new_remaining == 0:
-            # Use the actual exit reason (stop_loss, target_X, etc.) not a generic reason
-            result = await self.close_trade(
-                trade_id=trade_id,
-                exit_price=exit_price,
-                reason=exit_reason,
-                time_context=time_context,
-            )
-            if result is None:
-                # Broker exit failed — trade stays open in DB for retry on next tick.
-                # remaining_quantity is already 0, so check_exits won't re-trigger.
-                log_warning(
-                    f"Broker exit failed during final partial close for trade {trade_id} — "
-                    f"remaining_quantity=0 but trade still open"
-                )
-            else:
-                trade_closed = True
+            # All contracts exited via partial closes (e.g., TP limit fills).
+            # Cancel any remaining broker orders (stop), then finalize directly.
+            # Do NOT use close_trade() — it would try to place a market exit
+            # order for 0 contracts and get stuck in 'closing' state.
+            if self._ibkr and self._ibkr.is_connected() and not trade.get("backtest_run_id"):
+                await self._cancel_broker_orders_for_trade(trade)
+
+            fresh = await self.trade_repo.get_trade_by_id(trade_id)
+            if fresh:
+                result = await self._execute_close(fresh, exit_price, exit_reason, time_context)
+                if result:
+                    trade_closed = True
 
         return {
             "exit_record": exit_record,

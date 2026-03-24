@@ -212,14 +212,11 @@ class TestPartialCloseTrade:
 
     @pytest.mark.asyncio
     async def test_partial_close_last_contracts_closes_trade(self, db):
-        """Closing all remaining contracts should close the trade."""
+        """Closing all remaining contracts should close the trade via _execute_close."""
         trade_id = await insert_test_trade(
             db, direction="long", entry_price=6950.0, quantity=2, remaining_quantity=2
         )
         service = TradeService(db, _CONFIG)
-
-        # Mock close_trade — it has complex event bus/notification flow
-        service.close_trade = AsyncMock(return_value={"id": trade_id, "status": "closed"})
 
         result = await service.partial_close_trade(
             trade_id=UUID(trade_id),
@@ -231,7 +228,10 @@ class TestPartialCloseTrade:
 
         assert result["remaining_quantity"] == 0
         assert result["trade_closed"] is True
-        service.close_trade.assert_called_once()
+
+        # Verify trade is actually closed in DB
+        row = await db.fetchrow("SELECT status FROM trades WHERE id = $1", UUID(trade_id))
+        assert row["status"] == "closed"
 
     @pytest.mark.asyncio
     async def test_partial_close_trade_not_found_raises(self, db):
