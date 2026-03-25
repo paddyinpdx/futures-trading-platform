@@ -3292,12 +3292,12 @@ class TradeService:
 
     async def get_open_trades_filtered(self) -> list[TradeRowWithContext]:
         """
-        Get non-backtest open trades for live display.
+        Get all open trades (live + backtest) for WebSocket P&L updates.
 
         Returns:
             List of open trade rows
         """
-        return await self.repos.trades.get_non_backtest_trades(["open"])
+        return await self.repos.trades.get_trades(["open"])
 
     async def _build_ticker_prices(self, today_date: date) -> dict[str, TickerPriceInfoDict]:
         """
