@@ -945,13 +945,13 @@ class AlertQualifierSubscriber:
 
             from datetime import timedelta
 
+            from utils.time import midnight_pt, today_pt
+
+            today = today_pt()
             pt_tz = pytz.timezone(TIMEZONE_PT)
-            today = datetime.now(pt_tz).date()
             daily_closes = await _load_daily_closes(db_pool, context_ticker, today, pt_tz)
             if daily_closes:
-                session_start = datetime.now(pt_tz).replace(
-                    hour=0, minute=0, second=0, microsecond=0
-                )
+                session_start = midnight_pt(today)
                 daily_ma_levels = compute_daily_ma_levels(
                     daily_closes, session_start, context_ticker
                 )

@@ -83,6 +83,7 @@ from utils.logger import log_debug, log_error, log_info, log_warning
 from services.notification_service import notify
 from services.price_provider import PriceProvider
 from services.trading.trade_logger import TradeLogger
+from utils.time import today_pt, today_start_utc
 
 # Import private modules (internal use only)
 from ._key_level_tp import compute_remainder_points, distribute_contracts, resolve_key_level_targets
@@ -2427,7 +2428,7 @@ class TradeService:
                 trading_date = (
                     time_context.current_time.date()
                     if time_context and time_context.current_time
-                    else datetime.now(self.tz).date()
+                    else today_pt()
                 )
 
                 # Read zone health from tracker (works in both live and backtest)
@@ -3181,7 +3182,7 @@ class TradeService:
         trading_date = (
             time_context.current_time.date()
             if time_context and time_context.current_time
-            else datetime.now(self.tz).date()
+            else today_pt()
         )
 
         kl_targets = resolve_key_level_targets(
@@ -3351,7 +3352,7 @@ class TradeService:
         Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental.
         """
         try:
-            today_start = datetime.now(self.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            today_start = today_start_utc()
             today_date = today_start.date()
 
             # Fetch open trades (uses backtest filtering)

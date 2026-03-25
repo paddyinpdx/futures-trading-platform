@@ -10,7 +10,8 @@ from typing import Optional
 import asyncpg
 import pytz
 
-from constants.market import PT_TZ, TIMEZONE_PT, date_to_utc_range
+from constants.market import TIMEZONE_PT, date_to_utc_range
+from utils.time import day_range_utc
 from domain.types import PriceTimestampRow, RecentPriceRow, ReferencePriceRow
 from .base import BaseRepository
 
@@ -351,7 +352,7 @@ class PriceRepository(BaseRepository):
 
         # Get the last price from the previous trading day (before as_of_date)
         # Use UTC range for index usage
-        day_start, _ = date_to_utc_range(as_of_date, PT_TZ)
+        day_start, _ = day_range_utc(as_of_date)
         row = await self.fetchrow(
             """
             SELECT price
@@ -427,7 +428,7 @@ class PriceRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        day_start, day_end = date_to_utc_range(target_date, PT_TZ)
+        day_start, day_end = day_range_utc(target_date)
         rows = await self.fetch(
             """
             SELECT price, created_at, source

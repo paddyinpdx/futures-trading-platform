@@ -24,7 +24,6 @@ from domain.types import (
     parse_tp_order_ids,
 )
 from repositories import Repositories
-from constants.market import PT_TZ
 from schemas.responses import (
     CancelTradeResponse,
     CloseAllResponse,
@@ -131,7 +130,9 @@ async def check_market_status(
                 from services.detection.on_compression import OnCompressionDetector
 
                 detector = OnCompressionDetector(ticker)
-                on_range = await detector.compute_on_range(db, datetime.now(PT_TZ).date())
+                from utils.time import today_pt
+
+                on_range = await detector.compute_on_range(db, today_pt())
 
             if on_range is not None:
                 response.on_compression = OnCompressionInfo(
@@ -205,7 +206,9 @@ async def _get_scoped_open_trades(
     """Resolve open trades using the same backtest-scoping logic as the Dashboard."""
     if exclude_backtest:
         return await repos.trades.get_non_backtest_trades(["open"])
-    today = datetime.now(tz).date()
+    from utils.time import today_pt
+
+    today = today_pt()
     latest_run = await repos.backtest_runs.get_latest_for_date(today)
     if latest_run:
         return await repos.trades.get_trades_by_run(["open"], latest_run["id"])
@@ -238,9 +241,9 @@ async def _fetch_categorized_trades(
         latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
         backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
 
-    from constants.market import date_to_utc_range
+    from utils.time import day_range_utc
 
-    day_start, day_end = date_to_utc_range(target_date, tz)
+    day_start, day_end = day_range_utc(target_date)
 
     closed_trades = await repos.trades.get_trades(
         ["closed"],
@@ -385,7 +388,9 @@ async def get_trade_stats(
         compute_equity_metrics,
     )
 
-    target_date = _parse_date(date) if date else datetime.now(engine.tz).date()
+    from utils.time import today_pt
+
+    target_date = _parse_date(date) if date else today_pt()
 
     parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
     ctx = await _fetch_categorized_trades(
@@ -668,7 +673,9 @@ async def get_closed_trades(
         transform_target_fields,
     )
 
-    target_date = _parse_date(date) if date else datetime.now(engine.tz).date()
+    from utils.time import today_pt
+
+    target_date = _parse_date(date) if date else today_pt()
 
     parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
     ctx = await _fetch_categorized_trades(
@@ -805,7 +812,9 @@ async def get_pending_trades(
     engine=Depends(get_trading_engine),
 ) -> PendingTradesResponse:
     """Pending limit orders for today."""
-    today_start = datetime.now(engine.tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    from utils.time import today_start_utc
+
+    today_start = today_start_utc()
     # Live context: show non-backtest pending trades only
     pending_raw = await repos.trades.get_pending_trades(today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]

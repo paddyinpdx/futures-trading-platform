@@ -707,9 +707,12 @@ async def clear_date_range_for_backfill(
     if not tickers:
         return 0
 
-    # Normalize to full-day boundaries — backfill replaces complete days
-    start_of_day = min_ts.replace(hour=0, minute=0, second=0, microsecond=0)
-    end_of_day = max_ts.replace(hour=23, minute=59, second=59, microsecond=999999)
+    # Normalize to full-day boundaries — backfill replaces complete days.
+    # CSV timestamps are naive PT; use day_range_utc for correct UTC boundaries.
+    from utils.time import day_range_utc
+
+    start_of_day, _ = day_range_utc(min_ts.date())
+    _, end_of_day = day_range_utc(max_ts.date())
 
     if row_type == "trade_alerts":
         if not sources:
