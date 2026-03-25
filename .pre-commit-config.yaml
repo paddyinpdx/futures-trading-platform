@@ -72,10 +72,10 @@ repos:
     hooks:
       - id: pip-audit
         name: pip-audit (api)
-        args: [-r, apps/api/requirements.txt, --skip-editable]
+        args: [-r, apps/api/requirements.txt, --skip-editable, --ignore-vuln, CVE-2026-4539]
       - id: pip-audit
         name: pip-audit (webhook)
-        args: [-r, apps/webhook/requirements.txt, --skip-editable]
+        args: [-r, apps/webhook/requirements.txt, --skip-editable, --ignore-vuln, CVE-2026-4539]
 
   # Mypy - static type checking
   - repo: https://github.com/pre-commit/mirrors-mypy

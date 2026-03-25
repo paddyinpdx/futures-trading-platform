@@ -470,7 +470,9 @@ export function AlertCard({ alert }: AlertCardProps) {
           bodyParts.pop()
         }
 
-        // FVGREV: zone TVID (last segment). REV/REVM: alert TVID (second segment).
+        // Alert TVID (second segment, present when hasTvid)
+        const alertTid = hasTvid ? parts[1] : null
+        // FVGREV only: zone TVID (last segment)
         const displayTvid = isFvgrev
           ? (parts.length > 0 && /^\d{6}$/.test(parts[parts.length - 1])
             ? parts[parts.length - 1]
@@ -485,6 +487,15 @@ export function AlertCard({ alert }: AlertCardProps) {
           <>
             <span className='flex-1 min-w-0 font-medium'>{bodyParts.join('|')}</span>
             <span className='flex items-center gap-1.5 shrink-0'>
+              {alertTid && (
+                <button
+                  onClick={() => navigator.clipboard.writeText(alertTid)}
+                  className={badgeClass}
+                  title={`Click to copy: ${alertTid}`}
+                >
+                  Alert TVID: {alertTid}
+                </button>
+              )}
               {isFvgrev && (
                 <button
                   onClick={() => navigator.clipboard.writeText(zoneIdDisplay)}
@@ -497,13 +508,13 @@ export function AlertCard({ alert }: AlertCardProps) {
                   Zone ID: {zoneIdDisplay}
                 </button>
               )}
-              {displayTvid && (
+              {isFvgrev && displayTvid && (
                 <button
                   onClick={() => navigator.clipboard.writeText(displayTvid)}
                   className={badgeClass}
                   title={`Click to copy: ${displayTvid}`}
                 >
-                  {isFvgrev ? 'Zone' : ''} TVID: {displayTvid}
+                  Zone TVID: {displayTvid}
                 </button>
               )}
               <button
