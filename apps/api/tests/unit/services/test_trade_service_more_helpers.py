@@ -168,12 +168,12 @@ class TestGetOpenTradesFiltered:
             {"id": uuid4(), "ticker": "MES", "status": "open"},
             {"id": uuid4(), "ticker": "MES", "status": "open"},
         ]
-        mock_repos.trades.get_non_backtest_trades = AsyncMock(return_value=trades)
+        mock_repos.trades.get_trades = AsyncMock(return_value=trades)
 
         result = await service.get_open_trades_filtered()
 
         assert result == trades
-        mock_repos.trades.get_non_backtest_trades.assert_called_once_with(["open"])
+        mock_repos.trades.get_trades.assert_called_once_with(["open"])
 
 
 # =============================================================================

@@ -5,7 +5,7 @@ Handles trade CRUD operations, pending orders, and trade parameter updates.
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, tzinfo
 from decimal import Decimal
 from typing import Optional, cast
 from uuid import UUID
@@ -238,8 +238,9 @@ async def _fetch_categorized_trades(
         latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
         backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
 
-    day_start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=tz)
-    day_end = day_start + timedelta(days=1)
+    from constants.market import date_to_utc_range
+
+    day_start, day_end = date_to_utc_range(target_date, tz)
 
     closed_trades = await repos.trades.get_trades(
         ["closed"],
