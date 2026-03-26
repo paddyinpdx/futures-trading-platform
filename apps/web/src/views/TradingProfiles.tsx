@@ -331,7 +331,14 @@ export function TradingProfiles() {
     return config.on_key_level ?? null
   }
 
-  const updateOnKeyLevel = (updates: { enabled?: boolean; level_buffer?: number }) => {
+  const updateOnKeyLevel = (
+    updates: {
+      enabled?: boolean
+      level_buffer?: number
+      tag_buffer?: number
+      candle_lookback?: number
+    },
+  ) => {
     const existing = editedSettings.qualification.alert_types?.rev
     const base = typeof existing === 'object' && existing !== null ? existing : { enabled: true }
     const current = (typeof existing === 'object' && existing?.on_key_level)
@@ -1010,22 +1017,59 @@ export function TradingProfiles() {
                                 </TooltipProvider>
                               </div>
                               {getOnKeyLevel()?.enabled && (
-                                <div className='flex items-center gap-2 text-sm pl-6'>
-                                  <Label path='qualification.alert_types.rev.on_key_level.level_buffer'>
-                                    Level Overshoot Buffer:
-                                  </Label>
-                                  <input
-                                    type='number'
-                                    value={getOnKeyLevel()?.level_buffer ?? 15}
-                                    onChange={(e) =>
-                                      updateOnKeyLevel({
-                                        level_buffer: parseFloat(e.target.value) || 0,
-                                      })}
-                                    className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                                    min={0}
-                                    step={1}
-                                  />
-                                  <span className='text-muted-foreground'>pts</span>
+                                <div className='flex flex-col gap-2 pl-6'>
+                                  <div className='flex items-center gap-2 text-sm'>
+                                    <Label path='qualification.alert_types.rev.on_key_level.level_buffer'>
+                                      Level Overshoot Buffer:
+                                    </Label>
+                                    <input
+                                      type='number'
+                                      value={getOnKeyLevel()?.level_buffer ?? 15}
+                                      onChange={(e) =>
+                                        updateOnKeyLevel({
+                                          level_buffer: parseFloat(e.target.value) || 0,
+                                        })}
+                                      className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                                      min={0}
+                                      step={1}
+                                    />
+                                    <span className='text-muted-foreground'>pts</span>
+                                  </div>
+                                  <div className='flex items-center gap-2 text-sm'>
+                                    <Label path='qualification.alert_types.rev.on_key_level.tag_buffer'>
+                                      Tag Buffer:
+                                    </Label>
+                                    <input
+                                      type='number'
+                                      value={getOnKeyLevel()?.tag_buffer ?? 5}
+                                      onChange={(e) =>
+                                        updateOnKeyLevel({
+                                          tag_buffer: parseFloat(e.target.value) || 0,
+                                        })}
+                                      className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                                      min={0}
+                                      step={1}
+                                    />
+                                    <span className='text-muted-foreground'>pts</span>
+                                  </div>
+                                  <div className='flex items-center gap-2 text-sm'>
+                                    <Label path='qualification.alert_types.rev.on_key_level.candle_lookback'>
+                                      Candle Lookback:
+                                    </Label>
+                                    <input
+                                      type='number'
+                                      value={getOnKeyLevel()?.candle_lookback ?? 3}
+                                      onChange={(e) =>
+                                        updateOnKeyLevel({
+                                          candle_lookback: parseInt(e.target.value) || 3,
+                                        })}
+                                      className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                                      min={1}
+                                      max={10}
+                                      step={1}
+                                    />
+                                    <span className='text-muted-foreground'>5m bars</span>
+                                  </div>
                                 </div>
                               )}
                             </div>

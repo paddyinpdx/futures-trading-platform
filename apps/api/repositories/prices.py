@@ -220,7 +220,7 @@ class PriceRepository(BaseRepository):
         day_start, day_end = date_to_utc_range(target_date, tz)
         rows = await self.fetch(
             """
-            SELECT price, created_at as timestamp, volume
+            SELECT price, created_at as timestamp, volume, contract_ticker
             FROM prices
             WHERE ticker = $1
               AND created_at >= $2 AND created_at < $3
@@ -237,6 +237,7 @@ class PriceRepository(BaseRepository):
                 timestamp=row["timestamp"],
                 price=float(row["price"]),
                 volume=row["volume"],
+                contract_ticker=row["contract_ticker"],
             )
             for row in rows
         ]
@@ -443,6 +444,26 @@ class PriceRepository(BaseRepository):
         )
 
         return [(row["created_at"], float(row["price"]), row["source"]) for row in rows]
+
+    async def get_contract_ticker_for_date(self, ticker: str, target_date: date) -> Optional[str]:
+        """Get the contract_ticker for prices on a given date.
+
+        Used to determine the rollover offset needed for display alignment.
+        Returns None if no prices or no contract_ticker on that date.
+        """
+        ticker = self.normalize_ticker(ticker)
+        row = await self.fetchrow(
+            """
+            SELECT contract_ticker FROM prices
+            WHERE ticker = $1
+              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND contract_ticker IS NOT NULL
+            LIMIT 1
+            """,
+            ticker,
+            target_date,
+        )
+        return row["contract_ticker"] if row else None
 
     async def get_price_near_time(
         self, ticker: str, at: datetime, window_seconds: int = 30

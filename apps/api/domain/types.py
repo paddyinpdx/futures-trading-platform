@@ -932,6 +932,7 @@ class PriceTimestampRow(TypedDict):
     timestamp: datetime
     price: float
     volume: NotRequired[Optional[int]]
+    contract_ticker: NotRequired[Optional[str]]
 
 
 class ReferencePriceRow(TypedDict):

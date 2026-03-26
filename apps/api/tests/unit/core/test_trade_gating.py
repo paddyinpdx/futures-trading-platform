@@ -254,8 +254,12 @@ class TestStage8bAllowedWindows:
 
         assert result.action == "trade"
 
-    def test_outside_window_skips(self, qualifier):
-        """Alert outside all allowed windows should be skipped."""
+    def test_outside_window_passes_qualifier(self, qualifier):
+        """Qualifier no longer checks windows — subscriber handles that.
+
+        Alerts outside windows still pass the qualifier; the subscriber
+        routes them as exit_only or disqualified before reaching here.
+        """
         pt_tz = PT_TZ
         # 10:00 AM PT, window is 06:30-09:00
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 10, 0))
@@ -269,8 +273,8 @@ class TestStage8bAllowedWindows:
             alert, {}, 6000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
-        assert result.action == "skip"
-        assert result.skip_reason == "outside_allowed_window:10:00"
+        # Window enforcement moved to subscriber — qualifier passes through
+        assert result.action == "trade"
 
     def test_empty_windows_allows_all(self, qualifier):
         """Empty allowed_windows list should allow all times (no restrictions)."""
@@ -410,8 +414,8 @@ class TestStage8bAllowedWindows:
 
         assert result.action == "trade"
 
-    def test_overnight_window_outside_midday(self, qualifier):
-        """Overnight window (15:00→06:30): 10:00 AM should be blocked."""
+    def test_overnight_window_outside_midday_passes_qualifier(self, qualifier):
+        """Qualifier no longer checks windows — subscriber handles that."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 2, 3, 10, 0))
         alert = {"direction": "bullish", "ticker": "MES", "source": "REV"}
@@ -424,8 +428,8 @@ class TestStage8bAllowedWindows:
             alert, {}, 7000.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
         )
 
-        assert result.action == "skip"
-        assert result.skip_reason == "outside_allowed_window:10:00"
+        # Window enforcement moved to subscriber — qualifier passes through
+        assert result.action == "trade"
 
     def test_overnight_window_midnight(self, qualifier):
         """Overnight window (15:00→06:30): midnight should pass."""

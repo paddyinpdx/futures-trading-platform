@@ -76,7 +76,18 @@ class OnKeyLevelConfig(BaseModel):
     level_buffer: float = Field(
         15.0,
         ge=0,
-        description="Max points past the level the alert can be and still count as a tag",
+        description="Max points past the level that still counts as a tag (overshoot allowance)",
+    )
+    tag_buffer: float = Field(
+        5.0,
+        ge=0,
+        description="Max points away from the level that counts as tagging it (approach allowance)",
+    )
+    candle_lookback: int = Field(
+        3,
+        ge=1,
+        le=10,
+        description="Number of recent 5m candles to check for level tag (including the alert candle)",
     )
 
 

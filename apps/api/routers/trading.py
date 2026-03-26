@@ -687,12 +687,54 @@ async def get_closed_trades(
 
     closed_trades = ctx.closed_trades
 
+    # Adjust non-backtest trade prices to TV frame for display alignment.
+    # Backtest trades are already in TV frame (backtester adjusts at simulation time).
+    # Live/paper trades have native contract prices that may need offset.
+    from utils.rollover_offset import get_price_offset_for_date
+
+    _offset_cache: dict[str, float] = {}
+
+    async def _get_offset(ticker: str) -> float:
+        if ticker not in _offset_cache:
+            _offset_cache[ticker] = await get_price_offset_for_date(repos.db, ticker, target_date)
+        return _offset_cache[ticker]
+
+    all_trade_lists = [closed_trades, ctx.carried_over_raw, ctx.carried_in_from_prior]
+    for trade_list in all_trade_lists:
+        for trade in trade_list:
+            if trade.get("backtest_run_id"):
+                continue  # Already in TV frame
+            ticker = trade.get("ticker", "")
+            offset = await _get_offset(ticker) if ticker else 0.0
+            if not offset:
+                continue
+            ep = trade.get("entry_price")
+            if ep is not None:
+                trade["entry_price"] = Decimal(str(float(ep) + offset))
+            xp = trade.get("exit_price")
+            if xp is not None:
+                trade["exit_price"] = Decimal(str(float(xp) + offset))
+
     # Batch fetch exits for all trades (closed + carried-over + carried-in)
     trade_ids = [trade["id"] for trade in closed_trades]
     carried_ids = [t["id"] for t in ctx.carried_over_raw]
     carried_in_ids = [t["id"] for t in ctx.carried_in_from_prior]
     all_ids = trade_ids + carried_ids + carried_in_ids
     exits_by_trade = await repos.trades.get_exits_for_trades(all_ids)
+
+    # Adjust exit prices for non-backtest trades (same offset as entry)
+    for trade_list in all_trade_lists:
+        for trade in trade_list:
+            if trade.get("backtest_run_id"):
+                continue
+            ticker = trade.get("ticker", "")
+            offset = _offset_cache.get(ticker, 0.0)
+            if not offset:
+                continue
+            for exit_row in exits_by_trade.get(trade["id"], []):
+                xp = exit_row.get("exit_price")
+                if xp is not None:
+                    exit_row["exit_price"] = Decimal(str(float(xp) + offset))
 
     def _build_closed_result(trade: TradeRowWithContext) -> dict[str, object]:
         exits = exits_by_trade.get(trade["id"], [])

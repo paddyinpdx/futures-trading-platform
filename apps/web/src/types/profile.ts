@@ -72,6 +72,8 @@ export interface TimeWindow {
 export interface OnKeyLevelConfig {
   enabled: boolean
   level_buffer: number // Max overshoot past level (points)
+  tag_buffer?: number // Max distance from level that counts as a tag (default 5)
+  candle_lookback?: number // Recent 5m candles to check for level tag (default 3)
 }
 
 // Configuration for a single alert type

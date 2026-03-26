@@ -86,7 +86,6 @@ See: plans/backtester-event-driven.md for the full design.
 import asyncio
 import json
 import multiprocessing as mp
-from decimal import Decimal
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, datetime, time as dt_time, timedelta
 from typing import TYPE_CHECKING, Union, cast
@@ -510,27 +509,17 @@ async def _run_backtest_impl(
         )
         _ibkr_start = cast(date, _ibkr_start_row) if _ibkr_start_row else date(9999, 1, 1)
 
-        # Blackout dates (skip entirely) and force-close dates (EOD flatten).
-        #
-        # Databento-only range (.c.0): blackout roll date + expiry (price
-        # discontinuity at expiry Friday). Force-close day before each.
-        #
-        # IBKR range: no blackout needed — contract switches cleanly at Sunday
-        # session open. Force-close on the Friday before the roll Monday so
-        # no positions carry across the weekend/roll boundary.
-        _blackout_dates: set[date] = set()
+        # Force-close dates: flatten all positions at EOD before roll boundaries.
+        # No blackout dates needed — contract_ticker on each price row ensures the
+        # correct rollover offset is applied regardless of which day it is.
+        # But we still force-close before rolls to avoid positions spanning
+        # a contract switch (entry on one contract, exit on another).
         _force_close_dates: set[date] = set()
         for row in _roll_schedule:
             roll_dt = cast(date, row["roll_date"])
-            expiry_dt = cast(date, row["expiration_date"])
-            if roll_dt < _ibkr_start:
-                # Databento .c.0 range: blackout both roll date and expiry
-                _blackout_dates.add(roll_dt)
-                _blackout_dates.add(expiry_dt)
-            else:
-                # IBKR range: force-close Friday before roll Monday (roll_date - 3 days)
-                friday_before_roll = roll_dt - timedelta(days=3)
-                _force_close_dates.add(friday_before_roll)
+            # Force-close Friday before roll Monday
+            friday_before_roll = roll_dt - timedelta(days=3)
+            _force_close_dates.add(friday_before_roll)
 
         for i, test_date in enumerate(dates_to_test):
             # Check cancellation between days (in-process set + DB for cross-process)
@@ -541,20 +530,9 @@ async def _run_backtest_impl(
                 log_info(f"Backtest {backtest_run_id} cancelled between days (DB)")
                 break
 
-            # Skip roll dates and expiry dates — price discontinuity between contracts.
-            # Positions are force-closed at EOD on the day before.
-            if test_date in _blackout_dates:
-                log_info(f"Backtest: skipping {test_date} (contract rollover/expiry)")
-                continue
-
-            # Force EOD close before roll boundaries:
-            # - Day before any blackout date (Databento range)
-            # - Specific force-close dates (Friday before IBKR roll Monday)
+            # Force EOD close before roll boundaries so no positions carry across
             _original_eod_close = params.get("close_trades_at_end_of_rth", True)
-            next_day_is_blackout = any(
-                (test_date + timedelta(days=d)) in _blackout_dates for d in range(1, 4)
-            )
-            next_day_is_roll = next_day_is_blackout or test_date in _force_close_dates
+            next_day_is_roll = test_date in _force_close_dates
             if next_day_is_roll:
                 params["close_trades_at_end_of_rth"] = True
                 if not _original_eod_close:
@@ -924,32 +902,11 @@ async def _run_single_day_impl(
     trade_alerts: list[TradeAlertForBacktest] = list(raw_trade_alerts)
     timer.stop("load_alerts")
 
-    # Adjust trade alert prices for contract rollover offset.
-    # Trade alerts from TV are in whatever back-adjusted frame they were ingested in.
-    # Apply the cumulative offset to align with the current frame (matching zones/levels
-    # from the most recent CSV backfill, which are in TV's current frame).
-    from context.time import _load_roll_offsets, _apply_rollover_offset_to_prices
-
-    _alert_roll_offsets = await _load_roll_offsets(db_pool, trade_ticker)
-    if _alert_roll_offsets and trade_alerts:
-        alert_prices = [(a["timestamp"], float(a["price"])) for a in trade_alerts]
-        adjusted_prices = _apply_rollover_offset_to_prices(alert_prices, _alert_roll_offsets)
-        for i, alert in enumerate(trade_alerts):
-            offset_applied = adjusted_prices[i][1] - alert_prices[i][1]
-            if offset_applied == 0:
-                continue
-            alert["price"] = Decimal(str(round(adjusted_prices[i][1], 2)))
-            # Adjust cancel_pending_price (stop reference) for rollover offset
-            meta = alert.get("metadata")
-            if isinstance(meta, str):
-                meta = json.loads(meta)
-            if isinstance(meta, dict):
-                cpp = meta.get("cancel_pending_price")
-                if cpp is not None:
-                    meta["cancel_pending_price"] = round(
-                        float(cast(float, cpp)) + offset_applied, 2
-                    )
-                alert["metadata"] = meta
+    # NOTE: Trade alert prices are NOT adjusted for rollover offset.
+    # After CSV backfill, all TV-sourced data (alerts, levels, zones) is in the
+    # same back-adjusted continuous contract frame. Only raw price sources
+    # (Databento, IBKR) need rollover adjustment — handled in TimeContext loading.
+    # The backfill_validator (run at backtest start) warns if backfill is stale.
 
     # Skip days with no trade alerts — no trades possible, so TimeContext,
     # event loop, and price coverage analysis are all wasted work.

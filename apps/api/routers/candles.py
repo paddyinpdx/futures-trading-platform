@@ -2,6 +2,8 @@
 Candles Router
 
 Serves OHLC candle data aggregated from price ticks.
+Prices are adjusted to TV's back-adjusted frame for display alignment
+with levels/zones (which are in TV frame after CSV backfill).
 """
 
 from datetime import date
@@ -11,6 +13,7 @@ from fastapi import APIRouter, Depends, Query
 from repositories.candles import CandleRepository
 from schemas.responses import CandlesResponse
 from utils.dependencies import get_db
+from utils.rollover_offset import get_price_offset_for_date
 
 router = APIRouter(prefix="/candles", tags=["Candles"])
 
@@ -25,18 +28,19 @@ async def get_candles(
     """Get OHLC candle data for a ticker on a given date.
 
     Aggregates price ticks into candles at the specified interval.
-    Timestamps are in US/Eastern timezone.
+    Prices adjusted to TV's back-adjusted frame (0 offset for current contract).
     """
     repo = CandleRepository(db)
     rows = await repo.get_candles(ticker, target_date, interval)
+    offset = await get_price_offset_for_date(db, ticker, target_date)
 
     items = [
         {
             "time": row["time"],
-            "open": float(str(row["open"])),
-            "high": float(str(row["high"])),
-            "low": float(str(row["low"])),
-            "close": float(str(row["close"])),
+            "open": float(str(row["open"])) + offset,
+            "high": float(str(row["high"])) + offset,
+            "low": float(str(row["low"])) + offset,
+            "close": float(str(row["close"])) + offset,
             "volume": int(str(row["volume"])),
         }
         for row in rows

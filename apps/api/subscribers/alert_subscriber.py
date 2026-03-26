@@ -395,18 +395,28 @@ class AlertQualifierSubscriber:
                                         tag_levels = await LevelRepository(
                                             db_pool
                                         ).get_levels_as_dict(settings.position.ticker)
-                                    if event.price and event.direction:
+                                    # Get recent 5m candles for price-action tag check
+                                    recent_candles = (
+                                        event.time_context.get_candles_5m()[
+                                            -on_kl_cfg.candle_lookback :
+                                        ]
+                                        if event.time_context
+                                        else []
+                                    )
+                                    if event.price and event.direction and recent_candles:
                                         on_key_level_tag = check_level_tag(
                                             event.price,
                                             event.direction,
                                             tag_levels,
                                             on_kl_cfg.level_buffer,
+                                            on_kl_cfg.tag_buffer,
+                                            recent_candles,
                                         )
                                         if on_key_level_tag:
                                             log_debug(
                                                 f"ON key level tag: {on_key_level_tag['level']} "
                                                 f"@ {on_key_level_tag['level_price']}, "
-                                                f"overshoot={on_key_level_tag['overshoot']}pts"
+                                                f"distance={on_key_level_tag['distance']}pts"
                                             )
                                             in_window = True  # Override window check
 

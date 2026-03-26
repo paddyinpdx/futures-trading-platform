@@ -50,7 +50,10 @@ _time_context_cache: dict[tuple[str, date], "TimeContext"] = {}
 # Between consecutive backtest days, 44 of 45 days overlap — cache the data
 # and fetch only the 1-day delta. Cleared at end of backtest run.
 # Key: ticker → value: (end_date, prices_list, volumes_list)
-_warmup_cache: dict[str, tuple[date, list[tuple[datetime, float]], list[Optional[int]]]] = {}
+_warmup_cache: dict[
+    str,
+    tuple[date, list[tuple[datetime, float]], list[Optional[int]], list[str | None]],
+] = {}
 
 
 def clear_warmup_cache() -> None:
@@ -937,94 +940,123 @@ def compute_daily_ma_levels(
     return levels
 
 
-async def _load_roll_offsets(
+async def _load_contract_offset_map(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     ticker: str,
-) -> list[tuple[date, float]]:
-    """Load the rollover schedule with offsets for a ticker.
+) -> dict[str, float]:
+    """Build a mapping from contract_ticker to cumulative offset for TV frame alignment.
 
-    Returns list of (roll_date, offset_points) sorted by date.
-    Only includes rows with non-null offsets.
+    Each contract's offset is the sum of all roll offsets from that contract to the
+    current (latest) contract. The current contract has offset 0.
+
+    Example for MNQ with rolls Z25→H26 (+250.75) and H26→M6 (+214.50):
+        {"MNQZ25": 465.25, "MNQH26": 214.50, "MNQM6": 0.0}
+
     Cached in module-level dict — roll schedule doesn't change during a session.
     """
-    if ticker in _roll_offset_cache:
-        return _roll_offset_cache[ticker]
+    cache_key = f"{ticker}_contract_map"
+    if cache_key in _roll_offset_cache:
+        return cast(dict[str, float], _roll_offset_cache[cache_key])
 
     from repositories.contract_rollovers import ContractRolloverRepository
 
     repo = ContractRolloverRepository(db_pool)
     rows = await repo.get_roll_schedule(ticker)
-    offsets: list[tuple[date, float]] = [
-        (cast(date, row["roll_date"]), float(cast(float, row["offset_points"])))
-        for row in rows
-        if row["offset_points"] is not None
-    ]
-    _roll_offset_cache[ticker] = offsets
-    return offsets
+
+    # Build contract symbols and their offsets from the schedule.
+    # Each row has expiry_month (H/M/U/Z) + expiry_year (25/26), and offset_points.
+    # The expiring contract is e.g., MNQH26; the new contract is the next row's expiring contract.
+    contract_offsets: dict[str, float] = {}
+    cumulative = 0.0
+
+    # Process in reverse (most recent roll first) to accumulate offsets
+    rolls_with_offsets = [row for row in rows if row["offset_points"] is not None]
+    for row in reversed(rolls_with_offsets):
+        expiry_month = cast(str, row["expiry_month"]).strip()
+        expiry_year = cast(int, row["expiry_year"])
+        # The expiring contract symbol: e.g., "MNQH26"
+        contract_sym = f"{ticker}{expiry_month}{expiry_year}"
+        offset = float(cast(float, row["offset_points"]))
+        cumulative += offset
+        contract_offsets[contract_sym] = cumulative
+
+    # The current contract (after all rolls) has offset 0.
+    # We don't know its symbol from the schedule alone, but any contract_ticker
+    # not in the map is assumed current (offset 0).
+
+    _roll_offset_cache[cache_key] = contract_offsets  # type: ignore[assignment]
+    return contract_offsets
 
 
-def _apply_rollover_offset_to_prices(
+def _apply_contract_offsets(
     prices: list[tuple[datetime, float]],
-    roll_offsets: list[tuple[date, float]],
+    contract_tickers: list[str | None],
+    contract_offsets: dict[str, float],
 ) -> list[tuple[datetime, float]]:
-    """Adjust raw Databento prices to the current (latest) contract frame.
+    """Adjust prices to TV's back-adjusted frame using contract_ticker metadata.
 
-    For each price, sums all roll offsets that occurred AFTER the price's date.
-    This brings historical raw contract prices into alignment with TV's
-    back-adjusted continuous contract (which zones/levels are stored in).
+    Each price's contract_ticker is looked up in the offset map. Prices on the
+    current contract (or with unknown contract) get offset 0.
 
     Args:
         prices: List of (timestamp, price) tuples
-        roll_offsets: List of (roll_date, offset) sorted by date
+        contract_tickers: Parallel list of contract_ticker values (one per price)
+        contract_offsets: Mapping from contract symbol to cumulative offset
 
     Returns:
         New list with adjusted prices (same timestamps)
     """
-    if not roll_offsets or not prices:
+    if not contract_offsets or not prices:
         return prices
 
-    # Precompute cumulative offset from each roll date forward
-    # cumulative[i] = sum of offsets from roll i onward
-    cumulative: list[tuple[date, float]] = []
-    total = sum(o for _, o in roll_offsets)
-    running = total
-    for roll_date, offset in roll_offsets:
-        cumulative.append((roll_date, running))
-        running -= offset
-    # After the last roll, offset is 0 (current contract)
-
-    def offset_for_date(d: date) -> float:
-        """Get cumulative offset for a price on date d."""
-        for roll_date, cum_offset in cumulative:
-            if d < roll_date:
-                return cum_offset
-        return 0.0  # After all rolls — current contract, no adjustment
-
-    return [(ts, price + offset_for_date(ts.date())) for ts, price in prices]
+    return [
+        (ts, price + contract_offsets.get(ct or "", 0.0))
+        for (ts, price), ct in zip(prices, contract_tickers, strict=False)
+    ]
 
 
-def _apply_rollover_offset_to_daily_closes(
+def _apply_contract_offsets_daily(
     daily_closes: list[tuple[date, float]],
-    roll_offsets: list[tuple[date, float]],
+    contract_offsets: dict[str, float],
+    roll_schedule: list[dict[str, object]],
 ) -> list[tuple[date, float]]:
-    """Same as _apply_rollover_offset_to_prices but for (date, price) tuples."""
-    if not roll_offsets or not daily_closes:
+    """Adjust daily closes to TV frame. Uses date-based lookup since daily_closes
+    table doesn't have contract_ticker.
+
+    Determines the contract for each date from the roll schedule's expiration_date
+    boundaries (matching .c.0 behavior for historical data).
+    """
+    if not contract_offsets or not daily_closes:
         return daily_closes
 
-    total = sum(o for _, o in roll_offsets)
-    cumulative: list[tuple[date, float]] = []
-    running = total
-    for roll_date, offset in roll_offsets:
-        cumulative.append((roll_date, running))
-        running -= offset
+    # Build date→contract mapping from expiration dates
+    # Sorted by expiration_date ascending
+    boundaries: list[tuple[date, str]] = []
+    for row in roll_schedule:
+        if row["offset_points"] is None:
+            continue
+        exp = cast(date, row["expiration_date"])
+        month = cast(str, row["expiry_month"]).strip()
+        year = cast(int, row["expiry_year"])
+        # Infer ticker prefix from the offset map keys
+        contract_sym = f"{month}{year}"
+        for key in contract_offsets:
+            if key.endswith(contract_sym):
+                boundaries.append((exp, key))
+                break
 
-    def offset_for_date(d: date) -> float:
-        for roll_date, cum_offset in cumulative:
-            if d < roll_date:
-                return cum_offset
-        return 0.0
+    boundaries.sort()
 
-    return [(d, price + offset_for_date(d)) for d, price in daily_closes]
+    def contract_for_date(d: date) -> str:
+        """Find which contract was active on date d (using expiry boundaries)."""
+        for exp_date, contract in boundaries:
+            if d <= exp_date:
+                return contract
+        return ""  # Current contract (offset 0)
+
+    return [
+        (d, price + contract_offsets.get(contract_for_date(d), 0.0)) for d, price in daily_closes
+    ]
 
 
 # Module-level cache for roll offsets (per ticker, doesn't change during session)
@@ -1089,6 +1121,7 @@ async def load_time_context(
     price_service = get_price_service()
 
     price_volumes: list[Optional[int]]
+    price_contracts: list[str | None]
     if price_service:
         # Use unified PriceService (same fallback chain as live trading)
         price_data = await price_service.get_historical_prices(
@@ -1097,14 +1130,17 @@ async def load_time_context(
         )
         prices = [(p["timestamp"], p["price"]) for p in price_data]
         price_volumes = [p.get("volume") for p in price_data]
+        price_contracts = [p.get("contract_ticker") for p in price_data]
     else:
         # Fallback: Direct DB loading (for when PriceService not initialized)
-        prices = await _load_historical_prices_direct(db_pool, ticker, backtest_date, tz)
+        prices, price_contracts = await _load_historical_prices_direct(
+            db_pool, ticker, backtest_date, tz
+        )
         price_volumes = [None] * len(prices)
 
     # Load warmup prices (previous 45 cal days) for EMA seeding (supports 15m 800 EMA)
     # Also loads volume for 2-day VWAP computation
-    warmup_prices, warmup_price_volumes = await _load_warmup_prices(
+    warmup_prices, warmup_price_volumes, warmup_contracts = await _load_warmup_prices(
         db_pool, ticker, backtest_date, tz
     )
 
@@ -1115,17 +1151,24 @@ async def load_time_context(
     # Live computes conviction from yesterday+today raw ticks; backtest must match.
     # Warmup prices are downsampled (1 tick/5min) and produce degenerate candles.
     prev_day = backtest_date - timedelta(days=1)
-    yesterday_raw = await _load_historical_prices_direct(db_pool, ticker, prev_day, tz)
+    yesterday_raw, yesterday_contracts = await _load_historical_prices_direct(
+        db_pool, ticker, prev_day, tz
+    )
 
-    # Adjust prices for contract rollovers: Databento prices are raw (unadjusted)
-    # but zones/levels from TV CSV backfill are in TV's back-adjusted frame.
-    # Apply cumulative roll offsets to bring prices into the TV frame.
-    roll_offsets = await _load_roll_offsets(db_pool, ticker)
-    if roll_offsets:
-        prices = _apply_rollover_offset_to_prices(prices, roll_offsets)
-        warmup_prices = _apply_rollover_offset_to_prices(warmup_prices, roll_offsets)
-        daily_closes = _apply_rollover_offset_to_daily_closes(daily_closes, roll_offsets)
-        yesterday_raw = _apply_rollover_offset_to_prices(yesterday_raw, roll_offsets)
+    # Adjust prices for contract rollovers using contract_ticker metadata.
+    # Each price row declares its contract; the offset map converts to TV's frame.
+    contract_offsets = await _load_contract_offset_map(db_pool, ticker)
+    if contract_offsets:
+        prices = _apply_contract_offsets(prices, price_contracts, contract_offsets)
+        warmup_prices = _apply_contract_offsets(warmup_prices, warmup_contracts, contract_offsets)
+        yesterday_raw = _apply_contract_offsets(
+            yesterday_raw, yesterday_contracts, contract_offsets
+        )
+        # Daily closes use date-based lookup (no contract_ticker column on that table)
+        from repositories.contract_rollovers import ContractRolloverRepository
+
+        roll_schedule = await ContractRolloverRepository(db_pool).get_roll_schedule(ticker)
+        daily_closes = _apply_contract_offsets_daily(daily_closes, contract_offsets, roll_schedule)
 
     conviction_prices = yesterday_raw + prices
 
@@ -1251,7 +1294,7 @@ async def _load_historical_prices_direct(
     price_ticker: str,
     backtest_date: date,
     tz: "pytz.BaseTzInfo",
-) -> list[tuple[datetime, float]]:
+) -> tuple[list[tuple[datetime, float]], list[str | None]]:
     """
     Load historical prices directly (fallback when PriceService not available).
 
@@ -1264,13 +1307,13 @@ async def _load_historical_prices_direct(
         tz: Timezone
 
     Returns:
-        List of (timestamp, price) tuples
+        Tuple of (prices, contract_tickers) where prices is [(timestamp, price)]
     """
     # Load prices from DB — use UTC range for index usage
     day_start, day_end = date_to_utc_range(backtest_date, tz)
     prices_raw = await db_pool.fetch(
         """
-        SELECT price, created_at as timestamp
+        SELECT price, created_at as timestamp, contract_ticker
         FROM prices
         WHERE ticker = $1
           AND created_at >= $2 AND created_at < $3
@@ -1281,7 +1324,9 @@ async def _load_historical_prices_direct(
         day_start,
         day_end,
     )
-    return [(row["timestamp"], float(row["price"])) for row in prices_raw]
+    prices = [(row["timestamp"], float(row["price"])) for row in prices_raw]
+    contract_tickers = [row["contract_ticker"] for row in prices_raw]
+    return prices, contract_tickers
 
 
 async def _load_warmup_prices(
@@ -1289,7 +1334,7 @@ async def _load_warmup_prices(
     ticker: str,
     backtest_date: date,
     tz: "pytz.BaseTzInfo",
-) -> tuple[list[tuple[datetime, float]], list[Optional[int]]]:
+) -> tuple[list[tuple[datetime, float]], list[Optional[int]], list[str | None]]:
     """
     Load downsampled prices from the 45 calendar days before backtest_date for EMA warmup.
 
@@ -1312,16 +1357,16 @@ async def _load_warmup_prices(
         tz: Timezone
 
     Returns:
-        Tuple of (prices, volumes) where prices is [(timestamp, price)] and
-        volumes is [Optional[int]], both sorted chronologically and aligned by index.
+        Tuple of (prices, volumes, contract_tickers) sorted chronologically and
+        aligned by index.
     """
     warmup_start = backtest_date - timedelta(days=45)
     warmup_end = backtest_date - timedelta(days=1)
 
     # Check sliding-window cache for delta fetch optimization
     cached = _warmup_cache.get(ticker)
-    if cached is not None:
-        cached_end, cached_prices, cached_volumes = cached
+    if cached is not None and len(cached) == 4:
+        cached_end, cached_prices, cached_volumes, cached_contracts = cached
         # Cache hit: cached window ends 1 day before our new window end
         if cached_end < warmup_end and cached_prices:
             # Trim prices older than new warmup_start
@@ -1333,6 +1378,7 @@ async def _load_warmup_prices(
                     break
             trimmed_prices = cached_prices[trim_idx:]
             trimmed_volumes = cached_volumes[trim_idx:]
+            trimmed_contracts = cached_contracts[trim_idx:]
 
             # Fetch only the new day(s) — from day after cached_end to warmup_end
             fetch_start_date = cached_end + timedelta(days=1)
@@ -1341,8 +1387,8 @@ async def _load_warmup_prices(
 
             new_rows = await db_pool.fetch(
                 """
-                SELECT price, timestamp, volume FROM (
-                    SELECT price, created_at as timestamp, volume,
+                SELECT price, timestamp, volume, contract_ticker FROM (
+                    SELECT price, created_at as timestamp, volume, contract_ticker,
                            ROW_NUMBER() OVER (
                                PARTITION BY (EXTRACT(EPOCH FROM created_at)::bigint / 300)
                                ORDER BY created_at DESC
@@ -1361,15 +1407,17 @@ async def _load_warmup_prices(
             )
             new_prices = [(r["timestamp"], float(r["price"])) for r in new_rows]
             new_volumes: list[Optional[int]] = [r["volume"] for r in new_rows]
+            new_contracts: list[str | None] = [r["contract_ticker"] for r in new_rows]
 
             result_prices = trimmed_prices + new_prices
             result_volumes = trimmed_volumes + new_volumes
-            _warmup_cache[ticker] = (warmup_end, result_prices, result_volumes)
+            result_contracts = trimmed_contracts + new_contracts
+            _warmup_cache[ticker] = (warmup_end, result_prices, result_volumes, result_contracts)
             log_debug(
                 f"[WARMUP] Cache hit for {ticker}: trimmed + {len(new_rows)} new rows "
                 f"(delta {fetch_start_date} to {warmup_end})"
             )
-            return result_prices, result_volumes
+            return result_prices, result_volumes, result_contracts
 
     # Full load (first day or cache miss)
     range_start, _ = date_to_utc_range(warmup_start, tz)
@@ -1377,8 +1425,8 @@ async def _load_warmup_prices(
 
     rows = await db_pool.fetch(
         """
-        SELECT price, timestamp, volume FROM (
-            SELECT price, created_at as timestamp, volume,
+        SELECT price, timestamp, volume, contract_ticker FROM (
+            SELECT price, created_at as timestamp, volume, contract_ticker,
                    ROW_NUMBER() OVER (
                        PARTITION BY (EXTRACT(EPOCH FROM created_at)::bigint / 300)
                        ORDER BY created_at DESC
@@ -1398,13 +1446,14 @@ async def _load_warmup_prices(
 
     warmup = [(row["timestamp"], float(row["price"])) for row in rows]
     warmup_volumes: list[Optional[int]] = [row["volume"] for row in rows]
-    _warmup_cache[ticker] = (warmup_end, warmup, warmup_volumes)
+    warmup_contracts: list[str | None] = [row["contract_ticker"] for row in rows]
+    _warmup_cache[ticker] = (warmup_end, warmup, warmup_volumes, warmup_contracts)
     if warmup:
         log_debug(
             f"[WARMUP] Full load {len(warmup)} warmup candle closes for {ticker} "
             f"({warmup_start} to {warmup_end})"
         )
-    return warmup, warmup_volumes
+    return warmup, warmup_volumes, warmup_contracts
 
 
 async def _load_daily_closes(
@@ -1506,7 +1555,9 @@ async def compute_ma_levels_for_date(
             )
 
     # Load intraday prices (target_date + warmup) for intraday MAs
-    warmup_prices, _warmup_vols = await _load_warmup_prices(db_pool, ticker, target_date, tz)
+    warmup_prices, _warmup_vols, _warmup_cts = await _load_warmup_prices(
+        db_pool, ticker, target_date, tz
+    )
     day_start, day_end = date_to_utc_range(target_date, tz)
     day_prices_raw = await db_pool.fetch(
         """

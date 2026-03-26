@@ -668,27 +668,12 @@ class TradeAlertQualifier:
         trace.add_step("Market Hours", f"Open for {ticker}")
 
         # === Stage 8b: Allowed trading windows ===
-        if ctx.allowed_windows:
-            current_minutes = ctx.current_time.hour * 60 + ctx.current_time.minute
-
-            def _in_window(start: int, end: int) -> bool:
-                if start <= end:
-                    return start <= current_minutes <= end
-                # Overnight window wraps past midnight (e.g., 15:00→06:30)
-                return current_minutes >= start or current_minutes <= end
-
-            in_window = any(_in_window(start, end) for start, end in ctx.allowed_windows)
-            if not in_window:
-                hh, mm = divmod(current_minutes, 60)
-                reason = f"outside_allowed_window:{hh:02d}:{mm:02d}"
-                trace.add_blocker(
-                    "Allowed Windows",
-                    f"Time {hh:02d}:{mm:02d} PT not in allowed windows",
-                )
-                return _make_result("skip", reason, "disqualified"), None
-            trace.add_step("Allowed Windows", "In allowed window")
-        else:
-            trace.add_step("Allowed Windows", "N/A (no restrictions)")
+        # Window enforcement is handled entirely by the subscriber (alert_subscriber.py)
+        # BEFORE the qualifier is called. The subscriber routes REV outside-window as
+        # exit_only, hard-disqualifies non-REV outside-window, and handles special
+        # overrides (ON key level tag, quality bypass). If an alert reaches here,
+        # windows are already satisfied.
+        trace.add_step("Allowed Windows", "Checked by subscriber")
 
         # === Stage 9: Max open contracts ===
         # Use same-direction contracts: opposing contracts will be freed by direction_change
