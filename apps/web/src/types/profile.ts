@@ -69,11 +69,17 @@ export interface TimeWindow {
   label?: string // Rationale for this window (shown in UI tooltip)
 }
 
+export interface OnKeyLevelConfig {
+  enabled: boolean
+  level_buffer: number // Max overshoot past level (points)
+}
+
 // Configuration for a single alert type
 export interface AlertTypeConfig {
   enabled: boolean
   allowed_windows?: TimeWindow[]
   quality_bypass_window_threshold?: number | null // REV quality score (0-100) to bypass window
+  on_key_level?: OnKeyLevelConfig | null // ON session key level reversals (REV-only)
 }
 
 export interface TradingProfileSettings {

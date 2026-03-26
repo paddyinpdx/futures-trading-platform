@@ -324,6 +324,29 @@ export function TradingProfiles() {
     })
   }
 
+  // ON Key Level Reversals helpers
+  const getOnKeyLevel = () => {
+    const config = editedSettings.qualification.alert_types?.rev
+    if (!config || typeof config === 'boolean') return null
+    return config.on_key_level ?? null
+  }
+
+  const updateOnKeyLevel = (updates: { enabled?: boolean; level_buffer?: number }) => {
+    const existing = editedSettings.qualification.alert_types?.rev
+    const base = typeof existing === 'object' && existing !== null ? existing : { enabled: true }
+    const current = (typeof existing === 'object' && existing?.on_key_level)
+      || { enabled: false, level_buffer: 15 }
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        rev: {
+          ...base,
+          on_key_level: { ...current, ...updates },
+        },
+      },
+    })
+  }
+
   return (
     <div className='flex gap-6 h-full'>
       {/* Left Column - Profile List */}
@@ -958,6 +981,55 @@ export function TradingProfiles() {
                               </button>
                             </div>
                           ))}
+                          {key === 'rev' && (
+                            <div className='pl-7 space-y-2'>
+                              <div className='flex items-center gap-2 text-sm'>
+                                <input
+                                  type='checkbox'
+                                  checked={getOnKeyLevel()?.enabled ?? false}
+                                  onChange={(e) => updateOnKeyLevel({ enabled: e.target.checked })}
+                                  className='h-4 w-4'
+                                />
+                                <Label
+                                  path='qualification.alert_types.rev.on_key_level.enabled'
+                                  className='text-sm'
+                                >
+                                  ON Key Level Reversals
+                                </Label>
+                                <TooltipProvider delayDuration={200}>
+                                  <Tooltip>
+                                    <TooltipTrigger>
+                                      <Info size={14} className='text-muted-foreground' />
+                                    </TooltipTrigger>
+                                    <TooltipContent side='right' className='max-w-xs'>
+                                      Based on backtesting, REV trade alerts during an overnight
+                                      session that tag—and even overshoot, but then reverse—a key
+                                      prior day level have a high win rate.
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </TooltipProvider>
+                              </div>
+                              {getOnKeyLevel()?.enabled && (
+                                <div className='flex items-center gap-2 text-sm pl-6'>
+                                  <Label path='qualification.alert_types.rev.on_key_level.level_buffer'>
+                                    Level Overshoot Buffer:
+                                  </Label>
+                                  <input
+                                    type='number'
+                                    value={getOnKeyLevel()?.level_buffer ?? 15}
+                                    onChange={(e) =>
+                                      updateOnKeyLevel({
+                                        level_buffer: parseFloat(e.target.value) || 0,
+                                      })}
+                                    className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                                    min={0}
+                                    step={1}
+                                  />
+                                  <span className='text-muted-foreground'>pts</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )
                     })}

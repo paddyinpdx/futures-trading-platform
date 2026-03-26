@@ -341,6 +341,7 @@ class AlertQualifierSubscriber:
         # "outside_allowed_window" instead of a misleading gate rejection).
         # REV-family alerts outside windows route as exit_only.
         # =======================================================================
+        on_key_level_tag: Optional[dict[str, object]] = None
         if not rev_exit_only_reason:
             alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
             if alert_type_key:
@@ -372,6 +373,42 @@ class AlertQualifierSubscriber:
                             if _in_window(start_m, end_m):
                                 in_window = True
                                 break
+
+                        # ON Key Level check: if enabled and alert is in ON session,
+                        # level tag takes priority over allowed_windows
+                        on_key_level_tag = None
+                        if event.source in REV_FAMILY and alert_type_key == "rev":
+                            on_kl_cfg = alert_type_cfg.on_key_level
+                            if on_kl_cfg and on_kl_cfg.enabled:
+                                from services.trading._level_tag import (
+                                    check_level_tag,
+                                    is_on_session,
+                                )
+
+                                if is_on_session(current_time.hour, current_time.minute):
+                                    # Fetch levels for tag check
+                                    if event.time_context:
+                                        tag_levels = event.time_context.get_levels(
+                                            settings.position.ticker
+                                        )
+                                    else:
+                                        tag_levels = await LevelRepository(
+                                            db_pool
+                                        ).get_levels_as_dict(settings.position.ticker)
+                                    if event.price and event.direction:
+                                        on_key_level_tag = check_level_tag(
+                                            event.price,
+                                            event.direction,
+                                            tag_levels,
+                                            on_kl_cfg.level_buffer,
+                                        )
+                                        if on_key_level_tag:
+                                            log_debug(
+                                                f"ON key level tag: {on_key_level_tag['level']} "
+                                                f"@ {on_key_level_tag['level_price']}, "
+                                                f"overshoot={on_key_level_tag['overshoot']}pts"
+                                            )
+                                            in_window = True  # Override window check
 
                         if not in_window:
                             hh, mm = divmod(current_minutes, 60)
@@ -698,6 +735,10 @@ class AlertQualifierSubscriber:
                 sibling_price=qdata.sibling_price,
                 sibling_ticker=qdata.sibling_ticker,
             )
+
+            # Inject ON key level tag info if this alert was qualified via level tag
+            if on_key_level_tag:
+                result.on_key_level_tag = on_key_level_tag
 
             # Store qualification record and capture the ID
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id

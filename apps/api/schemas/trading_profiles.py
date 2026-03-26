@@ -60,6 +60,26 @@ class TimeWindow(BaseModel):
     )
 
 
+class OnKeyLevelConfig(BaseModel):
+    """ON session key level reversal config.
+
+    When enabled, REV alerts during the overnight session (15:00-06:30 PT) that
+    tag a key prior-day structural level (prior RTH high/low, halfback, settlement)
+    qualify for trading — even if no allowed_window covers the ON session.
+
+    Takes priority over any overlapping allowed_window during ON hours.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = Field(False, description="Enable ON key level reversals")
+    level_buffer: float = Field(
+        15.0,
+        ge=0,
+        description="Max points past the level the alert can be and still count as a tag",
+    )
+
+
 class AlertTypeConfig(BaseModel):
     """Configuration for a single alert type."""
 
@@ -76,6 +96,10 @@ class AlertTypeConfig(BaseModel):
         le=100,
         description="REV quality score (0-100) above which alerts bypass the allowed_windows "
         "restriction. None = disabled (window always enforced). Only applies to REV alerts.",
+    )
+    on_key_level: Optional[OnKeyLevelConfig] = Field(
+        default=None,
+        description="ON session key level reversal config. REV-only.",
     )
 
 

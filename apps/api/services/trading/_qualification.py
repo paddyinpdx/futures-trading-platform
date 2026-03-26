@@ -72,6 +72,9 @@ class TradeAlertQualificationResult:
     # Qualification gate logs (LC gate filter messages, etc.)
     qualification_logs: Optional[list[str]] = None
 
+    # ON key level tag info (when alert qualified via level tag)
+    on_key_level_tag: Optional[dict[str, object]] = None
+
     def to_dict(self) -> dict[str, object]:
         result: dict[str, object] = {
             "action": self.action,
@@ -89,6 +92,8 @@ class TradeAlertQualificationResult:
             result["adjusted_quantity"] = self.adjusted_quantity
         if self.qualification_logs:
             result["qualification_logs"] = self.qualification_logs
+        if self.on_key_level_tag is not None:
+            result["on_key_level_tag"] = self.on_key_level_tag
         return result
 
 
