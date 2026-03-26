@@ -3437,9 +3437,14 @@ class TradeService:
             # Pending orders count
             pending_count = await self.trade_repo.count_pending_trades(today_start)
 
-            # Calculate totals for summary
-            open_pnl_total = sum(pos["pnl_dollars"] for pos in open_pnl_updates)
-            open_points_total = sum(pos["points"] for pos in open_pnl_updates)
+            # Calculate totals for summary (non-backtest only)
+            non_bt_ids = {str(t["id"]) for t in open_trades if t.get("backtest_run_id") is None}
+            open_pnl_total = sum(
+                pos["pnl_dollars"] for pos in open_pnl_updates if pos["id"] in non_bt_ids
+            )
+            open_points_total = sum(
+                pos["points"] for pos in open_pnl_updates if pos["id"] in non_bt_ids
+            )
 
             # Build ticker_prices
             ticker_prices = await self._build_ticker_prices(today_date)
@@ -3449,7 +3454,7 @@ class TradeService:
                 "closed_count": closed_count,
                 "pending_count": pending_count,
                 "summary": {
-                    "open_count": len(open_pnl_updates),
+                    "open_count": len(non_bt_ids),
                     "closed_count": closed_count,
                     "pending_count": pending_count,
                     "total_pnl_dollars": round(open_pnl_total + closed_pnl_total, 2),
