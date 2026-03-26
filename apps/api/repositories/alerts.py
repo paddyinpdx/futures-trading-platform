@@ -8,7 +8,7 @@ price levels, zones, and gaps.
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Optional, cast
 from uuid import UUID
@@ -1386,6 +1386,94 @@ class AlertRepository(BaseRepository):
             except (IndexError, ValueError):
                 return 0
         return 0
+
+    async def relink_orphaned_trades(
+        self,
+        sources: list[str],
+        tickers: list[str],
+        min_ts: datetime,
+        max_ts: datetime,
+    ) -> int:
+        """Re-link live trades orphaned by CSV backfill to newly-inserted alerts.
+
+        After backfill deletes old alerts (NULLing trade qualification refs) and
+        inserts new ones, this matches orphaned trades back to the new alerts by
+        timestamp proximity + ticker + source + direction, creates stub qualification
+        records, and updates the trades to point to them.
+
+        Returns: number of trades re-linked.
+        """
+        if not sources or not tickers:
+            return 0
+
+        # Find orphaned live trades in the date range that match backfilled sources
+        orphaned = await self.fetch(
+            """
+            SELECT t.id as trade_id, t.ticker, t.direction, t.opened_at
+            FROM trades t
+            WHERE t.trade_alert_qualification_id IS NULL
+              AND t.backtest_run_id IS NULL
+              AND t.ticker = ANY($1)
+              AND t.opened_at >= $2
+              AND t.opened_at <= $3
+            """,
+            tickers,
+            min_ts,
+            max_ts,
+        )
+
+        if not orphaned:
+            return 0
+
+        relinked = 0
+        for trade in orphaned:
+            # Map trade direction (long/short) to alert direction (bullish/bearish)
+            alert_dir = "bullish" if trade["direction"] == "long" else "bearish"
+
+            # Find matching alert within 2 minutes of trade open
+            opened = trade["opened_at"]
+            alert = await self.fetchrow(
+                """
+                SELECT id FROM trade_alerts
+                WHERE ticker = $1
+                  AND source = ANY($2)
+                  AND direction = $3
+                  AND created_at BETWEEN $4 AND $5
+                ORDER BY ABS(EXTRACT(EPOCH FROM created_at - $4))
+                LIMIT 1
+                """,
+                trade["ticker"],
+                sources,
+                alert_dir,
+                opened - timedelta(minutes=2),
+                opened + timedelta(minutes=2),
+            )
+
+            if not alert:
+                continue
+
+            # Create stub qualification record
+            qual_id = await self.fetchval(
+                """
+                INSERT INTO trade_alert_qualifications (trade_alert_id)
+                VALUES ($1)
+                ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id,
+                    '00000000-0000-0000-0000-000000000000'::uuid))
+                DO UPDATE SET trade_alert_id = EXCLUDED.trade_alert_id
+                RETURNING id
+                """,
+                alert["id"],
+            )
+
+            if qual_id:
+                await self.execute(
+                    "UPDATE trades SET trade_alert_qualification_id = $1 WHERE id = $2",
+                    qual_id,
+                    trade["trade_id"],
+                )
+                relinked += 1
+
+        return relinked
 
     async def get_first_alert_time_per_day(
         self,

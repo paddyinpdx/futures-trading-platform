@@ -661,13 +661,23 @@ export const PriceActionChart = memo(function PriceActionChart({
         const kdlLevels = levels.filter((l) => l.source === 'KDL')
         for (const level of kdlLevels) {
           const style = getLevelStyle(level.name)
+          const displayName = LEVEL_DISPLAY_NAMES[level.name] ?? level.display_name ?? level.name
+          const dateSuffix = level.timestamp
+            ? ` ${
+              new Date(level.timestamp).toLocaleDateString('en-US', {
+                month: '2-digit',
+                day: '2-digit',
+                timeZone: 'America/Los_Angeles',
+              })
+            }`
+            : ''
           candleSeries.createPriceLine({
             price: level.price,
             color: style.color,
             lineWidth: 1,
             lineStyle: style.lineStyle,
             axisLabelVisible: true,
-            title: LEVEL_DISPLAY_NAMES[level.name] ?? level.display_name ?? level.name,
+            title: displayName + dateSuffix,
           })
         }
 

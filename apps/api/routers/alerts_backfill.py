@@ -943,6 +943,19 @@ async def commit_csv_upload(
         total_skipped_duplicates += dup
         total_skipped_zero_price += zero
 
+    # Post-step: re-link any live trades orphaned by the deletion step
+    if "trade_alerts" in parsed_rows_by_type:
+        ta_rows = parsed_rows_by_type["trade_alerts"]
+        ta_sources = list({str(r.get("source", "")) for r in ta_rows if r.get("source")})
+        ta_tickers = list({str(r["ticker"]) for r in ta_rows if r.get("ticker")})
+        ta_timestamps = [r["created_at"] for r in ta_rows]
+        if ta_sources and ta_tickers and ta_timestamps:
+            relinked = await repos.alerts.relink_orphaned_trades(
+                ta_sources, ta_tickers, min(ta_timestamps), max(ta_timestamps)
+            )
+            if relinked:
+                log_info(f"Re-linked {relinked} orphaned trade(s) after backfill")
+
     # Post-step: replay price data against newly inserted zones to compute health
     if "zones" in parsed_rows_by_type:
         zone_tickers = {str(r["ticker"]) for r in parsed_rows_by_type["zones"] if r.get("ticker")}

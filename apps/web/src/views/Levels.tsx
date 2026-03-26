@@ -395,6 +395,17 @@ export function Levels() {
           {level.display_name || VPL_DISPLAY_NAMES[level.name] || level.name}
         </span>
 
+        {/* Date badge for KDL levels */}
+        {level.source === 'KDL' && level.timestamp && (
+          <span className='px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/60 bg-muted/30'>
+            {new Date(level.timestamp).toLocaleDateString('en-US', {
+              month: '2-digit',
+              day: '2-digit',
+              timeZone: 'America/Los_Angeles',
+            })}
+          </span>
+        )}
+
         {/* Delta from previous level */}
         {prevPrice !== undefined && (
           <span
