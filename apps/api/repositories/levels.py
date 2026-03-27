@@ -79,7 +79,10 @@ class LevelRepository(BaseRepository):
         return None
 
     async def get_current_levels(
-        self, ticker: str, target_date: Optional[date] = None
+        self,
+        ticker: str,
+        target_date: Optional[date] = None,
+        before: Optional[datetime] = None,
     ) -> List[LevelSummaryRow]:
         """
         Get the most recent value for each level for a given ticker.
@@ -90,6 +93,8 @@ class LevelRepository(BaseRepository):
             target_date: Optional date to filter levels. If provided, returns the
                          most recent value for each level on that specific date.
                          If None, returns the overall most recent values.
+            before: Optional timestamp cutoff — only include levels created before this time.
+                    Used to get RTH-era levels before the 15:05 PT KDL batch.
 
         Returns:
             List of LevelSummaryRow with name, display_name, price, source, timestamp
@@ -101,7 +106,13 @@ class LevelRepository(BaseRepository):
             # plus prior-day levels (stored on day N, relevant for day N+1)
             prev_trading_day = get_most_recent_trading_day(ticker, target_date - timedelta(days=1))
             prior_day_level_names = list(PRIOR_DAY_LEVELS)
-            query = """
+            params: list[object] = [ticker, target_date, prev_trading_day, prior_day_level_names]
+            if before:
+                params.append(before)
+                before_clause = f"AND created_at < ${len(params)}"
+            else:
+                before_clause = ""
+            query = f"""
                 SELECT DISTINCT ON (name)
                     name,
                     display_name,
@@ -115,29 +126,44 @@ class LevelRepository(BaseRepository):
                     DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
                     OR (DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $3 AND name = ANY($4))
                   )
+                  {before_clause}
                 ORDER BY name, created_at DESC
             """
             return cast(
                 List[LevelSummaryRow],
-                await self.fetch(
-                    query, ticker, target_date, prev_trading_day, prior_day_level_names
-                ),
+                await self.fetch(query, *params),
             )
         else:
             # Get overall most recent level per name
-            query = """
-                SELECT DISTINCT ON (name)
-                    name,
-                    display_name,
-                    price,
-                    source,
-                    created_at AS timestamp
-                FROM levels
-                WHERE ticker = $1
-                  AND replaced_by_backfill_id IS NULL
-                ORDER BY name, created_at DESC
-            """
-            return cast(List[LevelSummaryRow], await self.fetch(query, ticker))
+            if before:
+                query = """
+                    SELECT DISTINCT ON (name)
+                        name,
+                        display_name,
+                        price,
+                        source,
+                        created_at AS timestamp
+                    FROM levels
+                    WHERE ticker = $1
+                      AND replaced_by_backfill_id IS NULL
+                      AND created_at < $2
+                    ORDER BY name, created_at DESC
+                """
+                return cast(List[LevelSummaryRow], await self.fetch(query, ticker, before))
+            else:
+                query = """
+                    SELECT DISTINCT ON (name)
+                        name,
+                        display_name,
+                        price,
+                        source,
+                        created_at AS timestamp
+                    FROM levels
+                    WHERE ticker = $1
+                      AND replaced_by_backfill_id IS NULL
+                    ORDER BY name, created_at DESC
+                """
+                return cast(List[LevelSummaryRow], await self.fetch(query, ticker))
 
     async def get_level_by_name(self, ticker: str, name: str) -> Optional[LevelRow]:
         """

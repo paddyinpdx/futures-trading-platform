@@ -232,12 +232,9 @@ class KeryxAPI {
     alerts_total: number
     alerts_traded: number
     alerts_skipped: number
-    // Equity curve and peak/drawdown
-    equity_curve: [number, number][]
-    max_profit: number
-    max_profit_ts: number | null
+    // Max drawdown
     max_drawdown: number
-    max_drawdown_ts: number | null
+    max_drawdown_points: number | null
   }> {
     const params = new URLSearchParams()
     if (date) params.append('date', date)
@@ -402,6 +399,25 @@ class KeryxAPI {
     return this.request(`/gaps/current?ticker=${ticker}`)
   }
 
+  async getGapForDate(ticker: string, date: string): Promise<
+    {
+      distance: number
+      direction: 'up' | 'down'
+      fill_price: number
+      filled_at: string | null
+    } | null
+  > {
+    const res = await this.request<{
+      items: Array<{
+        distance: number
+        direction: 'up' | 'down'
+        fill_price: number
+        filled_at: string | null
+      }>
+    }>(`/gaps/history?ticker=${ticker}&start_date=${date}&end_date=${date}&limit=1`)
+    return res.items[0] ?? null
+  }
+
   async getGapHistory(ticker: string, limit?: number): Promise<{
     items: Array<{
       id: string
@@ -475,10 +491,20 @@ class KeryxAPI {
   }
 
   // Levels
-  async getLevels(ticker: string, date?: string): Promise<Level[]> {
+  async getLevels(
+    ticker: string,
+    date?: string,
+    opts?: { source?: string; before?: string },
+  ): Promise<Level[]> {
     let path = `/levels/current?ticker=${ticker}`
     if (date) {
       path += `&date=${date}`
+    }
+    if (opts?.source) {
+      path += `&source=${opts.source}`
+    }
+    if (opts?.before) {
+      path += `&before=${encodeURIComponent(opts.before)}`
     }
     const response = await this.request<{ items: Level[]; count: number }>(path)
     return response.items

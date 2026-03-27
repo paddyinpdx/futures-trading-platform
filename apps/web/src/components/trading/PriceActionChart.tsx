@@ -6,6 +6,7 @@ import {
   ColorType,
   createChart,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   LineSeries,
   LineStyle,
@@ -13,13 +14,20 @@ import {
 } from 'lightweight-charts'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 
+type LevelMode = 'rth' | 'on'
+
+/** Build ISO timestamp for 15:00 PT on a given date, with correct DST offset. */
+function rthLevelCutoff(dateStr: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    timeZoneName: 'longOffset',
+  }).formatToParts(new Date(`${dateStr}T12:00:00`))
+  const offset = parts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT-07:00'
+  return `${dateStr}T15:00:00${offset.replace('GMT', '')}`
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/**
- * Convert a timestamp to UTC epoch seconds for lightweight-charts.
- * Candle times from the API are naive ET (no timezone suffix).
- * Trade times from the API are UTC (with +00:00 suffix).
- */
 /** Convert any ISO timestamp to UTC epoch seconds for lightweight-charts */
 function toChartTime(isoString: string): number {
   return Math.floor(new Date(isoString).getTime() / 1000)
@@ -91,9 +99,10 @@ interface LabelRect {
   position: 'above' | 'below'
 }
 
-// ── KDL Level Colors (matching TradingView indicator) ────────────────────────
+// ── KDL + VPL Level Colors ───────────────────────────────────────────────────
 
 const LEVEL_COLORS: Record<string, { color: string; dashed?: boolean }> = {
+  // KDL
   prior_rth_high: { color: '#00e676' },
   prior_rth_low: { color: '#ef5350' },
   settlement: { color: '#800000' },
@@ -102,6 +111,10 @@ const LEVEL_COLORS: Record<string, { color: string; dashed?: boolean }> = {
   on_low: { color: '#ef5350', dashed: true },
   prior_rth_close: { color: '#787b86' },
   prior_rth_open: { color: '#787b86', dashed: true },
+  // VPL
+  vah: { color: '#00e676' },
+  poc: { color: '#555555' },
+  val: { color: '#9c27b0' },
 }
 
 const LEVEL_DISPLAY_NAMES: Record<string, string> = {
@@ -113,6 +126,42 @@ const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   on_low: 'ON Low',
   prior_rth_close: 'Prior RTH Close',
   prior_rth_open: 'Prior RTH Open',
+  vah: 'VAH',
+  poc: 'POC',
+  val: 'VAL',
+}
+
+/** Sources affected by the RTH/ON level toggle (batch at ~15:00-15:05 PT) */
+const TOGGLE_SOURCE_PARAM = 'KDL,VPL'
+
+/** Draw KDL+VPL level price lines, returning refs for later removal */
+function drawToggleLevels(
+  series: ISeriesApi<'Candlestick'>,
+  levels: Array<
+    { name: string; price: number; display_name?: string | null; timestamp?: string | null }
+  >,
+): IPriceLine[] {
+  return levels.map((level) => {
+    const style = getLevelStyle(level.name)
+    const displayName = LEVEL_DISPLAY_NAMES[level.name] ?? level.display_name ?? level.name
+    const dateSuffix = level.timestamp
+      ? ` ${
+        new Date(level.timestamp).toLocaleDateString('en-US', {
+          month: '2-digit',
+          day: '2-digit',
+          timeZone: 'America/Los_Angeles',
+        })
+      }`
+      : ''
+    return series.createPriceLine({
+      price: level.price,
+      color: style.color,
+      lineWidth: 1,
+      lineStyle: style.lineStyle,
+      axisLabelVisible: true,
+      title: displayName + dateSuffix,
+    })
+  })
 }
 
 function getLevelStyle(name: string): { color: string; lineStyle: LineStyle } {
@@ -124,6 +173,53 @@ function getLevelStyle(name: string): { color: string; lineStyle: LineStyle } {
     }
   }
   return { color: '#9CA3AF', lineStyle: LineStyle.Solid }
+}
+
+// ── Gap overlay drawing ─────────────────────────────────────────────────────
+
+interface GapAnnotation {
+  top: number
+  bottom: number
+  filled: boolean
+}
+
+function drawGap(
+  ctx: CanvasRenderingContext2D,
+  series: ISeriesApi<'Candlestick'>,
+  gap: GapAnnotation | null,
+) {
+  if (!gap || gap.filled) return
+  const topY = series.priceToCoordinate(gap.top)
+  const bottomY = series.priceToCoordinate(gap.bottom)
+  if (topY === null || bottomY === null) return
+
+  const canvasWidth = ctx.canvas.width / (window.devicePixelRatio || 1)
+  ctx.save()
+  ctx.fillStyle = '#9CA3AF'
+  ctx.globalAlpha = 0.12
+  ctx.fillRect(0, Math.min(n(topY), n(bottomY)), canvasWidth, Math.abs(n(bottomY) - n(topY)))
+
+  // Subtle border
+  ctx.globalAlpha = 0.25
+  ctx.strokeStyle = '#9CA3AF'
+  ctx.lineWidth = 1
+  ctx.setLineDash([4, 3])
+  ctx.beginPath()
+  ctx.moveTo(0, n(topY))
+  ctx.lineTo(canvasWidth, n(topY))
+  ctx.moveTo(0, n(bottomY))
+  ctx.lineTo(canvasWidth, n(bottomY))
+  ctx.stroke()
+
+  // Label
+  ctx.globalAlpha = 0.5
+  ctx.fillStyle = '#9CA3AF'
+  ctx.font = '11px sans-serif'
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'middle'
+  const midY = (n(topY) + n(bottomY)) / 2
+  ctx.fillText('Gap', canvasWidth - 8, midY)
+  ctx.restore()
 }
 
 // ── Trade overlay drawing ────────────────────────────────────────────────────
@@ -538,14 +634,17 @@ export const PriceActionChart = memo(function PriceActionChart({
   const overlayRef = useRef<HTMLCanvasElement | null>(null)
   const tradesRef = useRef<TradeAnnotation[]>([])
   const zonesRef = useRef<ZoneAnnotation[]>([])
+  const gapRef = useRef<GapAnnotation | null>(null)
   const candleInfosRef = useRef<CandleInfo[]>([])
   const redrawRef = useRef<(() => void) | null>(null)
   const closedTradesRef = useRef(closedTrades)
   const openTradesRef = useRef(openTrades)
   const carriedOverTradesRef = useRef(carriedOverTrades)
+  const kdlLinesRef = useRef<IPriceLine[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [empty, setEmpty] = useState(false)
+  const [levelMode, setLevelMode] = useState<LevelMode>('rth')
 
   // Build trade annotations from current trades and candle data.
   // Called by the trade effect and after candle data loads.
@@ -569,7 +668,7 @@ export const PriceActionChart = memo(function PriceActionChart({
         if (!trade.opened_at) continue
         const isWin = trade.pnl_dollars >= 0
         const isLong = trade.direction === 'long'
-        const source = trade.trade_alert?.source ?? 'Manual'
+        const source = trade.trade_alert?.source ?? (trade.manual ? 'Manual' : 'Unknown')
         const dir = isLong ? 'L' : 'S'
         const typeTag = trade._type === 'carryover'
           ? ' CO'
@@ -684,6 +783,29 @@ export const PriceActionChart = memo(function PriceActionChart({
     [],
   )
 
+  // Toggle KDL+VPL level lines between RTH and ON modes
+  const handleLevelToggle = useCallback(
+    async (mode: LevelMode) => {
+      setLevelMode(mode)
+      const series = seriesRef.current
+      if (!series) return
+
+      // Remove existing toggle lines
+      for (const line of kdlLinesRef.current) {
+        series.removePriceLine(line)
+      }
+      kdlLinesRef.current = []
+
+      // Fetch KDL+VPL with appropriate cutoff (fast path — source filter skips MA computation)
+      const opts = mode === 'rth'
+        ? { source: TOGGLE_SOURCE_PARAM, before: rthLevelCutoff(date) }
+        : { source: TOGGLE_SOURCE_PARAM }
+      const levels = await api.getLevels(ticker, date, opts)
+      kdlLinesRef.current = drawToggleLevels(series, levels)
+    },
+    [ticker, date],
+  )
+
   // Effect 1: Chart creation + candle/level data (only re-runs on ticker/date change)
   useEffect(() => {
     if (!containerRef.current) return
@@ -772,6 +894,7 @@ export const PriceActionChart = memo(function PriceActionChart({
       if (!ctx) return
       ctx.scale(dpr, dpr)
       ctx.clearRect(0, 0, rect.width, rect.height)
+      drawGap(ctx, seriesRef.current, gapRef.current)
       drawZones(ctx, chartRef.current, seriesRef.current, zonesRef.current)
       drawTradeOverlay(
         ctx,
@@ -807,14 +930,20 @@ export const PriceActionChart = memo(function PriceActionChart({
     container.addEventListener('mousemove', handleMouseMove)
 
     const fetchData = async () => {
+      setLevelMode('rth')
       setLoading(true)
       setError(null)
       setEmpty(false)
 
       try {
-        const [candles, levels] = await Promise.all([
+        // Parallel fetch: candles, KDL+VPL levels, and gap are independent
+        const [candles, rthLevels, gap] = await Promise.all([
           api.getCandles(ticker, date),
-          api.getLevels(ticker, date),
+          api.getLevels(ticker, date, {
+            source: TOGGLE_SOURCE_PARAM,
+            before: rthLevelCutoff(date),
+          }),
+          api.getGapForDate(ticker, date).catch(() => null),
         ])
 
         if (cancelled) return
@@ -834,32 +963,23 @@ export const PriceActionChart = memo(function PriceActionChart({
         }))
 
         candleSeries.setData(chartCandles)
+        kdlLinesRef.current = drawToggleLevels(candleSeries, rthLevels)
 
-        // Add KDL level lines
-        const kdlLevels = levels.filter((l) => l.source === 'KDL')
-        for (const level of kdlLevels) {
-          const style = getLevelStyle(level.name)
-          const displayName = LEVEL_DISPLAY_NAMES[level.name] ?? level.display_name ?? level.name
-          const dateSuffix = level.timestamp
-            ? ` ${
-              new Date(level.timestamp).toLocaleDateString('en-US', {
-                month: '2-digit',
-                day: '2-digit',
-                timeZone: 'America/Los_Angeles',
-              })
-            }`
-            : ''
-          candleSeries.createPriceLine({
-            price: level.price,
-            color: style.color,
-            lineWidth: 1,
-            lineStyle: style.lineStyle,
-            axisLabelVisible: true,
-            title: displayName + dateSuffix,
-          })
+        // Store gap for overlay drawing
+        if (gap) {
+          const top = gap.direction === 'down'
+            ? gap.fill_price
+            : gap.fill_price + gap.distance
+          const bottom = gap.direction === 'down'
+            ? gap.fill_price - gap.distance
+            : gap.fill_price
+          gapRef.current = { top, bottom, filled: gap.filled_at !== null }
+        } else {
+          gapRef.current = null
         }
 
-        // Add VWAP line series (daily = black, 2-day = orange)
+        // VWAP depends on candleTimeSet for grid snapping — fetched after candles
+        const candleTimeSet = new Set(chartCandles.map((c) => c.time as number))
         try {
           const vwapData = await api.getLevelTimeSeries(ticker, date, [
             'rvw_d',
@@ -870,11 +990,15 @@ export const PriceActionChart = memo(function PriceActionChart({
             { time: number; value: number }[]
           >()
           for (const row of vwapData) {
+            // Snap to 5-min grid and only include if a candle exists at that time
+            const raw = toChartTime(row.time)
+            const snapped = Math.floor(raw / 300) * 300
+            if (!candleTimeSet.has(snapped)) continue
             if (!vwapByName.has(row.name)) vwapByName.set(row.name, [])
-            vwapByName.get(row.name)!.push({
-              time: toChartTime(row.time) as number,
-              value: row.price,
-            })
+            const arr = vwapByName.get(row.name)!
+            // Deduplicate: if we already have a point at this snapped time, skip
+            if (arr.length > 0 && arr[arr.length - 1].time === snapped) continue
+            arr.push({ time: snapped, value: row.price })
           }
 
           // Daily VWAP — black
@@ -993,6 +1117,29 @@ export const PriceActionChart = memo(function PriceActionChart({
         </div>
       )}
       <div ref={containerRef} className='w-full h-full' />
+      {/* Level mode toggle */}
+      <div className='absolute top-2 left-2 z-30 flex rounded-md overflow-hidden border border-zinc-600'>
+        <button
+          onClick={() => handleLevelToggle('rth')}
+          className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            levelMode === 'rth'
+              ? 'bg-zinc-600 text-white'
+              : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          RTH Levels
+        </button>
+        <button
+          onClick={() => handleLevelToggle('on')}
+          className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+            levelMode === 'on'
+              ? 'bg-zinc-600 text-white'
+              : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          ON Levels
+        </button>
+      </div>
       {/* Day navigation arrows */}
       {onPrevDay && (
         <button

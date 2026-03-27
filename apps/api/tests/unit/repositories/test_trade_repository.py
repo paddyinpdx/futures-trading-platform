@@ -2122,7 +2122,7 @@ class TestSetClosing:
 
     @pytest.mark.asyncio
     async def test_sets_closing_state(self, db):
-        """set_closing updates status, closing_initiated_at, closing_exit_reason."""
+        """set_closing updates status, ibkr_closing_initiated_at, ibkr_pending_exit_reason."""
         repo = TradeRepository(db)
         trade_id_str = await insert_test_trade(db, status="open", entry_order_id="500")
         trade_id = UUID(trade_id_str)
@@ -2132,8 +2132,8 @@ class TestSetClosing:
 
         row = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
         assert row["status"] == "closing"
-        assert row["closing_exit_reason"] == "take_profit"
-        assert row["closing_initiated_at"] is not None
+        assert row["ibkr_pending_exit_reason"] == "take_profit"
+        assert row["ibkr_closing_initiated_at"] is not None
         # Closing should NOT touch exit_price or closed_at
         assert row["exit_price"] is None
         assert row["closed_at"] is None

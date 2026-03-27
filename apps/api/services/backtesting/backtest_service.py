@@ -649,7 +649,8 @@ async def _run_backtest_impl(
                     for t in day_trades:
                         day_trade_summaries.append(
                             {
-                                "alert_source": t.get("alert_source", "Manual"),
+                                "alert_source": t.get("alert_source")
+                                or ("Manual" if t.get("manual") else "Unknown"),
                                 "opened_at": (
                                     t["opened_at"].isoformat() if t.get("opened_at") else ""
                                 ),

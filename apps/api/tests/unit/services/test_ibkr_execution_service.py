@@ -900,7 +900,7 @@ class TestReconcileOpenStopSetClosing:
     """Additional set_closing tests for the stop fill race condition fix.
 
     Regression: IBKR stop fills arrive before TradeMonitoringService calls
-    set_closing(), leaving closing_exit_reason NULL → 'Unknown' exit reason.
+    set_closing(), leaving ibkr_pending_exit_reason NULL → 'Unknown' exit reason.
     The fix stashes the exit reason via set_closing before finalize_close reads it.
 
     Core set_closing assertions are merged into TestReconcileOpenStop above.

@@ -39,6 +39,16 @@ async def get_current_levels(
     target_date: Optional[date] = Query(
         default=None, alias="date", description="Filter to levels from specific date"
     ),
+    source: Optional[str] = Query(
+        default=None,
+        description="Comma-separated source filter (e.g., 'KDL' or 'KDL,VPL'). "
+        "Skips MA computation for performance.",
+    ),
+    before: Optional[str] = Query(
+        default=None,
+        description="ISO timestamp cutoff — only levels created before this time. "
+        "Used to get RTH-era levels before the 15:05 PT KDL batch.",
+    ),
     repos: Repositories = Depends(get_repositories),
 ):
     """Most recent value for each level for a given ticker.
@@ -46,28 +56,38 @@ async def get_current_levels(
     If date is provided, returns levels from that specific date.
     Otherwise returns the overall most recent levels.
 
-    Intraday MA levels are computed from price data on-the-fly.
-    VWAPs come from DB (streamed from TradingView).
+    Intraday MA levels are computed from price data on-the-fly
+    (skipped when source filter is set, for performance).
     """
-    levels = await repos.levels.get_current_levels(ticker, target_date)
+    from datetime import datetime as dt
 
-    # Compute fresh MA levels from price data
-    from context.time import compute_ma_levels_for_date
+    before_ts = dt.fromisoformat(before) if isinstance(before, str) else None
+    levels = await repos.levels.get_current_levels(ticker, target_date, before=before_ts)
 
-    effective_date = target_date or date.today()
-    computed = await compute_ma_levels_for_date(repos.db, ticker, effective_date)
-    computed_names = {c["name"] for c in computed}
+    if isinstance(source, str):
+        # Fast path: filter to requested sources, skip expensive MA computation
+        source_set = {s.strip() for s in source.split(",")}
+        items = [
+            _add_icons(cast(LevelDict, dict(level)))
+            for level in levels
+            if level["source"] in source_set
+        ]
+    else:
+        # Full path: compute fresh MA levels from price data
+        from context.time import compute_ma_levels_for_date
 
-    # Keep DB levels unless they were successfully replaced by a fresh computation
-    items = [
-        _add_icons(cast(LevelDict, dict(level)))
-        for level in levels
-        if level["name"] not in computed_names
-    ]
+        effective_date = target_date or date.today()
+        computed = await compute_ma_levels_for_date(repos.db, ticker, effective_date)
+        computed_names = {c["name"] for c in computed}
 
-    # Add freshly computed levels
-    for level in computed:
-        items.append(_add_icons(cast(LevelDict, level)))
+        items = [
+            _add_icons(cast(LevelDict, dict(level)))
+            for level in levels
+            if level["name"] not in computed_names
+        ]
+
+        for level in computed:
+            items.append(_add_icons(cast(LevelDict, level)))
 
     return {"items": items, "count": len(items)}
 

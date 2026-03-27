@@ -1,10 +1,8 @@
-import { EquityCurveChart } from '@/components/trading/EquityCurveChart'
 import { PriceActionChart } from '@/components/trading/PriceActionChart'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Card, CardContent } from '@/components/ui/card'
 import { useSystemStore } from '@/stores/useSystemStore'
 import type { Position } from '@/types/position'
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect } from 'react'
 
 /** Add/subtract days from a YYYY-MM-DD string */
 function addDays(dateStr: string, days: number): string {
@@ -23,7 +21,6 @@ interface ChartsPanelProps {
   closedTrades: Position[]
   openTrades: Position[]
   carriedOverTrades: Position[]
-  equityCurve: [number, number][]
   backtestRunId?: string
 }
 
@@ -33,10 +30,8 @@ export const ChartsPanel = memo(function ChartsPanel({
   closedTrades,
   openTrades,
   carriedOverTrades,
-  equityCurve,
   backtestRunId,
 }: ChartsPanelProps) {
-  const [activeTab, setActiveTab] = useState<'price-action' | 'equity-curve'>('price-action')
   const setGlobalDate = useSystemStore((s) => s.setGlobalDate)
   const isToday = date === getTodayDate()
 
@@ -68,44 +63,17 @@ export const ChartsPanel = memo(function ChartsPanel({
 
   return (
     <Card>
-      <CardHeader className='pb-2'>
-        <Tabs>
-          <TabsList>
-            <TabsTrigger
-              active={activeTab === 'price-action'}
-              onClick={() => setActiveTab('price-action')}
-            >
-              Chart
-            </TabsTrigger>
-            <TabsTrigger
-              active={activeTab === 'equity-curve'}
-              onClick={() => setActiveTab('equity-curve')}
-            >
-              Equity Curve
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </CardHeader>
-      <CardContent>
-        {activeTab === 'price-action' && (
-          <TabsContent>
-            <PriceActionChart
-              ticker={ticker}
-              date={date}
-              closedTrades={closedTrades}
-              openTrades={openTrades}
-              carriedOverTrades={carriedOverTrades}
-              backtestRunId={backtestRunId}
-              onPrevDay={goBack}
-              onNextDay={isToday ? undefined : goForward}
-            />
-          </TabsContent>
-        )}
-        {activeTab === 'equity-curve' && (
-          <TabsContent>
-            <EquityCurveChart equityCurve={equityCurve} embedded />
-          </TabsContent>
-        )}
+      <CardContent className='pt-4'>
+        <PriceActionChart
+          ticker={ticker}
+          date={date}
+          closedTrades={closedTrades}
+          openTrades={openTrades}
+          carriedOverTrades={carriedOverTrades}
+          backtestRunId={backtestRunId}
+          onPrevDay={goBack}
+          onNextDay={isToday ? undefined : goForward}
+        />
       </CardContent>
     </Card>
   )

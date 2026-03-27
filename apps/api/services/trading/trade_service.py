@@ -888,7 +888,7 @@ class TradeService:
         Complete a trade close after IBKR fill confirmation.
 
         Called by IBKRExecutionService when the exit order is fully filled.
-        Reads the stashed closing_exit_reason and delegates to _execute_close.
+        Reads the stashed ibkr_pending_exit_reason and delegates to _execute_close.
 
         Args:
             trade_id: ID of the closing trade
@@ -905,7 +905,7 @@ class TradeService:
             )
             return None
 
-        reason = str(trade.get("closing_exit_reason") or "unknown")
+        reason = str(trade.get("ibkr_pending_exit_reason") or "unknown")
         result = await self._execute_close(trade, fill_price, reason)
 
         if result:
@@ -1145,7 +1145,7 @@ class TradeService:
         """Alert on trades stuck in closing state. Called from price subscriber."""
         closing = await self.trade_repo.get_closing_trades(ticker)
         for trade in closing:
-            initiated = trade.get("closing_initiated_at")
+            initiated = trade.get("ibkr_closing_initiated_at")
             if not isinstance(initiated, datetime):
                 continue
             elapsed = (datetime.now(pytz.UTC) - initiated).total_seconds()

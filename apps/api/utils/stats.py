@@ -186,22 +186,23 @@ def compute_aggregate_equity_metrics(
     return result
 
 
-def compute_equity_curve_from_trades(
+def compute_max_drawdown(
     trades: list[TradeRowWithContext],
     exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
-) -> list[list[float]]:
-    """Build a step equity curve from closed trades and their partial exits.
+    dollar_per_point: float | None = None,
+) -> dict[str, float | None]:
+    """Compute max intraday drawdown from trade/exit P&L sequence.
 
-    Collects equity-changing events (trade closes and partial exits), sorts by
-    timestamp, and computes a running cumulative P&L.
+    Iterates trade close and partial exit events in chronological order,
+    tracking cumulative P&L and recording the most negative point.
 
     Args:
         trades: Closed trades (must have closed_at and pnl_dollars)
         exits_by_trade: Optional partial exit records per trade
+        dollar_per_point: Optional divisor (multiplier * quantity) for points conversion
 
     Returns:
-        List of [timestamp_ms, cumulative_equity] pairs — same shape
-        that compute_equity_metrics() consumes.
+        Dict with max_drawdown (dollars, negative or 0) and optionally max_drawdown_points.
     """
     events: list[tuple[float, float]] = []  # (timestamp_ms, pnl_dollars)
 
@@ -214,7 +215,6 @@ def compute_equity_curve_from_trades(
         exits = exits_by_trade.get(trade_id, []) if exits_by_trade and trade_id else []
 
         if exits:
-            # Use individual partial exits for finer granularity
             ticker = trade.get("ticker", "")
             multiplier = get_contract_multiplier(ticker) if ticker else 1
             for exit_rec in exits:
@@ -228,25 +228,29 @@ def compute_equity_curve_from_trades(
                     ts_ms = exit_ts.timestamp() * 1000
                     events.append((ts_ms, exit_pnl))
         else:
-            # No partial exits — use the trade-level close
             ts_ms = closed_at.timestamp() * 1000
             pnl = get_trade_pnl_dollars(trade)
             events.append((ts_ms, pnl))
 
     if not events:
-        return []
+        result: dict[str, float | None] = {"max_drawdown": 0.0}
+        if dollar_per_point:
+            result["max_drawdown_points"] = 0.0
+        return result
 
-    # Sort by timestamp (stable — preserves insertion order for same ts)
     events.sort(key=lambda e: e[0])
 
-    # Build cumulative curve
     cumulative = 0.0
-    curve: list[list[float]] = []
-    for ts_ms, pnl in events:
+    max_drawdown = 0.0
+    for _, pnl in events:
         cumulative = round(cumulative + pnl, 2)
-        curve.append([ts_ms, cumulative])
+        if cumulative < max_drawdown:
+            max_drawdown = cumulative
 
-    return curve
+    result = {"max_drawdown": round(max_drawdown, 2)}
+    if dollar_per_point:
+        result["max_drawdown_points"] = round(max_drawdown / dollar_per_point, 1)
+    return result
 
 
 def compute_exit_breakdown(
@@ -303,7 +307,7 @@ def compute_source_breakdown(trades: list[TradeRowWithContext]) -> dict[str, int
     """
     breakdown: dict[str, int] = {}
     for trade in trades:
-        source = trade.get("alert_source") or "Manual"
+        source = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
         if source in _REMOVED_SOURCES:
             continue
         breakdown[source] = breakdown.get(source, 0) + 1
@@ -363,7 +367,7 @@ def compute_source_performance(
     accum: dict[str, dict[str, float]] = {}
 
     for trade in trades:
-        source = trade.get("alert_source") or "Manual"
+        source = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
         if source in _REMOVED_SOURCES:
             continue
         if source not in accum:
@@ -451,7 +455,7 @@ def compute_time_of_day_analysis(
             time_accum[hour]["wins"] += 1
         time_accum[hour]["total_pnl"] += get_trade_pnl_dollars(trade)
         time_accum[hour]["total_points"] += calc_points_for_trade(trade)
-        src = str(trade.get("alert_source") or "Manual")
+        src = str(trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"))
         source_accum[hour][src] = source_accum[hour].get(src, 0) + 1
 
     # Compute derived stats

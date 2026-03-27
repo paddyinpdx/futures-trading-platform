@@ -470,8 +470,8 @@ class TradeRepository(BaseRepository):
             {self._TRADE_SELECT}
             WHERE t.status = 'closing'
               AND t.backtest_run_id IS NULL
-              AND t.closing_initiated_at < NOW() - make_interval(secs => $1)
-            ORDER BY t.closing_initiated_at ASC
+              AND t.ibkr_closing_initiated_at < NOW() - make_interval(secs => $1)
+            ORDER BY t.ibkr_closing_initiated_at ASC
         """
         return cast(
             List[TradeRowWithContext],
@@ -570,8 +570,8 @@ class TradeRepository(BaseRepository):
             """
             UPDATE trades
             SET status = 'closing',
-                closing_initiated_at = $2,
-                closing_exit_reason = $3
+                ibkr_closing_initiated_at = $2,
+                ibkr_pending_exit_reason = $3
             WHERE id = $1
             """,
             trade_id,
@@ -585,8 +585,8 @@ class TradeRepository(BaseRepository):
             """
             UPDATE trades
             SET status = 'open',
-                closing_initiated_at = NULL,
-                closing_exit_reason = NULL
+                ibkr_closing_initiated_at = NULL,
+                ibkr_pending_exit_reason = NULL
             WHERE id = $1 AND status = 'closing'
             """,
             trade_id,
@@ -600,7 +600,7 @@ class TradeRepository(BaseRepository):
             WHERE status = 'closing'
               AND ticker = $1
               AND backtest_run_id IS NULL
-            ORDER BY closing_initiated_at ASC
+            ORDER BY ibkr_closing_initiated_at ASC
             """,
             ticker,
         )

@@ -271,7 +271,11 @@ def _build_trades_sheet(
 
         ws.cell(row=row_idx, column=1, value=opened_pt.strftime("%Y-%m-%d") if opened_pt else "")
         ws.cell(row=row_idx, column=2, value=opened_pt.strftime("%H:%M:%S") if opened_pt else "")
-        ws.cell(row=row_idx, column=3, value=trade.get("alert_source", "Manual"))
+        ws.cell(
+            row=row_idx,
+            column=3,
+            value=trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"),
+        )
         ws.cell(row=row_idx, column=4, value=trade.get("direction", ""))
         ws.cell(row=row_idx, column=5, value=trade.get("ticker", ""))
         ws.cell(row=row_idx, column=6, value=float(trade.get("entry_price", 0)))
@@ -440,7 +444,11 @@ def _build_exits_sheet(
                 column=1,
                 value=opened_pt.strftime("%Y-%m-%d") if opened_pt else "",
             )
-            ws.cell(row=row_idx, column=2, value=trade.get("alert_source", "Manual"))
+            ws.cell(
+                row=row_idx,
+                column=2,
+                value=trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"),
+            )
             ws.cell(row=row_idx, column=3, value=direction)
             ws.cell(row=row_idx, column=4, value=entry_price)
             ws.cell(row=row_idx, column=5, value=ex.get("exit_sequence", 0))

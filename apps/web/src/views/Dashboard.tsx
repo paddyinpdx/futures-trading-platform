@@ -24,17 +24,12 @@ interface TradeStats {
   unrealized_points?: number
   exit_breakdown: Record<string, number>
   source_breakdown: Record<string, number>
-  equity_curve: [number, number][]
-  max_profit: number
-  max_profit_points?: number | null
   max_drawdown: number
   max_drawdown_points?: number | null
   open_count?: number
   carried_over_count?: number
   backtest_run_id?: string | null
 }
-
-const EMPTY_EQUITY_CURVE: [number, number][] = []
 
 interface DashboardProps {
   onEditPendingOrder?: (order: Position) => void
@@ -300,14 +295,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         exitBreakdown={stats?.exit_breakdown}
       />
 
-      {/* Charts Panel - Price Action + Equity Curve tabs */}
+      {/* Charts Panel */}
       <ChartsPanel
         ticker={activeProfileTicker ?? 'MES'}
         date={globalDate}
         closedTrades={displayedClosedPositions}
         openTrades={isToday ? openPositions : historicalOpenPositions}
         carriedOverTrades={displayedCarriedOver}
-        equityCurve={stats?.equity_curve ?? EMPTY_EQUITY_CURVE}
         backtestRunId={backtestRunId ?? undefined}
       />
 

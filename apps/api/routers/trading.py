@@ -383,9 +383,8 @@ async def get_trade_stats(
         tag analysis, and time-of-day analysis.
     """
     from utils.stats import (
-        compute_equity_curve_from_trades,
         compute_full_trade_stats,
-        compute_equity_metrics,
+        compute_max_drawdown,
     )
 
     from utils.time import today_pt
@@ -429,26 +428,7 @@ async def get_trade_stats(
             day_start=ctx.day_start, day_end=ctx.day_end
         )
 
-    # Equity curve: prefer backtest tick-by-tick, fall back to trade-level steps
-    equity_curve: list[list[float]] = []
-    date_key = target_date.isoformat()
-    if latest_run and ctx.backtest_run_id is not None:
-        em = latest_run.get("equity_metrics")
-        if isinstance(em, dict):
-            day_data = em.get(date_key)
-            if isinstance(day_data, dict):
-                bt_curve = day_data.get("curve")
-                if isinstance(bt_curve, list):
-                    for p in bt_curve:
-                        if isinstance(p, list) and len(p) == 2:
-                            ts, eq = p[0], p[1]
-                            if isinstance(ts, (int, float)) and isinstance(eq, (int, float)):
-                                equity_curve.append([float(ts), float(eq)])
-
-    if not equity_curve and closed_trades:
-        equity_curve = compute_equity_curve_from_trades(closed_trades, exits_by_trade)
-
-    # Determine dollar_per_point for points conversion in equity metrics
+    # Compute max drawdown directly from trade P&L sequence
     dollar_per_point: float | None = None
     if closed_trades:
         first = closed_trades[0]
@@ -458,12 +438,12 @@ async def get_trade_stats(
         if multiplier and qty:
             dollar_per_point = float(multiplier * qty)
 
-    equity_metrics = compute_equity_metrics(equity_curve, dollar_per_point=dollar_per_point)
+    drawdown = compute_max_drawdown(closed_trades, exits_by_trade, dollar_per_point)
 
     # Build per-trade summaries for client-side cross-filtering
     trade_summaries = [
         TradeSummaryItem(
-            alert_source=t.get("alert_source") or "Manual",
+            alert_source=t.get("alert_source") or ("Manual" if t.get("manual") else "Unknown"),
             opened_at=t["opened_at"].isoformat()
             if hasattr(t["opened_at"], "isoformat")
             else str(t["opened_at"]),
@@ -502,20 +482,9 @@ async def get_trade_stats(
             k: TimeOfDayAnalysisItem(**v) for k, v in stats["time_of_day_analysis"].items()
         },
         trade_summaries=trade_summaries,
-        equity_curve=equity_curve,
-        max_profit=float(equity_metrics["max_profit"] or 0),
-        max_profit_ts=float(equity_metrics["max_profit_ts"])
-        if equity_metrics["max_profit_ts"] is not None
-        else None,
-        max_profit_points=float(v)
-        if (v := equity_metrics.get("max_profit_points")) is not None
-        else None,
-        max_drawdown=float(equity_metrics["max_drawdown"] or 0),
-        max_drawdown_ts=float(equity_metrics["max_drawdown_ts"])
-        if equity_metrics["max_drawdown_ts"] is not None
-        else None,
+        max_drawdown=float(drawdown["max_drawdown"] or 0),
         max_drawdown_points=float(v)
-        if (v := equity_metrics.get("max_drawdown_points")) is not None
+        if (v := drawdown.get("max_drawdown_points")) is not None
         else None,
     )
 

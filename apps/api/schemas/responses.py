@@ -1010,7 +1010,9 @@ class SourcePerformanceItem(BaseModel):
 class TradeSummaryItem(BaseModel):
     """Minimal per-trade data for client-side cross-filtering (e.g. source x time-of-day)."""
 
-    alert_source: str = Field(description="Alert source (REV, REVM, FVGREV) or 'Manual'")
+    alert_source: str = Field(
+        description="Alert source (REV, REVM, FVGREV), 'Manual', or 'Unknown'"
+    )
     opened_at: str = Field(description="ISO timestamp when trade opened")
     pnl_dollars: float = Field(description="Realized P&L in dollars")
     pnl_points: float = Field(description="Realized P&L in points")
@@ -1087,20 +1089,8 @@ class TradeStatsResponse(BaseModel):
         description="Minimal per-trade data for client-side cross-filtering (e.g. source x time-of-day)",
     )
 
-    # Equity curve and peak/drawdown metrics
-    equity_curve: list[list[float]] = Field(
-        default_factory=list,
-        description="Equity curve as [[timestamp_ms, cumulative_pnl], ...]",
-    )
-    max_profit: float = Field(default=0.0, description="Peak P&L in dollars")
-    max_profit_ts: Optional[float] = Field(default=None, description="Timestamp (ms) of peak P&L")
-    max_profit_points: Optional[float] = Field(
-        default=None, description="Peak P&L in points (dollars / multiplier / quantity)"
-    )
+    # Max drawdown (worst intraday cumulative P&L)
     max_drawdown: float = Field(default=0.0, description="Max drawdown in dollars (negative)")
-    max_drawdown_ts: Optional[float] = Field(
-        default=None, description="Timestamp (ms) of max drawdown"
-    )
     max_drawdown_points: Optional[float] = Field(
         default=None, description="Max drawdown in points (dollars / multiplier / quantity)"
     )

@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict O4hzQ6tFMueqvjed1khMBjjgXEpwiTcWIJoq2PJUa6VMro4cuD7HBDaW8xeh7JJ
+\restrict 8WawfJsnf60NJmSZShLQN1gF464eOHdKRf47CBHBfjfLJYzG3z50g3VubADQ6Ga
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -290,6 +290,7 @@ CREATE TABLE public.gaps (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     filled_at timestamp with time zone,
     tv_alert_message text,
+    replaced_by_backfill_id integer,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('up'::character varying)::text, ('down'::character varying)::text])))
 );
 
@@ -357,7 +358,8 @@ CREATE TABLE public.levels (
     price numeric(10,2) NOT NULL,
     source text,
     display_name text,
-    tv_alert_message text
+    tv_alert_message text,
+    replaced_by_backfill_id integer
 );
 
 
@@ -524,7 +526,8 @@ CREATE TABLE public.trade_alerts (
     tv_alert_message text NOT NULL,
     icons text,
     internal_source text,
-    metadata jsonb
+    metadata jsonb,
+    replaced_by_backfill_id integer
 );
 
 
@@ -711,8 +714,8 @@ CREATE TABLE public.trades (
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
     stop_order_id text,
     exit_order_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    closing_initiated_at timestamp with time zone,
-    closing_exit_reason text,
+    ibkr_closing_initiated_at timestamp with time zone,
+    ibkr_pending_exit_reason text,
     contract_ticker text,
     tp_order_ids jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT check_direction CHECK ((direction = ANY (ARRAY[('long'::character varying)::text, ('short'::character varying)::text]))),
@@ -1012,7 +1015,8 @@ CREATE TABLE public.zones (
     bottom_price numeric(10,2) NOT NULL,
     invalidated_at timestamp with time zone,
     tv_alert_message text,
-    health numeric(5,4) DEFAULT 1.0 NOT NULL
+    health numeric(5,4) DEFAULT 1.0 NOT NULL,
+    replaced_by_backfill_id integer
 );
 
 
@@ -1308,6 +1312,20 @@ CREATE INDEX idx_gaps_active ON public.gaps USING btree (ticker, filled_at) WHER
 
 
 --
+-- Name: idx_gaps_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE UNIQUE INDEX idx_gaps_backfill_unique ON public.gaps USING btree (ticker, created_at) WHERE (replaced_by_backfill_id IS NULL);
+
+
+--
+-- Name: idx_gaps_replaced; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_gaps_replaced ON public.gaps USING btree (replaced_by_backfill_id) WHERE (replaced_by_backfill_id IS NOT NULL);
+
+
+--
 -- Name: idx_gaps_ticker_time; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1346,7 +1364,7 @@ CREATE INDEX idx_level_alerts_timestamp ON public.level_alerts USING btree (crea
 -- Name: idx_levels_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE UNIQUE INDEX idx_levels_backfill_unique ON public.levels USING btree (ticker, source, name, created_at);
+CREATE UNIQUE INDEX idx_levels_backfill_unique ON public.levels USING btree (ticker, source, name, created_at) WHERE (replaced_by_backfill_id IS NULL);
 
 
 --
@@ -1361,6 +1379,13 @@ CREATE INDEX idx_levels_lookup ON public.levels USING btree (ticker, name, creat
 --
 
 CREATE INDEX idx_levels_raw_message ON public.levels USING gin (to_tsvector('english'::regconfig, tv_alert_message));
+
+
+--
+-- Name: idx_levels_replaced; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_levels_replaced ON public.levels USING btree (replaced_by_backfill_id) WHERE (replaced_by_backfill_id IS NOT NULL);
 
 
 --
@@ -1451,7 +1476,7 @@ CREATE INDEX idx_trade_alert_qualifications_trade_alert_id ON public.trade_alert
 -- Name: idx_trade_alerts_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USING btree (ticker, source, direction, created_at);
+CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USING btree (ticker, source, direction, created_at) WHERE (replaced_by_backfill_id IS NULL);
 
 
 --
@@ -1459,6 +1484,13 @@ CREATE UNIQUE INDEX idx_trade_alerts_backfill_unique ON public.trade_alerts USIN
 --
 
 CREATE INDEX idx_trade_alerts_internal_source ON public.trade_alerts USING btree (internal_source) WHERE (internal_source IS NOT NULL);
+
+
+--
+-- Name: idx_trade_alerts_replaced; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_trade_alerts_replaced ON public.trade_alerts USING btree (replaced_by_backfill_id) WHERE (replaced_by_backfill_id IS NOT NULL);
 
 
 --
@@ -1584,7 +1616,7 @@ CREATE UNIQUE INDEX idx_trading_profiles_active ON public.trading_profiles USING
 -- Name: idx_zones_backfill_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
-CREATE UNIQUE INDEX idx_zones_backfill_unique ON public.zones USING btree (ticker, name, created_at);
+CREATE UNIQUE INDEX idx_zones_backfill_unique ON public.zones USING btree (ticker, name, created_at) WHERE (replaced_by_backfill_id IS NULL);
 
 
 --
@@ -1592,6 +1624,13 @@ CREATE UNIQUE INDEX idx_zones_backfill_unique ON public.zones USING btree (ticke
 --
 
 CREATE INDEX idx_zones_lookup ON public.zones USING btree (ticker, name, created_at DESC);
+
+
+--
+-- Name: idx_zones_replaced; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_zones_replaced ON public.zones USING btree (replaced_by_backfill_id) WHERE (replaced_by_backfill_id IS NOT NULL);
 
 
 --
@@ -1609,6 +1648,30 @@ CREATE TRIGGER update_trading_profiles_updated_at BEFORE UPDATE ON public.tradin
 
 
 --
+-- Name: backtest_runs backtest_runs_profile_name_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.backtest_runs
+    ADD CONSTRAINT backtest_runs_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name);
+
+
+--
+-- Name: gaps gaps_replaced_by_backfill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.gaps
+    ADD CONSTRAINT gaps_replaced_by_backfill_id_fkey FOREIGN KEY (replaced_by_backfill_id) REFERENCES public.backfill_history(id);
+
+
+--
+-- Name: levels levels_replaced_by_backfill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.levels
+    ADD CONSTRAINT levels_replaced_by_backfill_id_fkey FOREIGN KEY (replaced_by_backfill_id) REFERENCES public.backfill_history(id);
+
+
+--
 -- Name: trade_alert_qualifications trade_alert_confidences_alert_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1622,6 +1685,14 @@ ALTER TABLE ONLY public.trade_alert_qualifications
 
 ALTER TABLE ONLY public.trade_alert_qualifications
     ADD CONSTRAINT trade_alert_qualifications_backtest_run_id_fkey FOREIGN KEY (backtest_run_id) REFERENCES public.backtest_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: trade_alerts trade_alerts_replaced_by_backfill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.trade_alerts
+    ADD CONSTRAINT trade_alerts_replaced_by_backfill_id_fkey FOREIGN KEY (replaced_by_backfill_id) REFERENCES public.backfill_history(id);
 
 
 --
@@ -1665,6 +1736,14 @@ ALTER TABLE ONLY public.trades
 
 
 --
+-- Name: zones zones_replaced_by_backfill_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.zones
+    ADD CONSTRAINT zones_replaced_by_backfill_id_fkey FOREIGN KEY (replaced_by_backfill_id) REFERENCES public.backfill_history(id);
+
+
+--
 -- Name: SCHEMA public; Type: ACL; Schema: -; Owner: keryx
 --
 
@@ -1675,5 +1754,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict O4hzQ6tFMueqvjed1khMBjjgXEpwiTcWIJoq2PJUa6VMro4cuD7HBDaW8xeh7JJ
+\unrestrict 8WawfJsnf60NJmSZShLQN1gF464eOHdKRf47CBHBfjfLJYzG3z50g3VubADQ6Ga
 

@@ -69,8 +69,8 @@ class TestCloseTradeDBState:
         # Verify trade is in closing state in DB
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closing"
-        assert row["closing_exit_reason"] == "take_profit"
-        assert row["closing_initiated_at"] is not None
+        assert row["ibkr_pending_exit_reason"] == "take_profit"
+        assert row["ibkr_closing_initiated_at"] is not None
 
         # Verify broker: stop cancelled + exit order placed
         ibkr.cancel_order.assert_called_once_with(101)
@@ -278,7 +278,7 @@ class TestCheckLiveOrdersDB:
         # Trade enters closing state in DB
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closing"
-        assert row["closing_exit_reason"] == "stop_loss"
+        assert row["ibkr_pending_exit_reason"] == "stop_loss"
 
         # Simulate IBKR fill callback → finalize_close
         closed = await svc.finalize_close(trade_uuid, 6035.0)
@@ -326,8 +326,8 @@ class TestSimCloseStillImmediate:
         # Verify DB — should be closed, not closing
         row = await db_pool.fetchrow("SELECT * FROM trades WHERE id = $1", trade_uuid)
         assert row["status"] == "closed"
-        assert row["closing_initiated_at"] is None
-        assert row["closing_exit_reason"] is None
+        assert row["ibkr_closing_initiated_at"] is None
+        assert row["ibkr_pending_exit_reason"] is None
 
         # Verify trade_exits record was created
         exit_row = await db_pool.fetchrow(
@@ -465,8 +465,8 @@ class TestCheckClosingTimeouts:
         await db_pool.execute(
             """UPDATE trades
                SET status = 'closing',
-                   closing_initiated_at = $1,
-                   closing_exit_reason = 'take_profit'
+                   ibkr_closing_initiated_at = $1,
+                   ibkr_pending_exit_reason = 'take_profit'
                WHERE id = $2""",
             old_time,
             trade_uuid,
@@ -497,8 +497,8 @@ class TestCheckClosingTimeouts:
         await db_pool.execute(
             """UPDATE trades
                SET status = 'closing',
-                   closing_initiated_at = $1,
-                   closing_exit_reason = 'stop_loss'
+                   ibkr_closing_initiated_at = $1,
+                   ibkr_pending_exit_reason = 'stop_loss'
                WHERE id = $2""",
             recent_time,
             trade_uuid,
@@ -523,8 +523,8 @@ class TestCheckClosingTimeouts:
         await db_pool.execute(
             """UPDATE trades
                SET status = 'closing',
-                   closing_initiated_at = $1,
-                   closing_exit_reason = 'take_profit'
+                   ibkr_closing_initiated_at = $1,
+                   ibkr_pending_exit_reason = 'take_profit'
                WHERE id = $2""",
             old_time,
             trade_uuid,
