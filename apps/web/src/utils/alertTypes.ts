@@ -13,6 +13,7 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   REV: { textColor: 'text-violet-500', icon: '🔃', label: 'REV' },
   REVM: { textColor: 'text-fuchsia-500', icon: '🔃', label: 'REVM' },
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
+  MAC: { textColor: 'text-blue-500', icon: '📊', label: 'MAC' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }

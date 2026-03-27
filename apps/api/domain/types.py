@@ -1254,6 +1254,9 @@ class ExitSettingsDict(TypedDict, total=False):
     # Unified take profit targets list
     targets: NotRequired[list[TargetDict]]
 
+    # MAC SMA exit config
+    sma_exit: NotRequired[dict[str, object]]
+
 
 # =============================================================================
 # Qualification Result Types

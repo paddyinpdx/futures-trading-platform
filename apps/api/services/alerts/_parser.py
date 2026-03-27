@@ -166,6 +166,7 @@ def is_context_alert(message: str) -> bool:
     trade_alert_sources = {
         "REV",  # Reversal alerts from indicator
         "REVM",  # Manual reversal alerts from UI
+        "MAC",  # Moving Average Cross alerts (golden cross / death cross)
         "FVGREV",  # FVG Reversal alerts (demand/supply zone reversals)
     }
 
@@ -662,6 +663,9 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
     3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
        - Includes metadata with cancel_pending_price; zone boundaries are skipped (zone TVID links to zones table)
+    4. Pipe-delimited MAC format: "MAC|TICKER|DIR|PATTERN|PRICE"
+       - Example: "MAC|MNQ1!|bullish|Golden Cross|25699.25"
+       - Moving Average Cross (5m 8 EMA / 21 EMA)
 
     Args:
         message: Raw alert message
@@ -765,6 +769,17 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
                 return result  # Fully parsed, no need for fallback parsing
+
+            elif result["source"] == "MAC" and len(p) >= 4:
+                # MAC format: TICKER|DIR|PATTERN|PRICE
+                # Example: "MNQ1!|bullish|Golden Cross|25699.25"
+                result["direction"] = p[1].lower()
+                result["pattern_type"] = p[2]  # "Golden Cross" or "Death Cross"
+                try:
+                    result["price"] = float(p[3])
+                except (ValueError, TypeError):
+                    pass
+                return result  # Fully parsed
 
             # Fallback for other pipe-delimited formats
             if len(p) > 1:

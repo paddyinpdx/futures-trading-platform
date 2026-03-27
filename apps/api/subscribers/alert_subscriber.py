@@ -18,6 +18,7 @@ TradeOpeningSubscriber:
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable, Optional, cast
 from uuid import UUID
@@ -341,7 +342,6 @@ class AlertQualifierSubscriber:
         # "outside_allowed_window" instead of a misleading gate rejection).
         # REV-family alerts outside windows route as exit_only.
         # =======================================================================
-        on_key_level_tag: Optional[dict[str, object]] = None
         if not rev_exit_only_reason:
             alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
             if alert_type_key:
@@ -373,52 +373,6 @@ class AlertQualifierSubscriber:
                             if _in_window(start_m, end_m):
                                 in_window = True
                                 break
-
-                        # ON Key Level check: if enabled and alert is in ON session,
-                        # level tag takes priority over allowed_windows
-                        on_key_level_tag = None
-                        if event.source in REV_FAMILY and alert_type_key == "rev":
-                            on_kl_cfg = alert_type_cfg.on_key_level
-                            if on_kl_cfg and on_kl_cfg.enabled:
-                                from services.trading._level_tag import (
-                                    check_level_tag,
-                                    is_on_session,
-                                )
-
-                                if is_on_session(current_time.hour, current_time.minute):
-                                    # Fetch levels for tag check
-                                    if event.time_context:
-                                        tag_levels = event.time_context.get_levels(
-                                            settings.position.ticker
-                                        )
-                                    else:
-                                        tag_levels = await LevelRepository(
-                                            db_pool
-                                        ).get_levels_as_dict(settings.position.ticker)
-                                    # Get recent 5m candles for price-action tag check
-                                    recent_candles = (
-                                        event.time_context.get_candles_5m()[
-                                            -on_kl_cfg.candle_lookback :
-                                        ]
-                                        if event.time_context
-                                        else []
-                                    )
-                                    if event.price and event.direction and recent_candles:
-                                        on_key_level_tag = check_level_tag(
-                                            event.price,
-                                            event.direction,
-                                            tag_levels,
-                                            on_kl_cfg.level_buffer,
-                                            on_kl_cfg.tag_buffer,
-                                            recent_candles,
-                                        )
-                                        if on_key_level_tag:
-                                            log_debug(
-                                                f"ON key level tag: {on_key_level_tag['level']} "
-                                                f"@ {on_key_level_tag['level_price']}, "
-                                                f"distance={on_key_level_tag['distance']}pts"
-                                            )
-                                            in_window = True  # Override window check
 
                         if not in_window:
                             hh, mm = divmod(current_minutes, 60)
@@ -532,6 +486,98 @@ class AlertQualifierSubscriber:
                 "qualification_tags": ["rev_exit_only"],
                 "trade_alert_qualification_id": str(qual_id) if qual_id else None,
             }
+
+        # =======================================================================
+        # MAC SAME-DIRECTION GATING
+        # MAC trades have a same-direction policy that controls when re-entry
+        # in the same direction is allowed within an ON session.
+        # =======================================================================
+        if event.source == "MAC" and not rev_exit_only_reason:
+            from schemas.trading_profiles import MACAlertTypeConfig
+
+            mac_cfg = settings.qualification.alert_types.mac
+            if isinstance(mac_cfg, MACAlertTypeConfig):
+                policy = mac_cfg.same_dir_policy
+            else:
+                policy = "tp_continuation"
+
+            if policy != "any_after_exit":
+                from repositories import Repositories
+                from services.trading._level_tag import get_on_session_start
+
+                tz = pytz.timezone(
+                    profile_config_service.system_config.get("timezone", TIMEZONE_PT)
+                )
+                if event.time_context and event.time_context.current_time:
+                    current_time = event.time_context.current_time.astimezone(tz)
+                else:
+                    current_time = datetime.now(tz)
+
+                session_start = get_on_session_start(current_time)
+
+                backtest_run_uuid = (
+                    UUID(effective_backtest_run_id)
+                    if isinstance(effective_backtest_run_id, str)
+                    else effective_backtest_run_id
+                )
+
+                repos = Repositories(db_pool)
+                last_mac = await repos.trades.get_last_mac_trade_in_session(
+                    ticker=settings.position.ticker,
+                    session_start=session_start,
+                    backtest_run_id=backtest_run_uuid,
+                )
+
+                if last_mac:
+                    last_dir = last_mac.get("direction")
+                    alert_dir = "long" if event.direction == "bullish" else "short"
+
+                    if last_dir == alert_dir:
+                        # Same direction — check policy
+                        mac_block_reason: str | None = None
+                        if policy == "strict":
+                            mac_block_reason = "mac_same_direction"
+                        elif policy == "tp_continuation":
+                            # Allow only if last same-dir trade hit ALL TPs
+                            exit_settings = last_mac.get("exit_settings")
+                            if isinstance(exit_settings, str):
+                                exit_settings = json.loads(exit_settings)
+                            # Check targets list — all must be "filled"
+                            all_tps_hit = False
+                            if isinstance(exit_settings, dict):
+                                targets = exit_settings.get("targets", [])
+                                if targets and isinstance(targets, list):
+                                    all_tps_hit = all(
+                                        t.get("status") == "filled"
+                                        for t in targets
+                                        if isinstance(t, dict)
+                                    )
+                            if not all_tps_hit:
+                                mac_block_reason = "mac_same_direction_no_tp"
+                        # "any_after_exit" leaves mac_block_reason as None
+
+                        if mac_block_reason:
+                            log_debug(
+                                f"MAC same-dir blocked: policy={policy}, "
+                                f"last_dir={last_dir}, alert_dir={alert_dir}"
+                            )
+                            alert_id = (
+                                UUID(event.alert_id)
+                                if isinstance(event.alert_id, str)
+                                else event.alert_id
+                            )
+                            qual_id = await alert_repo.store_early_disqualification(
+                                alert_id, mac_block_reason, backtest_run_uuid
+                            )
+                            await self._publish_disqualified(
+                                event, reason=mac_block_reason, result=None
+                            )
+                            return {
+                                "action": "disqualified",
+                                "reason": mac_block_reason,
+                                "qualification_tags": [],
+                                "trade_alert_qualification_id": str(qual_id),
+                            }
 
         # =======================================================================
         # DAILY LOSS CIRCUIT BREAKER
@@ -745,10 +791,6 @@ class AlertQualifierSubscriber:
                 sibling_price=qdata.sibling_price,
                 sibling_ticker=qdata.sibling_ticker,
             )
-
-            # Inject ON key level tag info if this alert was qualified via level tag
-            if on_key_level_tag:
-                result.on_key_level_tag = on_key_level_tag
 
             # Store qualification record and capture the ID
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -1306,6 +1348,72 @@ class TradeOpeningSubscriber:
                 }
             # Otherwise fall through to normal trade opening
 
+        # =======================================================================
+        # MAC EXIT: close opposing MAC trades (MAC-source only)
+        # When a MAC alert fires in the opposite direction, close any open MAC
+        # trades in the opposing direction. Does NOT close REV/FVGREV trades.
+        # =======================================================================
+        if event.source == "MAC":
+            closed_count = await trading_engine.close_opposing_mac_trades(
+                ticker=ticker,
+                direction=event.direction,
+                time_context=effective_time_context,
+                backtest_run_id=effective_backtest_run_id,
+            )
+            if closed_count > 0:
+                log_info(
+                    f"MAC exit: closed {closed_count} opposing MAC trade(s) for {event.direction}"
+                )
+
+        # =======================================================================
+        # MAC SUBORDINATION: defer to FVGREV
+        # MAC will not open when any FVGREV trade is active. Backtesting shows
+        # MAC trades opened alongside FVGREV underperform — when FVGREV fires
+        # during ON session, the market is doing something structural and EMA
+        # crosses in that context are noise.
+        # =======================================================================
+        if event.source == "MAC":
+            profile_config_service = self.get_profile_config_service()
+            if profile_config_service:
+                try:
+                    sub_settings = await profile_config_service.get_profile_settings()
+                    if sub_settings:
+                        from schemas.trading_profiles import MACAlertTypeConfig
+
+                        mac_cfg = sub_settings.qualification.alert_types.mac
+                        if (
+                            isinstance(mac_cfg, MACAlertTypeConfig)
+                            and mac_cfg.subordinate_to_fvgrev
+                        ):
+                            backtest_run_uuid = (
+                                UUID(effective_backtest_run_id)
+                                if isinstance(effective_backtest_run_id, str)
+                                else effective_backtest_run_id
+                            )
+                            from repositories import Repositories
+
+                            repos = Repositories(self.get_db_pool())
+                            open_trades = await repos.trades.get_open_trades_by_ticker(
+                                ticker=ticker, backtest_run_id=backtest_run_uuid
+                            )
+                            fvgrev_open = any(
+                                t.get("alert_source") == "FVGREV" for t in open_trades
+                            )
+                            if fvgrev_open:
+                                log_debug("MAC subordinated: FVGREV trade open, skipping MAC entry")
+                                await self._set_skip_reason(
+                                    alert_id,
+                                    "mac_subordinated_to_fvgrev",
+                                    effective_backtest_run_id,
+                                )
+                                return {
+                                    "action": "skip",
+                                    "reason": "mac_subordinated_to_fvgrev",
+                                    "trade": None,
+                                }
+                except ProfileValidationError:
+                    pass
+
         # Open the trade
         try:
             # Load settings (position, exit) — ProfileConfigService handles both
@@ -1353,11 +1461,44 @@ class TradeOpeningSubscriber:
             effective_account = account_name or ("Backtest" if is_backtest else None)
             effective_position_config = position_config
             effective_exit_settings: ExitSettings | None = None
+            mac_exit_override: dict[str, object] | None = None
             if settings:
                 if effective_position_config is None:
                     effective_position_config = settings.position
                 if settings.management.exit_settings:
                     effective_exit_settings = settings.management.exit_settings
+
+                # MAC trades use bespoke exit settings from the MAC alert type config
+                if event.source == "MAC":
+                    from schemas.trading_profiles import MACAlertTypeConfig
+
+                    mac_cfg = settings.qualification.alert_types.mac
+                    if isinstance(mac_cfg, MACAlertTypeConfig) and mac_cfg.exit_settings:
+                        mac_es = mac_cfg.exit_settings
+                        # Build exit_settings dict with targets[] for TP infrastructure
+                        targets = []
+                        if mac_es.tp1:
+                            targets.append(
+                                {
+                                    "points": mac_es.tp1.points,
+                                    "quantity": mac_es.tp1.quantity,
+                                    "level": "mac_tp1",
+                                }
+                            )
+                        if mac_es.tp2:
+                            targets.append(
+                                {
+                                    "points": mac_es.tp2.points,
+                                    "quantity": mac_es.tp2.quantity,
+                                    "level": "mac_tp2",
+                                }
+                            )
+                        mac_exit_override = {"targets": targets}
+                        if mac_es.sma_exit:
+                            mac_exit_override["sma_exit"] = mac_es.sma_exit.model_dump()
+                        # Use MAC stop loss if configured, otherwise fall back to profile
+                        if mac_es.stop_loss:
+                            effective_exit_settings = ExitSettings(stop_loss=mac_es.stop_loss)
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,
@@ -1370,6 +1511,7 @@ class TradeOpeningSubscriber:
                 backtest_run_id=effective_backtest_run_id,
                 position_config=effective_position_config,
                 exit_settings_config=effective_exit_settings,
+                extra_exit_settings=mac_exit_override,
             )
 
             result_action = result.get("action", "opened")

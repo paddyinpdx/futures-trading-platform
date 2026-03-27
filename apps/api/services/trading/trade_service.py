@@ -369,6 +369,7 @@ class TradeService:
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
         exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
+        extra_exit_settings: Optional[dict[str, object]] = None,
     ) -> TradeActionResultDict:
         """
         Open a trade from an already-qualified alert.
@@ -436,6 +437,7 @@ class TradeService:
                 position_config=position_config,
                 profile_name=profile_name,
                 exit_settings_config=exit_settings_config,
+                extra_exit_settings=extra_exit_settings,
             )
         except CircuitBreakerBlockedError as e:
             return {
@@ -1993,29 +1995,63 @@ class TradeService:
         Returns:
             Number of trades closed.
         """
+        return await self._close_opposing_trades(ticker, direction, time_context, backtest_run_id)
+
+    async def close_opposing_mac_trades(
+        self,
+        ticker: str,
+        direction: Optional[str],
+        time_context: Optional[TimeContext] = None,
+        backtest_run_id: Optional[str] = None,
+    ) -> int:
+        """Close opposing MAC trades on opposite-direction MAC alert.
+
+        Only closes trades where alert_source == 'MAC'. Does not affect
+        REV or FVGREV trades.
+        """
+        return await self._close_opposing_trades(
+            ticker, direction, time_context, backtest_run_id, source_filter="MAC"
+        )
+
+    async def _close_opposing_trades(
+        self,
+        ticker: str,
+        direction: Optional[str],
+        time_context: Optional[TimeContext] = None,
+        backtest_run_id: Optional[str] = None,
+        source_filter: Optional[str] = None,
+    ) -> int:
+        """Close opposing-direction trades, optionally filtered by alert source.
+
+        Args:
+            source_filter: If set, only close trades with this alert_source.
+
+        Returns:
+            Number of trades closed.
+        """
         if not direction:
             return 0
 
         backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
         open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
 
-        opposite_direction = "bearish" if direction == "bullish" else "bullish"
+        opposite_direction = "short" if direction == "bullish" else "long"
 
-        # Get current price for closing
         exit_price: Optional[float] = None
         if self.price_provider:
             exit_price = await self.price_provider.get_price(ticker, time_context)
         if exit_price is None:
-            log_warning("REV-as-exit: no price available for closing trades")
+            log_warning(
+                f"{'MAC' if source_filter else 'REV'} exit: no price available for closing trades"
+            )
             return 0
 
         closed_count = 0
         for trade in open_trades:
+            if source_filter and trade.get("alert_source") != source_filter:
+                continue
             trade_dir = trade.get("direction")
-            if trade_dir not in (
-                opposite_direction,
-                "short" if direction == "bullish" else "long",
-            ):
+            if trade_dir != opposite_direction:
                 continue
 
             closed = await self.close_trade(
@@ -2184,6 +2220,7 @@ class TradeService:
         profile_name: Optional[str] = None,
         exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
         quantity_override: Optional[int] = None,
+        extra_exit_settings: Optional[dict[str, object]] = None,
     ) -> TradeRow:
         """
         Create and open a new trade (simulated or live).
@@ -2576,6 +2613,18 @@ class TradeService:
         # Store targets in exit_settings
         if exit_settings_resolved is not None and unified_targets:
             exit_settings_resolved["targets"] = unified_targets
+
+        if extra_exit_settings:
+            if exit_settings_resolved is None:
+                exit_settings_resolved = {}
+            if "targets" in extra_exit_settings:
+                exit_settings_resolved["targets"] = cast(
+                    list[TargetDict], extra_exit_settings["targets"]
+                )
+            if "sma_exit" in extra_exit_settings:
+                exit_settings_resolved["sma_exit"] = cast(
+                    dict[str, object], extra_exit_settings["sma_exit"]
+                )
 
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 

@@ -19,6 +19,8 @@ csv_end_date = input.time(timestamp("2026-03-01 23:59"), "End Date", group=group
 
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var slope_sensitivity = input.float(defval=0.05, title="Slope Sensitivity (for flat)", minval=0.0)
+enableMacAlerts = input.bool(false, "Enable MAC Alerts", group="Settings",
+    tooltip="Send alerts and CSV logs for qualified golden/death cross events")
 enableMacLogging = input.bool(false, "Debug MAC Logging", group="Settings",
     tooltip="Enable to see detailed logs for MAC cross detection in Pine Logs")
 
@@ -166,6 +168,18 @@ if golden_cross_raw
 
 if death_cross_raw
     bar_index_last_death_cross := bar_index
+
+// --- MAC Alerts (optional) ---
+// Use open of the bar - that's when we could enter after seeing the cross form
+if enableMacAlerts and is_5m_timeframe and barstate.isconfirmed
+    if golden_cross
+        macMsg = "MAC|" + syminfo.ticker + "|bullish|Golden Cross|" + str.tostring(open)
+        alert(macMsg, alert.freq_once_per_bar)
+        utils.log_trade_alert(use_csv_logging, csv_mode, csv_start_date, csv_end_date, macMsg)
+    if death_cross
+        macMsg = "MAC|" + syminfo.ticker + "|bearish|Death Cross|" + str.tostring(open)
+        alert(macMsg, alert.freq_once_per_bar)
+        utils.log_trade_alert(use_csv_logging, csv_mode, csv_start_date, csv_end_date, macMsg)
 
 crossover_yval = (ema_5m_8 + ema_5m_21) / 2
 

@@ -22,6 +22,21 @@ import { Check, Copy, Info, Play, Plus, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
+// MAC default config — hardcoded strategy settings (not user-configurable)
+const MAC_DEFAULT_EXIT_SETTINGS = {
+  stop_loss: { initial: 20 },
+  tp1: { points: 40, quantity: 1 },
+  tp2: { points: 100, quantity: 2 },
+  sma_exit: { enabled: true, period: 200, threshold_points: 5 },
+}
+
+const MAC_DEFAULT_CONFIG = {
+  same_dir_policy: 'tp_continuation' as const,
+  subordinate_to_fvgrev: true,
+  allowed_windows: [{ start: '15:00', end: '06:30', label: 'ON Session', enabled: true }],
+  exit_settings: MAC_DEFAULT_EXIT_SETTINGS,
+}
+
 // Supported position tickers (micro futures only)
 const ALLOWED_TICKERS = ['MES', 'MNQ']
 
@@ -324,31 +339,32 @@ export function TradingProfiles() {
     })
   }
 
-  // ON Key Level Reversals helpers
-  const getOnKeyLevel = () => {
-    const config = editedSettings.qualification.alert_types?.rev
+  // MAC helpers
+  const getMacConfig = () => {
+    const config = editedSettings.qualification.alert_types?.mac
     if (!config || typeof config === 'boolean') return null
-    return config.on_key_level ?? null
+    return config
   }
 
-  const updateOnKeyLevel = (
-    updates: {
-      enabled?: boolean
-      level_buffer?: number
-      tag_buffer?: number
-      candle_lookback?: number
-    },
-  ) => {
-    const existing = editedSettings.qualification.alert_types?.rev
-    const base = typeof existing === 'object' && existing !== null ? existing : { enabled: true }
-    const current = (typeof existing === 'object' && existing?.on_key_level)
-      || { enabled: false, level_buffer: 15 }
+  const getMacExitSettings = () => {
+    const config = getMacConfig()
+    return config?.exit_settings ?? MAC_DEFAULT_EXIT_SETTINGS
+  }
+
+  const updateMacExitSettings = (updates: Record<string, unknown>) => {
+    const existing = editedSettings.qualification.alert_types?.mac
+    const base = typeof existing === 'object' && existing !== null
+      ? existing
+      : { enabled: false, ...MAC_DEFAULT_CONFIG }
+    const currentExit = (typeof existing === 'object' && existing?.exit_settings)
+      || MAC_DEFAULT_EXIT_SETTINGS
     updateQualification({
       alert_types: {
         ...editedSettings.qualification.alert_types,
-        rev: {
+        mac: {
           ...base,
-          on_key_level: { ...current, ...updates },
+          ...MAC_DEFAULT_CONFIG,
+          exit_settings: { ...currentExit, ...updates },
         },
       },
     })
@@ -988,95 +1004,104 @@ export function TradingProfiles() {
                               </button>
                             </div>
                           ))}
-                          {key === 'rev' && (
-                            <div className='pl-7 space-y-2'>
-                              <div className='flex items-center gap-2 text-sm'>
-                                <input
-                                  type='checkbox'
-                                  checked={getOnKeyLevel()?.enabled ?? false}
-                                  onChange={(e) => updateOnKeyLevel({ enabled: e.target.checked })}
-                                  className='h-4 w-4'
-                                />
-                                <Label
-                                  path='qualification.alert_types.rev.on_key_level.enabled'
-                                  className='text-sm'
-                                >
-                                  ON Key Level Reversals
-                                </Label>
-                                <TooltipProvider delayDuration={200}>
-                                  <Tooltip>
-                                    <TooltipTrigger>
-                                      <Info size={14} className='text-muted-foreground' />
-                                    </TooltipTrigger>
-                                    <TooltipContent side='right' className='max-w-xs'>
-                                      Based on backtesting, REV trade alerts during an overnight
-                                      session that tag—and even overshoot, but then reverse—a key
-                                      prior day level have a high win rate.
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              </div>
-                              {getOnKeyLevel()?.enabled && (
-                                <div className='flex flex-col gap-2 pl-6'>
-                                  <div className='flex items-center gap-2 text-sm'>
-                                    <Label path='qualification.alert_types.rev.on_key_level.level_buffer'>
-                                      Level Overshoot Buffer:
-                                    </Label>
-                                    <input
-                                      type='number'
-                                      value={getOnKeyLevel()?.level_buffer ?? 15}
-                                      onChange={(e) =>
-                                        updateOnKeyLevel({
-                                          level_buffer: parseFloat(e.target.value) || 0,
-                                        })}
-                                      className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                                      min={0}
-                                      step={1}
-                                    />
-                                    <span className='text-muted-foreground'>pts</span>
-                                  </div>
-                                  <div className='flex items-center gap-2 text-sm'>
-                                    <Label path='qualification.alert_types.rev.on_key_level.tag_buffer'>
-                                      Tag Buffer:
-                                    </Label>
-                                    <input
-                                      type='number'
-                                      value={getOnKeyLevel()?.tag_buffer ?? 5}
-                                      onChange={(e) =>
-                                        updateOnKeyLevel({
-                                          tag_buffer: parseFloat(e.target.value) || 0,
-                                        })}
-                                      className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                                      min={0}
-                                      step={1}
-                                    />
-                                    <span className='text-muted-foreground'>pts</span>
-                                  </div>
-                                  <div className='flex items-center gap-2 text-sm'>
-                                    <Label path='qualification.alert_types.rev.on_key_level.candle_lookback'>
-                                      Candle Lookback:
-                                    </Label>
-                                    <input
-                                      type='number'
-                                      value={getOnKeyLevel()?.candle_lookback ?? 3}
-                                      onChange={(e) =>
-                                        updateOnKeyLevel({
-                                          candle_lookback: parseInt(e.target.value) || 3,
-                                        })}
-                                      className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                                      min={1}
-                                      max={10}
-                                      step={1}
-                                    />
-                                    <span className='text-muted-foreground'>5m bars</span>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          )}
                         </div>
                       )
                     })}
+
+                    {/* MAC - Overnight EMA Crosses (separate from the map loop) */}
+                    <div className='space-y-2'>
+                      <div className='flex items-center gap-3 text-sm'>
+                        <input
+                          type='checkbox'
+                          checked={getAlertTypeEnabled('mac')}
+                          onChange={(e) => {
+                            const existing = editedSettings.qualification.alert_types?.mac
+                            const base = typeof existing === 'object' && existing !== null
+                              ? existing
+                              : MAC_DEFAULT_CONFIG
+                            updateQualification({
+                              alert_types: {
+                                ...editedSettings.qualification.alert_types,
+                                mac: { ...base, enabled: e.target.checked },
+                              },
+                            })
+                          }}
+                          className='h-4 w-4'
+                        />
+                        <Label path='qualification.alert_types.mac' className='text-sm'>
+                          Overnight EMA Crosses (MAC)
+                        </Label>
+                        <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                            <TooltipTrigger>
+                              <Info size={14} className='text-muted-foreground' />
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side='right'
+                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                            >
+                              <p className='font-semibold mb-1'>Overnight EMA Crosses (MAC)</p>
+                              <p className='mb-1'>
+                                Trades 5m 8/21 EMA golden and death crosses during the overnight
+                                session (15:00–06:30 PT). MAC defers to FVGREV — it will not open
+                                while an FVGREV trade is active.
+                              </p>
+                              <p className='mb-1'>
+                                Same-direction re-entry is allowed only when the previous MAC trade
+                                hit all take profit targets, indicating strong trend continuation.
+                              </p>
+                              <p>
+                                Exits: Trades close when price loses the 1m 200 SMA by the
+                                threshold, or hits the fixed stop. The profile-level Stop Loss and
+                                Take Profit settings do not apply to this strategy.
+                              </p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      </div>
+                      {getAlertTypeEnabled('mac') && (
+                        <div className='flex flex-col gap-2 pl-7'>
+                          <div className='flex items-center gap-2 text-sm'>
+                            <Label path='qualification.alert_types.mac.exit_settings.stop_loss.initial'>
+                              Stop Loss:
+                            </Label>
+                            <input
+                              type='number'
+                              value={getMacExitSettings()?.stop_loss?.initial ?? 20}
+                              onChange={(e) =>
+                                updateMacExitSettings({
+                                  stop_loss: { initial: parseFloat(e.target.value) || 20 },
+                                })}
+                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                              min={1}
+                              step={1}
+                            />
+                            <span className='text-muted-foreground'>pts</span>
+                          </div>
+                          <div className='flex items-center gap-2 text-sm'>
+                            <Label path='qualification.alert_types.mac.exit_settings.sma_exit.threshold_points'>
+                              SMA Loss Threshold:
+                            </Label>
+                            <input
+                              type='number'
+                              value={getMacExitSettings()?.sma_exit?.threshold_points ?? 5}
+                              onChange={(e) =>
+                                updateMacExitSettings({
+                                  sma_exit: {
+                                    enabled: true,
+                                    period: 200,
+                                    threshold_points: parseFloat(e.target.value) || 5,
+                                  },
+                                })}
+                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                              min={0}
+                              step={0.5}
+                            />
+                            <span className='text-muted-foreground'>pts</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </Section>

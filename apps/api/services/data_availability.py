@@ -655,6 +655,7 @@ CHECK_SECONDS_PER_DAY = 1
 # Some alert types have multiple source codes (e.g., REV and REVM for reversals)
 ALERT_TYPE_TO_SOURCES = {
     "rev": ["REV", "REVM"],  # REVM = manually submitted REV
+    "mac": ["MAC"],
     "fvgrev": ["FVGREV"],
 }
 

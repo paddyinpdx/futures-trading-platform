@@ -72,8 +72,8 @@ class TradeMonitoringService:
         self.repos = Repositories(db_pool)
         self._trade_logger = TradeLogger(self.repos)
 
-        # Cache for computed EMA values: (ticker, timeframe, period) -> (value, expiry_time)
-        self._ema_cache: dict[tuple[str, str, int], tuple[float, datetime]] = {}
+        # Cache for computed indicator values: (ticker, timeframe, period[, type]) -> (value, time)
+        self._ema_cache: dict[object, tuple[float, datetime]] = {}
 
         # Parse market times from typed config
         self.market_close = self._parse_time(system_config.market_close)
@@ -250,6 +250,14 @@ class TradeMonitoringService:
                 await self._log_exit(evaluation, trade, current_price, current_timestamp)
                 continue
 
+            if trade.get("alert_source") == "MAC":
+                sma_exit = await self._check_mac_sma_exit(
+                    trade, current_price, current_timestamp, time_context
+                )
+                if sma_exit:
+                    result.exits.append(sma_exit)
+                    continue
+
             if evaluation.tighter_stop:
                 result.tighter_stop_triggers.append(evaluation.tighter_stop)
                 await self._log_tighter_stop(evaluation, trade, current_timestamp)
@@ -350,6 +358,131 @@ class TradeMonitoringService:
                     )
             except Exception:  # noqa: BLE001
                 pass
+
+    async def _check_mac_sma_exit(
+        self,
+        trade: "TradeRow",
+        current_price: float,
+        current_time: datetime,
+        time_context: Optional[TimeContext] = None,
+    ) -> Optional[TradeExitDecision]:
+        """Check if a MAC trade should exit due to price losing the 1m 200 SMA.
+
+        Reads sma_exit config from the trade's exit_settings. Computes the SMA
+        from price data and checks if price has breached the threshold.
+
+        Returns:
+            TradeExitDecision if SMA exit triggered, None otherwise.
+        """
+        exit_settings = parse_exit_settings_json(trade)
+        if not exit_settings:
+            return None
+
+        sma_cfg = exit_settings.get("sma_exit")
+        if not sma_cfg or not isinstance(sma_cfg, dict) or not sma_cfg.get("enabled"):
+            return None
+
+        period = sma_cfg.get("period", 200)
+        threshold = sma_cfg.get("threshold_points", 5.0)
+
+        # Compute 1m SMA from price data
+        ticker = trade.get("ticker", "")
+        sma_value = await self._get_sma_level(ticker, "1", period, time_context)
+        if sma_value is None:
+            return None
+
+        direction = trade.get("direction", "long")
+        if direction == "long" and current_price < sma_value - threshold:
+            log_info(
+                f"MAC SMA exit: long lost 1m {period} SMA "
+                f"(price={current_price:.2f}, sma={sma_value:.2f}, threshold={threshold})"
+            )
+            return TradeExitDecision(
+                trade_id=trade["id"],
+                trade=trade,
+                reason="mac_sma_exit",
+                exit_underlying=Decimal(str(current_price)),
+            )
+        elif direction == "short" and current_price > sma_value + threshold:
+            log_info(
+                f"MAC SMA exit: short lost 1m {period} SMA "
+                f"(price={current_price:.2f}, sma={sma_value:.2f}, threshold={threshold})"
+            )
+            return TradeExitDecision(
+                trade_id=trade["id"],
+                trade=trade,
+                reason="mac_sma_exit",
+                exit_underlying=Decimal(str(current_price)),
+            )
+
+        return None
+
+    async def _get_sma_level(
+        self,
+        ticker: str,
+        timeframe: str,
+        period: int,
+        time_context: Optional[TimeContext] = None,
+    ) -> Optional[float]:
+        """Compute SMA from price data (1m candles).
+
+        Uses the same price loading and caching infrastructure as _get_ema_level.
+        """
+        from datetime import timedelta
+
+        from utils.indicators import build_candles_from_ticks, compute_sma, parse_timeframe_minutes
+
+        interval_minutes = parse_timeframe_minutes(timeframe)
+        cache_key = (ticker, timeframe, period, "sma")
+
+        # Check cache first (works for both backtest and live)
+        if cache_key in self._ema_cache:
+            cached_val, cached_time = self._ema_cache[cache_key]
+            cache_ttl = timedelta(seconds=interval_minutes * 60)
+            now = datetime.now(self.tz)
+            if now - cached_time < cache_ttl:
+                return cached_val
+
+        # Backtest mode: compute from TimeContext prices
+        if time_context and time_context.prices:
+            candles = build_candles_from_ticks(time_context.prices, interval_minutes)
+            if len(candles) < period:
+                return None
+            closes = [c[1] for c in candles]  # (time, close)
+            sma_values = compute_sma(closes, period)
+            for val in reversed(sma_values):
+                if val is not None:
+                    self._ema_cache[cache_key] = (val, datetime.now(self.tz))
+                    return val
+            return None
+
+        # Live mode: compute from DB prices (same pattern as _compute_ema_from_db_prices)
+        today = datetime.now(self.tz).date()
+        all_ticks: list[tuple[datetime, float]] = []
+        for days_ago in range(7, -1, -1):
+            target_date = today - timedelta(days=days_ago)
+            price_rows = await self.repos.prices.get_prices_for_date(
+                ticker, target_date, timezone=str(self.tz)
+            )
+            for row in price_rows:
+                all_ticks.append((row["timestamp"], row["price"]))
+
+        if not all_ticks:
+            return None
+
+        candles = build_candles_from_ticks(all_ticks, interval_minutes)
+        if len(candles) < period:
+            return None
+
+        closes = [c for _, c in candles]
+        sma_values = compute_sma(closes, period)
+        for val in reversed(sma_values):
+            if val is not None:
+                ttl = timedelta(minutes=interval_minutes)
+                self._ema_cache[cache_key] = (val, datetime.now(self.tz) + ttl)
+                return val
+
+        return None
 
     # =========================================================================
     # PRIVATE - Data Fetching

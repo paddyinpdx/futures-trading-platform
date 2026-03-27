@@ -260,7 +260,7 @@ async def handle_trade_alert(
             log_debug(f"Skipping alert with unknown source: {message}")
             result = {"action": "skipped", "reason": "unknown source"}
 
-        elif source.upper() in ("REV", "REVM", "FVGREV"):
+        elif source.upper() in ("REV", "REVM", "MAC", "FVGREV"):
             # Trade alerts - store via TradeAlertService (event-driven flow)
             direction = parsed.get("direction")
             price = parsed.get("price")

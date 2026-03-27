@@ -60,37 +60,6 @@ class TimeWindow(BaseModel):
     )
 
 
-class OnKeyLevelConfig(BaseModel):
-    """ON session key level reversal config.
-
-    When enabled, REV alerts during the overnight session (15:00-06:30 PT) that
-    tag a key prior-day structural level (prior RTH high/low, halfback, settlement)
-    qualify for trading — even if no allowed_window covers the ON session.
-
-    Takes priority over any overlapping allowed_window during ON hours.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    enabled: bool = Field(False, description="Enable ON key level reversals")
-    level_buffer: float = Field(
-        15.0,
-        ge=0,
-        description="Max points past the level that still counts as a tag (overshoot allowance)",
-    )
-    tag_buffer: float = Field(
-        5.0,
-        ge=0,
-        description="Max points away from the level that counts as tagging it (approach allowance)",
-    )
-    candle_lookback: int = Field(
-        3,
-        ge=1,
-        le=10,
-        description="Number of recent 5m candles to check for level tag (including the alert candle)",
-    )
-
-
 class AlertTypeConfig(BaseModel):
     """Configuration for a single alert type."""
 
@@ -108,9 +77,72 @@ class AlertTypeConfig(BaseModel):
         description="REV quality score (0-100) above which alerts bypass the allowed_windows "
         "restriction. None = disabled (window always enforced). Only applies to REV alerts.",
     )
-    on_key_level: Optional[OnKeyLevelConfig] = Field(
-        default=None,
-        description="ON session key level reversal config. REV-only.",
+
+
+# === MAC-specific exit settings ===
+
+
+class MACTakeProfitTarget(BaseModel):
+    """A fixed-point take profit target with a specific quantity."""
+
+    points: float = Field(ge=1, description="Points from entry for this target")
+    quantity: int = Field(ge=1, description="Contracts to close at this target")
+
+
+class MACSMAExit(BaseModel):
+    """Exit when price loses the 1m 200 SMA by a threshold.
+
+    For longs: exit when price < SMA - threshold_points.
+    For shorts: exit when price > SMA + threshold_points.
+    Closes ALL remaining contracts.
+    """
+
+    enabled: bool = Field(False, description="Whether SMA exit is enabled")
+    period: int = Field(200, ge=50, description="SMA period (1-minute bars)")
+    threshold_points: float = Field(
+        5.0, ge=0, description="Points beyond SMA before triggering exit"
+    )
+
+
+class MACExitSettings(BaseModel):
+    """Bespoke exit settings for MAC trades.
+
+    MAC is a trend-following ON-session strategy — its exits are independent
+    of the profile-level exit_settings used by REV/FVGREV.
+    """
+
+    stop_loss: Optional["StopLossSettings"] = Field(None, description="Fixed-point stop loss")
+    tp1: Optional[MACTakeProfitTarget] = Field(
+        None, description="Partial close at fixed points (fires first)"
+    )
+    tp2: Optional[MACTakeProfitTarget] = Field(
+        None, description="Close remaining at fixed points (requires TP1 hit)"
+    )
+    sma_exit: Optional[MACSMAExit] = Field(None, description="Exit when price loses 1m 200 SMA")
+
+
+class MACAlertTypeConfig(AlertTypeConfig):
+    """Configuration for MAC (Moving Average Cross) alert type.
+
+    Extends AlertTypeConfig with MAC-specific settings:
+    - same_dir_policy: controls when same-direction re-entry is allowed
+    - exit_settings: bespoke MAC exit config (independent of profile-level exits)
+    """
+
+    same_dir_policy: Literal["strict", "tp_continuation", "any_after_exit"] = Field(
+        "tp_continuation",
+        description="Same-direction re-entry policy. "
+        "'strict' = always alternate direction per session. "
+        "'tp_continuation' = allow same-dir only if previous trade hit all TPs. "
+        "'any_after_exit' = re-enter same dir after any exit.",
+    )
+    exit_settings: Optional[MACExitSettings] = Field(
+        None, description="Bespoke MAC exit settings (independent of profile-level exits)"
+    )
+    subordinate_to_fvgrev: bool = Field(
+        False,
+        description="When True, MAC only opens trades when no FVGREV trade is currently open. "
+        "Prevents MAC from competing for slots that FVGREV uses more profitably.",
     )
 
 
@@ -121,12 +153,17 @@ class AlertTypesSettings(BaseModel):
 
     Alert types (field names = lowercase source acronyms):
     - rev (REV, REVM): TradingView reversal alerts
+    - mac (MAC): Moving Average Cross alerts (ON session trend-following)
     - fvgrev (FVGREV): FVG zone reversal alerts
     """
 
     model_config = ConfigDict(extra="forbid")
 
     rev: AlertTypeConfig = Field(default_factory=lambda: AlertTypeConfig(enabled=True))
+    mac: MACAlertTypeConfig = Field(
+        default_factory=lambda: MACAlertTypeConfig(enabled=False),
+        description="Moving Average Cross alerts (MAC)",
+    )
     fvgrev: AlertTypeConfig = Field(
         default_factory=lambda: AlertTypeConfig(enabled=False),
         description="FVG zone reversal alerts (FVGREV)",
@@ -137,12 +174,13 @@ class AlertTypesSettings(BaseModel):
     def strip_removed_alert_types(cls, data: Any) -> Any:
         """Silently drop removed alert types from stored JSONB."""
         if isinstance(data, dict):
-            for key in ("mac", "orb", "hls", "fvgmo", "on_bo"):
+            for key in ("orb", "hls", "fvgmo", "on_bo"):
                 data.pop(key, None)
         return data
 
     @field_validator(
         "rev",
+        "mac",
         "fvgrev",
         mode="before",
     )
@@ -161,6 +199,7 @@ class AlertTypesSettings(BaseModel):
         enabled_count = sum(
             [
                 self.rev.enabled,
+                self.mac.enabled,
                 self.fvgrev.enabled,
             ]
         )

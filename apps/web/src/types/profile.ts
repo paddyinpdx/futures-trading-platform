@@ -69,19 +69,26 @@ export interface TimeWindow {
   label?: string // Rationale for this window (shown in UI tooltip)
 }
 
-export interface OnKeyLevelConfig {
-  enabled: boolean
-  level_buffer: number // Max overshoot past level (points)
-  tag_buffer?: number // Max distance from level that counts as a tag (default 5)
-  candle_lookback?: number // Recent 5m candles to check for level tag (default 3)
-}
-
 // Configuration for a single alert type
 export interface AlertTypeConfig {
   enabled: boolean
   allowed_windows?: TimeWindow[]
   quality_bypass_window_threshold?: number | null // REV quality score (0-100) to bypass window
-  on_key_level?: OnKeyLevelConfig | null // ON session key level reversals (REV-only)
+}
+
+// MAC-specific exit settings (independent of profile-level exits)
+export interface MACExitSettings {
+  stop_loss?: { initial: number }
+  tp1?: { points: number; quantity: number }
+  tp2?: { points: number; quantity: number }
+  sma_exit?: { enabled: boolean; period: number; threshold_points: number }
+}
+
+// MAC alert type config extends base with strategy-specific settings
+export interface MACAlertTypeConfig extends AlertTypeConfig {
+  same_dir_policy?: 'strict' | 'tp_continuation' | 'any_after_exit'
+  subordinate_to_fvgrev?: boolean
+  exit_settings?: MACExitSettings
 }
 
 export interface TradingProfileSettings {
@@ -90,6 +97,7 @@ export interface TradingProfileSettings {
     alert_types?: {
       rev?: AlertTypeConfig | boolean // REV + REVM reversal alerts
       fvgrev?: AlertTypeConfig | boolean // FVG zone reversal alerts
+      mac?: MACAlertTypeConfig | boolean // Overnight EMA cross alerts
     }
     gates?: {
       ranging_market?: { enabled: boolean; mode?: 'block_all' | 'block_opposing_momentum_only' }

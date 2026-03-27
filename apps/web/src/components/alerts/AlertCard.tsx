@@ -164,9 +164,6 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason === 'no_price_available') {
     return { text: 'No Price Available', color: 'text-zinc-400' }
   }
-  if (reason === 'on_level_tag_miss') {
-    return { text: 'No Key Level Tag', color: 'text-amber-400' }
-  }
   if (reason.startsWith('trade_skipped:')) {
     return {
       text: toTitleCase(reason.replace('trade_skipped:', '').trim()),
