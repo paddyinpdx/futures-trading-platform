@@ -11,7 +11,7 @@ import {
   LineStyle,
   type Time,
 } from 'lightweight-charts'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -37,7 +37,11 @@ interface CandleInfo {
  * (looking backward from the timestamp). Falls back to nearest-time snap.
  * Returns epoch unchanged if no match within tolerance (off-chart handling).
  */
-function snapToCandle(epoch: number, candles: CandleInfo[], price?: number): number {
+function snapToCandle(
+  epoch: number,
+  candles: CandleInfo[],
+  price?: number,
+): number {
   if (candles.length === 0) return epoch
   const MAX_SNAP_SECONDS = 5 * 60
 
@@ -51,7 +55,8 @@ function snapToCandle(epoch: number, candles: CandleInfo[], price?: number): num
       if (price >= c.low && price <= c.high) {
         // This candle's range contains the exit price — use the one closest to the timestamp
         if (
-          bestPriceMatch === null || Math.abs(c.time - epoch) < Math.abs(bestPriceMatch - epoch)
+          bestPriceMatch === null
+          || Math.abs(c.time - epoch) < Math.abs(bestPriceMatch - epoch)
         ) {
           bestPriceMatch = c.time
         }
@@ -113,7 +118,10 @@ const LEVEL_DISPLAY_NAMES: Record<string, string> = {
 function getLevelStyle(name: string): { color: string; lineStyle: LineStyle } {
   const style = LEVEL_COLORS[name]
   if (style) {
-    return { color: style.color, lineStyle: style.dashed ? LineStyle.Dashed : LineStyle.Solid }
+    return {
+      color: style.color,
+      lineStyle: style.dashed ? LineStyle.Dashed : LineStyle.Solid,
+    }
   }
   return { color: '#9CA3AF', lineStyle: LineStyle.Solid }
 }
@@ -173,7 +181,12 @@ function drawZones(
     ctx.save()
     ctx.fillStyle = zoneColor
     ctx.globalAlpha = isSource ? 0.12 : 0.08
-    ctx.fillRect(0, Math.min(n(topY), n(bottomY)), canvasWidth, Math.abs(n(bottomY) - n(topY)))
+    ctx.fillRect(
+      0,
+      Math.min(n(topY), n(bottomY)),
+      canvasWidth,
+      Math.abs(n(bottomY) - n(topY)),
+    )
 
     // Border lines
     ctx.globalAlpha = isSource ? 0.5 : 0.3
@@ -267,7 +280,14 @@ function drawTradeOverlay(
 
     // ── Entry label with background ──
     const entryLabel = entryOffChart ? `← ${trade.label}` : trade.label
-    drawLabel(ctx, entryX, entryY, entryLabel, trade.color, trade.isLong ? 'below' : 'above')
+    drawLabel(
+      ctx,
+      entryX,
+      entryY,
+      entryLabel,
+      trade.color,
+      trade.isLong ? 'below' : 'above',
+    )
 
     // ── Exit markers and labels ──
     for (const exit of trade.exits) {
@@ -371,7 +391,15 @@ function drawLabel(
 
   // Record bounding box for hover detection
   if (!skipRecord) {
-    _labelRects.push({ x: bx, y: boxY, w: boxW, h: boxH, text, color, position })
+    _labelRects.push({
+      x: bx,
+      y: boxY,
+      w: boxW,
+      h: boxH,
+      text,
+      color,
+      position,
+    })
   }
 
   // Background
@@ -510,15 +538,159 @@ export const PriceActionChart = memo(function PriceActionChart({
   const overlayRef = useRef<HTMLCanvasElement | null>(null)
   const tradesRef = useRef<TradeAnnotation[]>([])
   const zonesRef = useRef<ZoneAnnotation[]>([])
+  const candleInfosRef = useRef<CandleInfo[]>([])
+  const redrawRef = useRef<(() => void) | null>(null)
+  const closedTradesRef = useRef(closedTrades)
+  const openTradesRef = useRef(openTrades)
+  const carriedOverTradesRef = useRef(carriedOverTrades)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [empty, setEmpty] = useState(false)
 
+  // Build trade annotations from current trades and candle data.
+  // Called by the trade effect and after candle data loads.
+  const updateTradeAnnotations = useCallback(
+    async (trades: {
+      closed: Position[]
+      open: Position[]
+      carryover: Position[]
+    }) => {
+      const candleInfos = candleInfosRef.current
+      if (candleInfos.length === 0) return
+
+      const annotations: TradeAnnotation[] = []
+      const allTrades = [
+        ...trades.closed.map((t) => ({ ...t, _type: 'closed' as const })),
+        ...trades.open.map((t) => ({ ...t, _type: 'open' as const })),
+        ...trades.carryover.map((t) => ({ ...t, _type: 'carryover' as const })),
+      ]
+
+      for (const trade of allTrades) {
+        if (!trade.opened_at) continue
+        const isWin = trade.pnl_dollars >= 0
+        const isLong = trade.direction === 'long'
+        const source = trade.trade_alert?.source ?? 'Manual'
+        const dir = isLong ? 'L' : 'S'
+        const typeTag = trade._type === 'carryover'
+          ? ' CO'
+          : trade._type === 'open'
+          ? ' OPEN'
+          : ''
+        const idPrefix = trade.id.slice(0, 8)
+        const color = trade._type === 'open' ? '#fbbf24' : isWin ? '#00e676' : '#ff1744'
+
+        const exitAnnotations: ExitAnnotation[] = []
+        const allExits = trade.exits ?? trade.partial_exits ?? []
+
+        if (allExits.length > 0) {
+          for (const exit of allExits) {
+            if (!exit.closed_at) continue
+            const prefix = `${idPrefix} ${exit.quantity}x`
+            const pts = `${exit.points >= 0 ? '+' : ''}${exit.points.toFixed(1)}pts`
+            exitAnnotations.push({
+              time: snapToCandle(
+                toChartTime(exit.closed_at),
+                candleInfos,
+                exit.exit_price,
+              ),
+              price: exit.exit_price,
+              label: `${prefix} ${pts}`,
+              prefixLabel: prefix,
+              ptsLabel: pts,
+              ptsColor: exit.points >= 0 ? '#00e676' : '#ff1744',
+            })
+          }
+        } else if (trade.closed_at && trade.exit_price) {
+          const prefix = `${idPrefix} ${trade.quantity}x`
+          const pts = `${trade.points >= 0 ? '+' : ''}${trade.points.toFixed(1)}pts`
+          exitAnnotations.push({
+            time: snapToCandle(
+              toChartTime(trade.closed_at),
+              candleInfos,
+              trade.exit_price,
+            ),
+            price: trade.exit_price,
+            label: `${prefix} ${pts}`,
+            prefixLabel: prefix,
+            ptsLabel: pts,
+            ptsColor: trade.points >= 0 ? '#00e676' : '#ff1744',
+          })
+        }
+
+        annotations.push({
+          entryTime: snapToCandle(
+            toChartTime(trade.opened_at),
+            candleInfos,
+            trade.entry_price,
+          ),
+          entryPrice: trade.entry_price,
+          exits: exitAnnotations,
+          color,
+          label: `${idPrefix} ${source} ${dir}${typeTag}`,
+          isLong,
+          isOpen: trade._type === 'open',
+        })
+      }
+
+      tradesRef.current = annotations
+
+      // Collect zone TVIDs referenced by trades
+      const sourceZids = new Set<string>()
+      const targetZids = new Set<string>()
+
+      for (const trade of allTrades) {
+        if (
+          trade.trade_alert?.source === 'FVGREV'
+          && trade.trade_alert.tv_alert_message
+        ) {
+          const zid = trade.trade_alert.tv_alert_message.split('|')[11]?.trim()
+          if (zid) sourceZids.add(zid)
+        }
+        if (trade.targets) {
+          for (const target of trade.targets) {
+            if (target.level.tvid && target.level.name.startsWith('fvg_')) {
+              targetZids.add(target.level.tvid)
+            }
+          }
+        }
+        for (const exit of trade.exits ?? trade.partial_exits ?? []) {
+          if (exit.level_tvid) targetZids.add(exit.level_tvid)
+        }
+      }
+
+      const allTvids = [...new Set([...sourceZids, ...targetZids])]
+      const zones = allTvids.length > 0 ? await api.getZonesByTvids(allTvids) : []
+
+      zonesRef.current = zones.map((z) => {
+        const tvid = z.tv_alert_message?.split('|')[1] ?? ''
+        return {
+          top: z.top,
+          bottom: z.bottom,
+          type: z.zone_type as 'demand' | 'supply',
+          role: sourceZids.has(tvid)
+            ? ('source' as const)
+            : ('target' as const),
+        }
+      })
+
+      if (annotations.length > 0) {
+        console.log(
+          `[PriceActionChart] ${annotations.length} trades, ${zonesRef.current.length} zones`,
+        )
+      }
+
+      redrawRef.current?.()
+    },
+    [],
+  )
+
+  // Effect 1: Chart creation + candle/level data (only re-runs on ticker/date change)
   useEffect(() => {
     if (!containerRef.current) return
 
     let cancelled = false
     const container = containerRef.current
+    candleInfosRef.current = []
 
     const chart = createChart(container, {
       layout: {
@@ -601,8 +773,14 @@ export const PriceActionChart = memo(function PriceActionChart({
       ctx.scale(dpr, dpr)
       ctx.clearRect(0, 0, rect.width, rect.height)
       drawZones(ctx, chartRef.current, seriesRef.current, zonesRef.current)
-      drawTradeOverlay(ctx, chartRef.current, seriesRef.current, tradesRef.current)
+      drawTradeOverlay(
+        ctx,
+        chartRef.current,
+        seriesRef.current,
+        tradesRef.current,
+      )
     }
+    redrawRef.current = redrawOverlay
 
     chart.timeScale().subscribeVisibleLogicalRangeChange(redrawOverlay)
     chart.subscribeCrosshairMove(redrawOverlay)
@@ -683,8 +861,14 @@ export const PriceActionChart = memo(function PriceActionChart({
 
         // Add VWAP line series (daily = black, 2-day = orange)
         try {
-          const vwapData = await api.getLevelTimeSeries(ticker, date, ['rvw_d', '2dvw'])
-          const vwapByName = new Map<string, { time: number; value: number }[]>()
+          const vwapData = await api.getLevelTimeSeries(ticker, date, [
+            'rvw_d',
+            '2dvw',
+          ])
+          const vwapByName = new Map<
+            string,
+            { time: number; value: number }[]
+          >()
           for (const row of vwapData) {
             if (!vwapByName.has(row.name)) vwapByName.set(row.name, [])
             vwapByName.get(row.name)!.push({
@@ -703,7 +887,9 @@ export const PriceActionChart = memo(function PriceActionChart({
               priceLineVisible: false,
               lastValueVisible: true,
             })
-            dailySeries.setData(dailyVwap.map((d) => ({ time: d.time as Time, value: d.value })))
+            dailySeries.setData(
+              dailyVwap.map((d) => ({ time: d.time as Time, value: d.value })),
+            )
           }
 
           // 2-Day VWAP — orange
@@ -716,134 +902,29 @@ export const PriceActionChart = memo(function PriceActionChart({
               priceLineVisible: false,
               lastValueVisible: true,
             })
-            twoDaySeries.setData(twoDayVwap.map((d) => ({ time: d.time as Time, value: d.value })))
+            twoDaySeries.setData(
+              twoDayVwap.map((d) => ({ time: d.time as Time, value: d.value })),
+            )
           }
         } catch {
           // VWAP data may not be available — non-critical
         }
 
-        // Collect candle info for snapping trade times (with OHLC for price-aware snapping)
-        const candleInfos: CandleInfo[] = chartCandles.map((c) => ({
+        // Store candle info for the trade annotations effect
+        candleInfosRef.current = chartCandles.map((c) => ({
           time: c.time as number,
           high: c.high,
           low: c.low,
         }))
 
-        // Build trade annotations
-        const annotations: TradeAnnotation[] = []
-        const allTrades = [
-          ...closedTrades.map((t) => ({ ...t, _type: 'closed' as const })),
-          ...openTrades.map((t) => ({ ...t, _type: 'open' as const })),
-          ...carriedOverTrades.map((t) => ({ ...t, _type: 'carryover' as const })),
-        ]
-
-        for (const trade of allTrades) {
-          if (!trade.opened_at) continue
-          const isWin = trade.pnl_dollars >= 0
-          const isLong = trade.direction === 'long'
-          const source = trade.trade_alert?.source ?? 'Manual'
-          const dir = isLong ? 'L' : 'S'
-          const typeTag = trade._type === 'carryover'
-            ? ' CO'
-            : trade._type === 'open'
-            ? ' OPEN'
-            : ''
-          const idPrefix = trade.id.slice(0, 8)
-          const color = trade._type === 'open' ? '#fbbf24' : isWin ? '#00e676' : '#ff1744'
-
-          // Build exits from partial exits (if available) or single exit
-          const exitAnnotations: ExitAnnotation[] = []
-          const allExits = trade.exits ?? trade.partial_exits ?? []
-
-          if (allExits.length > 0) {
-            for (const exit of allExits) {
-              if (!exit.closed_at) continue
-              const prefix = `${idPrefix} ${exit.quantity}x`
-              const pts = `${exit.points >= 0 ? '+' : ''}${exit.points.toFixed(1)}pts`
-              exitAnnotations.push({
-                time: snapToCandle(toChartTime(exit.closed_at), candleInfos, exit.exit_price),
-                price: exit.exit_price,
-                label: `${prefix} ${pts}`,
-                prefixLabel: prefix,
-                ptsLabel: pts,
-                ptsColor: exit.points >= 0 ? '#00e676' : '#ff1744',
-              })
-            }
-          } else if (trade.closed_at && trade.exit_price) {
-            const prefix = `${idPrefix} ${trade.quantity}x`
-            const pts = `${trade.points >= 0 ? '+' : ''}${trade.points.toFixed(1)}pts`
-            exitAnnotations.push({
-              time: snapToCandle(toChartTime(trade.closed_at), candleInfos, trade.exit_price),
-              price: trade.exit_price,
-              label: `${prefix} ${pts}`,
-              prefixLabel: prefix,
-              ptsLabel: pts,
-              ptsColor: trade.points >= 0 ? '#00e676' : '#ff1744',
-            })
-          }
-
-          annotations.push({
-            entryTime: snapToCandle(toChartTime(trade.opened_at), candleInfos, trade.entry_price),
-            entryPrice: trade.entry_price,
-            exits: exitAnnotations,
-            color,
-            label: `${idPrefix} ${source} ${dir}${typeTag}`,
-            isLong,
-            isOpen: trade._type === 'open',
-          })
-        }
-
-        tradesRef.current = annotations
-
-        // Collect zone TVIDs referenced by trades
-        const sourceZids = new Set<string>() // FVGREV origin zones
-        const targetZids = new Set<string>() // TP target zones
-
-        for (const trade of allTrades) {
-          // FVGREV source ZID (field 11 in pipe-delimited tv_alert_message)
-          if (trade.trade_alert?.source === 'FVGREV' && trade.trade_alert.tv_alert_message) {
-            const zid = trade.trade_alert.tv_alert_message.split('|')[11]?.trim()
-            if (zid) sourceZids.add(zid)
-          }
-
-          // TP target zone TVIDs (pending targets)
-          if (trade.targets) {
-            for (const target of trade.targets) {
-              if (target.level.tvid && target.level.name.startsWith('fvg_')) {
-                targetZids.add(target.level.tvid)
-              }
-            }
-          }
-
-          // Filled exit zone TVIDs
-          for (const exit of (trade.exits ?? trade.partial_exits ?? [])) {
-            if (exit.level_tvid) targetZids.add(exit.level_tvid)
-          }
-        }
-
-        // Fetch matching zones by TVID
-        const allTvids = [...new Set([...sourceZids, ...targetZids])]
-        const zones = allTvids.length > 0 ? await api.getZonesByTvids(allTvids) : []
-
-        const zoneAnnotations: ZoneAnnotation[] = zones.map((z) => {
-          const tvid = z.tv_alert_message?.split('|')[1] ?? ''
-          return {
-            top: z.top,
-            bottom: z.bottom,
-            type: z.zone_type as 'demand' | 'supply',
-            role: sourceZids.has(tvid) ? 'source' as const : 'target' as const,
-          }
+        // Build trade annotations now that candle data is available
+        await updateTradeAnnotations({
+          closed: closedTradesRef.current,
+          open: openTradesRef.current,
+          carryover: carriedOverTradesRef.current,
         })
 
-        zonesRef.current = zoneAnnotations
-        if (annotations.length > 0) {
-          console.log(
-            `[PriceActionChart] ${annotations.length} trades, ${zoneAnnotations.length} zones, ${chartCandles.length} candles`,
-          )
-        }
-
         chart.timeScale().fitContent()
-        // Trigger initial overlay draw after chart has laid out
         setTimeout(redrawOverlay, 100)
         setTimeout(redrawOverlay, 300)
 
@@ -868,6 +949,7 @@ export const PriceActionChart = memo(function PriceActionChart({
 
     return () => {
       cancelled = true
+      redrawRef.current = null
       resizeObserver.disconnect()
       container.removeEventListener('mousemove', handleMouseMove)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(redrawOverlay)
@@ -877,7 +959,19 @@ export const PriceActionChart = memo(function PriceActionChart({
       seriesRef.current = null
       overlayRef.current = null
     }
-  }, [ticker, date, closedTrades, openTrades, carriedOverTrades])
+  }, [ticker, date, updateTradeAnnotations])
+
+  // Effect 2: Update trade annotations when trades change (no loading state, just overlay redraw)
+  useEffect(() => {
+    closedTradesRef.current = closedTrades
+    openTradesRef.current = openTrades
+    carriedOverTradesRef.current = carriedOverTrades
+    updateTradeAnnotations({
+      closed: closedTrades,
+      open: openTrades,
+      carryover: carriedOverTrades,
+    })
+  }, [closedTrades, openTrades, carriedOverTrades, updateTradeAnnotations])
 
   return (
     <div className='relative w-full' style={{ height: 750 }}>
@@ -893,7 +987,9 @@ export const PriceActionChart = memo(function PriceActionChart({
       )}
       {empty && !loading && (
         <div className='absolute inset-0 flex items-center justify-center bg-[#1a1a2e] z-20'>
-          <p className='text-muted-foreground'>No candle data available for {date}</p>
+          <p className='text-muted-foreground'>
+            No candle data available for {date}
+          </p>
         </div>
       )}
       <div ref={containerRef} className='w-full h-full' />
@@ -903,7 +999,9 @@ export const PriceActionChart = memo(function PriceActionChart({
           onClick={onPrevDay}
           className='absolute left-0 top-0 bottom-0 w-[50px] z-30 flex items-center justify-center
             opacity-0 hover:opacity-100 transition-opacity duration-200 cursor-pointer'
-          style={{ background: 'linear-gradient(to right, rgba(255,255,255,0.08), transparent)' }}
+          style={{
+            background: 'linear-gradient(to right, rgba(255,255,255,0.08), transparent)',
+          }}
           title='Previous day'
         >
           <svg width='24' height='48' viewBox='0 0 24 48' fill='none'>
@@ -922,7 +1020,9 @@ export const PriceActionChart = memo(function PriceActionChart({
           onClick={onNextDay}
           className='absolute right-[80px] top-0 bottom-0 w-[50px] z-30 flex items-center justify-center
             opacity-0 hover:opacity-100 transition-opacity duration-200 cursor-pointer'
-          style={{ background: 'linear-gradient(to left, rgba(255,255,255,0.08), transparent)' }}
+          style={{
+            background: 'linear-gradient(to left, rgba(255,255,255,0.08), transparent)',
+          }}
           title='Next day'
         >
           <svg width='24' height='48' viewBox='0 0 24 48' fill='none'>
