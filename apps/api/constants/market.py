@@ -44,6 +44,9 @@ GLOBEX_FRIDAY_CLOSE = time_type(17, 0)  # Friday final close
 # When only_close_rev_on_dir_change is enabled, a new trade only closes opposing
 # trades from the same source family.
 REV_FAMILY: frozenset[str] = frozenset({"REV", "REVM"})
+# REV_FAMILY + FVGREV: sources that close each other on direction change.
+# Used by close_opposing_for_rev_exit and _create_trade source filtering.
+REVERSAL_SOURCES: frozenset[str] = REV_FAMILY | frozenset({"FVGREV"})
 
 
 def same_source_family(s1: str | None, s2: str | None) -> bool:

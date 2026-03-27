@@ -1468,37 +1468,40 @@ class TradeOpeningSubscriber:
                 if settings.management.exit_settings:
                     effective_exit_settings = settings.management.exit_settings
 
-                # MAC trades use bespoke exit settings from the MAC alert type config
+                # MAC trades: stop loss + SMA exit only, never key level / remainder TPs.
+                # MAC trades run until loss of 1m 200 SMA or opposing MAC signal.
                 if event.source == "MAC":
-                    from schemas.trading_profiles import MACAlertTypeConfig
+                    from schemas.trading_profiles import (
+                        MACAlertTypeConfig,
+                        MACSMAExit,
+                        StopLossSettings,
+                    )
+
+                    _MAC_DEFAULT_STOP = 20.0
 
                     mac_cfg = settings.qualification.alert_types.mac
-                    if isinstance(mac_cfg, MACAlertTypeConfig) and mac_cfg.exit_settings:
-                        mac_es = mac_cfg.exit_settings
-                        # Build exit_settings dict with targets[] for TP infrastructure
-                        targets = []
-                        if mac_es.tp1:
-                            targets.append(
-                                {
-                                    "points": mac_es.tp1.points,
-                                    "quantity": mac_es.tp1.quantity,
-                                    "level": "mac_tp1",
-                                }
-                            )
-                        if mac_es.tp2:
-                            targets.append(
-                                {
-                                    "points": mac_es.tp2.points,
-                                    "quantity": mac_es.tp2.quantity,
-                                    "level": "mac_tp2",
-                                }
-                            )
-                        mac_exit_override = {"targets": targets}
-                        if mac_es.sma_exit:
-                            mac_exit_override["sma_exit"] = mac_es.sma_exit.model_dump()
-                        # Use MAC stop loss if configured, otherwise fall back to profile
-                        if mac_es.stop_loss:
-                            effective_exit_settings = ExitSettings(stop_loss=mac_es.stop_loss)
+                    mac_es = (
+                        mac_cfg.exit_settings
+                        if isinstance(mac_cfg, MACAlertTypeConfig) and mac_cfg.exit_settings
+                        else None
+                    )
+
+                    stop_initial = (
+                        mac_es.stop_loss.initial
+                        if mac_es and mac_es.stop_loss and mac_es.stop_loss.initial
+                        else _MAC_DEFAULT_STOP
+                    )
+                    effective_exit_settings = ExitSettings(
+                        stop_loss=StopLossSettings(initial=stop_initial),
+                    )
+
+                    sma_cfg = (
+                        mac_es.sma_exit if mac_es and mac_es.sma_exit else MACSMAExit(enabled=True)
+                    )
+                    mac_exit_override = {
+                        "targets": [],
+                        "sma_exit": sma_cfg.model_dump(),
+                    }
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,

@@ -1990,12 +1990,20 @@ class TradeService:
         Close opposing trades for REV-as-exit (close-only mode).
 
         Closes opposing-direction trades from FVGREV and REV family sources.
-        Does NOT open a new trade.
+        Does NOT close MAC trades or open a new trade.
 
         Returns:
             Number of trades closed.
         """
-        return await self._close_opposing_trades(ticker, direction, time_context, backtest_run_id)
+        from constants.market import REVERSAL_SOURCES
+
+        return await self._close_opposing_trades(
+            ticker,
+            direction,
+            time_context,
+            backtest_run_id,
+            source_filter=REVERSAL_SOURCES,
+        )
 
     async def close_opposing_mac_trades(
         self,
@@ -2010,7 +2018,7 @@ class TradeService:
         REV or FVGREV trades.
         """
         return await self._close_opposing_trades(
-            ticker, direction, time_context, backtest_run_id, source_filter="MAC"
+            ticker, direction, time_context, backtest_run_id, source_filter=frozenset({"MAC"})
         )
 
     async def _close_opposing_trades(
@@ -2019,12 +2027,12 @@ class TradeService:
         direction: Optional[str],
         time_context: Optional[TimeContext] = None,
         backtest_run_id: Optional[str] = None,
-        source_filter: Optional[str] = None,
+        source_filter: Optional[frozenset[str]] = None,
     ) -> int:
         """Close opposing-direction trades, optionally filtered by alert source.
 
         Args:
-            source_filter: If set, only close trades with this alert_source.
+            source_filter: If set, only close trades whose alert_source is in this set.
 
         Returns:
             Number of trades closed.
@@ -2041,14 +2049,12 @@ class TradeService:
         if self.price_provider:
             exit_price = await self.price_provider.get_price(ticker, time_context)
         if exit_price is None:
-            log_warning(
-                f"{'MAC' if source_filter else 'REV'} exit: no price available for closing trades"
-            )
+            log_warning("Direction change exit: no price available for closing trades")
             return 0
 
         closed_count = 0
         for trade in open_trades:
-            if source_filter and trade.get("alert_source") != source_filter:
+            if source_filter and trade.get("alert_source") not in source_filter:
                 continue
             trade_dir = trade.get("direction")
             if trade_dir != opposite_direction:
@@ -2372,25 +2378,28 @@ class TradeService:
                         f"using extreme={extreme_delta:.2f}pts (${extreme_price:.2f})"
                     )
 
-        # Close opposite direction trades before opening new one
-        backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
-        open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
+        # Close opposite direction trades before opening new one.
+        # Source-aware: only close trades from the same "family" as the new trade.
+        # MAC trades only close other MAC trades; REV/REVM/FVGREV only close each other.
+        from constants.market import REVERSAL_SOURCES
 
-        opposite_direction = "bearish" if direction == "bullish" else "bullish"
-        direction_change_count = 0
-        for existing_trade in open_trades:
-            if existing_trade.get("direction") in (
-                opposite_direction,
-                "short" if direction == "bullish" else "long",
-            ):
-                closed = await self.close_trade(
-                    existing_trade["id"],
-                    float(entry_price),
-                    "direction_change",
-                    time_context=time_context,
-                )
-                if closed is not None:
-                    direction_change_count += 1
+        _MAC_SOURCES = frozenset({"MAC"})
+        if alert_source == "MAC":
+            create_source_filter: frozenset[str] | None = _MAC_SOURCES
+        elif alert_source in REVERSAL_SOURCES:
+            create_source_filter = REVERSAL_SOURCES
+        else:
+            create_source_filter = None  # Unknown source: close all (backward compat)
+
+        direction_change_count = await self._close_opposing_trades(
+            ticker,
+            direction,
+            time_context,
+            backtest_run_id,
+            source_filter=create_source_filter,
+        )
+
+        backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
 
         # Re-check circuit breaker after direction_change closures.
         # The initial CB check in AlertQualifierSubscriber uses pre-closure P&L,

@@ -23,10 +23,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 // MAC default config — hardcoded strategy settings (not user-configurable)
+// MAC trades run until loss of 1m 200 SMA or opposing MAC — no take profits.
 const MAC_DEFAULT_EXIT_SETTINGS = {
   stop_loss: { initial: 20 },
-  tp1: { points: 40, quantity: 1 },
-  tp2: { points: 100, quantity: 2 },
   sma_exit: { enabled: true, period: 200, threshold_points: 5 },
 }
 
