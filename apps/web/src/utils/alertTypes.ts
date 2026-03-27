@@ -33,11 +33,16 @@ export function getAlertTypeBadgeClasses(
   const info = (source ? ALERT_TYPE_MAP[source.toUpperCase()] : null) ?? FALLBACK
   const isLong = direction === 'long' || direction === 'bullish'
 
+  // MAC uses direction-specific icons: golden cross (long) vs death cross (short)
+  const icon = source?.toUpperCase() === 'MAC'
+    ? (isLong ? '✨' : '💀')
+    : info.icon
+
   return {
     bgColor: isLong ? 'bg-green-500/20' : 'bg-red-500/20',
     textColor: info.textColor,
     borderColor: isLong ? 'border-green-500/30' : 'border-red-500/30',
-    icon: info.icon,
+    icon,
     label: info.label || (source ?? 'Alert'),
   }
 }
