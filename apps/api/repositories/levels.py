@@ -52,6 +52,7 @@ class LevelRepository(BaseRepository):
                 """
                 SELECT price FROM levels
                 WHERE ticker = $1 AND name = $2 AND created_at <= $3
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY created_at DESC
                 LIMIT 1
                 """,
@@ -65,6 +66,7 @@ class LevelRepository(BaseRepository):
                 """
                 SELECT price FROM levels
                 WHERE ticker = $1 AND name = $2
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY created_at DESC
                 LIMIT 1
                 """,
@@ -108,6 +110,7 @@ class LevelRepository(BaseRepository):
                     created_at AS timestamp
                 FROM levels
                 WHERE ticker = $1
+                  AND replaced_by_backfill_id IS NULL
                   AND (
                     DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
                     OR (DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $3 AND name = ANY($4))
@@ -131,6 +134,7 @@ class LevelRepository(BaseRepository):
                     created_at AS timestamp
                 FROM levels
                 WHERE ticker = $1
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY name, created_at DESC
             """
             return cast(List[LevelSummaryRow], await self.fetch(query, ticker))
@@ -152,6 +156,7 @@ class LevelRepository(BaseRepository):
             SELECT id, created_at, ticker, name, price, source, display_name, tv_alert_message
             FROM levels
             WHERE ticker = $1 AND name = $2
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             LIMIT 1
         """
@@ -187,6 +192,7 @@ class LevelRepository(BaseRepository):
                     created_at AS timestamp
                 FROM levels
                 WHERE ticker = $1
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY name, created_at DESC
             )
             SELECT
@@ -228,6 +234,7 @@ class LevelRepository(BaseRepository):
                 WHERE ticker = $1 AND name = $2
                   AND created_at <= $3
                   AND created_at >= $4
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY created_at DESC
                 LIMIT 1
                 """,
@@ -243,6 +250,7 @@ class LevelRepository(BaseRepository):
                 SELECT name, price, created_at
                 FROM levels
                 WHERE ticker = $1 AND name = $2 AND created_at <= $3
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY created_at DESC
                 LIMIT 1
                 """,
@@ -274,6 +282,7 @@ class LevelRepository(BaseRepository):
             SELECT DISTINCT ON (name) name, price, display_name
             FROM levels
             WHERE ticker = $1 AND created_at <= $2
+              AND replaced_by_backfill_id IS NULL
             ORDER BY name, created_at DESC
             """,
             ticker,
@@ -304,6 +313,7 @@ class LevelRepository(BaseRepository):
                 SELECT DISTINCT ON (name) name, price, display_name, created_at
                 FROM levels
                 WHERE ticker = $1 AND created_at <= $2
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY name, created_at DESC
                 """,
                 ticker,
@@ -315,6 +325,7 @@ class LevelRepository(BaseRepository):
                 SELECT DISTINCT ON (name) name, price, display_name, created_at
                 FROM levels
                 WHERE ticker = $1
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY name, created_at DESC
                 """,
                 ticker,
@@ -359,35 +370,33 @@ class LevelRepository(BaseRepository):
         )
         return "INSERT 0 1" in result
 
-    async def delete_by_source_ticker_daterange(
+    async def soft_replace_by_source_ticker_daterange(
         self,
         sources: list[str],
         tickers: list[str],
         start: datetime,
         end: datetime,
+        backfill_history_id: int,
     ) -> int:
-        """Delete levels matching sources, tickers, and date range. Returns count deleted."""
+        """Soft-replace levels matching sources, tickers, and date range. Returns count replaced."""
         if not sources or not tickers:
             return 0
         result = await self.execute(
             """
-            DELETE FROM levels
+            UPDATE levels SET replaced_by_backfill_id = $5
             WHERE source = ANY($1)
             AND ticker = ANY($2)
             AND created_at >= $3
             AND created_at <= $4
+            AND replaced_by_backfill_id IS NULL
             """,
             sources,
             tickers,
             start,
             end,
+            backfill_history_id,
         )
-        if result and result.startswith("DELETE"):
-            try:
-                return int(result.split()[1])
-            except (IndexError, ValueError):
-                return 0
-        return 0
+        return self.parse_row_count(result)
 
     async def count_days_with_level(
         self, ticker: str, level_name: str, start_date: date, end_date: date
@@ -414,6 +423,7 @@ class LevelRepository(BaseRepository):
               AND name = $2
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+              AND replaced_by_backfill_id IS NULL
             """,
             ticker,
             level_name,
@@ -452,6 +462,7 @@ class LevelRepository(BaseRepository):
               AND name = ANY($2)
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+              AND replaced_by_backfill_id IS NULL
             GROUP BY name
             """,
             ticker,
@@ -478,6 +489,7 @@ class LevelRepository(BaseRepository):
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
               AND name IN ({placeholders})
+              AND replaced_by_backfill_id IS NULL
             ORDER BY name, created_at
         """
         return await self.fetch(query, ticker, target_date, *names)
@@ -509,6 +521,7 @@ class LevelRepository(BaseRepository):
             SELECT DISTINCT ON (name) name, price, display_name, created_at
             FROM levels
             WHERE ticker = $1
+              AND replaced_by_backfill_id IS NULL
               AND (
                 DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
                 OR (
@@ -546,6 +559,7 @@ class LevelRepository(BaseRepository):
             SELECT name, price FROM levels
             WHERE ticker = $1 AND name IN ('on_high', 'on_low')
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND replaced_by_backfill_id IS NULL
             """,
             ticker,
             trading_date,

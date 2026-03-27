@@ -8,7 +8,7 @@ price levels, zones, and gaps.
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Optional, cast
 from uuid import UUID
@@ -152,6 +152,7 @@ class AlertRepository(BaseRepository):
                 " OR (a.created_at AT TIME ZONE 'America/Los_Angeles')::time >= '13:00')"
             )
 
+        date_conditions.append("a.replaced_by_backfill_id IS NULL")
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         # Build effective_quals CTE based on mode
@@ -275,6 +276,7 @@ class AlertRepository(BaseRepository):
             FROM trade_alerts a
             WHERE DATE(a.created_at AT TIME ZONE $1) = $2
               AND a.direction IS NOT NULL
+              AND a.replaced_by_backfill_id IS NULL
             ORDER BY a.created_at
         """
 
@@ -447,6 +449,7 @@ class AlertRepository(BaseRepository):
                 INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 ON CONFLICT (ticker, source, direction, created_at)
+                    WHERE replaced_by_backfill_id IS NULL
                 DO UPDATE SET price = EXCLUDED.price,
                              tv_alert_message = EXCLUDED.tv_alert_message,
                              metadata = EXCLUDED.metadata
@@ -910,6 +913,7 @@ class AlertRepository(BaseRepository):
               AND ABS(top_price - $3) < 0.25
               AND ABS(bottom_price - $4) < 0.25
               AND invalidated_at IS NULL
+              AND replaced_by_backfill_id IS NULL
         """,
             ticker,
             zone_name,
@@ -958,6 +962,7 @@ class AlertRepository(BaseRepository):
             UPDATE gaps
             SET filled_at = NOW()
             WHERE ticker = $1 AND filled_at IS NULL
+            AND replaced_by_backfill_id IS NULL
         """,
             ticker,
         )
@@ -996,6 +1001,7 @@ class AlertRepository(BaseRepository):
             SET filled_at = NOW()
             WHERE ticker = $1
               AND filled_at IS NULL
+              AND replaced_by_backfill_id IS NULL
               AND (
                 (direction = 'up' AND $2 <= fill_price) OR
                 (direction = 'down' AND $2 >= fill_price)
@@ -1012,6 +1018,55 @@ class AlertRepository(BaseRepository):
             )
 
         return cast(list[GapRow], [dict(g) for g in filled_gaps])
+
+    async def insert_backfill_gap(
+        self,
+        created_at: datetime,
+        ticker: str,
+        distance: Decimal,
+        direction: str,
+        fill_price: Decimal,
+        tv_alert_message: str,
+    ) -> bool:
+        """Insert a gap record from CSV backfill. Returns True if inserted, False if duplicate."""
+        result = await self.execute(
+            """
+            INSERT INTO gaps (ticker, distance, direction, fill_price, created_at, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (ticker, created_at) WHERE replaced_by_backfill_id IS NULL
+            DO NOTHING
+        """,
+            ticker,
+            distance,
+            direction,
+            fill_price,
+            created_at,
+            tv_alert_message,
+        )
+        return "INSERT 0 1" in result
+
+    async def soft_replace_gaps_for_backfill(
+        self,
+        tickers: list[str],
+        min_ts: datetime,
+        max_ts: datetime,
+        backfill_history_id: int,
+    ) -> int:
+        """Soft-replace gaps in the given ticker/date range before backfill."""
+        result = await self.execute(
+            """
+            UPDATE gaps SET replaced_by_backfill_id = $4
+            WHERE ticker = ANY($1)
+            AND created_at >= $2
+            AND created_at <= $3
+            AND replaced_by_backfill_id IS NULL
+        """,
+            tickers,
+            min_ts,
+            max_ts,
+            backfill_history_id,
+        )
+        return self.parse_row_count(result)
 
     async def get_qualification_with_alert(  # type: ignore[explicit-any]  # Complex join
         self, alert_id: UUID, backtest_run_id: Optional[UUID] = None
@@ -1296,20 +1351,25 @@ class AlertRepository(BaseRepository):
                 return 0
         return 0
 
-    async def delete_trade_alerts_for_backfill(
+    async def soft_replace_trade_alerts_for_backfill(
         self,
         sources: list[str],
         tickers: list[str],
         min_ts: datetime,
         max_ts: datetime,
+        backfill_history_id: int,
     ) -> int:
-        """Delete trade alerts for CSV backfill, preserving live trade records.
+        """Soft-replace trade alerts for CSV backfill.
 
-        Handles FK constraints safely:
-        1. Deletes backtest trades referencing these alerts' qualifications
-        2. Nulls out qualification reference on live trades (preserves the trade)
-        3. Deletes qualifications (now unreferenced)
-        4. Deletes the alerts
+        Marks old alerts as replaced instead of deleting them, preserving FK chains
+        for historical trade viewing. Derived data (backtest trades, qualifications)
+        is still cleaned up since it will be re-created.
+
+        Steps:
+        1. Delete backtest trades referencing these alerts' qualifications (ephemeral)
+        2. Null out qualification reference on live trades (preserves the trade)
+        3. Delete qualifications (derived, will be re-created by next backtest)
+        4. Mark alerts as replaced (was: DELETE)
         """
         if not sources or not tickers:
             return 0
@@ -1321,6 +1381,7 @@ class AlertRepository(BaseRepository):
             AND ta.ticker = ANY($2)
             AND ta.created_at >= $3
             AND ta.created_at <= $4
+            AND ta.replaced_by_backfill_id IS NULL
         """
 
         # Delete backtest trades (safe — will be re-created by next backtest)
@@ -1357,6 +1418,7 @@ class AlertRepository(BaseRepository):
                 AND ticker = ANY($2)
                 AND created_at >= $3
                 AND created_at <= $4
+                AND replaced_by_backfill_id IS NULL
             )
             """,
             sources,
@@ -1365,115 +1427,24 @@ class AlertRepository(BaseRepository):
             max_ts,
         )
 
-        # Delete the alerts themselves
+        # Soft-replace: mark alerts as replaced instead of deleting
         result = await self.execute(
             """
-            DELETE FROM trade_alerts
+            UPDATE trade_alerts SET replaced_by_backfill_id = $5
             WHERE source = ANY($1)
             AND ticker = ANY($2)
             AND created_at >= $3
             AND created_at <= $4
+            AND replaced_by_backfill_id IS NULL
             """,
             sources,
             tickers,
             min_ts,
             max_ts,
+            backfill_history_id,
         )
 
-        if result and result.startswith("DELETE"):
-            try:
-                return int(result.split()[1])
-            except (IndexError, ValueError):
-                return 0
-        return 0
-
-    async def relink_orphaned_trades(
-        self,
-        sources: list[str],
-        tickers: list[str],
-        min_ts: datetime,
-        max_ts: datetime,
-    ) -> int:
-        """Re-link live trades orphaned by CSV backfill to newly-inserted alerts.
-
-        After backfill deletes old alerts (NULLing trade qualification refs) and
-        inserts new ones, this matches orphaned trades back to the new alerts by
-        timestamp proximity + ticker + source + direction, creates stub qualification
-        records, and updates the trades to point to them.
-
-        Returns: number of trades re-linked.
-        """
-        if not sources or not tickers:
-            return 0
-
-        # Find orphaned live trades in the date range that match backfilled sources
-        orphaned = await self.fetch(
-            """
-            SELECT t.id as trade_id, t.ticker, t.direction, t.opened_at
-            FROM trades t
-            WHERE t.trade_alert_qualification_id IS NULL
-              AND t.backtest_run_id IS NULL
-              AND t.ticker = ANY($1)
-              AND t.opened_at >= $2
-              AND t.opened_at <= $3
-            """,
-            tickers,
-            min_ts,
-            max_ts,
-        )
-
-        if not orphaned:
-            return 0
-
-        relinked = 0
-        for trade in orphaned:
-            # Map trade direction (long/short) to alert direction (bullish/bearish)
-            alert_dir = "bullish" if trade["direction"] == "long" else "bearish"
-
-            # Find matching alert within 2 minutes of trade open
-            opened = trade["opened_at"]
-            alert = await self.fetchrow(
-                """
-                SELECT id FROM trade_alerts
-                WHERE ticker = $1
-                  AND source = ANY($2)
-                  AND direction = $3
-                  AND created_at BETWEEN $4 AND $5
-                ORDER BY ABS(EXTRACT(EPOCH FROM created_at - $4))
-                LIMIT 1
-                """,
-                trade["ticker"],
-                sources,
-                alert_dir,
-                opened - timedelta(minutes=2),
-                opened + timedelta(minutes=2),
-            )
-
-            if not alert:
-                continue
-
-            # Create stub qualification record
-            qual_id = await self.fetchval(
-                """
-                INSERT INTO trade_alert_qualifications (trade_alert_id)
-                VALUES ($1)
-                ON CONFLICT (trade_alert_id, COALESCE(backtest_run_id,
-                    '00000000-0000-0000-0000-000000000000'::uuid))
-                DO UPDATE SET trade_alert_id = EXCLUDED.trade_alert_id
-                RETURNING id
-                """,
-                alert["id"],
-            )
-
-            if qual_id:
-                await self.execute(
-                    "UPDATE trades SET trade_alert_qualification_id = $1 WHERE id = $2",
-                    qual_id,
-                    trade["trade_id"],
-                )
-                relinked += 1
-
-        return relinked
+        return self.parse_row_count(result)
 
     async def get_first_alert_time_per_day(
         self,
@@ -1513,6 +1484,7 @@ class AlertRepository(BaseRepository):
             FROM trade_alerts
             WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+              AND replaced_by_backfill_id IS NULL
               AND ({pair_conditions})
             GROUP BY DATE(created_at AT TIME ZONE 'America/Los_Angeles')
         """
@@ -1557,6 +1529,7 @@ class AlertRepository(BaseRepository):
                   AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
                   AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
                   AND direction IS NOT NULL
+                  AND replaced_by_backfill_id IS NULL
                 """,
                 ticker,
                 source,
@@ -1572,6 +1545,7 @@ class AlertRepository(BaseRepository):
                   AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
                   AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
                   AND direction IS NOT NULL
+                  AND replaced_by_backfill_id IS NULL
                 """,
                 ticker,
                 start_date,
@@ -1603,6 +1577,7 @@ class AlertRepository(BaseRepository):
                 WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
                   AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
                   AND direction IS NOT NULL
+                  AND replaced_by_backfill_id IS NULL
                 GROUP BY ticker, source
                 ORDER BY ticker, source
                 """,
@@ -1642,6 +1617,7 @@ class AlertRepository(BaseRepository):
             WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
               AND direction IS NOT NULL
+              AND replaced_by_backfill_id IS NULL
               AND ({pair_conditions})
             """,
             start_date,

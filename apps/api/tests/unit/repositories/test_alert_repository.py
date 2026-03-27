@@ -720,7 +720,14 @@ class TestStoreGap:
         """Should mark previous unfilled gaps as filled."""
         repo = AlertRepository(db)
 
-        await repo.store_gap(ticker="SPX", distance=10.0, direction="up", fill_price=5990.00)
+        # Insert first gap with explicit earlier timestamp to avoid unique constraint
+        # (store_gap uses NOW() which is fixed within a transaction)
+        await db.execute(
+            """
+            INSERT INTO gaps (ticker, distance, direction, fill_price, created_at)
+            VALUES ('SPX', 10.0, 'up', 5990.00, NOW() - INTERVAL '1 hour')
+            """
+        )
         await repo.store_gap(ticker="SPX", distance=15.0, direction="down", fill_price=6010.00)
 
         # First gap should be filled

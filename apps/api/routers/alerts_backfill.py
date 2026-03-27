@@ -2,7 +2,7 @@
 Alerts Backfill Router
 
 Handles CSV file uploads for historical alert data ingestion.
-Supports trade_alerts, levels, zones, and level_alerts.
+Supports trade_alerts, levels, zones, level_alerts, and gaps.
 
 Trade alerts are stored as-is without qualification. Qualification happens
 when a backtest is run on the imported data.
@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from context import invalidate_cache_for_date
 from domain.types import (
+    BackfillGapRow,
     BackfillLevelAlertRow,
     BackfillLevelRow,
     BackfillRow,
@@ -56,6 +57,9 @@ ZONE_BACKFILL_CUTOFF = datetime(2025, 1, 1, tzinfo=timezone.utc)
 
 # Zone fill sources that invalidate rather than create zones
 _ZONE_FILL_SOURCES = ("FVGFILL", "SUPFILL", "RESFILL")
+
+# KDL gap field names — extracted separately as gap records, not levels
+_GAP_FIELD_NAMES = {"gap", "gapfill", "gapdir"}
 
 router = APIRouter(prefix="/alerts/backfill", tags=["Alerts"])
 
@@ -351,7 +355,66 @@ def parse_csv_rows(
             if len(errors) == 1:
                 log_warning(f"CSV backfill first parse error: Row {i}: {e}")
 
+    # Extract gap records from KDL rows (gap fields span multiple CSV rows)
+    gap_rows = _extract_gap_rows(rows[start_idx:])
+    if gap_rows:
+        data_rows["gaps"] = list(gap_rows)  # widen type for BackfillRow union
+
     return data_rows, settings, errors
+
+
+def _extract_gap_rows(raw_rows: list[dict[str, str]]) -> list[BackfillGapRow]:
+    """Extract gap records from KDL CSV rows.
+
+    Gap data comes as separate CSV rows (gap, gapfill, gapdir) that need to be
+    combined into a single gap record per (timestamp, ticker).
+    """
+    gap_fields: dict[tuple[datetime, str], dict[str, str]] = {}
+
+    for row in raw_rows:
+        message = row.get("Message", "").strip()
+        if not message:
+            continue
+        parts = [p.strip() for p in message.split(",")]
+        try:
+            timestamp = datetime.fromisoformat(parts[0])
+            rest = parts[1:]
+        except (ValueError, IndexError):
+            continue
+
+        if len(rest) != 1 or "|" not in rest[0]:
+            continue
+
+        level_parts = rest[0].split("|")
+        if len(level_parts) < 4 or level_parts[0] != "KDL":
+            continue
+
+        field_name = level_parts[2]
+        if field_name not in _GAP_FIELD_NAMES:
+            continue
+
+        ticker = normalize_ticker(level_parts[1])
+        key = (timestamp, ticker)
+        if key not in gap_fields:
+            gap_fields[key] = {}
+        gap_fields[key][field_name] = level_parts[3]
+
+    result: list[BackfillGapRow] = []
+    for (timestamp, ticker), fields in gap_fields.items():
+        if "gap" in fields and "gapfill" in fields and "gapdir" in fields:
+            result.append(
+                {
+                    "created_at": timestamp,
+                    "ticker": ticker,
+                    "source": "KDL",
+                    "distance": Decimal(fields["gap"]),
+                    "direction": fields["gapdir"],
+                    "fill_price": Decimal(fields["gapfill"]),
+                    "tv_alert_message": f"KDL|{ticker}|gap:{fields['gap']}|gapfill:{fields['gapfill']}|gapdir:{fields['gapdir']}",
+                }
+            )
+
+    return result
 
 
 def parse_row_by_type(
@@ -462,6 +525,11 @@ def parse_row_by_type(
             source = level_parts[0]
             ticker = normalize_ticker(level_parts[1])
             level_name = level_parts[2]
+
+            # Gap fields are extracted separately as gap records, not levels
+            if level_name in _GAP_FIELD_NAMES:
+                return None
+
             try:
                 price = _clean_price(level_parts[3])
             except InvalidOperation as e:
@@ -693,16 +761,20 @@ async def clear_date_range_for_backfill(
     tickers: list[str],
     min_ts: datetime,
     max_ts: datetime,
+    backfill_history_id: int,
     zone_names: Optional[list[str]] = None,
 ) -> int:
     """
-    Clear existing records for the given sources, tickers, and date range before backfill.
+    Soft-replace existing records for the given sources, tickers, and date range.
+    Marks old rows with replaced_by_backfill_id instead of deleting them,
+    preserving FK chains for historical trade viewing.
+
     Extends to full-day boundaries so the entire day(s) are replaced cleanly.
 
-    IMPORTANT: Both source AND ticker must match for deletion. This allows
+    IMPORTANT: Both source AND ticker must match. This allows
     MES and MNQ data to coexist for the same source (e.g., KDL).
 
-    Returns: number of records deleted
+    Returns: number of records soft-replaced
     """
     if not tickers:
         return 0
@@ -717,27 +789,33 @@ async def clear_date_range_for_backfill(
     if row_type == "trade_alerts":
         if not sources:
             return 0
-        return await repos.alerts.delete_trade_alerts_for_backfill(
-            sources, tickers, start_of_day, end_of_day
+        return await repos.alerts.soft_replace_trade_alerts_for_backfill(
+            sources, tickers, start_of_day, end_of_day, backfill_history_id
         )
 
     if row_type == "levels":
         if not sources:
             return 0
-        return await repos.levels.delete_by_source_ticker_daterange(
-            sources, tickers, start_of_day, end_of_day
+        return await repos.levels.soft_replace_by_source_ticker_daterange(
+            sources, tickers, start_of_day, end_of_day, backfill_history_id
         )
 
     if row_type == "zones":
-        return await repos.zones.delete_by_name_ticker_daterange(
-            tickers, zone_names or [], start_of_day, end_of_day
+        return await repos.zones.soft_replace_by_name_ticker_daterange(
+            tickers, zone_names or [], start_of_day, end_of_day, backfill_history_id
         )
 
     if row_type == "level_alerts":
         if not sources:
             return 0
+        # level_alerts have no FK dependencies — still use DELETE
         return await repos.alerts.delete_level_alerts_by_source_ticker_daterange(
             sources, tickers, start_of_day, end_of_day
+        )
+
+    if row_type == "gaps":
+        return await repos.alerts.soft_replace_gaps_for_backfill(
+            tickers, start_of_day, end_of_day, backfill_history_id
         )
 
     return 0
@@ -755,7 +833,7 @@ async def insert_rows_by_type(
     Trade alerts are stored via AlertService (same code path as live alerts).
     Qualification happens when a backtest is run on the imported data.
     """
-    allowed_types = {"trade_alerts", "levels", "zones", "level_alerts"}
+    allowed_types = {"trade_alerts", "levels", "zones", "level_alerts", "gaps"}
     if row_type not in allowed_types:
         raise ValueError(f"Unsupported row_type: {row_type}")
 
@@ -855,6 +933,21 @@ async def insert_rows_by_type(
             else:
                 skipped_duplicates += 1
 
+    elif row_type == "gaps":
+        for gap_row in cast(list[BackfillGapRow], rows):
+            was_inserted = await repos.alerts.insert_backfill_gap(
+                gap_row["created_at"],
+                gap_row["ticker"],
+                gap_row["distance"],
+                gap_row["direction"],
+                gap_row["fill_price"],
+                gap_row["tv_alert_message"],
+            )
+            if was_inserted:
+                inserted += 1
+            else:
+                skipped_duplicates += 1
+
     return inserted, skipped_duplicates, skipped_zero_price
 
 
@@ -896,41 +989,73 @@ async def commit_csv_upload(
             code="NO_VALID_ROWS",
         )
 
-    # Delete existing records for the same source(s), ticker(s), and date range before inserting.
-    # This ensures uploads replace old data rather than accumulating duplicates.
+    # Record backfill history FIRST — we need the IDs for soft-replace.
+    # One record per row_type (the soft-replace UPDATE is batched across all tickers/sources).
+    from repositories.backfill_history import BackfillHistoryRepository
+
+    backfill_repo = BackfillHistoryRepository(repos.db)
+    backfill_ids: dict[str, int] = {}  # row_type → backfill_history_id
+    for row_type, rows in parsed_rows_by_type.items():
+        if not rows:
+            continue
+        type_tickers = sorted({str(r["ticker"]) for r in rows if r.get("ticker")})
+        type_sources = sorted({str(r.get("source", row_type)) for r in rows if r.get("source")})
+        type_timestamps = [r["created_at"] for r in rows]
+        min_date = min(type_timestamps).date()
+        max_date = max(type_timestamps).date()
+        # Record one entry per ticker × source for audit trail
+        for t in type_tickers:
+            for s in type_sources:
+                source_rows = [r for r in rows if r.get("ticker") == t and r.get("source") == s]
+                if source_rows:
+                    bid = await backfill_repo.record(
+                        ticker=t,
+                        source=s,
+                        data_range_start=min_date,
+                        data_range_end=max_date,
+                        row_count=len(source_rows),
+                    )
+                    # Use the last recorded ID for this row_type's soft-replace
+                    backfill_ids[row_type] = bid
+        log_info(
+            f"Recorded backfill history: {row_type} for {type_tickers} ({min_date} to {max_date})"
+        )
+
+    # Soft-replace existing records for the same source(s), ticker(s), and date range.
+    # Old rows are marked with replaced_by_backfill_id, preserving FK chains.
     # We filter by BOTH source AND ticker so MES and MNQ data can coexist.
-    total_deleted = 0
+    total_replaced = 0
     for row_type, rows in parsed_rows_by_type.items():
         if not rows:
             continue
 
-        # Exclude fill rows from deletion scope — they invalidate zones, not create them
+        # Exclude fill rows from replacement scope — they invalidate zones, not create them
         insert_rows = [r for r in rows if r.get("source") not in _ZONE_FILL_SOURCES]
         if not insert_rows:
-            continue  # Only fill rows — skip deletion, insertion handles them
+            continue  # Only fill rows — skip replacement, insertion handles them
 
-        scope_rows = insert_rows
         sources: list[str] = [
-            str(s) for s in set(r.get("source") for r in scope_rows if r.get("source"))
+            str(s) for s in set(r.get("source") for r in insert_rows if r.get("source"))
         ]
         tickers: list[str] = [
-            str(t) for t in set(r.get("ticker") for r in scope_rows if r.get("ticker"))
+            str(t) for t in set(r.get("ticker") for r in insert_rows if r.get("ticker"))
         ]
-        timestamps = [r["created_at"] for r in scope_rows]
+        timestamps = [r["created_at"] for r in insert_rows]
         min_ts = min(timestamps)
         max_ts = max(timestamps)
 
-        # For zones, scope deletion by zone name (demand/supply/support/resistance)
-        # so backfilling S/R zones doesn't wipe FVG zones and vice versa
+        # For zones, scope replacement by zone name (demand/supply/support/resistance)
+        # so backfilling S/R zones doesn't mark FVG zones as replaced and vice versa
         zone_names: Optional[list[str]] = None
         if row_type == "zones":
-            zone_names = [str(n) for n in set(r.get("name") for r in scope_rows if r.get("name"))]
+            zone_names = [str(n) for n in set(r.get("name") for r in insert_rows if r.get("name"))]
 
-        # Delete existing records for each source+ticker within the date range
-        deleted = await clear_date_range_for_backfill(
-            repos, row_type, sources, tickers, min_ts, max_ts, zone_names
+        backfill_history_id = backfill_ids.get(row_type, 0)
+
+        replaced = await clear_date_range_for_backfill(
+            repos, row_type, sources, tickers, min_ts, max_ts, backfill_history_id, zone_names
         )
-        total_deleted += deleted
+        total_replaced += replaced
 
     # Insert rows by type
     total_inserted = 0
@@ -942,19 +1067,6 @@ async def commit_csv_upload(
         total_inserted += ins
         total_skipped_duplicates += dup
         total_skipped_zero_price += zero
-
-    # Post-step: re-link any live trades orphaned by the deletion step
-    if "trade_alerts" in parsed_rows_by_type:
-        ta_rows = parsed_rows_by_type["trade_alerts"]
-        ta_sources = list({str(r.get("source", "")) for r in ta_rows if r.get("source")})
-        ta_tickers = list({str(r["ticker"]) for r in ta_rows if r.get("ticker")})
-        ta_timestamps = [r["created_at"] for r in ta_rows]
-        if ta_sources and ta_tickers and ta_timestamps:
-            relinked = await repos.alerts.relink_orphaned_trades(
-                ta_sources, ta_tickers, min(ta_timestamps), max(ta_timestamps)
-            )
-            if relinked:
-                log_info(f"Re-linked {relinked} orphaned trade(s) after backfill")
 
     # Post-step: replay price data against newly inserted zones to compute health
     if "zones" in parsed_rows_by_type:
@@ -982,34 +1094,6 @@ async def commit_csv_upload(
         for d in affected_dates:
             invalidate_cache_for_date(ticker, d)
 
-    # Record backfill history for backtest alignment validation
-    from repositories.backfill_history import BackfillHistoryRepository
-
-    backfill_repo = BackfillHistoryRepository(repos.db)
-    for row_type, rows in parsed_rows_by_type.items():
-        if not rows:
-            continue
-        type_tickers: set[str] = {str(r["ticker"]) for r in rows if r.get("ticker")}
-        type_sources: set[str] = {str(r.get("source", row_type)) for r in rows if r.get("source")}
-        type_timestamps = [r["created_at"] for r in rows]
-        min_date = min(type_timestamps).date()
-        max_date = max(type_timestamps).date()
-        # Record one entry per ticker × source
-        for t in type_tickers:
-            for s in type_sources:
-                source_rows = [r for r in rows if r.get("ticker") == t and r.get("source") == s]
-                if source_rows:
-                    await backfill_repo.record(
-                        ticker=t,
-                        source=s,
-                        data_range_start=min_date,
-                        data_range_end=max_date,
-                        row_count=len(source_rows),
-                    )
-        log_info(
-            f"Recorded backfill history: {row_type} for {type_tickers} ({min_date} to {max_date})"
-        )
-
     # Report detected types in data_type field
     detected_types = list(parsed_rows_by_type.keys())
     type_summary = data_type if data_type != "auto" else f"auto ({', '.join(detected_types)})"
@@ -1018,7 +1102,7 @@ async def commit_csv_upload(
         filename=file.filename or "unknown",
         data_type=type_summary,
         total_rows=len(all_rows),
-        replaced=total_deleted,
+        replaced=total_replaced,
         inserted=total_inserted,
         skipped_duplicates=total_skipped_duplicates,
         skipped_zero_price=total_skipped_zero_price,

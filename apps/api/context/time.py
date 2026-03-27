@@ -1192,6 +1192,7 @@ async def load_time_context(
         SELECT name, price, display_name, created_at as timestamp
         FROM levels
         WHERE ticker = $1
+          AND replaced_by_backfill_id IS NULL
           AND (
             (created_at >= $2 AND created_at < $3)
             OR
@@ -1251,6 +1252,7 @@ async def load_time_context(
         WHERE ticker = $1
           AND created_at < $2
           AND (invalidated_at IS NULL OR invalidated_at > $3)
+          AND replaced_by_backfill_id IS NULL
         ORDER BY created_at
         """,
         ticker,

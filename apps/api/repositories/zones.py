@@ -37,7 +37,7 @@ class ZoneRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         # Build WHERE clause with date range
-        where_conditions = ["ticker = $1"]
+        where_conditions = ["ticker = $1", "replaced_by_backfill_id IS NULL"]
         if not include_invalidated:
             where_conditions.append("invalidated_at IS NULL")
         params: list[Union[str, date]] = [ticker]
@@ -85,6 +85,7 @@ class ZoneRepository(BaseRepository):
                 invalidated_at
             FROM zones
             WHERE split_part(tv_alert_message, '|', 2) IN ({placeholders})
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
         """
         return cast(List[ZoneSummaryRow], await self.fetch(query, *tvids))
@@ -114,6 +115,7 @@ class ZoneRepository(BaseRepository):
             FROM zones
             WHERE ticker = $1
               AND invalidated_at IS NULL
+              AND replaced_by_backfill_id IS NULL
               AND bottom_price <= $2
               AND top_price >= $2
             ORDER BY created_at DESC
@@ -158,6 +160,7 @@ class ZoneRepository(BaseRepository):
             WHERE ticker = $1
               AND created_at <= $2
               AND (invalidated_at IS NULL OR invalidated_at > $2)
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             """,
             ticker,
@@ -187,6 +190,7 @@ class ZoneRepository(BaseRepository):
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
               AND invalidated_at IS NULL
+              AND replaced_by_backfill_id IS NULL
             """,
             ticker,
             start_date,
@@ -227,6 +231,7 @@ class ZoneRepository(BaseRepository):
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
               AND (invalidated_at IS NULL
                    OR DATE(invalidated_at AT TIME ZONE 'America/Los_Angeles') >= $3)
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             """,
             ticker,
@@ -246,6 +251,7 @@ class ZoneRepository(BaseRepository):
                 SELECT id, name, top_price, bottom_price, created_at, health
                 FROM zones
                 WHERE ticker = $1 AND invalidated_at IS NULL AND health = 1.0
+                  AND replaced_by_backfill_id IS NULL
                 ORDER BY created_at
                 """,
                 ticker,
@@ -292,6 +298,7 @@ class ZoneRepository(BaseRepository):
             WHERE ticker = $2 AND name = $3
               AND top_price = $4 AND bottom_price = $5
               AND invalidated_at IS NULL
+              AND replaced_by_backfill_id IS NULL
             """,
             invalidated_at,
             ticker,
@@ -301,46 +308,46 @@ class ZoneRepository(BaseRepository):
         )
         return result is not None and result.startswith("UPDATE") and int(result.split()[1]) > 0
 
-    async def delete_by_name_ticker_daterange(
+    async def soft_replace_by_name_ticker_daterange(
         self,
         tickers: list[str],
         zone_names: list[str],
         start: datetime,
         end: datetime,
+        backfill_history_id: int,
     ) -> int:
-        """Delete zones matching tickers, names, and date range. Returns count deleted."""
+        """Soft-replace zones matching tickers, names, and date range. Returns count replaced."""
         if zone_names:
             result = await self.execute(
                 """
-                DELETE FROM zones
+                UPDATE zones SET replaced_by_backfill_id = $5
                 WHERE ticker = ANY($1)
                 AND name = ANY($2)
                 AND created_at >= $3
                 AND created_at <= $4
+                AND replaced_by_backfill_id IS NULL
                 """,
                 tickers,
                 zone_names,
                 start,
                 end,
+                backfill_history_id,
             )
         else:
             result = await self.execute(
                 """
-                DELETE FROM zones
+                UPDATE zones SET replaced_by_backfill_id = $4
                 WHERE ticker = ANY($1)
                 AND created_at >= $2
                 AND created_at <= $3
+                AND replaced_by_backfill_id IS NULL
                 """,
                 tickers,
                 start,
                 end,
+                backfill_history_id,
             )
-        if result and result.startswith("DELETE"):
-            try:
-                return int(result.split()[1])
-            except (IndexError, ValueError):
-                return 0
-        return 0
+        return self.parse_row_count(result)
 
     async def update_zone_health_batch(self, health_updates: list[tuple[float, int]]) -> None:
         """Batch-update zone health values.
@@ -399,6 +406,7 @@ class ZoneRepository(BaseRepository):
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
               AND (invalidated_at IS NULL
                    OR DATE(invalidated_at AT TIME ZONE 'America/Los_Angeles') > $2)
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             """,
             ticker,

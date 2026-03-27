@@ -1736,11 +1736,24 @@ class CacheStatsDict(TypedDict):
 
 
 # Union type for all backfill row types
+class BackfillGapRow(TypedDict):
+    """Parsed gap from CSV backfill (assembled from KDL gap fields)."""
+
+    created_at: datetime
+    ticker: str
+    source: str  # Always "KDL" — gaps come from KDL alerts
+    distance: Decimal
+    direction: str  # "up" or "down"
+    fill_price: Decimal
+    tv_alert_message: str
+
+
 BackfillRow = Union[
     BackfillTradeAlertRow,
     BackfillLevelRow,
     BackfillZoneRow,
     BackfillLevelAlertRow,
+    BackfillGapRow,
 ]
 
 

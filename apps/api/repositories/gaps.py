@@ -39,6 +39,7 @@ class GapRepository(BaseRepository):
                 created_at
             FROM gaps
             WHERE ticker = $1 AND filled_at IS NULL
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             LIMIT 1
         """
@@ -69,6 +70,7 @@ class GapRepository(BaseRepository):
             WHERE ticker = $1
               AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') =
                   DATE(NOW() AT TIME ZONE 'America/Los_Angeles')
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             LIMIT 1
         """
@@ -97,7 +99,7 @@ class GapRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         # Build WHERE clause with date range
-        where_conditions = ["ticker = $1"]
+        where_conditions = ["ticker = $1", "replaced_by_backfill_id IS NULL"]
         params: list[str | date] = [ticker]
         date_conditions, date_params, _ = self.build_date_range_conditions(
             "created_at", start_date, end_date, param_idx=2
@@ -148,6 +150,7 @@ class GapRepository(BaseRepository):
             SELECT ticker, distance, direction, fill_price, created_at
             FROM gaps
             WHERE filled_at IS NULL
+              AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
         """
         return cast(list[GapRow], await self.fetch(query))

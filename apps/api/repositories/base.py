@@ -58,6 +58,16 @@ class BaseRepository:
         return str(result)
 
     @staticmethod
+    def parse_row_count(result: str, command: str = "UPDATE") -> int:
+        """Parse affected row count from asyncpg execute result like 'UPDATE 5' or 'DELETE 3'."""
+        if result and result.startswith(command):
+            try:
+                return int(result.split()[1])
+            except (IndexError, ValueError):
+                return 0
+        return 0
+
+    @staticmethod
     def normalize_ticker(ticker: str) -> str:
         """Strip '!' from ticker for consistent storage."""
         return _normalize_ticker(ticker)
