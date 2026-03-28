@@ -1014,6 +1014,7 @@ async def commit_csv_upload(
                         data_range_start=min_date,
                         data_range_end=max_date,
                         row_count=len(source_rows),
+                        filename=file.filename,
                     )
                     # Use the last recorded ID for this row_type's soft-replace
                     backfill_ids[row_type] = bid

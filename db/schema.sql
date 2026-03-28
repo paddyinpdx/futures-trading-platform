@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict PBClMv1mfnBbVpjAA3nMuSqSCA9QLEZuvNwJJ2MiFUxZezYJ3lDoGvjOIjJqPHy
+\restrict H6UXsS3gQKVxQg6eSLeMP5cY4OfFlldboOigS5gJ2a8bbJbYmGdEy0wqorHecK5
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -66,7 +66,7 @@ CREATE TABLE public.backfill_history (
     data_range_end date NOT NULL,
     backfilled_at timestamp with time zone DEFAULT now(),
     row_count integer,
-    notes text
+    filename text
 );
 
 
@@ -1753,5 +1753,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict PBClMv1mfnBbVpjAA3nMuSqSCA9QLEZuvNwJJ2MiFUxZezYJ3lDoGvjOIjJqPHy
+\unrestrict H6UXsS3gQKVxQg6eSLeMP5cY4OfFlldboOigS5gJ2a8bbJbYmGdEy0wqorHecK5
 

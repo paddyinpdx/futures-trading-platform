@@ -20,12 +20,12 @@ class BackfillHistoryRepository(BaseRepository):
         data_range_start: date,
         data_range_end: date,
         row_count: Optional[int] = None,
-        notes: Optional[str] = None,
+        filename: Optional[str] = None,
     ) -> int:
         """Record a backfill operation. Returns the new row id."""
         row = await self.fetchrow(
             """
-            INSERT INTO backfill_history (ticker, source, data_range_start, data_range_end, row_count, notes)
+            INSERT INTO backfill_history (ticker, source, data_range_start, data_range_end, row_count, filename)
             VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id
             """,
@@ -34,7 +34,7 @@ class BackfillHistoryRepository(BaseRepository):
             data_range_start,
             data_range_end,
             row_count,
-            notes,
+            filename,
         )
         assert row is not None
         result: int = row["id"]
