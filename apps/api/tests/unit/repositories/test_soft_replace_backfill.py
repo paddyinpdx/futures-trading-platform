@@ -20,7 +20,7 @@ from repositories.levels import LevelRepository
 from repositories.zones import ZoneRepository
 
 
-async def _insert_backfill_history(db, *, ticker="MES", source="KDL") -> int:
+async def _insert_backfill_history(db, *, ticker: str = "MES", source: str = "KDL") -> int:
     """Insert a backfill_history record and return its id."""
     row = await db.fetchrow(
         """
@@ -31,7 +31,7 @@ async def _insert_backfill_history(db, *, ticker="MES", source="KDL") -> int:
         ticker,
         source,
     )
-    return row["id"]
+    return int(row["id"])
 
 
 # ── Levels ────────────────────────────────────────────────────────────────
