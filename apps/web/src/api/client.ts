@@ -767,7 +767,6 @@ class KeryxAPI {
   ): Promise<
     {
       data_availability: BacktestRun['data_availability']
-      equity_metrics: BacktestRun['equity_metrics']
     }
   > {
     return this.request(`/backtest/runs/${runId}/details`)

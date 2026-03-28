@@ -239,7 +239,7 @@ def _normalize_for_cache(row: TradeRowWithContext) -> TradeRowWithContext:
 
 
 def _bump_generation() -> None:
-    """Increment cache generation counter (signals equity recomputation needed)."""
+    """Increment cache generation counter (signals cache mutation)."""
     global _bt_cache_generation
     _bt_cache_generation += 1
 

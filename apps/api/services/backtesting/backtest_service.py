@@ -108,7 +108,6 @@ from domain.types import (
     SystemConfigDict,
     TradeAlertForBacktest,
     TradeExitRow,
-    TradeRow,
     TradeRowWithContext,
     TradingEngineProtocol,
 )
@@ -136,10 +135,8 @@ from utils.instruments import (
 from utils.logger import log_debug, log_info, log_warning
 from utils.stats import (
     calc_points_for_trade,
-    compute_aggregate_equity_metrics,
-    compute_equity_snapshot,
-    compute_equity_metrics,
     compute_full_trade_stats,
+    compute_max_drawdown,
 )
 
 
@@ -495,7 +492,6 @@ async def _run_backtest_impl(
         dates_processed = []
         all_price_coverage: list[dict[str, JsonValue]] = []
         all_context_data: list[dict[str, JsonValue]] = []
-        all_equity_metrics: dict[str, JsonValue] = {}
         # Load rollover schedule for skipping roll dates
         from repositories.contract_rollovers import ContractRolloverRepository
 
@@ -565,9 +561,6 @@ async def _run_backtest_impl(
                 day_context = result.get("context_data")
                 if isinstance(day_context, dict):
                     all_context_data.append(day_context)
-                day_equity = result.get("equity_metrics")
-                if isinstance(day_equity, dict):
-                    all_equity_metrics[test_date.isoformat()] = cast(JsonValue, day_equity)
 
         if not dates_processed:
             return {"error": "No dates successfully processed"}
@@ -622,6 +615,11 @@ async def _run_backtest_impl(
                 all_trade_ids = [t["id"] for t in all_trades]
                 exits_by_trade = await trade_repo.get_exits_for_trades(all_trade_ids)
 
+                # Dollar per point for max_drawdown_points conversion
+                _cm = get_contract_multiplier(run_config.position.ticker)
+                _qty = run_config.position.quantity or 1
+                dollar_per_point: float | None = _cm * _qty if _cm else None
+
                 # Compute per-day stats for daily_results
                 # Bucket by opened_at (open trades have no closed_at)
                 trades_by_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
@@ -660,56 +658,89 @@ async def _run_backtest_impl(
                         )
                     # Max concurrent open trades for this day
                     max_open = compute_max_open_trades(all_trades_by_opened_date.get(day_str, []))
-                    daily_results_list.append(
-                        cast(
-                            dict[str, JsonValue],
-                            {
-                                "date": day_str,
-                                **day_stats,
-                                "disqual_count": disqual_per_day.get(day_str, 0),
-                                "max_open": max_open,
-                                "trade_summaries": day_trade_summaries,
-                            },
-                        )
+
+                    # Max drawdown from trade P&L sequence
+                    closed_day_trades = [t for t in day_trades if t.get("closed_at")]
+                    day_dd = compute_max_drawdown(
+                        closed_day_trades, day_trade_exits, dollar_per_point=dollar_per_point
                     )
+
+                    # Circuit breaker detection for this day
+                    day_cb: dict[str, JsonValue] | None = None
+                    cb_day_trades = []
+                    for t in closed_day_trades:
+                        t_exits = day_trade_exits.get(t["id"], [])
+                        if any(
+                            e.get("exit_reason") == "daily_loss_circuit_breaker" for e in t_exits
+                        ):
+                            cb_day_trades.append(t)
+                    if cb_day_trades:
+                        cb_closed_times = [
+                            t["closed_at"] for t in cb_day_trades if t["closed_at"] is not None
+                        ]
+                        earliest_cb = min(cb_closed_times) if cb_closed_times else None
+                        cb_pnl = sum(_get_trade_pnl_dollars(t) for t in cb_day_trades)
+                        day_cb = {
+                            "triggered": True,
+                            "triggered_at": earliest_cb.isoformat() if earliest_cb else None,
+                            "trades_closed": len(cb_day_trades),
+                            "daily_pnl_at_trigger": round(cb_pnl, 2),
+                        }
+
+                    day_result_dict = cast(
+                        dict[str, JsonValue],
+                        {
+                            "date": day_str,
+                            **day_stats,
+                            "disqual_count": disqual_per_day.get(day_str, 0),
+                            "max_open": max_open,
+                            "trade_summaries": day_trade_summaries,
+                            "max_drawdown": day_dd.get("max_drawdown", 0.0),
+                            "max_drawdown_points": day_dd.get("max_drawdown_points"),
+                        },
+                    )
+                    if day_cb:
+                        day_result_dict["circuit_breaker"] = cast(JsonValue, day_cb)
+
+                    daily_results_list.append(day_result_dict)
 
                 # Compute aggregate stats
                 agg_stats = compute_full_trade_stats(
                     all_trades, exits_by_trade, display_tz=trading_engine.tz
                 )
 
+                # Aggregate max drawdown (worst single day)
+                worst_dd = 0.0
+                worst_dd_pts: float | None = None
+                cb_days: list[str] = []
+                for dr in daily_results_list:
+                    dd_raw = dr.get("max_drawdown")
+                    dd_val = float(dd_raw) if isinstance(dd_raw, (int, float)) else 0.0
+                    if dd_val < worst_dd:
+                        worst_dd = dd_val
+                        dd_pts_raw = dr.get("max_drawdown_points")
+                        worst_dd_pts = (
+                            float(dd_pts_raw) if isinstance(dd_pts_raw, (int, float)) else None
+                        )
+                    if isinstance(dr.get("circuit_breaker"), dict):
+                        cb = dr["circuit_breaker"]
+                        if isinstance(cb, dict) and cb.get("triggered"):
+                            cb_days.append(str(dr.get("date", "")))
+
                 summary = cast(
                     dict[str, JsonValue],
                     {
                         **agg_stats,
                         "daily_results": daily_results_list,
+                        "max_drawdown": worst_dd,
+                        "max_drawdown_points": worst_dd_pts,
                     },
                 )
+                if cb_days:
+                    summary["circuit_breaker_days"] = cast(JsonValue, cb_days)
+                    summary["circuit_breaker_count"] = len(cb_days)
                 if disqual_breakdown:
                     summary["disqual_breakdown"] = cast(JsonValue, disqual_breakdown)
-
-        # Compute cumulative equity metrics across all days
-        if len(all_equity_metrics) > 1:
-            # Filter to actual day entries (dicts with curve data)
-            day_entries = {
-                k: v for k, v in all_equity_metrics.items() if isinstance(v, dict) and "curve" in v
-            }
-            if day_entries:
-                agg_metrics = compute_aggregate_equity_metrics(day_entries)
-
-                # Aggregate circuit breaker info across days
-                cb_days: list[str] = []
-                for date_key, day_metrics in day_entries.items():
-                    if isinstance(day_metrics, dict) and "circuit_breaker" in day_metrics:
-                        cb = day_metrics["circuit_breaker"]
-                        if isinstance(cb, dict) and cb.get("triggered"):
-                            cb_days.append(date_key)
-                all_equity_metrics["_aggregate"] = cast(JsonValue, agg_metrics)
-
-                if cb_days:
-                    agg = cast(dict[str, JsonValue], all_equity_metrics["_aggregate"])
-                    agg["circuit_breaker_days"] = cast(JsonValue, cb_days)
-                    agg["circuit_breaker_count"] = len(cb_days)
 
         # Log aggregated run results — read from summary (single source of truth)
         run_elapsed = time.perf_counter() - run_start_time
@@ -720,43 +751,32 @@ async def _run_backtest_impl(
         total_trade_points = float(_pts_val) if isinstance(_pts_val, (int, float)) else 0.0
 
         # Derive win days from daily_results
-        daily_results = summary.get("daily_results", []) if summary else []
-        if isinstance(daily_results, list):
+        _dr_raw = summary.get("daily_results", []) if summary else []
+        daily_results = _dr_raw if isinstance(_dr_raw, list) else []
+        if daily_results:
             win_days = 0
-            for dr in daily_results:
-                if isinstance(dr, dict):
-                    dr_pnl = dr.get("total_pnl_dollars", 0)
-                    if isinstance(dr_pnl, (int, float)) and dr_pnl > 0:
+            for day_r in daily_results:
+                if isinstance(day_r, dict):
+                    day_pnl = day_r.get("total_pnl_dollars", 0)
+                    if isinstance(day_pnl, (int, float)) and day_pnl > 0:
                         win_days += 1
             win_rate = f"{win_days}/{len(daily_results)}"
         else:
             win_rate = "0/0"
 
-        agg_equity = all_equity_metrics.get("_aggregate")
-        if isinstance(agg_equity, dict):
-            max_profit = agg_equity.get("max_profit", 0)
-            max_dd = agg_equity.get("max_drawdown", 0)
-            profile = run_config.profile_name
-            cb_count = agg_equity.get("circuit_breaker_count", 0)
-            cb_suffix = f" | CB: {cb_count}" if cb_count else ""
-            log_info(
-                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {profile} | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Best Intraday P&L: ${max_profit} | Worst Intraday P&L: ${max_dd}"
-                f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
-            )
-            if run_config.config_settings:
-                log_info(f"{_format_settings_summary(run_config.config_settings)}")
-        else:
-            log_info(
-                f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
-                f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Win days: {win_rate} @@@@@@@@@@@@@@"
-            )
-
-        # Strip final_pnl from stored equity metrics — it must never be used for P&L reporting.
-        # Equity curves provide peak/drawdown only. Trade P&L comes from the trades table.
-        for _key, metrics in all_equity_metrics.items():
-            if isinstance(metrics, dict):
-                metrics.pop("final_pnl", None)
+        _dd_raw = summary.get("max_drawdown") if summary else 0
+        max_dd = float(_dd_raw) if isinstance(_dd_raw, (int, float)) else 0.0
+        _cb_raw = summary.get("circuit_breaker_count") if summary else 0
+        cb_count = int(_cb_raw) if isinstance(_cb_raw, (int, float)) else 0
+        cb_suffix = f" | CB: {cb_count}" if cb_count else ""
+        profile = run_config.profile_name
+        log_info(
+            f"@@@@@@@@@@@@@@ BACKTEST RUN Completed [{bt_id_short}] | {profile} | {len(dates_processed)} day(s) in {run_elapsed:.1f}s "
+            f"| P&L: ${total_trade_pnl:,.2f} / {total_trade_points:+.1f}pts | Worst Intraday P&L: ${max_dd}"
+            f"| Win days: {win_rate}{cb_suffix} @@@@@@@@@@@@@@"
+        )
+        if run_config.config_settings:
+            log_info(f"{_format_settings_summary(run_config.config_settings)}")
 
         # Return results with inline summary stats (computed from cache before flush)
         final: dict[str, JsonValue] = {
@@ -764,7 +784,6 @@ async def _run_backtest_impl(
             "summary": cast(JsonValue, summary),
             "price_coverage": cast(JsonValue, all_price_coverage),
             "context_data": cast(JsonValue, all_context_data) if all_context_data else None,
-            "equity_metrics": cast(JsonValue, all_equity_metrics) if all_equity_metrics else None,
         }
         if backfill_warnings:
             final["backfill_warnings"] = cast(JsonValue, backfill_warnings)
@@ -1081,15 +1100,6 @@ async def _run_single_day_impl(
     has_open_carryover = False
     has_processed_alerts = False
 
-    # Equity curve tracking — computed from trade cache during event loop
-    equity_curve: list[list[float]] = []
-    contract_multiplier = get_contract_multiplier(trade_ticker)
-    # Day bounds for filtering trades (multi-day backtests share one cache)
-    day_start_utc = tz.localize(datetime.combine(backtest_date, dt_time.min)).astimezone(pytz.utc)
-    day_end_utc = tz.localize(
-        datetime.combine(backtest_date + timedelta(days=1), dt_time.min)
-    ).astimezone(pytz.utc)
-
     # Track last processed price timestamp for downsampling
     # Price data may be at 1-second intervals (Databento) but we only need 5-second checks
     last_price_ts: datetime | None = None
@@ -1120,12 +1130,6 @@ async def _run_single_day_impl(
                 has_processed_alerts = True
 
     # Batch trade logging is enabled/disabled in _run_backtest_impl (caller)
-
-    # Equity curve tracking — cached between snapshots, recomputed only on cache changes
-    _eq_last_gen = -1  # Force first computation
-    _eq_realized = 0.0
-    _eq_open_trades: list[TradeRow] = []
-    _eq_day_trades: list[TradeRow] = []
 
     try:
         for event_ts, event_type, event_data in event_stream:
@@ -1197,42 +1201,6 @@ async def _run_single_day_impl(
                     ),
                 )
                 timer.stop("price_event")
-
-                # Capture equity snapshot from trade cache
-                # Uses generation counter to skip recomputation when nothing changed
-                from repositories.trades import _bt_cache, _bt_cache_generation, _bt_exits
-
-                if _bt_cache is not None and backtest_run_id:
-                    if _bt_cache_generation != _eq_last_gen:
-                        # Cache changed — recompute day trades and realized P&L
-                        _eq_last_gen = _bt_cache_generation
-                        _eq_day_trades = [
-                            t
-                            for t in _bt_cache.values()
-                            if str(t.get("backtest_run_id")) == backtest_run_id
-                            and t.get("opened_at") is not None
-                            and day_start_utc <= t["opened_at"] < day_end_utc
-                        ]
-                        _eq_realized = 0.0
-                        _eq_open_trades = []
-                        for t in _eq_day_trades:
-                            if t["status"] == "closed":
-                                _eq_realized += _get_trade_pnl_dollars(t)
-                            else:
-                                for ex in (_bt_exits or {}).get(str(t["id"]), []):
-                                    _eq_realized += (
-                                        float(ex.get("pnl_points") or 0)
-                                        * contract_multiplier
-                                        * ex.get("quantity", 1)
-                                    )
-                                if t["status"] == "open":
-                                    _eq_open_trades.append(t)
-
-                    equity = compute_equity_snapshot(
-                        _eq_open_trades, _eq_realized, price, contract_multiplier
-                    )
-                    equity_curve.append([ts_tz.timestamp() * 1000, equity])
-
                 continue  # Done with price event
 
             # ===================================================================
@@ -1363,40 +1331,6 @@ async def _run_single_day_impl(
                         )
                 timer.stop("eod_safety_net")
 
-            # Final equity snapshot after EOD close — reuse cached values
-            if backtest_run_id:
-                from repositories.trades import _bt_cache, _bt_cache_generation, _bt_exits
-
-                if _bt_cache is not None:
-                    # Refresh if cache changed since last snapshot
-                    if _bt_cache_generation != _eq_last_gen:
-                        _eq_last_gen = _bt_cache_generation
-                        _eq_day_trades = [
-                            t
-                            for t in _bt_cache.values()
-                            if str(t.get("backtest_run_id")) == backtest_run_id
-                            and t.get("opened_at") is not None
-                            and day_start_utc <= t["opened_at"] < day_end_utc
-                        ]
-                        _eq_realized = 0.0
-                        _eq_open_trades = []
-                        for t in _eq_day_trades:
-                            if t["status"] == "closed":
-                                _eq_realized += _get_trade_pnl_dollars(t)
-                            else:
-                                for ex in (_bt_exits or {}).get(str(t["id"]), []):
-                                    _eq_realized += (
-                                        float(ex.get("pnl_points") or 0)
-                                        * contract_multiplier
-                                        * ex.get("quantity", 1)
-                                    )
-                                if t["status"] == "open":
-                                    _eq_open_trades.append(t)
-                    equity = compute_equity_snapshot(
-                        _eq_open_trades, _eq_realized, last_price, contract_multiplier
-                    )
-                    equity_curve.append([eod_dt.timestamp() * 1000, equity])
-
     finally:
         # =======================================================================
         # CLEANUP: Flush and disable batch mode for trade logs
@@ -1504,44 +1438,12 @@ async def _run_single_day_impl(
         breakdown_parts = [f"{reason}: {count}" for reason, count in sorted(exit_breakdown.items())]
         log_info(f"Exits: {' | '.join(breakdown_parts)}")
 
-    # Derive equity metrics from curve
-    equity_metrics: dict[str, JsonValue] = {}
-    if equity_curve:
-        quantity = params.get("quantity", 1)
-        dollar_per_point = contract_multiplier * quantity if contract_multiplier else None
-        raw_metrics = compute_equity_metrics(equity_curve, dollar_per_point=dollar_per_point)
-        equity_metrics = cast(dict[str, JsonValue], raw_metrics)
-        equity_metrics["curve"] = cast(JsonValue, equity_curve)
-
-    # Annotate circuit breaker events
-    if closed_trades:
-        cb_trades = []
-        for t in closed_trades:
-            exits = all_exits.get(t["id"], [])
-            if any(e.get("exit_reason") == "daily_loss_circuit_breaker" for e in exits):
-                cb_trades.append(t)
-
-        if cb_trades:
-            cb_closed_times = [t["closed_at"] for t in cb_trades if t["closed_at"] is not None]
-            earliest_cb = min(cb_closed_times) if cb_closed_times else None
-            cb_pnl = sum(_get_trade_pnl_dollars(t) for t in cb_trades)
-            equity_metrics["circuit_breaker"] = cast(
-                JsonValue,
-                {
-                    "triggered": True,
-                    "triggered_at": earliest_cb.isoformat() if earliest_cb else None,
-                    "trades_closed": len(cb_trades),
-                    "daily_pnl_at_trigger": round(cb_pnl, 2),
-                },
-            )
-
     return {
         "status": "completed",
         "date": date_str,
         "exit_breakdown": cast(JsonValue, exit_breakdown) if exit_breakdown else None,
         "price_coverage": price_coverage if price_coverage else None,
         "context_data": context_data,
-        "equity_metrics": equity_metrics if equity_metrics else None,
     }
 
 

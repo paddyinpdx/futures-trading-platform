@@ -68,6 +68,10 @@ export interface BacktestSummary {
   avg_win_dollars?: number
   avg_loss_dollars?: number
   profit_factor?: number
+  max_drawdown?: number
+  max_drawdown_points?: number | null
+  circuit_breaker_days?: string[]
+  circuit_breaker_count?: number
   exit_breakdown?: Record<string, number>
   source_breakdown?: Record<string, number>
   disqual_breakdown?: DisqualBreakdown
@@ -103,6 +107,7 @@ export interface BacktestSummary {
       date: string
       disqual_count?: number
       max_open?: number
+      circuit_breaker?: CircuitBreakerInfo
       trade_summaries?: Array<{
         alert_source: string
         opened_at: string
@@ -118,20 +123,6 @@ export interface CircuitBreakerInfo {
   triggered_at: string
   trades_closed: number
   daily_pnl_at_trigger: number
-}
-
-export interface EquityDayMetrics {
-  max_profit: number
-  max_profit_ts: number | null
-  max_profit_points?: number | null
-  max_drawdown: number
-  max_drawdown_ts: number | null
-  max_drawdown_points?: number | null
-  curve: [number, number][] // [ts_ms, equity]
-  circuit_breaker?: CircuitBreakerInfo
-  // Aggregate-only fields
-  circuit_breaker_days?: string[]
-  circuit_breaker_count?: number
 }
 
 export interface ContextDataDay {
@@ -156,7 +147,6 @@ export interface BacktestRun {
   error_message: string | null
   results: BacktestResults | null
   data_availability: { price_coverage?: PriceCoverageDay[]; context_data?: ContextDataDay[] } | null
-  equity_metrics: Record<string, EquityDayMetrics> | null
   summary?: BacktestSummary | null
   group_id?: string | null
 }
@@ -254,7 +244,11 @@ export interface BacktestResult {
   avg_win_dollars?: number
   avg_loss_dollars?: number
   profit_factor?: number
+  max_drawdown?: number | null
+  max_drawdown_points?: number | null
   max_drawdown_pct?: number
+  circuit_breaker_count?: number
+  circuit_breaker_days?: string[]
   tag_analysis?: Record<string, { count: number; wins: number; total_pnl: number }>
   source_performance?: Record<
     string,
@@ -324,6 +318,9 @@ export interface BacktestResult {
     >
     exit_breakdown?: Record<string, number>
     source_breakdown?: Record<string, number>
+    max_drawdown?: number | null
+    max_drawdown_points?: number | null
+    circuit_breaker?: CircuitBreakerInfo
     trade_summaries?: Array<{
       alert_source: string
       opened_at: string
@@ -343,5 +340,4 @@ export interface BacktestResult {
   }>
   price_coverage?: Array<PriceCoverageDay>
   context_data?: Array<ContextDataDay>
-  equity_metrics?: Record<string, EquityDayMetrics>
 }

@@ -251,18 +251,11 @@ async def run_backtest(
                 da_parts["context_data"] = cast(JsonValue, [c.model_dump() for c in context_data])
             if da_parts:
                 da_data = da_parts
-            # Persist equity metrics (per-day equity curve + summary)
-            raw_equity = result.get("equity_metrics")
-            em_data: dict[str, JsonValue] | None = (
-                raw_equity if isinstance(raw_equity, dict) else None
-            )
             # Persist summary (daily_results, stats, breakdowns) for instant page loads
             sm_data: dict[str, JsonValue] | None = (
                 raw_summary if isinstance(raw_summary, dict) else None
             )
-            await repos.backtest_runs.complete(
-                run_id, data_availability=da_data, equity_metrics=em_data, summary=sm_data
-            )
+            await repos.backtest_runs.complete(run_id, data_availability=da_data, summary=sm_data)
             status = str(result.get("status", "completed"))
         else:
             error_msg = str(result["error"]) if result["error"] is not None else None
@@ -479,7 +472,7 @@ async def get_backtest_run(
     run_id: str,
     lightweight: bool = Query(
         False,
-        description="Skip large JSONB fields (data_availability, equity_metrics)",
+        description="Skip large JSONB fields (data_availability)",
     ),
     repos: Repositories = Depends(get_repositories),
 ):
@@ -506,7 +499,7 @@ async def get_backtest_run_details(
     run_id: UUID,
     repos: Repositories = Depends(get_repositories),
 ):
-    """Fetch heavy fields (data_availability, equity_metrics) for a backtest run."""
+    """Fetch heavy fields (data_availability) for a backtest run."""
     details = await repos.backtest_runs.get_details(run_id)
     if details is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")

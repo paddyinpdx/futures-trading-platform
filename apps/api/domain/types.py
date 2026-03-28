@@ -981,7 +981,6 @@ class BacktestRunRow(TypedDict, total=False):
     completed_at: Optional[datetime]
     error_message: Optional[str]
     data_availability: Optional[JsonValue]
-    equity_metrics: Optional[JsonValue]
     summary: Optional[JsonValue]
     group_id: Optional[UUID]
 
@@ -1352,11 +1351,7 @@ class TradeStatsDict(TypedDict, total=False):
     source_performance: dict[str, SourcePerformanceDict]
     tag_analysis: dict[str, TagAnalysisDict]
     time_of_day_analysis: dict[str, TimeOfDayAnalysisDict]
-    equity_curve: list[list[float]]
-    max_profit: float
-    max_profit_ts: float | None
     max_drawdown: float
-    max_drawdown_ts: float | None
 
 
 # =============================================================================

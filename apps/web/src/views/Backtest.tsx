@@ -14,7 +14,7 @@ import { useBacktestStore } from '@/stores/useBacktestStore'
 import { BacktestRunPanel } from '@/components/backtest/BacktestRunPanel'
 import { ComparePanel } from '@/components/backtest/ComparePanel'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
-import type { BacktestResult, BacktestSummary, RunSlot } from '@/types/backtest'
+import type { BacktestResult, BacktestSummary, CircuitBreakerInfo, RunSlot } from '@/types/backtest'
 
 // Date helpers
 const getTwoYearsAgo = () => {
@@ -54,6 +54,10 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
     avg_win_dollars: summary.avg_win_dollars,
     avg_loss_dollars: summary.avg_loss_dollars,
     profit_factor: summary.profit_factor,
+    max_drawdown: summary.max_drawdown ?? null,
+    max_drawdown_points: summary.max_drawdown_points ?? null,
+    circuit_breaker_count: summary.circuit_breaker_count,
+    circuit_breaker_days: summary.circuit_breaker_days,
     alerts_processed: 0,
     exit_breakdown: summary.exit_breakdown,
     source_breakdown: summary.source_breakdown,
@@ -68,6 +72,9 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
       points: d.total_points ?? 0,
       disqual_count: d.disqual_count,
       max_open: d.max_open,
+      max_drawdown: d.max_drawdown ?? null,
+      max_drawdown_points: d.max_drawdown_points ?? null,
+      circuit_breaker: d.circuit_breaker,
     })) as BacktestResult['daily_results'],
     date_range: run.date_range_start !== run.date_range_end ? {
       start: run.date_range_start,
@@ -82,10 +89,6 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
   if (run.data_availability?.context_data) {
     results.context_data = run.data_availability.context_data
   }
-  if (run.equity_metrics) {
-    results.equity_metrics = run.equity_metrics as BacktestResult['equity_metrics']
-  }
-
   return results
 }
 
@@ -448,16 +451,13 @@ export function Backtest() {
     store.setResultsTab('run-0')
     setIsRehydrating(false)
 
-    // Lazy-load heavy fields (equity_metrics, data_availability) in background
+    // Lazy-load heavy fields (data_availability) in background
     // Only needed for single runs (group runs already fetched full data above)
     if (!runMeta.group_id) {
       api.getBacktestRunDetails(runMeta.id).then((details) => {
         const { runs } = useBacktestStore.getState()
         if (!runs[0]?.result) return
         const updated = { ...runs[0].result }
-        if (details.equity_metrics) {
-          updated.equity_metrics = details.equity_metrics as BacktestResult['equity_metrics']
-        }
         if (details.data_availability) {
           const da = details.data_availability as { price_coverage?: BacktestResult['price_coverage']; context_data?: BacktestResult['context_data'] }
           if (da.price_coverage) updated.price_coverage = da.price_coverage
@@ -552,6 +552,9 @@ export function Backtest() {
       source_performance: (d.source_performance as BacktestResult['source_performance']) || {},
       time_of_day_analysis: (d.time_of_day_analysis as BacktestResult['time_of_day_analysis']) || {},
       trade_summaries: (d.trade_summaries as Array<{ alert_source: string; opened_at: string; pnl_dollars: number; pnl_points: number }>) || [],
+      max_drawdown: (d.max_drawdown as number) ?? null,
+      max_drawdown_points: (d.max_drawdown_points as number) ?? null,
+      circuit_breaker: d.circuit_breaker as CircuitBreakerInfo | undefined,
     }))
 
     const allTradeSummaries = dailyResults.flatMap((d) => d.trade_summaries || [])
@@ -574,6 +577,10 @@ export function Backtest() {
       daily_results: dailyResults as BacktestResult['daily_results'],
       trade_summaries: allTradeSummaries,
       profit_factor: s.profit_factor as number | undefined,
+      max_drawdown: (s.max_drawdown as number) ?? null,
+      max_drawdown_points: (s.max_drawdown_points as number) ?? null,
+      circuit_breaker_count: s.circuit_breaker_count as number | undefined,
+      circuit_breaker_days: s.circuit_breaker_days as string[] | undefined,
       date_range: dateStart !== dateEnd ? {
         start: dateStart,
         end: dateEnd,
@@ -649,13 +656,10 @@ export function Backtest() {
 
         let results = buildResultFromResponse(data)
 
-        // Fetch equity metrics + data availability via details endpoint
+        // Fetch data availability via details endpoint
         if (data.run_id) {
           try {
             const details = await api.getBacktestRunDetails(data.run_id)
-            if (details.equity_metrics) {
-              results = { ...results, equity_metrics: details.equity_metrics as BacktestResult['equity_metrics'] }
-            }
             if (details.data_availability) {
               const da = details.data_availability as { price_coverage?: BacktestResult['price_coverage']; context_data?: BacktestResult['context_data'] }
               if (da.price_coverage) results = { ...results, price_coverage: da.price_coverage }

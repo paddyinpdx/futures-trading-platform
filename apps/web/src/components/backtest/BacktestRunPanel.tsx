@@ -45,8 +45,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
     if (!result) return null
 
     if (selectedDay === 'all' || !result.daily_results) {
-      const aggregate = result.equity_metrics?.['_aggregate']
-      const aggMaxDrawdown = aggregate?.max_drawdown ?? null
       return {
         alerts: result.alerts_processed,
         trades: result.total_trades,
@@ -63,19 +61,17 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         sourceBreakdown: result.source_breakdown || {},
         disqualBreakdown: result.disqual_breakdown,
         tradeSummaries: result.trade_summaries || [],
-        maxDrawdown: aggMaxDrawdown,
-        maxDrawdownPoints: aggregate?.max_drawdown_points ?? null,
+        maxDrawdown: result.max_drawdown ?? null,
+        maxDrawdownPoints: result.max_drawdown_points ?? null,
         maxDrawdownTs: null as number | null,
-        circuitBreaker: aggregate?.circuit_breaker_count
-          ? { triggered: true, dayCount: aggregate.circuit_breaker_count }
+        circuitBreaker: result.circuit_breaker_count
+          ? { triggered: true, dayCount: result.circuit_breaker_count }
           : null,
       }
     }
 
     const dayResult = result.daily_results.find(d => d.date === selectedDay)
     if (!dayResult) return null
-
-    const dayEquity = result.equity_metrics?.[selectedDay]
 
     return {
       alerts: dayResult.alerts_processed || 0,
@@ -92,15 +88,15 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
       exitBreakdown: dayResult.exit_breakdown || {},
       sourceBreakdown: dayResult.source_breakdown || {},
       tradeSummaries: dayResult.trade_summaries || [],
-      maxDrawdown: dayEquity?.max_drawdown ?? null,
-      maxDrawdownPoints: dayEquity?.max_drawdown_points ?? null,
-      maxDrawdownTs: dayEquity?.max_drawdown_ts ?? null,
-      circuitBreaker: dayEquity?.circuit_breaker?.triggered
+      maxDrawdown: dayResult.max_drawdown ?? null,
+      maxDrawdownPoints: dayResult.max_drawdown_points ?? null,
+      maxDrawdownTs: null as number | null,
+      circuitBreaker: dayResult.circuit_breaker?.triggered
         ? {
             triggered: true,
-            triggeredAt: dayEquity.circuit_breaker.triggered_at,
-            tradesClosed: dayEquity.circuit_breaker.trades_closed,
-            pnlAtTrigger: dayEquity.circuit_breaker.daily_pnl_at_trigger,
+            triggeredAt: dayResult.circuit_breaker.triggered_at,
+            tradesClosed: dayResult.circuit_breaker.trades_closed,
+            pnlAtTrigger: dayResult.circuit_breaker.daily_pnl_at_trigger,
           }
         : null,
     }
@@ -363,8 +359,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         )
 
         const sortedDays = [...result.daily_results].sort((a, b) => {
-          const eqA = result.equity_metrics?.[a.date]
-          const eqB = result.equity_metrics?.[b.date]
           let cmp = 0
           switch (daySortField) {
             case 'date': cmp = a.date.localeCompare(b.date); break
@@ -375,12 +369,12 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
             case 'winRate': cmp = (a.win_rate ?? 0) - (b.win_rate ?? 0); break
             case 'points': cmp = (a.points || 0) - (b.points || 0); break
             case 'pnl': cmp = a.pnl_dollars - b.pnl_dollars; break
-            case 'drawdown': cmp = (eqA?.max_drawdown ?? 0) - (eqB?.max_drawdown ?? 0); break
+            case 'drawdown': cmp = (a.max_drawdown ?? 0) - (b.max_drawdown ?? 0); break
           }
           return daySortAsc ? cmp : -cmp
         })
 
-        const hasEquity = result.daily_results.some(d => result.equity_metrics?.[d.date])
+        const hasDrawdown = result.daily_results.some(d => d.max_drawdown != null && d.max_drawdown < 0)
 
         const coverageByDate: Record<string, number> = {}
         if (result.price_coverage) {
@@ -436,17 +430,16 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
                       <SortHeader field="winRate">Win %</SortHeader>
                       <SortHeader field="points">Points</SortHeader>
                       <SortHeader field="pnl">P&L</SortHeader>
-                      {hasEquity && <SortHeader field="drawdown">Max Drawdown</SortHeader>}
+                      {hasDrawdown && <SortHeader field="drawdown">Max Drawdown</SortHeader>}
                       <th className="p-2 w-10"></th>
                     </tr>
                   </thead>
                   <tbody>
                     {sortedDays.map((day) => {
-                      const dayEquity = result.equity_metrics?.[day.date]
                       const pnl = day.pnl_dollars
                       const be = day.trades - day.wins - day.losses
                       const isSelected = selectedDay === day.date
-                      const hasCB = dayEquity?.circuit_breaker?.triggered
+                      const hasCB = day.circuit_breaker?.triggered
 
                       return (
                         <tr
@@ -472,7 +465,7 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
                               {hasCB && (
                                 <span
                                   className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-500/20 text-red-400"
-                                  title={`Circuit breaker fired at ${new Date(dayEquity!.circuit_breaker!.triggered_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} — closed ${dayEquity!.circuit_breaker!.trades_closed} trades, P&L: $${dayEquity!.circuit_breaker!.daily_pnl_at_trigger}`}
+                                  title={`Circuit breaker fired at ${new Date(day.circuit_breaker!.triggered_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} — closed ${day.circuit_breaker!.trades_closed} trades, P&L: $${day.circuit_breaker!.daily_pnl_at_trigger}`}
                                 >
                                   CB
                                 </span>
@@ -498,10 +491,10 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
                           <td className={`p-2 font-bold ${pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
                             {pnl >= 0 ? '+' : ''}${pnl.toFixed(0)}
                           </td>
-                          {hasEquity && (
+                          {hasDrawdown && (
                             <td className="p-2 text-red-500">
-                              {dayEquity && dayEquity.max_drawdown < 0
-                                ? `${dayEquity.max_drawdown_points != null ? dayEquity.max_drawdown_points.toFixed(1) : '?'} / $${dayEquity.max_drawdown.toFixed(0)}`
+                              {day.max_drawdown != null && day.max_drawdown < 0
+                                ? `${day.max_drawdown_points != null ? day.max_drawdown_points.toFixed(1) : '?'} / $${day.max_drawdown.toFixed(0)}`
                                 : '—'}
                             </td>
                           )}

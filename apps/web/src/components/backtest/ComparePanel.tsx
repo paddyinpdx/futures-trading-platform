@@ -28,7 +28,6 @@ export function ComparePanel({ runs, selectedDay }: ComparePanelProps) {
       if (selectedDay !== 'all' && result.daily_results) {
         const dayResult = result.daily_results.find(d => d.date === selectedDay)
         if (!dayResult) return null
-        const dayEquity = result.equity_metrics?.[selectedDay]
         return {
           trades: dayResult.trades,
           wins: dayResult.wins,
@@ -37,12 +36,11 @@ export function ComparePanel({ runs, selectedDay }: ComparePanelProps) {
           points: dayResult.points || 0,
           pnl: dayResult.pnl_dollars,
           profitFactor: null as number | null,
-          maxDrawdown: dayEquity?.max_drawdown ?? null,
-          maxDrawdownPoints: dayEquity?.max_drawdown_points ?? null,
+          maxDrawdown: dayResult.max_drawdown ?? null,
+          maxDrawdownPoints: dayResult.max_drawdown_points ?? null,
         }
       }
 
-      const aggregate = result.equity_metrics?.['_aggregate']
       return {
         trades: result.total_trades,
         wins: result.wins,
@@ -51,8 +49,8 @@ export function ComparePanel({ runs, selectedDay }: ComparePanelProps) {
         points: result.total_points,
         pnl: result.total_pnl_dollars,
         profitFactor: result.profit_factor ?? null,
-        maxDrawdown: aggregate?.max_drawdown ?? null,
-        maxDrawdownPoints: aggregate?.max_drawdown_points ?? null,
+        maxDrawdown: result.max_drawdown ?? null,
+        maxDrawdownPoints: result.max_drawdown_points ?? null,
       }
     }
 
