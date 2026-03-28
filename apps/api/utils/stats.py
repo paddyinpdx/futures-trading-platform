@@ -5,12 +5,16 @@ These are pure functions with no dependencies - they take data and return comput
 Used by both TradeStatsService and the backtester.
 """
 
+import json
 from datetime import datetime, tzinfo
 from uuid import UUID
 
 from domain.types import (
-    DisqualBreakdownDict,
+    QualificationBreakdownDict,
+    SkipReasonDetail,
+    SkipReasonSourceDetail,
     SourcePerformanceDict,
+    SourceQualBreakdownDict,
     TagAnalysisDict,
     TimeOfDayAnalysisDict,
     TradeExitRow,
@@ -385,41 +389,136 @@ def compute_full_trade_stats(
 _REMOVED_SOURCES = {"FVGMO", "ORB", "HLS"}
 
 
-def compute_disqual_breakdown(
-    qual_entries: list[tuple[str, str | None, str]],
-) -> DisqualBreakdownDict:
-    """Compute disqualified alert breakdown by source, reason, and day.
+def compute_qualification_breakdown(
+    qual_outcomes: list[tuple[str, str, str | None, str]],
+) -> QualificationBreakdownDict:
+    """Compute full qualification funnel from all outcomes (trade, skip, exit_only).
 
     Args:
-        qual_entries: List of (source, skip_reason, date_str) tuples from qual batch snapshot.
+        qual_outcomes: List of (source, action, skip_reason, date_str) tuples
+            from get_full_qual_snapshot().
 
     Returns:
-        Breakdown dict with totals by source, reason, source×reason, and per-day counts.
+        Breakdown dict with total alerts, by_action, by_source (with per-action counts
+        and skip_reasons), by_skip_reason, and per_day totals.
     """
-    by_source: dict[str, int] = {}
-    by_reason: dict[str, int] = {}
-    by_source_and_reason: dict[str, dict[str, int]] = {}
+    by_action: dict[str, int] = {}
+    # Per-source accumulators: [total, trade, skip, exit_only]
+    source_counts: dict[str, list[int]] = {}
+    source_skip_reasons: dict[str, dict[str, int]] = {}
     per_day: dict[str, int] = {}
 
-    for source, skip_reason, date_str in qual_entries:
+    # Skip detail: reason → source → date → count
+    skip_raw: dict[str, dict[str, dict[str, int]]] = {}
+
+    action_idx = {"trade": 1, "skip": 2, "exit_only": 3}
+
+    for source, action, skip_reason, date_str in qual_outcomes:
         if source in _REMOVED_SOURCES:
             continue
-        by_source[source] = by_source.get(source, 0) + 1
-        reason = skip_reason or "unknown"
-        by_reason[reason] = by_reason.get(reason, 0) + 1
-        if source not in by_source_and_reason:
-            by_source_and_reason[source] = {}
-        by_source_and_reason[source][reason] = by_source_and_reason[source].get(reason, 0) + 1
+
+        by_action[action] = by_action.get(action, 0) + 1
+
+        if source not in source_counts:
+            source_counts[source] = [0, 0, 0, 0]  # total, trade, skip, exit_only
+            source_skip_reasons[source] = {}
+        source_counts[source][0] += 1
+        idx = action_idx.get(action)
+        if idx is not None:
+            source_counts[source][idx] += 1
+
+        if action == "skip" and skip_reason:
+            source_skip_reasons[source][skip_reason] = (
+                source_skip_reasons[source].get(skip_reason, 0) + 1
+            )
+            # Build reason → source → date → count
+            if skip_reason not in skip_raw:
+                skip_raw[skip_reason] = {}
+            if source not in skip_raw[skip_reason]:
+                skip_raw[skip_reason][source] = {}
+            skip_raw[skip_reason][source][date_str] = (
+                skip_raw[skip_reason][source].get(date_str, 0) + 1
+            )
+
         if date_str:
             per_day[date_str] = per_day.get(date_str, 0) + 1
 
+    typed_by_source: dict[str, SourceQualBreakdownDict] = {}
+    for src_name, counts in source_counts.items():
+        typed_by_source[src_name] = {
+            "total": counts[0],
+            "trade": counts[1],
+            "skip": counts[2],
+            "exit_only": counts[3],
+            "skip_reasons": source_skip_reasons.get(src_name, {}),
+        }
+
+    # Build skip_detail from skip_raw
+    skip_detail: dict[str, SkipReasonDetail] = {}
+    for reason, sources in skip_raw.items():
+        reason_total = 0
+        by_source: dict[str, SkipReasonSourceDetail] = {}
+        for src, dates in sources.items():
+            src_total = sum(dates.values())
+            reason_total += src_total
+            by_source[src] = {"total": src_total, "dates": dates}
+        skip_detail[reason] = {"total": reason_total, "by_source": by_source}
+
     return {
-        "total_disqualified": len(qual_entries),
-        "by_source": by_source,
-        "by_reason": by_reason,
-        "by_source_and_reason": by_source_and_reason,
+        "total_alerts": len(qual_outcomes),
+        "by_action": by_action,
+        "by_source": typed_by_source,
+        "skip_detail": skip_detail,
         "per_day": per_day,
     }
+
+
+def compute_fvgrev_entry_breakdown(
+    trades: list[TradeRowWithContext],
+) -> dict[str, object] | None:
+    """Compute FVGREV entry type breakdown from trades.
+
+    Extracts fvgrev_retracement_level from exit_settings to categorize
+    FVGREV trades as immediate (no fib), limit (with fib level), or pending.
+
+    Returns None if no FVGREV trades exist.
+    """
+    fvgrev_trades = [t for t in trades if t.get("alert_source") == "FVGREV"]
+    if not fvgrev_trades:
+        return None
+
+    immediate = 0
+    limit_by_level: dict[str, int] = {}
+    pending = 0
+
+    for trade in fvgrev_trades:
+        exit_settings = trade.get("exit_settings")
+        if isinstance(exit_settings, str):
+            exit_settings = json.loads(exit_settings)
+
+        fib_level = (
+            exit_settings.get("fvgrev_retracement_level")
+            if isinstance(exit_settings, dict)
+            else None
+        )
+        status = trade.get("status")
+
+        if fib_level is not None:
+            key = str(fib_level)
+            limit_by_level[key] = limit_by_level.get(key, 0) + 1
+        elif status == "pending":
+            pending += 1
+        else:
+            immediate += 1
+
+    result: dict[str, object] = {
+        "total": len(fvgrev_trades),
+        "immediate": immediate,
+        "limit": limit_by_level,
+    }
+    if pending:
+        result["pending"] = pending
+    return result
 
 
 def compute_max_open_trades(trades: list[TradeRowWithContext]) -> int:

@@ -61,7 +61,8 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
     alerts_processed: 0,
     exit_breakdown: summary.exit_breakdown,
     source_breakdown: summary.source_breakdown,
-    disqual_breakdown: summary.disqual_breakdown,
+    qualification_breakdown: summary.qualification_breakdown,
+    fvgrev_entry_breakdown: summary.fvgrev_entry_breakdown,
     source_performance: summary.source_performance,
     time_of_day_analysis: summary.time_of_day_analysis,
     tag_analysis: summary.tag_analysis,
@@ -359,11 +360,11 @@ export function Backtest() {
   // Handle Excel export download
   const handleExport = useCallback(async (runId: string) => {
     try {
-      const blob = await api.exportBacktest(runId)
+      const { blob, filename } = await api.exportBacktest(runId)
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `backtest_${runId}.xlsx`
+      a.download = filename
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
@@ -570,7 +571,8 @@ export function Backtest() {
       alerts_processed: 0,
       exit_breakdown: (s.exit_breakdown as Record<string, number>) || {},
       source_breakdown: (s.source_breakdown as Record<string, number>) || {},
-      disqual_breakdown: s.disqual_breakdown,
+      qualification_breakdown: s.qualification_breakdown,
+      fvgrev_entry_breakdown: s.fvgrev_entry_breakdown,
       source_performance: (s.source_performance as BacktestResult['source_performance']) || {},
       time_of_day_analysis: (s.time_of_day_analysis as BacktestResult['time_of_day_analysis']) || {},
       tag_analysis: (s.tag_analysis as BacktestResult['tag_analysis']) || {},
@@ -1259,7 +1261,6 @@ export function Backtest() {
                   setActiveTab('dashboard')
                 }}
                 onExport={handleExport}
-                ticker={(configSnapshot?.position as Record<string, unknown>)?.ticker as string | undefined}
               />
             )
           })()}

@@ -14,7 +14,7 @@ from uuid import UUID
 import asyncpg
 import pytz
 from openpyxl import Workbook
-from openpyxl.styles import Font, numbers
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -29,11 +29,80 @@ from domain.types import (
 from utils.instruments import get_contract_multiplier, get_trade_pnl_dollars
 
 
+# Shared styles
+_SZ = 14
+_PRICE_FMT = "#,##0.00"
+_CURRENCY_FMT = "$#,##0.00"
+_DATETIME_FMT = "M/D/YY h:mm AM/PM"
+_DEFAULT_FONT = Font(size=_SZ)
+_BOLD = Font(bold=True, size=_SZ)
+_GREEN_FILL = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
+_RED_FILL = PatternFill(start_color="FCE4EC", end_color="FCE4EC", fill_type="solid")
+_GREEN_FONT = Font(color="2E7D32", size=_SZ)
+_RED_FONT = Font(color="C62828", size=_SZ)
+
+
+# Exit reason color map — consistent across all charts
+_EXIT_COLORS: dict[str, str] = {
+    "stop_loss": "C62828",
+    "daily_loss_circuit_breaker": "B71C1C",
+    "tighter_stop": "E65100",
+    "tp:fallback": "2E7D32",
+    "tp:D8EMA": "1B5E20",
+    "tp:fvg_demand_top": "4CAF50",
+    "tp:fvg_supply_bottom": "66BB6A",
+    "tp:prior_rth_low": "81C784",
+    "tp:prior_rth_high": "A5D6A7",
+    "mac_sma_exit": "FF8F00",
+    "direction_change": "1565C0",
+    "ema_exit": "7B1FA2",
+    "eod_close": "455A64",
+    "max_contracts_reached": "78909C",
+}
+_EXIT_COLOR_DEFAULT = "9E9E9E"
+
+
+def _color_exit_series(chart: object, reasons: list[str]) -> None:
+    """Apply consistent colors to chart series based on exit reason names."""
+    for i, series in enumerate(chart.series):  # type: ignore[attr-defined]
+        reason = reasons[i] if i < len(reasons) else ""
+        series.graphicalProperties.solidFill = _EXIT_COLORS.get(reason, _EXIT_COLOR_DEFAULT)
+
+
+def _widen_chart_col(ws: Worksheet, col: str = "A", width: float = 140) -> None:
+    """Set a column width on chart sheets (Excel width units)."""
+    ws.column_dimensions[col].width = width
+
+
 def _num(val: JsonValue, default: float = 0) -> float:
     """Extract a numeric value from a JsonValue, returning default if not numeric."""
     if isinstance(val, (int, float)):
         return float(val)
     return default
+
+
+def _write_dt(ws: Worksheet, row: int, col: int, dt_val: object, tz: tzinfo) -> None:
+    """Write a datetime value as a naive PT datetime with date-time formatting."""
+    if dt_val is None:
+        ws.cell(row=row, column=col, value="")
+        return
+    from datetime import datetime as dt_cls
+
+    if isinstance(dt_val, dt_cls):
+        # Convert to PT and strip tzinfo (Excel doesn't support tz-aware datetimes)
+        local = dt_val.astimezone(tz)
+        cell = ws.cell(row=row, column=col, value=local.replace(tzinfo=None))
+        cell.number_format = _DATETIME_FMT
+    elif isinstance(dt_val, str) and dt_val:
+        try:
+            parsed = dt_cls.fromisoformat(dt_val)
+            local = parsed.astimezone(tz)
+            cell = ws.cell(row=row, column=col, value=local.replace(tzinfo=None))
+            cell.number_format = _DATETIME_FMT
+        except (ValueError, TypeError):
+            ws.cell(row=row, column=col, value=dt_val)
+    else:
+        ws.cell(row=row, column=col, value="")
 
 
 async def generate_backtest_export(
@@ -64,7 +133,6 @@ async def generate_backtest_export(
     if not run:
         raise ValueError(f"Backtest run {run_id} not found")
 
-    profile_name = run.get("profile_name") or "unknown"
     date_start = run.get("date_range_start")
     date_end = run.get("date_range_end")
     ticker = run.get("ticker", "")
@@ -91,27 +159,43 @@ async def generate_backtest_export(
     # Build workbook
     wb = Workbook()
 
-    # --- Sheet 1: Summary ---
-    ws_summary = wb.active
-    assert ws_summary is not None
-    ws_summary.title = "Summary"
-    _build_summary_sheet(ws_summary, run, summary, all_trades, multiplier)
+    # Set default font size for all sheets
+    wb._named_styles["Normal"].font = _DEFAULT_FONT
 
-    # --- Sheet 2: Trades ---
-    ws_trades = wb.create_sheet("Trades")
-    _build_trades_sheet(ws_trades, all_trades, exits_by_trade, pt, multiplier)
+    # --- Sheet 1: Daily Summary ---
+    ws_daily = wb.active
+    assert ws_daily is not None
+    ws_daily.title = "Daily Summary"
+    _build_daily_sheet(ws_daily, summary, run)
 
     # --- Sheet 3: Alert Qualifications ---
     ws_quals = wb.create_sheet("Alert Qualifications")
     _build_qualifications_sheet(ws_quals, qualifications, pt)
 
-    # --- Sheet 4: Daily Summary ---
-    ws_daily = wb.create_sheet("Daily Summary")
-    _build_daily_sheet(ws_daily, summary)
+    # --- Sheet 3b: Alert Qual Charts (separate sheet so filtering doesn't affect charts) ---
+    _CHART_TAB_COLOR = "1A237E"  # dark blue
+
+    ws_qual_charts = wb.create_sheet("Alert Qual Charts")
+    ws_qual_charts.sheet_properties.tabColor = _CHART_TAB_COLOR
+    _build_qualifications_charts(ws_qual_charts, qualifications)
+
+    # --- Sheet 4: Trades ---
+    ws_trades = wb.create_sheet("Trades")
+    _build_trades_sheet(ws_trades, all_trades, exits_by_trade, pt, multiplier, summary)
+
+    # --- Sheet 4b: Trade Charts ---
+    ws_trade_charts = wb.create_sheet("Trade Charts")
+    ws_trade_charts.sheet_properties.tabColor = _CHART_TAB_COLOR
+    _build_trades_charts(ws_trade_charts, all_trades, exits_by_trade, pt)
 
     # --- Sheet 5: Trade Exits (partial closes) ---
     ws_exits = wb.create_sheet("Trade Exits")
     _build_exits_sheet(ws_exits, all_trades, exits_by_trade, pt, multiplier)
+
+    # --- Sheet 5b: Trade Exit Charts ---
+    ws_exit_charts = wb.create_sheet("Exit Charts")
+    ws_exit_charts.sheet_properties.tabColor = _CHART_TAB_COLOR
+    _build_exits_charts(ws_exit_charts, all_trades, exits_by_trade)
 
     # --- Sheet 6: Config Snapshot ---
     config_snapshot = run.get("config_snapshot")
@@ -135,95 +219,14 @@ async def generate_backtest_export(
     buffer.seek(0)
 
     # Build filename
-    date_range = f"{date_start}_{date_end}" if date_start != date_end else str(date_start)
-    filename = f"backtest_{profile_name}_{date_range}.xlsx"
+    short_id = str(run_id)[:8]
+    total_pts = round(_num(summary.get("total_points", 0))) if summary else 0
+    pts_str = f"+{total_pts}" if total_pts >= 0 else str(total_pts)
+    total_pnl = round(_num(summary.get("total_pnl_dollars", 0))) if summary else 0
+    pnl_str = f"+${total_pnl}" if total_pnl >= 0 else f"-${abs(total_pnl)}"
+    filename = f"backtest_{short_id}_{date_start}_{date_end}_{pts_str}pts_{pnl_str}.xlsx"
 
     return buffer, filename
-
-
-def _build_summary_sheet(
-    ws: Worksheet,
-    run: BacktestRunRow,
-    summary: Mapping[str, JsonValue],
-    trades: list[TradeRowWithContext],
-    multiplier: int,
-) -> None:
-    """Build the Summary sheet with key-value pairs and breakdowns."""
-    bold = Font(bold=True)
-
-    # Key-value summary
-    kv_rows: list[tuple[str, JsonValue]] = [
-        ("Profile", run.get("profile_name", "")),
-        ("Ticker", run.get("ticker", "")),
-        ("Quantity", run.get("quantity", 1)),
-        ("Date Range", f"{run.get('date_range_start')} to {run.get('date_range_end')}"),
-        ("Status", run.get("status", "")),
-        ("", ""),
-        ("Total Trades", summary.get("total_trades", len(trades))),
-        ("Wins", summary.get("wins", 0)),
-        ("Losses", summary.get("losses", 0)),
-        ("Win Rate", f"{summary.get('win_rate', 0):.1f}%"),
-        ("Total P&L ($)", summary.get("total_pnl_dollars", 0)),
-        ("Total Points", summary.get("total_points", 0)),
-        ("Avg Win ($)", summary.get("avg_win_dollars", 0)),
-        ("Avg Loss ($)", summary.get("avg_loss_dollars", 0)),
-        ("Profit Factor", summary.get("profit_factor", 0)),
-    ]
-
-    for row_idx, (label, value) in enumerate(kv_rows, 1):
-        ws.cell(row=row_idx, column=1, value=label).font = bold
-        ws.cell(row=row_idx, column=2, value=value)
-
-    next_row = len(kv_rows) + 2
-
-    # Source breakdown
-    source_breakdown = summary.get("source_breakdown", {})
-    if isinstance(source_breakdown, dict) and source_breakdown:
-        ws.cell(row=next_row, column=1, value="Trade Alert Types").font = bold
-        next_row += 1
-        ws.cell(row=next_row, column=1, value="Source").font = bold
-        ws.cell(row=next_row, column=2, value="Count").font = bold
-        next_row += 1
-        for source, count in sorted(source_breakdown.items()):
-            ws.cell(row=next_row, column=1, value=source)
-            ws.cell(row=next_row, column=2, value=count)
-            next_row += 1
-        next_row += 1
-
-    # Exit breakdown
-    exit_breakdown = summary.get("exit_breakdown", {})
-    if isinstance(exit_breakdown, dict) and exit_breakdown:
-        ws.cell(row=next_row, column=1, value="Exit Breakdown").font = bold
-        next_row += 1
-        ws.cell(row=next_row, column=1, value="Exit Reason").font = bold
-        ws.cell(row=next_row, column=2, value="Count").font = bold
-        next_row += 1
-        for reason, count in sorted(exit_breakdown.items()):
-            ws.cell(row=next_row, column=1, value=reason)
-            ws.cell(row=next_row, column=2, value=count)
-            next_row += 1
-        next_row += 1
-
-    # Disqual breakdown
-    disqual = summary.get("disqual_breakdown", {})
-    if isinstance(disqual, str):
-        disqual = json.loads(disqual)
-    if isinstance(disqual, dict) and _num(disqual.get("total_disqualified", 0)) > 0:
-        ws.cell(row=next_row, column=1, value="Disqualified Alerts").font = bold
-        ws.cell(row=next_row, column=2, value=disqual["total_disqualified"])
-        next_row += 1
-        by_reason = disqual.get("by_reason", {})
-        if isinstance(by_reason, dict):
-            ws.cell(row=next_row, column=1, value="Reason").font = bold
-            ws.cell(row=next_row, column=2, value="Count").font = bold
-            next_row += 1
-            for reason, count in sorted(by_reason.items()):
-                ws.cell(row=next_row, column=1, value=reason)
-                ws.cell(row=next_row, column=2, value=count)
-                next_row += 1
-
-    _auto_column_width(ws)
-    ws.freeze_panes = "A1"
 
 
 def _build_trades_sheet(
@@ -232,13 +235,14 @@ def _build_trades_sheet(
     exits_by_trade: dict[UUID, list[TradeExitRow]],
     pt: tzinfo,
     multiplier: int,
+    summary: Mapping[str, JsonValue] | None = None,
 ) -> None:
     """Build the Trades sheet with one row per trade."""
-    bold = Font(bold=True)
+    bold = _BOLD
 
     headers = [
-        "Date",
-        "Time",
+        "Opened",
+        "Closed",
         "Source",
         "Direction",
         "Ticker",
@@ -248,9 +252,6 @@ def _build_trades_sheet(
         "PnL ($)",
         "Exit Reason",
         "Quantity",
-        "Tags",
-        "Opened At",
-        "Closed At",
     ]
 
     for col, header in enumerate(headers, 1):
@@ -267,41 +268,340 @@ def _build_trades_sheet(
         trade_exits = exits_by_trade.get(trade_id, [])
         exit_reason = trade_exits[0].get("exit_reason", "") if trade_exits else ""
 
-        opened_pt = opened_at.astimezone(pt) if opened_at else None
+        direction = trade.get("direction", "")
+        is_bearish = direction.lower() in ("bearish", "short")
+        dir_font = _RED_FONT if is_bearish else _GREEN_FONT
+        pnl_pts = round(float(trade.get("pnl_points", 0) or 0), 2)
 
-        ws.cell(row=row_idx, column=1, value=opened_pt.strftime("%Y-%m-%d") if opened_pt else "")
-        ws.cell(row=row_idx, column=2, value=opened_pt.strftime("%H:%M:%S") if opened_pt else "")
+        _write_dt(ws, row_idx, 1, opened_at, pt)
+        _write_dt(ws, row_idx, 2, closed_at, pt)
         ws.cell(
             row=row_idx,
             column=3,
             value=trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"),
         )
-        ws.cell(row=row_idx, column=4, value=trade.get("direction", ""))
+        dir_cell = ws.cell(row=row_idx, column=4, value=direction)
+        dir_cell.font = dir_font
         ws.cell(row=row_idx, column=5, value=trade.get("ticker", ""))
-        ws.cell(row=row_idx, column=6, value=float(trade.get("entry_price", 0)))
-        ws.cell(row=row_idx, column=7, value=float(trade.get("exit_price", 0) or 0))
-        ws.cell(row=row_idx, column=8, value=round(float(trade.get("pnl_points", 0) or 0), 2))
+
+        entry_cell = ws.cell(row=row_idx, column=6, value=float(trade.get("entry_price", 0)))
+        entry_cell.number_format = _PRICE_FMT
+        exit_cell = ws.cell(row=row_idx, column=7, value=float(trade.get("exit_price", 0) or 0))
+        exit_cell.number_format = _PRICE_FMT
+
+        pts_cell = ws.cell(row=row_idx, column=8, value=pnl_pts)
+        pts_cell.font = _GREEN_FONT if pnl_pts > 0 else _RED_FONT if pnl_pts < 0 else _DEFAULT_FONT
 
         pnl_cell = ws.cell(row=row_idx, column=9, value=round(pnl_dollars, 2))
-        pnl_cell.number_format = numbers.FORMAT_NUMBER_COMMA_SEPARATED1
+        pnl_cell.number_format = _CURRENCY_FMT
+        pnl_cell.font = (
+            _GREEN_FONT if pnl_dollars > 0 else _RED_FONT if pnl_dollars < 0 else _DEFAULT_FONT
+        )
 
         ws.cell(row=row_idx, column=10, value=exit_reason)
         ws.cell(row=row_idx, column=11, value=trade.get("initial_quantity", 1))
-        ws.cell(row=row_idx, column=12, value=trade.get("tags", ""))
 
-        ws.cell(
-            row=row_idx,
-            column=13,
-            value=opened_at.isoformat() if opened_at else "",
+    _auto_column_width(ws, auto_filter=True)
+    ws.freeze_panes = "A2"
+
+    tbl_col = 13  # column for stats/charts area (right of trade data)
+
+    # --- Headline Stats (yellow background, above charts) ---
+    _ranking_bg = PatternFill(start_color="FFFFCC", end_color="FFFFCC", fill_type="solid")
+
+    if summary:
+        stats_col = tbl_col
+        win_rate_val = _num(summary.get("win_rate", 0)) / 100
+        stats_rows: list[tuple[str, object, str | None]] = [
+            ("Total Trades", summary.get("total_trades", len(trades)), None),
+            ("Wins", summary.get("wins", 0), None),
+            ("Losses", summary.get("losses", 0), None),
+            ("Win Rate", win_rate_val, "0.0%"),
+            ("Total P&L", _num(summary.get("total_pnl_dollars", 0)), _CURRENCY_FMT),
+            ("Total Points", _num(summary.get("total_points", 0)), None),
+            ("Avg Win", _num(summary.get("avg_win_dollars", 0)), _CURRENCY_FMT),
+            ("Avg Loss", _num(summary.get("avg_loss_dollars", 0)), _CURRENCY_FMT),
+            ("Profit Factor", _num(summary.get("profit_factor", 0)), None),
+        ]
+        for i, (label, value, fmt) in enumerate(stats_rows):
+            r = 1 + i
+            lbl_cell = ws.cell(row=r, column=stats_col, value=label)
+            lbl_cell.font = bold
+            lbl_cell.fill = _ranking_bg
+            val_cell = ws.cell(row=r, column=stats_col + 1, value=value)
+            val_cell.fill = _ranking_bg
+            if fmt:
+                val_cell.number_format = fmt
+            # Color P&L values
+            if isinstance(value, (int, float)):
+                if value > 0:
+                    val_cell.font = _GREEN_FONT
+                elif value < 0:
+                    val_cell.font = _RED_FONT
+                else:
+                    val_cell.font = _DEFAULT_FONT
+            else:
+                val_cell.font = _DEFAULT_FONT
+
+        # --- FVGREV Entry Breakdown (right of stats) ---
+        fvgrev_trades = [t for t in trades if t.get("alert_source") == "FVGREV"]
+        immediate = 0
+        limit_618 = 0
+        limit_786 = 0
+        pending = 0
+        for trade in fvgrev_trades:
+            ex_settings = trade.get("exit_settings")
+            if isinstance(ex_settings, str):
+                ex_settings = json.loads(ex_settings)
+            fib = (
+                ex_settings.get("fvgrev_retracement_level")
+                if isinstance(ex_settings, dict)
+                else None
+            )
+            status = trade.get("status")
+            if fib is not None:
+                if abs(float(fib) - 0.618) < 0.01:  # type: ignore[arg-type]
+                    limit_618 += 1
+                elif abs(float(fib) - 0.786) < 0.01:  # type: ignore[arg-type]
+                    limit_786 += 1
+            elif status == "pending":
+                pending += 1
+            else:
+                immediate += 1
+
+        fvg_col = stats_col + 3
+        fvg_rows: list[tuple[str, int]] = [
+            ("FVGREV Total", len(fvgrev_trades)),
+            ("Immediate Entry", immediate),
+            ("Limit @ 0.618", limit_618),
+            ("Limit @ 0.786", limit_786),
+        ]
+        if pending:
+            fvg_rows.append(("Pending", pending))
+
+        for i, (label, count) in enumerate(fvg_rows):
+            r = 1 + i
+            lbl_cell = ws.cell(row=r, column=fvg_col, value=label)
+            lbl_cell.font = bold
+            lbl_cell.fill = _ranking_bg
+            val_cell = ws.cell(row=r, column=fvg_col + 1, value=count)
+            val_cell.fill = _ranking_bg
+            val_cell.font = _DEFAULT_FONT
+
+        # Auto-width all stats + FVGREV columns
+        for ci in range(stats_col, fvg_col + 2):
+            cl = get_column_letter(ci)
+            mx = 0
+            for r in range(1, max(len(stats_rows), len(fvg_rows)) + 1):
+                cv = ws.cell(row=r, column=ci).value
+                if cv is not None:
+                    mx = max(mx, len(str(cv)))
+            cur_w = ws.column_dimensions[cl].width or 0
+            new_w = min(int((mx + 2) * 1.3), 52)
+            if new_w > cur_w:
+                ws.column_dimensions[cl].width = new_w
+
+
+def _build_trades_charts(
+    ws: Worksheet,
+    trades: list[TradeRowWithContext],
+    exits_by_trade: dict[UUID, list[TradeExitRow]],
+    pt: tzinfo,
+) -> None:
+    """Build Trade charts on a separate sheet."""
+    bold = _BOLD
+
+    from collections import defaultdict
+
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.chart.text import RichText
+    from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties
+
+    _cfont = CharacterProperties(sz=1400)
+    _cpp = ParagraphProperties(defRPr=_cfont)
+    _crtp = RichText(p=[Paragraph(pPr=_cpp)])
+
+    def _style_chart(chart: BarChart) -> None:
+        chart.y_axis.majorGridlines = None
+        chart.x_axis.txPr = _crtp
+        chart.x_axis.delete = False
+        chart.x_axis.tickLblPos = "low"
+        chart.y_axis.txPr = _crtp
+        if chart.legend:
+            chart.legend.txPr = _crtp
+
+    # Collect data
+    dir_by_source: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    exit_by_source: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for trade in trades:
+        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+        direction = trade.get("direction", "unknown")
+        dir_by_source[src][direction] += 1
+        for ex in exits_by_trade.get(trade["id"], []):
+            reason = ex.get("exit_reason", "")
+            if reason:
+                exit_by_source[src][reason] += 1
+
+    if not dir_by_source:
+        return
+
+    chart_col = 1
+    tbl_col = 18
+    chart_row = 3
+    tbl_row = 1
+
+    # --- Table + Chart 1: Direction by Source (stacked) ---
+    all_sources = sorted(dir_by_source.keys())
+    all_dirs = sorted({d for dirs in dir_by_source.values() for d in dirs})
+
+    ws.cell(row=tbl_row, column=tbl_col, value="Source").font = bold
+    for j, d in enumerate(all_dirs):
+        ws.cell(row=tbl_row, column=tbl_col + 1 + j, value=d).font = bold
+    tbl_row += 1
+    dir_data_start = tbl_row
+    for src in all_sources:
+        ws.cell(row=tbl_row, column=tbl_col, value=src)
+        for j, d in enumerate(all_dirs):
+            ws.cell(row=tbl_row, column=tbl_col + 1 + j, value=dir_by_source[src].get(d, 0))
+        tbl_row += 1
+    dir_data_end = tbl_row - 1
+
+    c1 = BarChart()
+    c1.type = "col"
+    c1.grouping = "stacked"
+    c1.overlap = 100
+    c1.style = 10
+    c1.title = "Direction by Source"
+    c1.y_axis.title = "Count"
+    data_ref = Reference(
+        ws,
+        min_col=tbl_col + 1,
+        max_col=tbl_col + len(all_dirs),
+        min_row=1,
+        max_row=dir_data_end,
+    )
+    cats_ref = Reference(ws, min_col=tbl_col, min_row=dir_data_start, max_row=dir_data_end)
+    c1.add_data(data_ref, titles_from_data=True)
+    c1.set_categories(cats_ref)
+    c1.width = 28
+    c1.height = 16
+    _style_chart(c1)
+    ws.add_chart(c1, f"{get_column_letter(chart_col)}{chart_row}")
+    chart_row += 35
+    tbl_row += 1
+
+    # --- Table + Chart 2: Points by Source ---
+    pts_by_source: dict[str, float] = defaultdict(float)
+    for trade in trades:
+        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+        pts_by_source[src] += float(trade.get("pnl_points", 0) or 0)
+
+    if pts_by_source:
+        pts_tbl_start = tbl_row
+        ws.cell(row=tbl_row, column=tbl_col, value="Source").font = bold
+        ws.cell(row=tbl_row, column=tbl_col + 1, value="Points").font = bold
+        tbl_row += 1
+        sorted_pts = sorted(pts_by_source.items(), key=lambda x: x[1], reverse=True)
+        for src, pts in sorted_pts:
+            ws.cell(row=tbl_row, column=tbl_col, value=src)
+            c = ws.cell(row=tbl_row, column=tbl_col + 1, value=round(pts, 1))
+            c.font = _GREEN_FONT if pts > 0 else _RED_FONT if pts < 0 else _DEFAULT_FONT
+            tbl_row += 1
+        pts_data_end = tbl_row - 1
+
+        c2 = BarChart()
+        c2.type = "col"
+        c2.style = 10
+        c2.title = "Points by Source"
+        c2.y_axis.title = "Points"
+        data_ref = Reference(ws, min_col=tbl_col + 1, min_row=pts_tbl_start, max_row=pts_data_end)
+        cats_ref = Reference(ws, min_col=tbl_col, min_row=pts_tbl_start + 1, max_row=pts_data_end)
+        c2.add_data(data_ref, titles_from_data=True)
+        c2.set_categories(cats_ref)
+        c2.width = 28
+        c2.height = 16
+        c2.x_axis.delete = False
+        c2.x_axis.tickLblPos = "low"
+        c2.legend = None
+        _style_chart(c2)
+        # Color bars: red base for negatives, override positives to green
+        if c2.series:
+            from openpyxl.chart.series import DataPoint
+
+            c2.series[0].graphicalProperties.solidFill = "C62828"
+            c2.series[0].invertIfNegative = False
+            for i, (_, pts) in enumerate(sorted_pts):
+                if pts > 0:
+                    dp = DataPoint(idx=i)
+                    dp.graphicalProperties.solidFill = "2E7D32"
+                    c2.series[0].data_points.append(dp)
+        ws.add_chart(c2, f"{get_column_letter(chart_col)}{chart_row}")
+        chart_row += 35
+        tbl_row += 1
+
+    # --- Heatmap: P&L by Trade Open Hour × Source ---
+    hour_source_pnl: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for trade in trades:
+        opened_at = trade.get("opened_at")
+        if not opened_at:
+            continue
+        opened_pt = opened_at.astimezone(pt)
+        hour_str = opened_pt.strftime("%H:00")
+        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+        pnl = get_trade_pnl_dollars(trade)
+        hour_source_pnl[hour_str][src] += pnl
+
+    if hour_source_pnl:
+        heat_sources = sorted({s for hrs in hour_source_pnl.values() for s in hrs})
+        heat_hours = sorted(hour_source_pnl.keys())
+        all_vals = [hour_source_pnl[h].get(s, 0) for h in heat_hours for s in heat_sources]
+        max_abs = max(abs(v) for v in all_vals) if all_vals else 1
+        if max_abs == 0:
+            max_abs = 1
+
+        heat_start_row = chart_row
+        title_cell = ws.cell(
+            row=heat_start_row, column=1, value="P&L ($) by Trade Open Hour x Source"
         )
-        ws.cell(
-            row=row_idx,
-            column=14,
-            value=closed_at.isoformat() if closed_at else "",
-        )
+        title_cell.font = Font(size=_SZ, bold=True)
+        heat_start_row += 1
+
+        ws.cell(row=heat_start_row, column=1, value="Hour").font = bold
+        for j, src in enumerate(heat_sources):
+            ws.cell(row=heat_start_row, column=2 + j, value=src).font = bold
+
+        for i, hour in enumerate(heat_hours):
+            ws.cell(row=heat_start_row + 1 + i, column=1, value=hour).font = _DEFAULT_FONT
+            for j, src in enumerate(heat_sources):
+                val = round(hour_source_pnl[hour].get(src, 0), 2)
+                cell = ws.cell(row=heat_start_row + 1 + i, column=2 + j)
+                if val == 0:
+                    cell.value = "—"
+                    cell.font = _DEFAULT_FONT
+                else:
+                    cell.value = val
+                    cell.number_format = _CURRENCY_FMT
+                    intensity = min(abs(val) / max_abs, 1.0)
+                    if val > 0:
+                        r = int(255 - intensity * 120)
+                        g = int(255 - intensity * 40)
+                        b = int(255 - intensity * 120)
+                    else:
+                        r = int(255 - intensity * 3)
+                        g = int(255 - intensity * 140)
+                        b = int(255 - intensity * 120)
+                    hex_color = f"{r:02X}{g:02X}{b:02X}"
+                    cell.fill = PatternFill(
+                        start_color=hex_color, end_color=hex_color, fill_type="solid"
+                    )
+                    cell.font = (
+                        Font(size=_SZ, color="2E7D32")
+                        if val > 0
+                        else Font(size=_SZ, color="C62828")
+                    )
 
     _auto_column_width(ws)
-    ws.freeze_panes = "A2"
+    _widen_chart_col(ws, "F", 75)
 
 
 def _build_qualifications_sheet(
@@ -310,11 +610,10 @@ def _build_qualifications_sheet(
     pt: tzinfo,
 ) -> None:
     """Build the Alert Qualifications sheet."""
-    bold = Font(bold=True)
+    bold = _BOLD
 
     headers = [
-        "Date",
-        "Time",
+        "Timestamp",
         "Source",
         "Ticker",
         "Direction",
@@ -326,9 +625,14 @@ def _build_qualifications_sheet(
     for col, header in enumerate(headers, 1):
         ws.cell(row=1, column=col, value=header).font = bold
 
-    for row_idx, qual in enumerate(qualifications, 2):
+    row_idx = 2
+    for qual in qualifications:
+        # Skip ticker mismatch rows entirely
+        skip_reason = qual.get("trade_skip_reason", "") or ""
+        if skip_reason.startswith("alert_ticker_mismatch"):
+            continue
+
         alert_ts = qual.get("alert_timestamp")
-        alert_pt = alert_ts.astimezone(pt) if alert_ts else None
 
         # Parse action from qualification_details
         details = qual.get("qualification_details")
@@ -336,22 +640,252 @@ def _build_qualifications_sheet(
             details = json.loads(details)
         action = details.get("action", "unknown") if isinstance(details, dict) else "unknown"
 
-        ws.cell(row=row_idx, column=1, value=alert_pt.strftime("%Y-%m-%d") if alert_pt else "")
-        ws.cell(row=row_idx, column=2, value=alert_pt.strftime("%H:%M:%S") if alert_pt else "")
-        ws.cell(row=row_idx, column=3, value=qual.get("source", ""))
-        ws.cell(row=row_idx, column=4, value=qual.get("ticker", ""))
-        ws.cell(row=row_idx, column=5, value=qual.get("direction", ""))
-        ws.cell(row=row_idx, column=6, value=float(qual.get("price", 0) or 0))
-        ws.cell(row=row_idx, column=7, value=action)
-        ws.cell(row=row_idx, column=8, value=qual.get("trade_skip_reason", ""))
+        _write_dt(ws, row_idx, 1, alert_ts, pt)
+        ws.cell(row=row_idx, column=2, value=qual.get("source", ""))
+        ws.cell(row=row_idx, column=3, value=qual.get("ticker", ""))
+        direction = qual.get("direction", "")
+        dir_cell = ws.cell(row=row_idx, column=4, value=direction)
+        if direction.lower() in ("bearish", "short"):
+            dir_cell.font = _RED_FONT
+        elif direction.lower() in ("bullish", "long"):
+            dir_cell.font = _GREEN_FONT
 
-    _auto_column_width(ws)
+        price_cell = ws.cell(row=row_idx, column=5, value=float(qual.get("price", 0) or 0))
+        price_cell.number_format = _PRICE_FMT
+
+        action_cell = ws.cell(row=row_idx, column=6, value=action)
+        if action == "trade":
+            action_cell.font = _GREEN_FONT
+        elif action == "skip":
+            action_cell.font = _RED_FONT
+
+        display_reason = (
+            "outside_allowed_window"
+            if skip_reason.startswith("outside_allowed_window")
+            else skip_reason
+        )
+        ws.cell(row=row_idx, column=7, value=display_reason)
+
+        # Hide outside_allowed_window rows by default
+        if "outside_allowed_window" in skip_reason:
+            ws.row_dimensions[row_idx].hidden = True
+
+        row_idx += 1
+
+    _auto_column_width(ws, auto_filter=True)
     ws.freeze_panes = "A2"
 
 
-def _build_daily_sheet(ws: Worksheet, summary: Mapping[str, JsonValue]) -> None:
+def _build_qualifications_charts(
+    ws: Worksheet,
+    qualifications: list[QualificationExportRow],
+) -> None:
+    """Build Alert Qualification charts on a separate sheet (immune to data filtering)."""
+    bold = _BOLD
+
+    from collections import Counter, defaultdict
+
+    from openpyxl.chart import BarChart, Reference
+    from openpyxl.chart.label import DataLabelList
+    from openpyxl.chart.text import RichText
+    from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties
+
+    _cfont = CharacterProperties(sz=1400)
+    _cpp = ParagraphProperties(defRPr=_cfont)
+    _crtp = RichText(p=[Paragraph(pPr=_cpp)])
+
+    # Collect data (excluding ticker mismatches)
+    actions: list[str] = []
+    sources: list[str] = []
+    skip_reasons: list[str] = []
+    action_by_source: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+
+    for qual in qualifications:
+        sr = qual.get("trade_skip_reason", "") or ""
+        if sr.startswith("alert_ticker_mismatch"):
+            continue
+        details = qual.get("qualification_details")
+        if isinstance(details, str):
+            details = json.loads(details)
+        act = str(details.get("action", "unknown")) if isinstance(details, dict) else "unknown"
+        src = str(qual.get("source", "Unknown"))
+        actions.append(act)
+        sources.append(src)
+        action_by_source[src][act] += 1
+        if sr:
+            skip_reasons.append(sr.split(":")[0].strip())
+
+    if not actions:
+        return
+
+    def _style_chart(chart: BarChart) -> None:
+        chart.dataLabels = DataLabelList()
+        chart.dataLabels.showVal = True
+        chart.dataLabels.showCatName = False
+        chart.dataLabels.showSerName = False
+        chart.dataLabels.showLegendKey = False
+        chart.x_axis.txPr = _crtp
+        chart.y_axis.txPr = _crtp
+        chart.y_axis.majorGridlines = None
+        if chart.legend:
+            chart.legend.txPr = _crtp
+
+    # Vertical layout: charts in col A, data tables to the right
+    chart_col = 1
+    tbl_col = 18
+    chart_row = 3
+    tbl_row = 1
+
+    # --- Table + Chart 1: Alerts by Source ---
+    src_counts = Counter(sources).most_common()
+    ws.cell(row=tbl_row, column=tbl_col, value="Source").font = bold
+    ws.cell(row=tbl_row, column=tbl_col + 1, value="Count").font = bold
+    tbl_row += 1
+    for src, count in src_counts:
+        ws.cell(row=tbl_row, column=tbl_col, value=src)
+        ws.cell(row=tbl_row, column=tbl_col + 1, value=count)
+        tbl_row += 1
+    src_data_end = tbl_row - 1
+
+    c1 = BarChart()
+    c1.type = "col"
+    c1.style = 10
+    c1.title = "Alerts by Source"
+    c1.y_axis.title = "Count"
+    data_ref = Reference(ws, min_col=tbl_col + 1, min_row=1, max_row=src_data_end)
+    cats_ref = Reference(ws, min_col=tbl_col, min_row=2, max_row=src_data_end)
+    c1.add_data(data_ref, titles_from_data=True)
+    c1.set_categories(cats_ref)
+    c1.width = 28
+    c1.height = 16
+    c1.x_axis.delete = False
+    c1.x_axis.tickLblPos = "low"
+    _style_chart(c1)
+    ws.add_chart(c1, f"{get_column_letter(chart_col)}{chart_row}")
+    chart_row += 35
+    tbl_row += 1
+
+    # --- Table + Chart 2: Skip Reasons ---
+    reason_counts = (
+        [(r, c) for r, c in Counter(skip_reasons).most_common() if r != "outside_allowed_window"]
+        if skip_reasons
+        else []
+    )
+    if reason_counts:
+        reason_tbl_start = tbl_row
+        ws.cell(row=tbl_row, column=tbl_col, value="Skip Reason").font = bold
+        ws.cell(row=tbl_row, column=tbl_col + 1, value="Count").font = bold
+        tbl_row += 1
+        for reason, count in reason_counts:
+            ws.cell(row=tbl_row, column=tbl_col, value=reason)
+            ws.cell(row=tbl_row, column=tbl_col + 1, value=count)
+            tbl_row += 1
+        reason_data_end = tbl_row - 1
+
+        c2 = BarChart()
+        c2.type = "col"
+        c2.style = 10
+        c2.title = "Skip Reasons\n(outside_allowed_window not shown)"
+        c2.y_axis.title = "Count"
+        data_ref = Reference(
+            ws, min_col=tbl_col + 1, min_row=reason_tbl_start, max_row=reason_data_end
+        )
+        cats_ref = Reference(
+            ws, min_col=tbl_col, min_row=reason_tbl_start + 1, max_row=reason_data_end
+        )
+        c2.add_data(data_ref, titles_from_data=True)
+        c2.set_categories(cats_ref)
+        c2.width = 28
+        c2.height = 16
+        c2.x_axis.delete = False
+        c2.x_axis.tickLblPos = "low"
+        c2.legend = None
+        _style_chart(c2)
+        ws.add_chart(c2, f"{get_column_letter(chart_col)}{chart_row}")
+        chart_row += 35
+        tbl_row += 1
+
+    # --- Table + Chart 3: Action by Source (stacked) ---
+    all_sources = sorted(action_by_source.keys())
+    active_actions = sorted(
+        {a for acts in action_by_source.values() for a, c in acts.items() if c > 0}
+    )
+    if active_actions:
+        pivot_tbl_start = tbl_row
+        ws.cell(row=tbl_row, column=tbl_col, value="Source").font = bold
+        for j, act in enumerate(active_actions):
+            ws.cell(row=tbl_row, column=tbl_col + 1 + j, value=act).font = bold
+        tbl_row += 1
+        for src in all_sources:
+            ws.cell(row=tbl_row, column=tbl_col, value=src)
+            for j, act in enumerate(active_actions):
+                ws.cell(
+                    row=tbl_row, column=tbl_col + 1 + j, value=action_by_source[src].get(act, 0)
+                )
+            tbl_row += 1
+        pivot_data_end = tbl_row - 1
+
+        c3 = BarChart()
+        c3.type = "col"
+        c3.grouping = "stacked"
+        c3.overlap = 100
+        c3.style = 10
+        c3.title = "Action by Source"
+        c3.y_axis.title = "Count"
+        c3.y_axis.majorGridlines = None
+        data_ref = Reference(
+            ws,
+            min_col=tbl_col + 1,
+            max_col=tbl_col + len(active_actions),
+            min_row=pivot_tbl_start,
+            max_row=pivot_data_end,
+        )
+        cats_ref = Reference(
+            ws, min_col=tbl_col, min_row=pivot_tbl_start + 1, max_row=pivot_data_end
+        )
+        c3.add_data(data_ref, titles_from_data=True)
+        c3.set_categories(cats_ref)
+        c3.width = 28
+        c3.height = 16
+        c3.x_axis.txPr = _crtp
+        c3.x_axis.delete = False
+        c3.x_axis.tickLblPos = "low"
+        c3.y_axis.txPr = _crtp
+        if c3.legend:
+            c3.legend.txPr = _crtp
+        ws.add_chart(c3, f"{get_column_letter(chart_col)}{chart_row}")
+
+    _auto_column_width(ws)
+    _widen_chart_col(ws, "A", 140)
+
+
+def _build_daily_sheet(
+    ws: Worksheet,
+    summary: Mapping[str, JsonValue],
+    run: BacktestRunRow | None = None,
+) -> None:
     """Build the Daily Summary sheet."""
-    bold = Font(bold=True)
+    bold = _BOLD
+
+    # Run metadata at top-right (yellow background)
+    if run:
+        _ranking_bg = PatternFill(start_color="FFFFCC", end_color="FFFFCC", fill_type="solid")
+        meta_col = 17
+        meta_rows: list[tuple[str, object]] = [
+            ("Profile", run.get("profile_name", "")),
+            ("Ticker", run.get("ticker", "")),
+            ("Quantity", run.get("quantity", 1)),
+            ("Date Range", f"{run.get('date_range_start')} to {run.get('date_range_end')}"),
+            ("Status", run.get("status", "")),
+        ]
+        for i, (label, value) in enumerate(meta_rows):
+            r = 1 + i
+            lbl = ws.cell(row=r, column=meta_col, value=label)
+            lbl.font = bold
+            lbl.fill = _ranking_bg
+            val = ws.cell(row=r, column=meta_col + 1, value=value)
+            val.font = _DEFAULT_FONT
+            val.fill = _ranking_bg
 
     daily_results = summary.get("daily_results", [])
     if isinstance(daily_results, str):
@@ -369,6 +903,12 @@ def _build_daily_sheet(ws: Worksheet, summary: Mapping[str, JsonValue]) -> None:
         "Win Rate",
         "Points",
         "P&L ($)",
+        "Max DD (pts)",
+        "Max DD ($)",
+        "CB",
+        "CB Time",
+        "CB Trades Closed",
+        "CB P&L at Trigger",
     ]
 
     for col, header in enumerate(headers, 1):
@@ -388,15 +928,179 @@ def _build_daily_sheet(ws: Worksheet, summary: Mapping[str, JsonValue]) -> None:
         wr_cell = ws.cell(row=row_idx, column=7, value=win_rate / 100 if win_rate else 0)
         wr_cell.number_format = "0%"
 
-        ws.cell(row=row_idx, column=8, value=round(_num(day.get("total_points", 0)), 1))
+        pts_val = round(_num(day.get("total_points", 0)), 1)
+        pts_cell = ws.cell(row=row_idx, column=8, value=pts_val)
+        pts_cell.font = _GREEN_FONT if pts_val > 0 else _RED_FONT if pts_val < 0 else _DEFAULT_FONT
 
-        pnl_cell = ws.cell(
-            row=row_idx, column=9, value=round(_num(day.get("total_pnl_dollars", 0)), 2)
+        pnl_val = round(_num(day.get("total_pnl_dollars", 0)), 2)
+        pnl_cell = ws.cell(row=row_idx, column=9, value=pnl_val)
+        pnl_cell.number_format = _CURRENCY_FMT
+        pnl_cell.font = _GREEN_FONT if pnl_val > 0 else _RED_FONT if pnl_val < 0 else _DEFAULT_FONT
+
+        # Max drawdown
+        dd_pts = day.get("max_drawdown_points")
+        dd_dol = day.get("max_drawdown")
+        dd_pts_val = round(_num(dd_pts), 1) if dd_pts is not None else None
+        dd_pts_cell = ws.cell(
+            row=row_idx,
+            column=10,
+            value=dd_pts_val if dd_pts_val is not None else "",
         )
-        pnl_cell.number_format = numbers.FORMAT_NUMBER_COMMA_SEPARATED1
+        if dd_pts_val is not None and dd_pts_val < 0:
+            dd_pts_cell.font = _RED_FONT
 
-    _auto_column_width(ws)
+        dd_dol_val = round(_num(dd_dol), 2) if dd_dol is not None else None
+        dd_cell = ws.cell(
+            row=row_idx,
+            column=11,
+            value=dd_dol_val if dd_dol_val is not None else "",
+        )
+        if dd_dol_val is not None:
+            dd_cell.number_format = _CURRENCY_FMT
+            if dd_dol_val < 0:
+                dd_cell.font = _RED_FONT
+
+        # Circuit breaker
+        cb = day.get("circuit_breaker")
+        if isinstance(cb, str):
+            cb = json.loads(cb)
+        if isinstance(cb, dict) and cb.get("triggered"):
+            ws.cell(row=row_idx, column=12, value="Yes")
+            cb_time = cb.get("triggered_at", "")
+            if cb_time:
+                from datetime import datetime as dt
+
+                try:
+                    cb_dt = dt.fromisoformat(str(cb_time))
+                    cb_time = cb_dt.astimezone(pytz.timezone(TIMEZONE_PT)).strftime("%H:%M:%S")
+                except (ValueError, TypeError):
+                    pass
+            ws.cell(row=row_idx, column=13, value=cb_time)
+            ws.cell(row=row_idx, column=14, value=cb.get("trades_closed", 0))
+            cb_pnl_cell = ws.cell(
+                row=row_idx,
+                column=15,
+                value=round(_num(cb.get("daily_pnl_at_trigger", 0)), 2),
+            )
+            cb_pnl_cell.number_format = _CURRENCY_FMT
+
+    _auto_column_width(ws, auto_filter=True)
     ws.freeze_panes = "A2"
+
+    # --- Sorted ranking tables: P&L, Points, Win Rate — side by side ---
+    if not daily_results:
+        return
+
+    days_data: list[dict[str, object]] = []
+    for day in daily_results:
+        if not isinstance(day, dict):
+            continue
+        days_data.append(
+            {
+                "date": str(day.get("date", "")),
+                "pnl": round(_num(day.get("total_pnl_dollars", 0)), 2),
+                "points": round(_num(day.get("total_points", 0)), 1),
+                "win_rate": round(_num(day.get("win_rate", 0)), 1),
+            }
+        )
+
+    if not days_data:
+        return
+
+    base_col = 17  # first table starts here, each table is 2 cols + 1 gap
+
+    # --- Table 1: P&L ($) sorted best to worst ---
+    col = base_col
+    pnl_sorted = sorted(days_data, key=lambda d: float(d["pnl"]), reverse=True)  # type: ignore[arg-type]
+    ws.cell(row=1, column=col, value="Date").font = bold
+    ws.cell(row=1, column=col + 1, value="P&L ($)").font = bold
+    for i, d in enumerate(pnl_sorted):
+        ws.cell(row=2 + i, column=col, value=d["date"])
+        val = float(d["pnl"])  # type: ignore[arg-type]
+        c = ws.cell(row=2 + i, column=col + 1, value=val)
+        c.number_format = _CURRENCY_FMT
+        c.font = _GREEN_FONT if val > 0 else _RED_FONT if val < 0 else _DEFAULT_FONT
+    # Total row
+    _top_border = Border(top=Side(style="thin"))
+    pnl_total_row = 2 + len(pnl_sorted)
+    lbl = ws.cell(row=pnl_total_row, column=col, value="Total")
+    lbl.font = bold
+    lbl.alignment = Alignment(horizontal="right")
+    lbl.border = _top_border
+    pnl_total = sum(float(d["pnl"]) for d in pnl_sorted)  # type: ignore[arg-type,misc]
+    tc = ws.cell(row=pnl_total_row, column=col + 1, value=round(pnl_total, 2))
+    tc.number_format = _CURRENCY_FMT
+    tc.font = Font(size=_SZ, bold=True, color="2E7D32" if pnl_total >= 0 else "C62828")
+    tc.border = _top_border
+
+    # --- Table 2: Points sorted best to worst ---
+    col = base_col + 3
+    pts_sorted = sorted(days_data, key=lambda d: float(d["points"]), reverse=True)  # type: ignore[arg-type]
+    ws.cell(row=1, column=col, value="Date").font = bold
+    ws.cell(row=1, column=col + 1, value="Points").font = bold
+    for i, d in enumerate(pts_sorted):
+        ws.cell(row=2 + i, column=col, value=d["date"])
+        val = float(d["points"])  # type: ignore[arg-type]
+        c = ws.cell(row=2 + i, column=col + 1, value=val)
+        c.font = _GREEN_FONT if val > 0 else _RED_FONT if val < 0 else _DEFAULT_FONT
+    # Total row
+    pts_total_row = 2 + len(pts_sorted)
+    lbl = ws.cell(row=pts_total_row, column=col, value="Total")
+    lbl.font = bold
+    lbl.alignment = Alignment(horizontal="right")
+    lbl.border = _top_border
+    pts_total = sum(float(d["points"]) for d in pts_sorted)  # type: ignore[arg-type,misc]
+    tc = ws.cell(row=pts_total_row, column=col + 1, value=round(pts_total, 1))
+    tc.font = Font(size=_SZ, bold=True, color="2E7D32" if pts_total >= 0 else "C62828")
+    tc.border = _top_border
+
+    # --- Table 3: Win Rate sorted best to worst ---
+    col = base_col + 6
+    wr_sorted = sorted(days_data, key=lambda d: float(d["win_rate"]), reverse=True)  # type: ignore[arg-type]
+    ws.cell(row=1, column=col, value="Date").font = bold
+    ws.cell(row=1, column=col + 1, value="Win Rate").font = bold
+    for i, d in enumerate(wr_sorted):
+        ws.cell(row=2 + i, column=col, value=d["date"])
+        wr_val = float(d["win_rate"]) / 100  # type: ignore[arg-type]
+        c = ws.cell(row=2 + i, column=col + 1, value=wr_val)
+        c.number_format = "0%"
+        if wr_val < 0.40:
+            c.font = _RED_FONT
+
+    # Background fill for the ranking area (yellow for data, white for total row)
+    _ranking_bg = PatternFill(start_color="FFFFCC", end_color="FFFFCC", fill_type="solid")
+    _white_bg = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
+    total_row = 2 + len(days_data)
+    last_col = base_col + 7  # 3 tables × (2 data cols) + 2 gap cols = 8 cols total
+    for r in range(1, total_row + 1):
+        bg = _white_bg if r == total_row else _ranking_bg
+        for ci in range(base_col, last_col + 1):
+            cell = ws.cell(row=r, column=ci)
+            cell.fill = bg
+
+    # Auto-width and font for ranking table columns
+    for c_idx in range(base_col, last_col + 1):
+        cl = get_column_letter(c_idx)
+        mx = 0
+        for row_cells in ws.iter_rows(min_col=c_idx, max_col=c_idx):
+            for cell in row_cells:
+                if cell.value is not None:
+                    mx = max(mx, len(str(cell.value)))
+                if cell.font.size is None or cell.font.size == 11:
+                    f = cell.font
+                    cell.font = Font(
+                        size=_SZ,
+                        bold=f.bold,
+                        italic=f.italic,
+                        color=f.color,
+                        underline=f.underline,
+                        strikethrough=f.strike,
+                    )
+        ws.column_dimensions[cl].width = min(int((mx + 2) * 1.3), 52)
+
+    # Narrow the Win Rate value column
+    wr_val_col = get_column_letter(base_col + 7)
+    ws.column_dimensions[wr_val_col].width = 10
 
 
 def _build_exits_sheet(
@@ -407,10 +1111,10 @@ def _build_exits_sheet(
     multiplier: int,
 ) -> None:
     """Build the Trade Exits sheet with one row per exit (partial exit detail)."""
-    bold = Font(bold=True)
+    bold = _BOLD
 
     headers = [
-        "Trade Date",
+        "Opened",
         "Source",
         "Direction",
         "Entry Price",
@@ -420,7 +1124,7 @@ def _build_exits_sheet(
         "Exit Reason",
         "PnL Points",
         "PnL ($)",
-        "Closed At",
+        "Closed",
     ]
 
     for col, header in enumerate(headers, 1):
@@ -434,49 +1138,205 @@ def _build_exits_sheet(
             continue
 
         opened_at = trade.get("opened_at")
-        opened_pt = opened_at.astimezone(pt) if opened_at else None
         entry_price = float(trade.get("entry_price", 0))
         direction = trade.get("direction", "")
 
+        is_bearish = direction.lower() in ("bearish", "short")
+        dir_font = _RED_FONT if is_bearish else _GREEN_FONT
+
         for ex in trade_exits:
-            ws.cell(
-                row=row_idx,
-                column=1,
-                value=opened_pt.strftime("%Y-%m-%d") if opened_pt else "",
-            )
+            _write_dt(ws, row_idx, 1, opened_at, pt)
             ws.cell(
                 row=row_idx,
                 column=2,
                 value=trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"),
             )
-            ws.cell(row=row_idx, column=3, value=direction)
-            ws.cell(row=row_idx, column=4, value=entry_price)
+            dir_cell = ws.cell(row=row_idx, column=3, value=direction)
+            dir_cell.font = dir_font
+
+            entry_c = ws.cell(row=row_idx, column=4, value=entry_price)
+            entry_c.number_format = _PRICE_FMT
             ws.cell(row=row_idx, column=5, value=ex.get("exit_sequence", 0))
             exit_price = float(ex.get("exit_price", 0))
-            ws.cell(row=row_idx, column=6, value=exit_price)
+            exit_c = ws.cell(row=row_idx, column=6, value=exit_price)
+            exit_c.number_format = _PRICE_FMT
             qty = ex.get("quantity", 1)
             ws.cell(row=row_idx, column=7, value=qty)
             ws.cell(row=row_idx, column=8, value=ex.get("exit_reason", ""))
             pnl_pts = float(ex.get("pnl_points", 0))
-            ws.cell(row=row_idx, column=9, value=round(pnl_pts, 2))
+            pts_cell = ws.cell(row=row_idx, column=9, value=round(pnl_pts, 2))
+            pts_cell.font = (
+                _GREEN_FONT if pnl_pts > 0 else _RED_FONT if pnl_pts < 0 else _DEFAULT_FONT
+            )
+
             pnl_dollars = pnl_pts * multiplier * qty
             pnl_cell = ws.cell(row=row_idx, column=10, value=round(pnl_dollars, 2))
-            pnl_cell.number_format = numbers.FORMAT_NUMBER_COMMA_SEPARATED1
-            closed_at = ex.get("closed_at")
-            ws.cell(
-                row=row_idx,
-                column=11,
-                value=closed_at.isoformat() if closed_at else "",
+            pnl_cell.number_format = _CURRENCY_FMT
+            pnl_cell.font = (
+                _GREEN_FONT if pnl_dollars > 0 else _RED_FONT if pnl_dollars < 0 else _DEFAULT_FONT
             )
+
+            _write_dt(ws, row_idx, 11, ex.get("closed_at"), pt)
             row_idx += 1
 
-    _auto_column_width(ws)
+    _auto_column_width(ws, auto_filter=True)
     ws.freeze_panes = "A2"
+
+
+def _build_exits_charts(
+    ws: Worksheet,
+    trades: list[TradeRowWithContext],
+    exits_by_trade: dict[UUID, list[TradeExitRow]],
+) -> None:
+    """Build Trade Exit charts on a separate sheet."""
+    bold = _BOLD
+
+    # Charts — all summary tables in one column block, charts stacked vertically
+    from collections import Counter, defaultdict
+
+    from openpyxl.chart import BarChart, Reference
+
+    exit_reasons: list[str] = []
+    sources: list[str] = []
+    for trade in trades:
+        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+        for ex in exits_by_trade.get(trade["id"], []):
+            reason = ex.get("exit_reason", "")
+            if reason:
+                exit_reasons.append(reason)
+                sources.append(src)
+
+    # Build pivot data (needed by chart 3)
+    pivot: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    if exit_reasons and sources:
+        for trade in trades:
+            src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+            for ex in exits_by_trade.get(trade["id"], []):
+                reason = ex.get("exit_reason", "")
+                if reason:
+                    pivot[src][reason] += 1
+
+    # Vertical layout: charts in col A, data tables to the right
+    chart_col = 1
+    tbl_col = 18
+    chart_row = 3
+    tbl_row = 1
+    from openpyxl.chart.label import DataLabelList
+
+    from openpyxl.chart.text import RichText
+    from openpyxl.drawing.text import CharacterProperties, Paragraph, ParagraphProperties
+
+    _chart_font = CharacterProperties(sz=1400)  # 14pt in hundredths
+    _chart_pp = ParagraphProperties(defRPr=_chart_font)
+    _chart_rtp = RichText(p=[Paragraph(pPr=_chart_pp)])
+
+    from openpyxl.chart.series import DataPoint
+
+    def _style_chart(chart: BarChart) -> None:
+        chart.dataLabels = DataLabelList()
+        chart.dataLabels.showVal = True
+        chart.dataLabels.showCatName = False
+        chart.dataLabels.showSerName = False
+        chart.dataLabels.showLegendKey = False
+        chart.x_axis.txPr = _chart_rtp
+        chart.y_axis.txPr = _chart_rtp
+        chart.y_axis.majorGridlines = None
+        if chart.legend:
+            chart.legend.txPr = _chart_rtp
+
+    # --- Table + Chart 1: Exits by Reason ---
+    if exit_reasons:
+        reason_counts = Counter(exit_reasons).most_common()
+        ws.cell(row=tbl_row, column=tbl_col, value="Exit Reason").font = bold
+        ws.cell(row=tbl_row, column=tbl_col + 1, value="Count").font = bold
+        tbl_row += 1
+        for reason, count in reason_counts:
+            ws.cell(row=tbl_row, column=tbl_col, value=reason)
+            ws.cell(row=tbl_row, column=tbl_col + 1, value=count)
+            tbl_row += 1
+        reason_data_end = tbl_row - 1
+
+        c1 = BarChart()
+        c1.type = "col"
+        c1.style = 10
+        c1.title = "Exits by Reason"
+        c1.y_axis.title = "Count"
+        data_ref = Reference(ws, min_col=tbl_col + 1, min_row=1, max_row=reason_data_end)
+        cats_ref = Reference(ws, min_col=tbl_col, min_row=2, max_row=reason_data_end)
+        c1.add_data(data_ref, titles_from_data=True)
+        c1.set_categories(cats_ref)
+        c1.width = 28
+        c1.height = 16
+        _style_chart(c1)
+        # Color each bar by exit reason — for single-series bar chart,
+        # we need to color individual data points
+        if c1.series:
+            for i, (reason, _) in enumerate(reason_counts):
+                color = _EXIT_COLORS.get(reason, _EXIT_COLOR_DEFAULT)
+                pt = DataPoint(idx=i)
+                pt.graphicalProperties.solidFill = color
+                c1.series[0].data_points.append(pt)
+        ws.add_chart(c1, f"{get_column_letter(chart_col)}{chart_row}")
+        chart_row += 35
+        tbl_row += 1
+
+    # --- Table + Chart 2: Exit Reason by Source (stacked) ---
+    if exit_reasons and sources:
+        all_sources = sorted(pivot.keys())
+        active_reasons = sorted({r for s in all_sources for r, c in pivot[s].items() if c > 0})
+
+        if active_reasons:
+            pivot_tbl_start = tbl_row
+            ws.cell(row=tbl_row, column=tbl_col, value="Source").font = bold
+            for j, reason in enumerate(active_reasons):
+                ws.cell(row=tbl_row, column=tbl_col + 1 + j, value=reason).font = bold
+            tbl_row += 1
+            for src in all_sources:
+                ws.cell(row=tbl_row, column=tbl_col, value=src)
+                for j, reason in enumerate(active_reasons):
+                    ws.cell(row=tbl_row, column=tbl_col + 1 + j, value=pivot[src].get(reason, 0))
+                tbl_row += 1
+            pivot_data_end = tbl_row - 1
+
+            c2 = BarChart()
+            c2.type = "col"
+            c2.grouping = "stacked"
+            c2.overlap = 100
+            c2.style = 10
+            c2.title = "Exit Reason by Source"
+            c2.y_axis.title = "Count"
+            c2.y_axis.majorGridlines = None
+            data_ref = Reference(
+                ws,
+                min_col=tbl_col + 1,
+                max_col=tbl_col + len(active_reasons),
+                min_row=pivot_tbl_start,
+                max_row=pivot_data_end,
+            )
+            cats_ref = Reference(
+                ws, min_col=tbl_col, min_row=pivot_tbl_start + 1, max_row=pivot_data_end
+            )
+            c2.add_data(data_ref, titles_from_data=True)
+            c2.set_categories(cats_ref)
+            c2.width = 28
+            c2.height = 16
+            c2.x_axis.txPr = _chart_rtp
+            c2.x_axis.delete = False
+            c2.x_axis.tickLblPos = "low"
+            c2.y_axis.txPr = _chart_rtp
+            if c2.legend:
+                c2.legend.txPr = _chart_rtp
+            # Apply same colors to stacked series
+            _color_exit_series(c2, active_reasons)
+            ws.add_chart(c2, f"{get_column_letter(chart_col)}{chart_row}")
+
+    _auto_column_width(ws)
+    _widen_chart_col(ws, "A", 140)
 
 
 def _build_config_sheet(ws: Worksheet, config: Mapping[str, JsonValue]) -> None:
     """Build the Config sheet with flattened key-value pairs from config_snapshot."""
-    bold = Font(bold=True)
+    bold = _BOLD
 
     ws.cell(row=1, column=1, value="Setting").font = bold
     ws.cell(row=1, column=2, value="Value").font = bold
@@ -508,7 +1368,7 @@ def _build_data_availability_sheet(
     ws: Worksheet, data_availability: Mapping[str, JsonValue]
 ) -> None:
     """Build the Data Availability sheet with price coverage per day."""
-    bold = Font(bold=True)
+    bold = _BOLD
 
     price_coverage = data_availability.get("price_coverage", [])
     if isinstance(price_coverage, str):
@@ -553,16 +1413,32 @@ def _build_data_availability_sheet(
         ws.cell(row=row_idx, column=7, value=cov.get("minor_gap_count", 0))
         ws.cell(row=row_idx, column=8, value=cov.get("minor_missing_points", 0))
 
-    _auto_column_width(ws)
+    _auto_column_width(ws, auto_filter=True)
     ws.freeze_panes = "A2"
 
 
-def _auto_column_width(ws: Worksheet) -> None:
-    """Auto-size columns based on content width."""
+def _auto_column_width(ws: Worksheet, auto_filter: bool = False) -> None:
+    """Auto-size columns based on content width, optionally add auto-filter.
+
+    Also ensures all cells without an explicit font get the default size.
+    """
     for col_cells in ws.columns:
         max_length = 0
         col_letter = get_column_letter(col_cells[0].column)
         for cell in col_cells:
             if cell.value is not None:
                 max_length = max(max_length, len(str(cell.value)))
-        ws.column_dimensions[col_letter].width = min(max_length + 2, 40)
+            # Ensure all cells get the default font size
+            if cell.font.size is None or cell.font.size == 11:
+                f = cell.font
+                cell.font = Font(
+                    size=_SZ,
+                    bold=f.bold,
+                    italic=f.italic,
+                    color=f.color,
+                    underline=f.underline,
+                    strikethrough=f.strike,
+                )
+        ws.column_dimensions[col_letter].width = min(int((max_length + 2) * 1.3), 52)
+    if auto_filter and ws.dimensions:
+        ws.auto_filter.ref = ws.dimensions

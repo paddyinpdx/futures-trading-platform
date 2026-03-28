@@ -1324,13 +1324,37 @@ class QualificationExportRow(TypedDict):
     qual_created_at: datetime
 
 
-class DisqualBreakdownDict(TypedDict):
-    """Breakdown of disqualified trade alerts by source and reason."""
+class SourceQualBreakdownDict(TypedDict):
+    """Per-source qualification outcome counts."""
 
-    total_disqualified: int
-    by_source: dict[str, int]
-    by_reason: dict[str, int]
-    by_source_and_reason: dict[str, dict[str, int]]
+    total: int
+    trade: int
+    skip: int
+    exit_only: int
+    skip_reasons: dict[str, int]
+
+
+class SkipReasonSourceDetail(TypedDict):
+    """Per-source detail for a single skip reason."""
+
+    total: int
+    dates: dict[str, int]
+
+
+class SkipReasonDetail(TypedDict):
+    """Full detail for a single skip reason: total + per-source with dates."""
+
+    total: int
+    by_source: dict[str, SkipReasonSourceDetail]
+
+
+class QualificationBreakdownDict(TypedDict):
+    """Full qualification funnel breakdown — all outcomes, not just skips."""
+
+    total_alerts: int
+    by_action: dict[str, int]
+    by_source: dict[str, SourceQualBreakdownDict]
+    skip_detail: dict[str, SkipReasonDetail]
     per_day: dict[str, int]
 
 

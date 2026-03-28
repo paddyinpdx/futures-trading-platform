@@ -17,15 +17,19 @@ from uuid import UUID
 # (alert_id, details_json, trace_json, skip_reason, backtest_run_id)
 QualBatchEntry = tuple[UUID, str, str | None, str | None, UUID | None]
 
+# Type alias for full qualification metadata:
+# (source, action, skip_reason, date_str)
+QualMetaEntry = tuple[str, str, str | None, str]
+
 # =============================================================================
 # State
 # =============================================================================
 _qual_batch_enabled: bool = False
 _qual_batch: list[QualBatchEntry] = []
 
-# Parallel metadata: maps alert_id -> (source, date_str) for disqual breakdown stats.
-# Populated by record_alert_meta() called from the alert subscriber during backtest.
-_qual_alert_meta: dict[UUID, tuple[str, str]] | None = None
+# Full qualification outcome tracking — records ALL outcomes (trade, skip, exit_only)
+# not just those in _qual_batch (which excludes action="trade" for FK reasons).
+_qual_outcomes: list[QualMetaEntry] | None = None
 
 
 # =============================================================================
@@ -33,18 +37,18 @@ _qual_alert_meta: dict[UUID, tuple[str, str]] | None = None
 # =============================================================================
 def enable_qual_batch_mode() -> None:
     """Enable qualification batch mode for backtests."""
-    global _qual_batch_enabled, _qual_batch, _qual_alert_meta
+    global _qual_batch_enabled, _qual_batch, _qual_outcomes
     _qual_batch_enabled = True
     _qual_batch = []
-    _qual_alert_meta = {}
+    _qual_outcomes = []
 
 
 def disable_qual_batch_mode() -> None:
     """Disable qualification batch mode and clear pending entries."""
-    global _qual_batch_enabled, _qual_batch, _qual_alert_meta
+    global _qual_batch_enabled, _qual_batch, _qual_outcomes
     _qual_batch_enabled = False
     _qual_batch = []
-    _qual_alert_meta = None
+    _qual_outcomes = None
 
 
 # =============================================================================
@@ -60,35 +64,28 @@ def get_qual_batch_size() -> int:
     return len(_qual_batch)
 
 
-def get_qual_batch_snapshot() -> list[tuple[str, str | None, str]]:
-    """Return disqualified entries as (source, skip_reason, date_str) tuples.
+def get_full_qual_snapshot() -> list[QualMetaEntry]:
+    """Return ALL qualification outcomes as (source, action, skip_reason, date_str) tuples.
 
-    Combines _qual_batch entries with _qual_alert_meta to produce
-    the tuples needed for compute_disqual_breakdown().
+    Unlike get_qual_batch_snapshot() which only has skip/exit_only entries,
+    this includes action="trade" outcomes too — giving the full qualification funnel.
     """
-    if _qual_alert_meta is None:
+    if _qual_outcomes is None:
         return []
-
-    result: list[tuple[str, str | None, str]] = []
-    for alert_id, _details_json, _trace_json, skip_reason, _backtest_run_id in _qual_batch:
-        meta = _qual_alert_meta.get(alert_id)
-        if meta:
-            source, date_str = meta
-            result.append((source, skip_reason, date_str))
-    return result
+    return list(_qual_outcomes)
 
 
 # =============================================================================
 # Mutations
 # =============================================================================
-def record_alert_meta(alert_id: UUID, source: str, date_str: str) -> None:
-    """Record source and date for an alert during backtest batch mode.
+def record_qual_outcome(source: str, action: str, skip_reason: str | None, date_str: str) -> None:
+    """Record the full qualification outcome for an alert.
 
-    Called from the alert subscriber for every alert processed during backtest,
-    so that get_qual_batch_snapshot() can enrich batch entries with source/date.
+    Called from the alert subscriber for EVERY alert processed during backtest
+    (trade, skip, and exit_only), so stats can show the full qualification funnel.
     """
-    if _qual_alert_meta is not None:
-        _qual_alert_meta[alert_id] = (source, date_str)
+    if _qual_outcomes is not None:
+        _qual_outcomes.append((source, action, skip_reason, date_str))
 
 
 def append_to_qual_batch(entry: QualBatchEntry) -> None:

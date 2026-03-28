@@ -3,12 +3,13 @@ import type { Position } from '@/api/types'
 import { ChartsPanel } from '@/components/trading/ChartsPanel'
 import { PositionCard } from '@/components/trading/PositionCard'
 import { StatsGrid } from '@/components/trading/StatsGrid'
-import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
+import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
+import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { AlertTriangle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -290,10 +291,33 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       />
 
       {/* Trade Alert Types + Exit Breakdown */}
-      <TradeBreakdownCard
-        alertTypeCounts={stats?.source_breakdown}
-        exitBreakdown={stats?.exit_breakdown}
-      />
+      {(stats?.source_breakdown && Object.keys(stats.source_breakdown).length > 0) && (
+        <Card>
+          <CardContent className='py-3'>
+            <div className='flex flex-wrap items-center gap-x-6 gap-y-2 text-sm'>
+              {Object.entries(stats.source_breakdown)
+                .sort(([, a], [, b]) => b - a)
+                .map(([source, count]) => (
+                  <span key={source} className={getAlertTypeColor(source)}>
+                    {ALERT_TYPE_MAP[source.toUpperCase()]?.icon ?? '📢'} {source}: {count}
+                  </span>
+                ))}
+              {stats?.exit_breakdown && Object.keys(stats.exit_breakdown).length > 0 && (
+                <>
+                  <span className='text-muted-foreground'>|</span>
+                  {Object.entries(stats.exit_breakdown)
+                    .sort(([, a], [, b]) => b - a)
+                    .map(([reason, count]) => (
+                      <span key={reason} className={getExitReasonColor(reason)}>
+                        {formatExitReason(reason)}: {count}
+                      </span>
+                    ))}
+                </>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Charts Panel */}
       <ChartsPanel

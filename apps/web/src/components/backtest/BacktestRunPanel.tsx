@@ -2,12 +2,8 @@
 import React, { useMemo, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { AlertTriangle, ArrowRight, ArrowUpDown, Database, Download } from 'lucide-react'
 import { StatsGrid } from '@/components/trading/StatsGrid'
-import { TradeBreakdownCard } from '@/components/trading/TradeBreakdownCard'
-import { SourcePerformanceCard } from '@/components/trading/SourcePerformanceCard'
-import { TimeOfDayCard } from '@/components/trading/TimeOfDayCard'
 import { StatusDot } from '@/components/common/ConnectionStatus'
 import { LEVEL_DISPLAY_NAMES } from '@/lib/utils'
 import type { BacktestResult, ContextDataDay } from '@/types/backtest'
@@ -20,25 +16,12 @@ interface BacktestRunPanelProps {
   onDaySelect: (day: string) => void
   onNavigateToDay: (date: string) => void
   onExport: (runId: string) => void
-  ticker?: string
 }
 
-export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateToDay, onExport, ticker }: BacktestRunPanelProps) {
-  // Source filter state for cross-filtering Time of Day by source
-  const [selectedSource, setSelectedSource] = useState<string | null>(null)
-
+export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateToDay, onExport }: BacktestRunPanelProps) {
   // Sort state for daily results table
   const [daySortField, setDaySortField] = useState<DaySortField>('pnl')
   const [daySortAsc, setDaySortAsc] = useState(true)
-
-  // Reset source filter when selectedDay changes
-  const prevSelectedDay = React.useRef(selectedDay)
-  React.useEffect(() => {
-    if (prevSelectedDay.current !== selectedDay) {
-      setSelectedSource(null)
-      prevSelectedDay.current = selectedDay
-    }
-  }, [selectedDay])
 
   // Computed stats based on day selection
   const displayedStats = useMemo(() => {
@@ -46,7 +29,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
 
     if (selectedDay === 'all' || !result.daily_results) {
       return {
-        alerts: result.alerts_processed,
         trades: result.total_trades,
         openCount: result.open_count || 0,
         wins: result.wins,
@@ -54,16 +36,8 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         winRate: result.win_rate,
         points: result.total_points,
         pnl: result.total_pnl_dollars,
-        tagAnalysis: result.tag_analysis || {},
-        sourcePerformance: result.source_performance || {},
-        timeOfDayAnalysis: result.time_of_day_analysis || {},
-        exitBreakdown: result.exit_breakdown || {},
-        sourceBreakdown: result.source_breakdown || {},
-        disqualBreakdown: result.disqual_breakdown,
-        tradeSummaries: result.trade_summaries || [],
         maxDrawdown: result.max_drawdown ?? null,
         maxDrawdownPoints: result.max_drawdown_points ?? null,
-        maxDrawdownTs: null as number | null,
         circuitBreaker: result.circuit_breaker_count
           ? { triggered: true, dayCount: result.circuit_breaker_count }
           : null,
@@ -74,7 +48,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
     if (!dayResult) return null
 
     return {
-      alerts: dayResult.alerts_processed || 0,
       trades: dayResult.trades,
       openCount: dayResult.open_count || 0,
       wins: dayResult.wins,
@@ -82,15 +55,8 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
       winRate: dayResult.win_rate ?? 0,
       points: dayResult.points || 0,
       pnl: dayResult.pnl_dollars,
-      tagAnalysis: dayResult.tag_analysis || {},
-      sourcePerformance: dayResult.source_performance || {},
-      timeOfDayAnalysis: dayResult.time_of_day_analysis || {},
-      exitBreakdown: dayResult.exit_breakdown || {},
-      sourceBreakdown: dayResult.source_breakdown || {},
-      tradeSummaries: dayResult.trade_summaries || [],
       maxDrawdown: dayResult.max_drawdown ?? null,
       maxDrawdownPoints: dayResult.max_drawdown_points ?? null,
-      maxDrawdownTs: null as number | null,
       circuitBreaker: dayResult.circuit_breaker?.triggered
         ? {
             triggered: true,
@@ -101,44 +67,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         : null,
     }
   }, [result, selectedDay])
-
-  // Compute filtered time-of-day stats when a source is selected
-  const filteredTimeOfDay = useMemo(() => {
-    if (!selectedSource || !displayedStats) return null
-
-    const summaries = displayedStats.tradeSummaries.filter(
-      t => t.alert_source === selectedSource
-    )
-    if (summaries.length === 0) return {}
-
-    const byHour: Record<string, { count: number; wins: number; total_pnl: number; total_points: number }> = {}
-    for (const t of summaries) {
-      const d = new Date(t.opened_at)
-      const hour = `${String(d.getHours()).padStart(2, '0')}:00`
-      if (!byHour[hour]) {
-        byHour[hour] = { count: 0, wins: 0, total_pnl: 0, total_points: 0 }
-      }
-      byHour[hour].count += 1
-      if (t.pnl_dollars > 0) byHour[hour].wins += 1
-      byHour[hour].total_pnl += t.pnl_dollars
-      byHour[hour].total_points += t.pnl_points
-    }
-
-    const result_: Record<string, { count: number; wins: number; win_rate: number; total_pnl: number; avg_pnl: number; total_points: number; avg_points: number; by_source?: Record<string, number> }> = {}
-    for (const [hour, s] of Object.entries(byHour)) {
-      result_[hour] = {
-        count: s.count,
-        wins: s.wins,
-        win_rate: s.count > 0 ? Math.round(100 * s.wins / s.count) : 0,
-        total_pnl: Math.round(s.total_pnl * 100) / 100,
-        avg_pnl: s.count > 0 ? Math.round(s.total_pnl / s.count * 100) / 100 : 0,
-        total_points: Math.round(s.total_points * 100) / 100,
-        avg_points: s.count > 0 ? Math.round(s.total_points / s.count * 100) / 100 : 0,
-        by_source: { [selectedSource]: s.count },
-      }
-    }
-    return result_
-  }, [selectedSource, displayedStats])
 
   if (!displayedStats) return null
 
@@ -310,26 +238,16 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         days={selectedDay === 'all' ? result.daily_results?.length : undefined}
       />
 
-      {/* Alert Types + Exit Breakdown */}
-      <TradeBreakdownCard
-        alertTypeCounts={displayedStats.sourceBreakdown}
-        exitBreakdown={displayedStats.exitBreakdown}
-        disqualBreakdown={displayedStats.disqualBreakdown}
-        ticker={ticker}
-      />
-
-      {/* Source Performance + Time of Day */}
-      {Object.keys(displayedStats.sourcePerformance).length > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <SourcePerformanceCard
-            data={displayedStats.sourcePerformance}
-            onSourceSelect={setSelectedSource}
-            selectedSource={selectedSource}
-          />
-          <TimeOfDayCard
-            data={filteredTimeOfDay ?? displayedStats.timeOfDayAnalysis}
-            filterLabel={selectedSource}
-          />
+      {/* Download Excel */}
+      {result.run_id && (
+        <div className="flex justify-center">
+          <Button
+            className="bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+            size="lg"
+            onClick={() => onExport(result.run_id!)}
+          >
+            <Download className="w-4 h-4 mr-2" /> Download Full Analysis (Excel)
+          </Button>
         </div>
       )}
 
@@ -395,26 +313,14 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between">
                 <CardTitle className="text-sm font-medium">Daily Results ({result.daily_results.length} days)</CardTitle>
-                <div className="flex items-center gap-2">
-                  {result.run_id && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs border-blue-500/50 text-blue-400 hover:bg-blue-500/10"
-                      onClick={() => onExport(result.run_id!)}
-                    >
-                      <Download className="w-3.5 h-3.5 mr-1" /> Excel Export
-                    </Button>
-                  )}
-                  <Button
-                    variant={selectedDay === 'all' ? 'default' : 'outline'}
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => onDaySelect('all')}
-                  >
-                    All Days
-                  </Button>
-                </div>
+                <Button
+                  variant={selectedDay === 'all' ? 'default' : 'outline'}
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() => onDaySelect('all')}
+                >
+                  All Days
+                </Button>
               </div>
             </CardHeader>
             <CardContent className="pt-0">
@@ -530,43 +436,6 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
           <ArrowRight className="w-5 h-5 mr-2" />
           Go to Dashboard
         </Button>
-      )}
-
-      {/* Tag Analysis */}
-      {displayedStats.tagAnalysis && Object.keys(displayedStats.tagAnalysis).length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Tag Performance Analysis</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              {Object.entries(displayedStats.tagAnalysis)
-                .sort(([, a], [, b]) => b.total_pnl - a.total_pnl)
-                .map(([tag, stats]) => {
-                  const winRate = stats.count > 0 ? (stats.wins / stats.count) * 100 : 0
-
-                  return (
-                    <div
-                      key={tag}
-                      className="flex items-center justify-between p-3 rounded bg-muted/30 gap-3"
-                    >
-                      <div className="flex-1">
-                        <Badge variant="secondary" className="text-sm font-normal">
-                          {tag}
-                        </Badge>
-                        <div className="text-xs text-muted-foreground mt-1">
-                          {stats.count} trades • {stats.wins}/{stats.count} wins ({winRate.toFixed(0)}%)
-                        </div>
-                      </div>
-                      <div className={`font-bold text-lg ${stats.total_pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-                        {stats.total_pnl >= 0 ? '+' : ''}${stats.total_pnl.toFixed(0)}
-                      </div>
-                    </div>
-                  )
-                })}
-            </div>
-          </CardContent>
-        </Card>
       )}
     </div>
   )

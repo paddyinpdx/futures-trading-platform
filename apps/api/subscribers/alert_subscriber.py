@@ -200,19 +200,20 @@ class AlertQualifierSubscriber:
             (e.g., backtester). Event bus ignores return value.
         """
         from repositories.alerts import AlertRepository
-        from utils.qual_batch import record_alert_meta
+        from utils.qual_batch import record_qual_outcome
 
-        # Record alert metadata for disqual breakdown stats (backtest batch mode)
+        # Compute backtest date for qualification outcome tracking
+        _bt_meta_date: str | None = None
         if event.backtest_run_id:
-            alert_id_meta = (
-                UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
-            )
             pt = pytz.timezone(TIMEZONE_PT)
             if event.time_context and event.time_context.current_time:
-                meta_date = event.time_context.current_time.astimezone(pt).strftime("%Y-%m-%d")
+                _bt_meta_date = event.time_context.current_time.astimezone(pt).strftime("%Y-%m-%d")
             else:
-                meta_date = datetime.now(pt).strftime("%Y-%m-%d")
-            record_alert_meta(alert_id_meta, event.source, meta_date)
+                _bt_meta_date = datetime.now(pt).strftime("%Y-%m-%d")
+
+        def _record_outcome(action: str, skip_reason: str | None = None) -> None:
+            if _bt_meta_date is not None:
+                record_qual_outcome(event.source, action, skip_reason, _bt_meta_date)
 
         db_pool = self.get_db_pool()
         if not db_pool:
@@ -328,6 +329,7 @@ class AlertQualifierSubscriber:
                     reason=reason,
                     result=None,
                 )
+                _record_outcome("skip", reason)
                 return {
                     "action": "disqualified",
                     "reason": reason,
@@ -448,6 +450,7 @@ class AlertQualifierSubscriber:
                                     reason=reason,
                                     result=None,
                                 )
+                                _record_outcome("skip", reason)
                                 return {
                                     "action": "disqualified",
                                     "reason": reason,
@@ -481,6 +484,7 @@ class AlertQualifierSubscriber:
                 exit_only_result,
                 qual_id,
             )
+            _record_outcome("exit_only", rev_exit_only_reason)
             return {
                 "action": "qualified",
                 "qualification_tags": ["rev_exit_only"],
@@ -572,6 +576,7 @@ class AlertQualifierSubscriber:
                             await self._publish_disqualified(
                                 event, reason=mac_block_reason, result=None
                             )
+                            _record_outcome("skip", mac_block_reason)
                             return {
                                 "action": "disqualified",
                                 "reason": mac_block_reason,
@@ -631,6 +636,7 @@ class AlertQualifierSubscriber:
                     alert_id, reason, backtest_run_uuid
                 )
                 await self._publish_disqualified(event, reason=reason, result=None)
+                _record_outcome("skip", reason)
                 return {
                     "action": "disqualified",
                     "reason": reason,
@@ -689,6 +695,7 @@ class AlertQualifierSubscriber:
                             alert_id, reason, backtest_run_uuid
                         )
                         await self._publish_disqualified(event, reason, None)
+                        _record_outcome("skip", reason)
                         return {
                             "action": "disqualified",
                             "reason": reason,
@@ -717,6 +724,7 @@ class AlertQualifierSubscriber:
                         alert_id, reason, backtest_run_uuid
                     )
                     await self._publish_disqualified(event, reason, None)
+                    _record_outcome("skip", reason)
                     return {
                         "action": "disqualified",
                         "reason": reason,
@@ -744,6 +752,7 @@ class AlertQualifierSubscriber:
                     alert_id, skip_result, backtest_run_id=effective_backtest_run_id
                 )
                 await self._publish_qualified(event, [], skip_result, qual_id)
+                _record_outcome("trade")
                 return {
                     "action": "qualified",
                     "qualification_tags": [],
@@ -811,6 +820,7 @@ class AlertQualifierSubscriber:
                     log_reason = skip_reason
                 log_info(f"TradeAlertDisqualifiedEvent: {log_reason} | {event.message}", "🚫")
                 await self._publish_disqualified(event, skip_reason, result)
+                _record_outcome("skip", skip_reason)
                 return {
                     "action": "disqualified",
                     "reason": skip_reason,
@@ -841,6 +851,7 @@ class AlertQualifierSubscriber:
                             alert_id, skip_reason, effective_backtest_run_id
                         )
                         await self._publish_disqualified(event, skip_reason, result)
+                        _record_outcome("skip", skip_reason)
                         return {
                             "action": "disqualified",
                             "reason": skip_reason,
@@ -859,6 +870,7 @@ class AlertQualifierSubscriber:
                     result,
                     trade_alert_qualification_id,
                 )
+                _record_outcome(result.action)
                 return {
                     "action": "qualified",
                     "qualification_tags": qualification_tags,

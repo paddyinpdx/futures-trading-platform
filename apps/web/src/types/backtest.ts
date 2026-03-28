@@ -50,12 +50,37 @@ export interface BacktestResults {
  * Mirrors backend TradeStatsDict (all fields optional since total=False)
  * plus daily_results added by _run_backtest_impl.
  */
-export interface DisqualBreakdown {
-  total_disqualified: number
-  by_source: Record<string, number>
-  by_reason: Record<string, number>
-  by_source_and_reason: Record<string, Record<string, number>>
+export interface SourceQualBreakdown {
+  total: number
+  trade: number
+  skip: number
+  exit_only: number
+  skip_reasons: Record<string, number>
+}
+
+export interface SkipReasonSourceDetail {
+  total: number
+  dates: Record<string, number>
+}
+
+export interface SkipReasonDetail {
+  total: number
+  by_source: Record<string, SkipReasonSourceDetail>
+}
+
+export interface QualificationBreakdown {
+  total_alerts: number
+  by_action: Record<string, number>
+  by_source: Record<string, SourceQualBreakdown>
+  skip_detail: Record<string, SkipReasonDetail>
   per_day: Record<string, number>
+}
+
+export interface FVGRevEntryBreakdown {
+  total: number
+  immediate: number
+  limit: Record<string, number>
+  pending?: number
 }
 
 export interface BacktestSummary {
@@ -74,7 +99,9 @@ export interface BacktestSummary {
   circuit_breaker_count?: number
   exit_breakdown?: Record<string, number>
   source_breakdown?: Record<string, number>
-  disqual_breakdown?: DisqualBreakdown
+
+  qualification_breakdown?: QualificationBreakdown
+  fvgrev_entry_breakdown?: FVGRevEntryBreakdown
   source_performance?: Record<
     string,
     {
@@ -276,7 +303,9 @@ export interface BacktestResult {
       by_source?: Record<string, number>
     }
   >
-  disqual_breakdown?: DisqualBreakdown
+
+  qualification_breakdown?: QualificationBreakdown
+  fvgrev_entry_breakdown?: FVGRevEntryBreakdown
   daily_results?: Array<{
     date: string
     trades: number

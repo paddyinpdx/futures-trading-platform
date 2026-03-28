@@ -776,7 +776,7 @@ class KeryxAPI {
     return this.request(`/backtest/runs/${runId}/cancel`, { method: 'POST' })
   }
 
-  async exportBacktest(runId: string): Promise<Blob> {
+  async exportBacktest(runId: string): Promise<{ blob: Blob; filename: string }> {
     const url = `${this.baseURL}/backtest/runs/${runId}/export`
     const headers: Record<string, string> = {}
     const token = await getAccessToken()
@@ -787,7 +787,11 @@ class KeryxAPI {
     if (!response.ok) {
       throw new Error(`Export failed: HTTP ${response.status}`)
     }
-    return response.blob()
+    const blob = await response.blob()
+    const cd = response.headers.get('Content-Disposition') || ''
+    const match = cd.match(/filename="?([^"]+)"?/)
+    const filename = match?.[1] || `backtest_${runId}.xlsx`
+    return { blob, filename }
   }
 
   // IBKR Executions

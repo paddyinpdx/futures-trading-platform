@@ -572,7 +572,7 @@ async def _run_backtest_impl(
         # ===================================================================
         summary: dict[str, JsonValue] | None = None
         if backtest_run_id:
-            from utils.qual_batch import get_qual_batch_snapshot
+            from utils.qual_batch import get_full_qual_snapshot
             from repositories.trades import TradeRepository, _bt_cache
 
             run_uuid = (
@@ -583,16 +583,16 @@ async def _run_backtest_impl(
             # Get ALL trades for this run from cache (open + closed)
             all_trades = await trade_repo.get_trades_by_run(["open", "closed"], run_uuid)
 
-            # Get disqual breakdown from qual batch snapshot (before flush)
-            disqual_entries = get_qual_batch_snapshot()
-            disqual_breakdown: dict[str, JsonValue] | None = None
+            # Get qualification breakdown from full qual snapshot (before flush)
+            qual_outcomes = get_full_qual_snapshot()
+            qual_breakdown: dict[str, JsonValue] | None = None
             disqual_per_day: dict[str, int] = {}
-            if disqual_entries:
-                from utils.stats import compute_disqual_breakdown
+            if qual_outcomes:
+                from utils.stats import compute_qualification_breakdown
 
-                disqual = compute_disqual_breakdown(disqual_entries)
-                disqual_breakdown = cast(dict[str, JsonValue], disqual)
-                disqual_per_day = disqual.get("per_day", {})
+                qb = compute_qualification_breakdown(qual_outcomes)
+                qual_breakdown = cast(dict[str, JsonValue], qb)
+                disqual_per_day = qb.get("per_day", {})
 
             # Build max_open lookup from all trades (including open) in cache
             from collections import defaultdict
@@ -739,8 +739,15 @@ async def _run_backtest_impl(
                 if cb_days:
                     summary["circuit_breaker_days"] = cast(JsonValue, cb_days)
                     summary["circuit_breaker_count"] = len(cb_days)
-                if disqual_breakdown:
-                    summary["disqual_breakdown"] = cast(JsonValue, disqual_breakdown)
+                if qual_breakdown:
+                    summary["qualification_breakdown"] = cast(JsonValue, qual_breakdown)
+
+                # FVGREV entry type breakdown (immediate vs fib limit)
+                from utils.stats import compute_fvgrev_entry_breakdown
+
+                fvgrev_breakdown = compute_fvgrev_entry_breakdown(all_trades)
+                if fvgrev_breakdown:
+                    summary["fvgrev_entry_breakdown"] = cast(JsonValue, fvgrev_breakdown)
 
         # Log aggregated run results — read from summary (single source of truth)
         run_elapsed = time.perf_counter() - run_start_time
