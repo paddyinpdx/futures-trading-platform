@@ -387,7 +387,7 @@ class TradeMonitoringService:
 
         # Compute 1m SMA from price data
         ticker = trade.get("ticker", "")
-        sma_value = await self._get_sma_level(ticker, "1", period, time_context)
+        sma_value = await self._get_sma_level(ticker, "1m", period, time_context)
         if sma_value is None:
             return None
 
@@ -426,7 +426,7 @@ class TradeMonitoringService:
     ) -> Optional[float]:
         """Compute SMA from price data (1m candles).
 
-        Uses the same price loading and caching infrastructure as _get_ema_level.
+        Computes SMA from price data using cached candle infrastructure.
         """
         from datetime import timedelta
 
@@ -456,16 +456,15 @@ class TradeMonitoringService:
                     return val
             return None
 
-        # Live mode: compute from DB prices (same pattern as _compute_ema_from_db_prices)
+        # Live mode: compute from continuous-frame prices (offset-adjusted)
+        from services.price_fetch_service import get_price_fetch_service
+
+        pfs = get_price_fetch_service()
         today = datetime.now(self.tz).date()
-        all_ticks: list[tuple[datetime, float]] = []
-        for days_ago in range(7, -1, -1):
-            target_date = today - timedelta(days=days_ago)
-            price_rows = await self.repos.prices.get_prices_for_date(
-                ticker, target_date, timezone=str(self.tz)
-            )
-            for row in price_rows:
-                all_ticks.append((row["timestamp"], row["price"]))
+        if pfs:
+            all_ticks = await pfs.get_continuous_prices(ticker, today, str(self.tz), warmup_days=7)
+        else:
+            all_ticks = []
 
         if not all_ticks:
             return None
@@ -483,135 +482,6 @@ class TradeMonitoringService:
                 return val
 
         return None
-
-    # =========================================================================
-    # PRIVATE - Data Fetching
-    # =========================================================================
-
-    async def _get_ema_level(
-        self,
-        ticker: str,
-        timeframe: str,
-        period: int,
-        time_context: Optional[TimeContext] = None,
-    ) -> Optional[float]:
-        """
-        Get current EMA level from database, time context, or computed from prices.
-
-        Priority order:
-        1. Pre-loaded levels (backtest) or DB levels (live) for the ticker
-        2. Compute from price data (backtest: TimeContext.prices, live: DB prices)
-
-        The compute-from-prices fallback enables EMA periods that TradingView
-        doesn't send (e.g., period 5) — it Just Works with any period/timeframe.
-
-        Args:
-            ticker: Ticker symbol (position ticker)
-            timeframe: EMA timeframe (e.g., "5m")
-            period: EMA period (e.g., 8)
-            time_context: For backtesting (provides historical levels and prices)
-
-        Returns:
-            EMA level value or None if not found
-        """
-        level_name = f"{timeframe}{period}EMA"
-
-        # Use time context for backtesting (only if it has levels pre-loaded)
-        # A TimeContext with levels means backtesting; without levels means live trading
-        if time_context and time_context.levels:
-            ema_level = time_context.get_level(ticker, level_name)
-            if ema_level is not None:
-                log_debug(f"EMA check using {ticker} {level_name}: {ema_level}")
-                return ema_level
-
-            # Compute from price data (backtest mode)
-            computed = time_context.get_computed_ema(ticker, timeframe, period)
-            if computed is not None:
-                log_debug(f"EMA check using computed {ticker} {level_name}: {computed:.2f}")
-                return computed
-
-            log_debug(f"No EMA level found for {ticker} {level_name}")
-            return None
-
-        # Live mode - query database
-        level = await self.repos.levels.get_level_by_name(ticker, level_name)
-        if level:
-            ema_level = float(level["price"])
-            log_debug(f"EMA check using {ticker} {level_name}: {ema_level}")
-            return ema_level
-
-        # Compute from today's price data (live mode)
-        computed = await self._compute_ema_from_db_prices(ticker, timeframe, period)
-        if computed is not None:
-            log_debug(f"EMA check using computed {ticker} {level_name}: {computed:.2f}")
-            return computed
-
-        log_debug(f"No EMA level found for {ticker} {level_name}")
-        return None
-
-    async def _compute_ema_from_db_prices(
-        self,
-        ticker: str,
-        timeframe: str,
-        period: int,
-    ) -> Optional[float]:
-        """
-        Compute EMA from recent price data in the database (live mode fallback).
-
-        Loads 7 calendar days of prices (today + 6 prior days) so the EMA
-        is properly seeded rather than starting cold. Results are cached with
-        a TTL matching the candle interval to avoid recomputation on every tick.
-        """
-        from datetime import timedelta
-
-        from utils.indicators import build_candles_from_ticks, compute_ema, parse_timeframe_minutes
-
-        # Check cache first
-        cache_key = (ticker, timeframe, period)
-        now = datetime.now(self.tz)
-        cached = self._ema_cache.get(cache_key)
-        if cached is not None:
-            value, expiry = cached
-            if now < expiry:
-                return value
-
-        today = now.date()
-
-        # Load prices for each of the last 7 calendar days
-        all_ticks: list[tuple[datetime, float]] = []
-        for days_ago in range(7, -1, -1):  # 7 days ago → today, chronological
-            target_date = today - timedelta(days=days_ago)
-            price_rows = await self.repos.prices.get_prices_for_date(
-                ticker, target_date, timezone=str(self.tz)
-            )
-            for row in price_rows:
-                all_ticks.append((row["timestamp"], row["price"]))
-
-        if not all_ticks:
-            return None
-
-        interval_minutes = parse_timeframe_minutes(timeframe)
-        candles = build_candles_from_ticks(all_ticks, interval_minutes)
-
-        if not candles:
-            return None
-
-        closes = [c for _, c in candles]
-        ema_values = compute_ema(closes, period)
-
-        # Return the last computed EMA value
-        result: Optional[float] = None
-        for val in reversed(ema_values):
-            if val is not None:
-                result = val
-                break
-
-        # Cache with TTL = candle interval
-        if result is not None:
-            ttl = timedelta(minutes=interval_minutes)
-            self._ema_cache[cache_key] = (result, now + ttl)
-
-        return result
 
     def _parse_time(self, time_str: str) -> time:
         """Parse time string (HH:MM) to time object."""

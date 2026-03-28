@@ -30,7 +30,7 @@ from routers.trading import router as trading_router
 from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
 from schedulers import announcement_scheduler
-from services.price_service import get_price_service
+from services.price_service import get_ibkr_ingest_service
 from schemas.webhook import TTSAnnounceRequest
 from services.broadcaster import add_websocket, remove_websocket
 from config.loader import load_system_config
@@ -275,15 +275,20 @@ async def get_db_pool():
                     "IBKR not configured (set IBKR_GATEWAY_HOST or broker.gateway_host to enable)"
                 )
 
-            # Initialize PriceService (singleton for unified price operations)
-            from services.price_service import init_price_service
+            # Initialize IBKR price ingestion (polls IBKR, buffers, flushes to DB)
+            from services.price_service import init_ibkr_ingest_service
 
-            ps = init_price_service(
+            ps = init_ibkr_ingest_service(
                 get_db_pool=_get_db_pool,
                 get_ibkr_client=_get_ibkr_client,
             )
 
-            # Create price provider with in-memory latest_prices from PriceService.
+            # Initialize PriceFetchService (frame-aware price reads)
+            from services.price_fetch_service import init_price_fetch_service
+
+            init_price_fetch_service(get_db_pool=_get_db_pool)
+
+            # Create price provider with in-memory latest_prices from ingest service.
             # Checks memory first (updated every 1s), falls back to DB.
             price_provider = DbPriceProvider(db_pool, latest_prices=ps.latest_prices)
             trading_engine.price_provider = price_provider
@@ -549,7 +554,7 @@ async def startup_event():
     )
 
     # Start price polling (always enabled during market hours)
-    asyncio.create_task(get_price_service().start_polling())
+    asyncio.create_task(get_ibkr_ingest_service().start_polling())
 
     # Start alert consumers (Redis Stream consumers)
     # These consume alerts published by the webhook service

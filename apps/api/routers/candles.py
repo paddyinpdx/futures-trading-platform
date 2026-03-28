@@ -12,8 +12,8 @@ from fastapi import APIRouter, Depends, Query
 
 from repositories.candles import CandleRepository
 from schemas.responses import CandlesResponse
+from services.price_fetch_service import get_price_fetch_service
 from utils.dependencies import get_db
-from utils.rollover_offset import get_price_offset_for_date
 
 router = APIRouter(prefix="/candles", tags=["Candles"])
 
@@ -32,7 +32,8 @@ async def get_candles(
     """
     repo = CandleRepository(db)
     rows = await repo.get_candles(ticker, target_date, interval)
-    offset = await get_price_offset_for_date(db, ticker, target_date)
+    pfs = get_price_fetch_service()
+    offset = await pfs.get_price_offset(ticker, target_date) if pfs else 0.0
 
     items = [
         {

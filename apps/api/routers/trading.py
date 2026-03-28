@@ -659,13 +659,14 @@ async def get_closed_trades(
     # Adjust non-backtest trade prices to TV frame for display alignment.
     # Backtest trades are already in TV frame (backtester adjusts at simulation time).
     # Live/paper trades have native contract prices that may need offset.
-    from utils.rollover_offset import get_price_offset_for_date
+    from services.price_fetch_service import get_price_fetch_service
 
+    pfs = get_price_fetch_service()
     _offset_cache: dict[str, float] = {}
 
     async def _get_offset(ticker: str) -> float:
         if ticker not in _offset_cache:
-            _offset_cache[ticker] = await get_price_offset_for_date(repos.db, ticker, target_date)
+            _offset_cache[ticker] = await pfs.get_price_offset(ticker, target_date) if pfs else 0.0
         return _offset_cache[ticker]
 
     all_trade_lists = [closed_trades, ctx.carried_over_raw, ctx.carried_in_from_prior]

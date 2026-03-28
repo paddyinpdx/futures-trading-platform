@@ -1,5 +1,5 @@
 """
-Unit tests for PriceService IBKR integration.
+Unit tests for IBKRPriceIngestPubService IBKR integration.
 
 Tests the IBKR-specific price fetching and polling.
 Mock IBKRClient at the accessor boundary (get_ibkr_client callback).
@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from services.price_service import PRICE_MISSING_RESUBSCRIBE_THRESHOLD, PriceService
+from services.price_service import PRICE_MISSING_RESUBSCRIBE_THRESHOLD, IBKRPriceIngestPubService
 
 
 # =============================================================================
@@ -41,12 +41,12 @@ def mock_db_pool():
 # =============================================================================
 
 
-class TestPriceServiceIBKRPrice:
-    """Tests for PriceService._get_ibkr_price()."""
+class TestIBKRPriceIngestPubServiceIBKRPrice:
+    """Tests for IBKRPriceIngestPubService._get_ibkr_price()."""
 
     def test_get_ibkr_price_reads_from_client(self, mock_ibkr_client):
         """Connected client returns 6050.25 → returns 6050.25."""
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: mock_ibkr_client)
 
         result = svc._get_ibkr_price("MES")
 
@@ -56,7 +56,7 @@ class TestPriceServiceIBKRPrice:
     def test_get_ibkr_price_returns_none_when_disconnected(self, mock_ibkr_client):
         """Client is_connected()=False → returns None without calling get_price."""
         mock_ibkr_client.is_connected.return_value = False
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: mock_ibkr_client)
 
         result = svc._get_ibkr_price("MES")
 
@@ -65,7 +65,7 @@ class TestPriceServiceIBKRPrice:
 
     def test_get_ibkr_price_returns_none_when_no_client(self):
         """get_ibkr_client returns None → returns None."""
-        svc = PriceService(get_ibkr_client=lambda: None)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: None)
 
         result = svc._get_ibkr_price("MES")
 
@@ -77,8 +77,8 @@ class TestPriceServiceIBKRPrice:
 # =============================================================================
 
 
-class TestPriceServicePolling:
-    """Tests for PriceService.start_polling() IBKR integration."""
+class TestIBKRPriceIngestPubServicePolling:
+    """Tests for IBKRPriceIngestPubService.start_polling() IBKR integration."""
 
     @pytest.mark.asyncio
     @patch("services.price_service.is_market_open", return_value=True)
@@ -86,7 +86,7 @@ class TestPriceServicePolling:
         self, _mock_market_hours, mock_ibkr_client
     ):
         """Verify source="IBKR" in on_price_update call."""
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: mock_ibkr_client)
         svc.on_price_update = AsyncMock()
 
         # Run one iteration of the polling loop then cancel
@@ -113,14 +113,14 @@ class TestPriceServicePolling:
 # =============================================================================
 
 
-class TestPriceServiceResubscribe:
-    """Tests for PriceService market data recovery via resubscription."""
+class TestIBKRPriceIngestPubServiceResubscribe:
+    """Tests for IBKRPriceIngestPubService market data recovery via resubscription."""
 
     @pytest.mark.asyncio
     async def test_resubscribe_triggers_after_threshold(self, mock_ibkr_client):
         """After PRICE_MISSING_RESUBSCRIBE_THRESHOLD consecutive nulls, resubscribe is called."""
         mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=True)
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: mock_ibkr_client)
 
         # Simulate consecutive missing prices up to threshold - 1
         for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD - 1):
@@ -137,7 +137,7 @@ class TestPriceServiceResubscribe:
     async def test_resubscribe_resets_counter_after_trigger(self, mock_ibkr_client):
         """After resubscribe triggers, counter resets so next trigger requires full threshold."""
         mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=True)
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: mock_ibkr_client)
 
         # Trigger first resubscribe
         for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD):
@@ -153,7 +153,7 @@ class TestPriceServiceResubscribe:
     async def test_successful_price_resets_missing_counter(self, mock_ibkr_client):
         """A successful price read resets the consecutive missing counter."""
         mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=True)
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: mock_ibkr_client)
 
         # Accumulate some missing counts (but below threshold)
         for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD - 5):
@@ -173,7 +173,7 @@ class TestPriceServiceResubscribe:
         """No resubscribe attempt when IBKR client is disconnected."""
         mock_ibkr_client.is_connected.return_value = False
         mock_ibkr_client.resubscribe_market_data = AsyncMock(return_value=False)
-        svc = PriceService(get_ibkr_client=lambda: mock_ibkr_client)
+        svc = IBKRPriceIngestPubService(get_ibkr_client=lambda: mock_ibkr_client)
 
         for _ in range(PRICE_MISSING_RESUBSCRIBE_THRESHOLD):
             await svc._check_resubscribe("MES")

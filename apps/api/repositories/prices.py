@@ -307,7 +307,7 @@ class PriceRepository(BaseRepository):
         """
         Batch insert prices from mixed tickers using executemany.
 
-        Used by PriceService's flush loop to write buffered prices.
+        Used by IBKRPriceIngestPubService's flush loop to write buffered prices.
 
         Args:
             prices: List of (ticker, price, source, timestamp, volume) tuples
@@ -534,7 +534,7 @@ class PriceRepository(BaseRepository):
     async def upsert_daily_close(self, ticker: str, trading_date: date, close_price: float) -> None:
         """Upsert a daily close price into the daily_closes table.
 
-        Used by PriceService to keep the table current after market close.
+        Used by IBKRPriceIngestPubService to keep the table current after market close.
         """
         await self.execute(
             """

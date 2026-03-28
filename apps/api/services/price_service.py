@@ -1,26 +1,20 @@
 """
-Unified Price Service - Single source of truth for all price operations.
+IBKR Price Ingestion & Publishing Service.
 
-start_polling(): Fetches fresh from IBKR every PRICE_POLLING_INTERVAL_SECONDS
-(no cache/DB fallback). Prices are buffered in memory and batch-written to DB.
+Polls IBKR for live prices, buffers in memory, batch-writes to DB,
+and publishes PriceUpdatedEvents for downstream subscribers (WebSocket,
+trade monitoring, P&L snapshots).
 
-When a price update arrives (from polling or webhook), triggers downstream events:
-- Broadcast to WebSocket clients
-- Trigger trade monitoring
-- Buffer for batch DB write
-
-This service provides identical behavior for live trading and backtesting.
+For reading prices (historical, continuous-frame, etc.), use PriceFetchService.
 """
 
 import asyncio
-from datetime import date, datetime, tzinfo
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Callable, Optional
 
 import pytz
 
-from constants.market import PT_TZ
 from domain.types import (
-    PriceTimestampRow,
     PriceUpdateResultDict,
 )
 
@@ -50,14 +44,14 @@ PRICE_POLLING_TICKERS = ["MES", "MNQ"]
 PRICE_MISSING_RESUBSCRIBE_THRESHOLD = 30
 
 
-class PriceService:
+class IBKRPriceIngestPubService:
     """
-    Unified price service for all price operations.
+    IBKR price ingestion and event publishing.
 
     Provides:
-    - start_polling(): Poll IBKR for live prices
-    - on_price_update(): Handle price update events
-    - get_historical_prices(): Get historical prices for backtesting
+    - start_polling(): Poll IBKR for live prices, buffer, and batch-write to DB
+    - on_price_update(): Publish PriceUpdatedEvent for downstream subscribers
+    - latest_prices: In-memory dict shared with DbPriceProvider for instant lookups
     """
 
     def __init__(
@@ -170,33 +164,6 @@ class PriceService:
             price=price,
             source=source,
         )
-
-    async def get_historical_prices(
-        self,
-        ticker: str,
-        target_date: date,
-    ) -> list[PriceTimestampRow]:
-        """
-        Get historical prices for backtesting.
-
-        Loads from database (primary source for historical data).
-
-        Args:
-            ticker: Ticker symbol (e.g., "SPX")
-            target_date: Date to fetch prices for
-
-        Returns:
-            List of price dicts: [{"timestamp": datetime, "price": float}, ...]
-        """
-        tz = PT_TZ
-
-        prices = await self._get_db_historical_prices(ticker, target_date, tz)
-        if prices:
-            log_debug(f"Loaded {len(prices)} historical prices for {ticker} from DB")
-            return prices
-
-        log_warning(f"No historical prices available for {ticker} on {target_date}")
-        return []
 
     # =========================================================================
     # Batch DB write
@@ -369,43 +336,30 @@ class PriceService:
 
         return ibkr_client.get_volume(ticker)
 
-    async def _get_db_historical_prices(
-        self,
-        ticker: str,
-        target_date: date,
-        tz: tzinfo,
-    ) -> list[PriceTimestampRow]:
-        """Load historical prices from database."""
-        db_pool = self.get_db_pool() if self.get_db_pool is not None else None
-        if not db_pool:
-            return []
-
-        try:
-            price_repo = PriceRepository(db_pool)
-            return await price_repo.get_prices_for_date(ticker, target_date, str(tz))
-        except Exception as e:  # noqa: BLE001 - DB lookup failure
-            log_error(f"DB historical price lookup failed for {ticker}: {e}")
-            return []
-
 
 # Singleton instance
-_price_service: Optional[PriceService] = None
+_ingest_service: Optional[IBKRPriceIngestPubService] = None
 
 
-def get_price_service() -> Optional[PriceService]:
-    """Get global PriceService instance."""
-    return _price_service
+def get_ibkr_ingest_service() -> Optional[IBKRPriceIngestPubService]:
+    """Get global IBKRPriceIngestPubService instance."""
+    return _ingest_service
 
 
-def init_price_service(
+def init_ibkr_ingest_service(
     get_db_pool: Callable[[], "asyncpg.Pool[asyncpg.Record]"],
     get_ibkr_client: Optional[Callable[[], Optional["IBKRClient"]]] = None,
-) -> PriceService:
-    """Initialize global PriceService instance."""
-    global _price_service
-    _price_service = PriceService(
+) -> IBKRPriceIngestPubService:
+    """Initialize global IBKRPriceIngestPubService instance."""
+    global _ingest_service
+    _ingest_service = IBKRPriceIngestPubService(
         get_db_pool=get_db_pool,
         get_ibkr_client=get_ibkr_client,
     )
-    log_info(f"PriceService initialized (interval={PRICE_POLLING_INTERVAL_SECONDS}s)")
-    return _price_service
+    log_info(f"IBKRPriceIngestPubService initialized (interval={PRICE_POLLING_INTERVAL_SECONDS}s)")
+    return _ingest_service
+
+
+# Backward-compat aliases (will be removed after all callers migrate)
+get_price_service = get_ibkr_ingest_service
+init_price_service = init_ibkr_ingest_service

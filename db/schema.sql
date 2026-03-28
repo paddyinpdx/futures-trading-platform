@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 8WawfJsnf60NJmSZShLQN1gF464eOHdKRf47CBHBfjfLJYzG3z50g3VubADQ6Ga
+\restrict PBClMv1mfnBbVpjAA3nMuSqSCA9QLEZuvNwJJ2MiFUxZezYJ3lDoGvjOIjJqPHy
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -112,7 +112,6 @@ CREATE TABLE public.backtest_runs (
     completed_at timestamp with time zone,
     error_message text,
     data_availability jsonb,
-    equity_metrics jsonb,
     summary jsonb,
     group_id uuid,
     CONSTRAINT check_backtest_status CHECK ((status = ANY (ARRAY[('running'::character varying)::text, ('completed'::character varying)::text, ('failed'::character varying)::text, ('cancelled'::character varying)::text])))
@@ -1754,5 +1753,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 8WawfJsnf60NJmSZShLQN1gF464eOHdKRf47CBHBfjfLJYzG3z50g3VubADQ6Ga
+\unrestrict PBClMv1mfnBbVpjAA3nMuSqSCA9QLEZuvNwJJ2MiFUxZezYJ3lDoGvjOIjJqPHy
 

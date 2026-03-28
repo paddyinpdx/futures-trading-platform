@@ -52,8 +52,8 @@ class DbPriceProvider(PriceProvider):
     """
     Price provider backed by in-memory latest prices with DB fallback.
 
-    Checks PriceService's in-memory latest_prices dict first (updated every
-    1s from IBKR polling), falling back to DB only when nothing in memory.
+    Checks IBKRPriceIngestPubService's in-memory latest_prices dict first (updated
+    every 1s from IBKR polling), falling back to DB only when nothing in memory.
     """
 
     def __init__(
@@ -66,7 +66,7 @@ class DbPriceProvider(PriceProvider):
 
         Args:
             db_pool: asyncpg connection pool
-            latest_prices: Shared dict from PriceService, updated every poll tick.
+            latest_prices: Shared dict from IBKRPriceIngestPubService, updated every poll tick.
                            Keys are tickers, values are (price, timestamp) tuples.
         """
         self._db_pool = db_pool

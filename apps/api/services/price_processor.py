@@ -5,7 +5,7 @@ Single entry point for processing price updates from any source (TradingView, IB
 Publishes PriceUpdatedEvent to the event bus. Subscribers handle all downstream
 logic (WebSocket broadcast, trade monitoring, P&L snapshots).
 
-DB writes are handled by PriceService's batch flush loop.
+DB writes are handled by IBKRPriceIngestPubService's batch flush loop.
 """
 
 from datetime import datetime

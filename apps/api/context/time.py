@@ -862,7 +862,7 @@ class TimeContext:
 DAILY_MA_DEFINITIONS: list[tuple[str, int, str, str]] = []
 
 # Intraday MAs: computed from tick data via get_computed_ema/get_computed_sma
-# These don't need injection into levels (used only by _get_ema_level for exit checks)
+# Used by compute_ma_levels_for_date (display) and _get_sma_level (MAC SMA exit)
 INTRADAY_MA_DEFINITIONS: list[tuple[str, str, int, str, str]] = [
     # (name, timeframe, period, indicator_type, display_name)
     ("5m8EMA", "5m", 8, "EMA", "5m 8 EMA"),
@@ -1066,6 +1066,9 @@ _roll_offset_cache: dict[str, list[tuple[date, float]]] = {}
 def invalidate_roll_offset_cache() -> None:
     """Clear the roll offset cache (e.g., after a new rollover is detected)."""
     _roll_offset_cache.clear()
+    from services.price_fetch_service import invalidate_offset_cache
+
+    invalidate_offset_cache()
 
 
 async def load_time_context(
@@ -1080,7 +1083,7 @@ async def load_time_context(
     Uses caching - historical data is immutable, so once loaded for a
     (ticker, date) pair, it's returned from cache on subsequent calls.
 
-    Uses PriceService for price loading (from DB).
+    Loads prices directly from DB via _load_historical_prices_direct.
     All data (prices, levels, zones) uses the same ticker from position.ticker.
 
     Prices from Databento are adjusted for contract rollovers using the
@@ -1115,28 +1118,13 @@ async def load_time_context(
             warmup_price_volumes=cached.warmup_price_volumes,
         )
 
-    from services.price_service import get_price_service
-
-    # Use PriceService if available, otherwise fall back to direct loading
-    price_service = get_price_service()
-
     price_volumes: list[Optional[int]]
     price_contracts: list[str | None]
-    if price_service:
-        # Use unified PriceService (same fallback chain as live trading)
-        price_data = await price_service.get_historical_prices(
-            ticker=ticker,
-            target_date=backtest_date,
-        )
-        prices = [(p["timestamp"], p["price"]) for p in price_data]
-        price_volumes = [p.get("volume") for p in price_data]
-        price_contracts = [p.get("contract_ticker") for p in price_data]
-    else:
-        # Fallback: Direct DB loading (for when PriceService not initialized)
-        prices, price_contracts = await _load_historical_prices_direct(
-            db_pool, ticker, backtest_date, tz
-        )
-        price_volumes = [None] * len(prices)
+
+    prices, price_contracts = await _load_historical_prices_direct(
+        db_pool, ticker, backtest_date, tz
+    )
+    price_volumes = [None] * len(prices)
 
     # Load warmup prices (previous 45 cal days) for EMA seeding (supports 15m 800 EMA)
     # Also loads volume for 2-day VWAP computation
@@ -1298,7 +1286,7 @@ async def _load_historical_prices_direct(
     tz: "pytz.BaseTzInfo",
 ) -> tuple[list[tuple[datetime, float]], list[str | None]]:
     """
-    Load historical prices directly (fallback when PriceService not available).
+    Load historical prices directly from DB.
 
     Prices must be pre-loaded in DB (via IBKR, Databento, or Yahoo).
 
@@ -1469,7 +1457,7 @@ async def _load_daily_closes(
 
     Reads from the pre-computed `daily_closes` table (~200 rows via index scan).
     The table is populated by migration 097 for historical data and kept current
-    by PriceService after market close.
+    by IBKRPriceIngestPubService after market close.
 
     Args:
         db_pool: asyncpg connection pool
@@ -1556,26 +1544,33 @@ async def compute_ma_levels_for_date(
                 }
             )
 
-    # Load intraday prices (target_date + warmup) for intraday MAs
-    warmup_prices, _warmup_vols, _warmup_cts = await _load_warmup_prices(
-        db_pool, ticker, target_date, tz
-    )
-    day_start, day_end = date_to_utc_range(target_date, tz)
-    day_prices_raw = await db_pool.fetch(
-        """
-        SELECT price, created_at as timestamp
-        FROM prices
-        WHERE ticker = $1
-          AND created_at >= $2 AND created_at < $3
-          AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
-        ORDER BY created_at
-        """,
-        ticker,
-        day_start,
-        day_end,
-    )
-    day_prices = [(row["timestamp"], float(row["price"])) for row in day_prices_raw]
-    all_prices = warmup_prices + day_prices if warmup_prices else day_prices
+    # Load intraday prices in continuous frame (warmup + target day)
+    from services.price_fetch_service import get_price_fetch_service
+
+    pfs = get_price_fetch_service()
+    if pfs:
+        all_prices = await pfs.get_continuous_prices(ticker, target_date, tz_str, warmup_days=3)
+    else:
+        # Fallback: raw prices (no offset — only for when service not initialized)
+        warmup_prices, _warmup_vols, _warmup_cts = await _load_warmup_prices(
+            db_pool, ticker, target_date, tz
+        )
+        day_start, day_end = date_to_utc_range(target_date, tz)
+        day_prices_raw = await db_pool.fetch(
+            """
+            SELECT price, created_at as timestamp
+            FROM prices
+            WHERE ticker = $1
+              AND created_at >= $2 AND created_at < $3
+              AND source IN ('IBKR', 'SCHWAB', 'DATABENTO')
+            ORDER BY created_at
+            """,
+            ticker,
+            day_start,
+            day_end,
+        )
+        day_prices = [(row["timestamp"], float(row["price"])) for row in day_prices_raw]
+        all_prices = warmup_prices + day_prices if warmup_prices else day_prices
 
     if all_prices:
         for name, timeframe, period, indicator_type, display_name in INTRADAY_MA_DEFINITIONS:
