@@ -153,10 +153,12 @@ class TradeMonitoringService:
         # DAILY LOSS CIRCUIT BREAKER: Highest priority — close LOSING trades
         # when combined daily P&L (realized + unrealized) exceeds limit.
         # Profitable trades are spared (keep their own exit logic).
-        # Calendar day-based, cross-ticker: includes carryover trades.
+        # Session-based (3PM PT), cross-ticker: includes carryover trades.
         # =================================================================
         if daily_loss_limit is not None:
-            today_start = current_timestamp.replace(hour=0, minute=0, second=0, microsecond=0)
+            from utils.time import session_range_utc, trading_date_for
+
+            today_start, _ = session_range_utc(trading_date_for(current_timestamp))
 
             # Get realized P&L for all trades closed today (including carryover)
             realized_pnl = await self.repos.trades.get_daily_realized_pnl(
@@ -219,15 +221,21 @@ class TradeMonitoringService:
                     )
                 return result
 
-        # Use time_context for all time-based decisions
-        check_time = current_timestamp
-        check_time_of_day = check_time.time()
+        # Use time_context for all time-based decisions — always in PT
+        from utils.time import to_pt
+
+        check_time_pt = to_pt(current_timestamp)
+        check_time_of_day = check_time_pt.time()
 
         # Track if we're past EOD exit time (1 min before market close)
         is_eod = check_time_of_day >= self.eod_exit_time
-        result.is_eod = is_eod
-        # Only close trades at EOD when close_trades_at_end_of_rth is enabled
-        is_eod_close_time = close_trades_at_end_of_rth and is_eod
+        # Friday: always go flat before the weekend
+        from constants.market import FRIDAY_FLAT_TIME
+
+        is_friday_close = check_time_pt.weekday() == 4 and check_time_of_day >= FRIDAY_FLAT_TIME
+        result.is_eod = is_eod or is_friday_close
+        # EOD close requires its own flag; Friday close is independent
+        is_eod_close_time = (close_trades_at_end_of_rth and is_eod) or is_friday_close
         if is_eod_close_time:
             log_debug(f"EOD close time reached ({check_time_of_day}), will close all open trades")
 

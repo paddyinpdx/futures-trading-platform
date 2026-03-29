@@ -252,27 +252,27 @@ class AlertRepository(BaseRepository):
 
     async def get_trade_alerts_for_backtest(
         self,
-        backtest_date: date,
-        tz: pytz.BaseTzInfo,
+        session_start_utc: datetime,
+        session_end_utc: datetime,
         ticker: Optional[str] = None,
     ) -> list[TradeAlertForBacktest]:
         """
-        Get trade alerts for backtesting on a given date.
+        Get trade alerts for backtesting within a session range.
 
         Args:
-            backtest_date: The date to load alerts for
-            tz: Timezone for date comparison
+            session_start_utc: Session start (prev day 15:00 PT as UTC)
+            session_end_utc: Session end (trading date 15:00 PT as UTC)
             ticker: If set, only load alerts for this ticker
 
         Returns:
             List of trade alert dicts with stored confidence if available
         """
         conditions = [
-            "DATE(a.created_at AT TIME ZONE $1) = $2",
+            "a.created_at >= $1 AND a.created_at < $2",
             "a.direction IS NOT NULL",
             "a.replaced_by_backfill_id IS NULL",
         ]
-        params: list[object] = [str(tz), backtest_date]
+        params: list[object] = [session_start_utc, session_end_utc]
         if ticker:
             params.append(ticker)
             conditions.append(f"a.ticker = ${len(params)}")

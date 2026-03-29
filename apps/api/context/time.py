@@ -30,6 +30,7 @@ from domain.types import (
     TimeContextZoneDict,
 )
 from constants.market import date_to_utc_range
+from utils.time import session_range_utc
 from utils.logger import log_debug
 
 if TYPE_CHECKING:
@@ -1208,11 +1209,9 @@ async def load_time_context(
     # Inject computed daily MA levels from price data
     # These are constant for the day (based on prior day's close)
     if daily_closes:
-        import pytz as pytz_mod
+        from utils.time import session_start_pt
 
-        session_start = pytz_mod.timezone(str(tz)).localize(
-            datetime(backtest_date.year, backtest_date.month, backtest_date.day, 0, 0, 0)
-        )
+        session_start = session_start_pt(backtest_date)
         daily_ma_levels = compute_daily_ma_levels(daily_closes, session_start, ticker)
         if daily_ma_levels:
             # Replace any existing DB-sourced daily MA levels with computed ones
@@ -1299,8 +1298,8 @@ async def _load_historical_prices_direct(
     Returns:
         Tuple of (prices, contract_tickers) where prices is [(timestamp, price)]
     """
-    # Load prices from DB — use UTC range for index usage
-    day_start, day_end = date_to_utc_range(backtest_date, tz)
+    # Load prices from DB — use session range (prev day 3PM → day 3PM PT)
+    day_start, day_end = session_range_utc(backtest_date)
     prices_raw = await db_pool.fetch(
         """
         SELECT price, created_at as timestamp, contract_ticker
@@ -1360,7 +1359,7 @@ async def _load_warmup_prices(
         # Cache hit: cached window ends 1 day before our new window end
         if cached_end < warmup_end and cached_prices:
             # Trim prices older than new warmup_start
-            new_start_utc, _ = date_to_utc_range(warmup_start, tz)
+            new_start_utc, _ = session_range_utc(warmup_start)
             trim_idx = 0
             for i, (ts, _) in enumerate(cached_prices):
                 if ts >= new_start_utc:
@@ -1372,8 +1371,8 @@ async def _load_warmup_prices(
 
             # Fetch only the new day(s) — from day after cached_end to warmup_end
             fetch_start_date = cached_end + timedelta(days=1)
-            delta_start, _ = date_to_utc_range(fetch_start_date, tz)
-            _, delta_end = date_to_utc_range(warmup_end, tz)
+            delta_start, _ = session_range_utc(fetch_start_date)
+            _, delta_end = session_range_utc(warmup_end)
 
             new_rows = await db_pool.fetch(
                 """
@@ -1410,8 +1409,8 @@ async def _load_warmup_prices(
             return result_prices, result_volumes, result_contracts
 
     # Full load (first day or cache miss)
-    range_start, _ = date_to_utc_range(warmup_start, tz)
-    _, range_end = date_to_utc_range(warmup_end, tz)
+    range_start, _ = session_range_utc(warmup_start)
+    _, range_end = session_range_utc(warmup_end)
 
     rows = await db_pool.fetch(
         """

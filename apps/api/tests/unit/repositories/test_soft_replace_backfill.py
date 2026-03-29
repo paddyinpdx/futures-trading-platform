@@ -318,12 +318,11 @@ class TestTradeAlertsSoftReplace:
             bid,
         )
 
-        import pytz
+        from utils.time import session_range_utc
 
         repo = AlertRepository(db)
-        alerts = await repo.get_trade_alerts_for_backtest(
-            ts.date(), pytz.timezone("America/Los_Angeles")
-        )
+        s_start, s_end = session_range_utc(ts.date())
+        alerts = await repo.get_trade_alerts_for_backtest(s_start, s_end)
 
         assert len(alerts) == 1
         assert alerts[0]["direction"] == "bearish"

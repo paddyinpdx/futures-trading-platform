@@ -12,7 +12,6 @@ from pydantic import ValidationError
 
 from datetime import datetime, timezone
 
-import pytz
 
 from domain.types import ZoneLikeDict
 from events import ProfileConfigChangedEvent, get_event_bus
@@ -101,7 +100,9 @@ async def preview_tp_targets(
     zones_raw = await repos.zones.get_current_zones(ticker)
     zones: list[ZoneLikeDict] = [cast(ZoneLikeDict, dict(z)) for z in zones_raw]
 
-    trading_date = datetime.now(pytz.timezone("US/Eastern")).date()
+    from utils.time import today_pt
+
+    trading_date = today_pt()
 
     resolved = resolve_key_level_targets(
         levels=levels,

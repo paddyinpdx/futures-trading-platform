@@ -2427,7 +2427,9 @@ class TradeService:
             if dll is not None:
                 current_time = time_context.current_time if time_context else datetime.now(self.tz)
                 assert current_time is not None
-                today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
+                from utils.time import session_range_utc, trading_date_for
+
+                today_start, _ = session_range_utc(trading_date_for(current_time))
 
                 realized_pnl = await self.repos.trades.get_daily_realized_pnl(
                     today_start, backtest_run_uuid, opened_after=today_start

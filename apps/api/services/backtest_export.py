@@ -54,6 +54,7 @@ _EXIT_COLORS: dict[str, str] = {
     "mac_direction_change": "42A5F5",
     "ema_exit": "7B1FA2",
     "eod_close": "455A64",
+    "friday_flat": "37474F",
     "max_contracts_reached": "78909C",
 }
 _EXIT_COLOR_DEFAULT = "9E9E9E"
@@ -280,12 +281,9 @@ def _build_trades_sheet(
 
         _write_dt(ws, row_idx, 1, opened_at, pt)
         _write_dt(ws, row_idx, 2, closed_at, pt)
-        # Duration as "Xh Ym" or "Ym"
+        # Duration in minutes (numeric for proper sorting)
         if dur_minutes is not None:
-            hours = int(dur_minutes // 60)
-            mins = int(dur_minutes % 60)
-            dur_str = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
-            ws.cell(row=row_idx, column=3, value=dur_str)
+            ws.cell(row=row_idx, column=3, value=round(dur_minutes, 1))
         ws.cell(
             row=row_idx,
             column=4,
@@ -449,10 +447,10 @@ def _build_trades_sheet(
                 cell.fill = _ranking_bg
             for i, (label, count, wins, losses, pts) in enumerate(buckets):
                 r = dur_start_row + 1 + i
-                ws.cell(row=r, column=dur_col, value=label)
-                ws.cell(row=r, column=dur_col + 1, value=count)
-                ws.cell(row=r, column=dur_col + 2, value=wins)
-                ws.cell(row=r, column=dur_col + 3, value=losses)
+                ws.cell(row=r, column=dur_col, value=label).font = _DEFAULT_FONT
+                ws.cell(row=r, column=dur_col + 1, value=count).font = _DEFAULT_FONT
+                ws.cell(row=r, column=dur_col + 2, value=wins).font = _DEFAULT_FONT
+                ws.cell(row=r, column=dur_col + 3, value=losses).font = _DEFAULT_FONT
                 pts_cell = ws.cell(row=r, column=dur_col + 4, value=round(pts, 2))
                 pts_cell.font = _GREEN_FONT if pts > 0 else _RED_FONT if pts < 0 else _DEFAULT_FONT
 

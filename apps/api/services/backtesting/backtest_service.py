@@ -597,6 +597,7 @@ async def _run_backtest_impl(
             # Build max_open lookup from all trades (including open) in cache
             from collections import defaultdict
             from utils.stats import compute_max_open_trades
+            from utils.time import trading_date_for
 
             all_trades_by_opened_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
             if _bt_cache:
@@ -607,7 +608,7 @@ async def _run_backtest_impl(
                     ):
                         opened_at = t.get("opened_at")
                         if opened_at:
-                            day_key = opened_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
+                            day_key = trading_date_for(opened_at).isoformat()
                             all_trades_by_opened_date[day_key].append(t)
 
             if all_trades:
@@ -621,12 +622,12 @@ async def _run_backtest_impl(
                 dollar_per_point: float | None = _cm * _qty if _cm else None
 
                 # Compute per-day stats for daily_results
-                # Bucket by opened_at (open trades have no closed_at)
+                # Bucket by trading session date (not calendar date)
                 trades_by_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
                 for t in all_trades:
                     opened_at = t.get("opened_at")
                     if opened_at:
-                        day_key = opened_at.astimezone(trading_engine.tz).strftime("%Y-%m-%d")
+                        day_key = trading_date_for(opened_at).isoformat()
                         trades_by_date[day_key].append(t)
 
                 # Collect all day keys (union of trade days and disqual days)
@@ -920,10 +921,13 @@ async def _run_single_day_impl(
     # Load trade alerts from database via data_availability service
     # This handles building usable pairs and fetching alerts
     timer.start("load_alerts")
+    from utils.time import session_range_utc
+
+    s_start, s_end = session_range_utc(backtest_date)
     raw_trade_alerts = await get_backtest_trade_alerts(
         db_pool=db_pool,
-        backtest_date=backtest_date,
-        tz=tz,
+        session_start_utc=s_start,
+        session_end_utc=s_end,
         ticker=trade_ticker,
     )
 
@@ -1306,6 +1310,28 @@ async def _run_single_day_impl(
             timer.stop("eod_close")
 
             # ===============================================================
+            # FRIDAY FLAT: Go flat before the weekend (13:55 PT).
+            # Independent of close_trades_at_end_of_rth — trades may carry
+            # overnight but never over the weekend. Fires as a synthetic
+            # price event so check_exits() handles it via is_friday_close.
+            # ===============================================================
+            if backtest_date.weekday() == 4:  # Friday
+                from constants.market import FRIDAY_FLAT_TIME
+
+                friday_close_dt = tz.localize(datetime.combine(backtest_date, FRIDAY_FLAT_TIME))
+                time_context.current_time = friday_close_dt
+                await get_event_bus().publish(
+                    "PriceUpdatedEvent",
+                    PriceUpdatedEvent(
+                        ticker=trade_ticker,
+                        price=last_price,
+                        timestamp=friday_close_dt,
+                        time_context=time_context,
+                        backtest_run_id=backtest_run_id,
+                    ),
+                )
+
+            # ===============================================================
             # SAFETY NET: Force-close any trades still open after EOD event
             # This handles cases where the event-driven close failed silently
             # (e.g., exception swallowed by event bus). Without this, trades
@@ -1317,11 +1343,21 @@ async def _run_single_day_impl(
                 )
                 timer.start("eod_safety_net")
                 still_open = await trading_engine.get_open_trades_by_run_id(run_uuid)
-                if still_open and close_trades_at_end_of_rth:
-                    log_info(f"{len(still_open)} trades still open after EOD close, force-closing")
+                is_friday = backtest_date.weekday() == 4
+                if still_open and (close_trades_at_end_of_rth or is_friday):
+                    # friday_flat only when it's the sole reason (EOD close is off).
+                    # With EOD on, trades close at 12:59 — Friday flat at 13:55 is redundant.
+                    reason = (
+                        "friday_flat"
+                        if is_friday and not close_trades_at_end_of_rth
+                        else "eod_close"
+                    )
+                    log_info(
+                        f"{len(still_open)} trades still open after EOD/{reason}, force-closing"
+                    )
                     for trade in still_open:
                         await trading_engine.close_trade(
-                            trade["id"], last_price, "eod_close", time_context=time_context
+                            trade["id"], last_price, reason, time_context=time_context
                         )
 
                 # Cancel any remaining pending orders
@@ -1373,8 +1409,9 @@ async def _run_single_day_impl(
 
         trade_repo = TradeRepository(db_pool)
         run_uuid = UUID(backtest_run_id) if isinstance(backtest_run_id, str) else backtest_run_id
-        day_start_dt = tz.localize(datetime.combine(backtest_date, dt_time.min))
-        day_end_dt = tz.localize(datetime.combine(backtest_date + timedelta(days=1), dt_time.min))
+        from utils.time import session_range_utc
+
+        day_start_dt, day_end_dt = session_range_utc(backtest_date)
         from repositories.trades import CLOSED_STATUSES
 
         closed_trades = await trade_repo.get_trades_by_run(

@@ -22,6 +22,7 @@ EXIT_REASON_LABELS: dict[str, str] = {
     "stop_loss": "Stop Loss",
     "tighter_stop": "Tighter Stop",
     "eod_close": "EOD Close",
+    "friday_flat": "Friday Flat",
     "manual": "Manual",
     "direction_change": "Direction Change",
     "rev_direction_change": "REV Direction Change",

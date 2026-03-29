@@ -39,6 +39,7 @@ GLOBEX_SUNDAY_OPEN = time_type(15, 0)  # Sunday reopen
 GLOBEX_MAINTENANCE_START = time_type(14, 15)  # Daily halt start
 GLOBEX_MAINTENANCE_END = time_type(15, 0)  # Daily halt end
 GLOBEX_FRIDAY_CLOSE = time_type(17, 0)  # Friday final close
+FRIDAY_FLAT_TIME = time_type(13, 55)  # Go flat before weekend (5 min after RTH close)
 
 # Source families — sources that are considered equivalent for direction_change logic.
 # When only_close_rev_on_dir_change is enabled, a new trade only closes opposing

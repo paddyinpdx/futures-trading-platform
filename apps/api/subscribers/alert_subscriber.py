@@ -601,7 +601,9 @@ class AlertQualifierSubscriber:
                 current_time = event.time_context.current_time
             else:
                 current_time = datetime.now(tz)
-            today_start = current_time.replace(hour=0, minute=0, second=0, microsecond=0)
+            from utils.time import session_range_utc, trading_date_for
+
+            today_start, _ = session_range_utc(trading_date_for(current_time))
 
             backtest_run_uuid = (
                 UUID(effective_backtest_run_id)
@@ -609,7 +611,7 @@ class AlertQualifierSubscriber:
                 else effective_backtest_run_id
             )
 
-            # Calendar day-based DLL: all trades closed today + all open trades.
+            # Session-based DLL (3PM PT): all trades closed this session + all open trades.
             # Cross-ticker, includes carryover.
             repos = Repositories(db_pool)
             realized_pnl = await repos.trades.get_daily_realized_pnl(today_start, backtest_run_uuid)
@@ -1050,13 +1052,13 @@ class AlertQualifierSubscriber:
 
             from datetime import timedelta
 
-            from utils.time import midnight_pt, today_pt
+            from utils.time import session_start_pt, today_pt
 
             today = today_pt()
             pt_tz = pytz.timezone(TIMEZONE_PT)
             daily_closes = await _load_daily_closes(db_pool, context_ticker, today, pt_tz)
             if daily_closes:
-                session_start = midnight_pt(today)
+                session_start = session_start_pt(today)
                 daily_ma_levels = compute_daily_ma_levels(
                     daily_closes, session_start, context_ticker
                 )

@@ -116,6 +116,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      # Enforce canonical timezone and price retrieval APIs
+      - id: canonical-apis
+        name: canonical-apis (timezone + prices)
+        entry: scripts/pre-commit/check-canonical-apis.sh
+        language: script
+        types: [python]
+        files: ^apps/api/
+        pass_filenames: false
+        stages: [pre-commit]
+
       # Run tests scoped to changed files (skips if already passed for same changes)
       - id: pytest
         name: pytest (scoped tests)

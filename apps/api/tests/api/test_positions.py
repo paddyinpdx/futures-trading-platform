@@ -402,15 +402,11 @@ class TestExcludeBacktestParameter:
     @pytest.fixture(autouse=True)
     async def _create_mixed_trades(self, test_data):
         """Create a backtest run with backtest trades and non-backtest trades."""
-        import pytz
+        from utils.time import now_pt, trading_date_for
 
-        # Use Pacific time for the date string — the API endpoint determines
-        # "today" using engine.tz (America/Los_Angeles).  Using UTC here causes
-        # a date mismatch after 5 PM PT (midnight UTC) when UTC is already the
-        # next calendar day.
-        pt = pytz.timezone("America/Los_Angeles")
-        now = datetime.now(pt)
-        today = now.strftime("%Y-%m-%d")
+        now = now_pt()
+        # Use trading_date_for to match the session-aware default in the API
+        today = trading_date_for(now).isoformat()
 
         # Create a backtest run for today
         self.run_id = await test_data.insert_backtest_run(date_start=today)
@@ -531,11 +527,10 @@ class TestAlertStatsInStats:
     @pytest.fixture(autouse=True)
     async def _create_alert_data(self, test_data, db_pool):
         """Create trade alerts and qualifications with both backtest and non-backtest scoping."""
-        import pytz
+        from utils.time import now_pt, trading_date_for
 
-        pt = pytz.timezone("America/Los_Angeles")
-        now = datetime.now(pt)
-        self.today = now.strftime("%Y-%m-%d")
+        now = now_pt()
+        self.today = trading_date_for(now).isoformat()
 
         # Create a backtest run for today
         self.run_id = await test_data.insert_backtest_run(date_start=self.today)
@@ -898,12 +893,9 @@ class TestTradeMode:
     @pytest.fixture(autouse=True)
     async def _create_trades_with_modes(self, test_data):
         """Create trades that should map to different trade modes."""
-        import pytz
+        from utils.time import now_pt, trading_date_for
 
-        # Use Pacific time — the API determines "today" via engine.tz (America/Los_Angeles).
-        # UTC diverges from PT after 5 PM PT, causing date string mismatches.
-        pt = pytz.timezone("America/Los_Angeles")
-        now = datetime.now(pt)
+        now = now_pt()
 
         # Paper trade (no backtest, not live)
         self.paper_id = await test_data.create_trade(
@@ -919,7 +911,7 @@ class TestTradeMode:
         )
 
         # Backtest (sim) trade
-        today = now.strftime("%Y-%m-%d")
+        today = trading_date_for(now).isoformat()
         self.run_id = await test_data.insert_backtest_run(date_start=today)
         self.sim_id = await test_data.create_trade(
             direction="short",
@@ -993,11 +985,10 @@ class TestStatsFormulaConsistency:
         Scenario: 3 closed BT trades, 1 still-open BT trade (carried over),
         and 1 non-BT closed trade. This exercises the formula changes.
         """
-        import pytz
+        from utils.time import now_pt, trading_date_for
 
-        pt = pytz.timezone("America/Los_Angeles")
-        now = datetime.now(pt)
-        self.today = now.strftime("%Y-%m-%d")
+        now = now_pt()
+        self.today = trading_date_for(now).isoformat()
 
         # Create a backtest run for today
         self.run_id = await test_data.insert_backtest_run(date_start=self.today)

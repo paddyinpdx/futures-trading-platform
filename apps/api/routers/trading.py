@@ -241,9 +241,9 @@ async def _fetch_categorized_trades(
         latest_run = await repos.backtest_runs.get_latest_for_date(target_date)
         backtest_run_id = latest_run["id"] if latest_run and not exclude_backtest else None
 
-    from utils.time import day_range_utc
+    from utils.time import session_range_utc
 
-    day_start, day_end = day_range_utc(target_date)
+    day_start, day_end = session_range_utc(target_date)
 
     closed_trades = await repos.trades.get_trades(
         ["closed"],
@@ -387,9 +387,9 @@ async def get_trade_stats(
         compute_max_drawdown,
     )
 
-    from utils.time import today_pt
+    from utils.time import now_pt, trading_date_for
 
-    target_date = _parse_date(date) if date else today_pt()
+    target_date = _parse_date(date) if date else trading_date_for(now_pt())
 
     parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
     ctx = await _fetch_categorized_trades(
@@ -642,9 +642,9 @@ async def get_closed_trades(
         transform_target_fields,
     )
 
-    from utils.time import today_pt
+    from utils.time import now_pt, trading_date_for
 
-    target_date = _parse_date(date) if date else today_pt()
+    target_date = _parse_date(date) if date else trading_date_for(now_pt())
 
     parsed_run_id = parse_uuid(backtest_run_id) if backtest_run_id else None
     ctx = await _fetch_categorized_trades(
@@ -824,9 +824,9 @@ async def get_pending_trades(
     engine=Depends(get_trading_engine),
 ) -> PendingTradesResponse:
     """Pending limit orders for today."""
-    from utils.time import today_start_utc
+    from utils.time import session_range_utc, trading_date_for, now_pt
 
-    today_start = today_start_utc()
+    today_start, _ = session_range_utc(trading_date_for(now_pt()))
     # Live context: show non-backtest pending trades only
     pending_raw = await repos.trades.get_pending_trades(today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]

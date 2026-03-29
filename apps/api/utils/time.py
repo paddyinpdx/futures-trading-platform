@@ -15,10 +15,13 @@ from datetime import date, datetime, timedelta
 
 import pytz
 
-from constants.market import PT_TZ
+from constants.market import GLOBEX_MAINTENANCE_END, PT_TZ
 
 # Re-export for discoverability (canonical home: constants/market.py)
 from constants.market import date_to_utc_range  # noqa: F401
+
+# Session boundary hour (3:00 PM PT — Globex restart)
+_SESSION_HOUR = GLOBEX_MAINTENANCE_END.hour  # 15
 
 
 def today_pt() -> date:
@@ -45,6 +48,45 @@ def day_range_utc(target_date: date) -> tuple[datetime, datetime]:
     return date_to_utc_range(target_date, PT_TZ)
 
 
+# ---------------------------------------------------------------------------
+# Session-boundary functions
+# ---------------------------------------------------------------------------
+
+
+def session_range_utc(trading_date: date) -> tuple[datetime, datetime]:
+    """UTC range for a trading session: prev day 15:00 PT → trading_date 15:00 PT.
+
+    When user selects "Jan 6", this returns (Jan 5 3PM PT as UTC, Jan 6 3PM PT as UTC).
+    Handles DST by localizing each boundary independently.
+    """
+    prev_day = trading_date - timedelta(days=1)
+    start_local = PT_TZ.localize(
+        datetime(prev_day.year, prev_day.month, prev_day.day, _SESSION_HOUR, 0)
+    )
+    end_local = PT_TZ.localize(
+        datetime(trading_date.year, trading_date.month, trading_date.day, _SESSION_HOUR, 0)
+    )
+    return (start_local.astimezone(pytz.utc), end_local.astimezone(pytz.utc))
+
+
+def session_start_pt(trading_date: date) -> datetime:
+    """3:00 PM PT on the day before trading_date. The ON session open."""
+    prev_day = trading_date - timedelta(days=1)
+    return PT_TZ.localize(datetime(prev_day.year, prev_day.month, prev_day.day, _SESSION_HOUR, 0))
+
+
+def trading_date_for(dt: datetime) -> date:
+    """Map a datetime to its trading date label.
+
+    Before 15:00 PT → today's date (you're in today's session).
+    At/after 15:00 PT → tomorrow's date (you're in tomorrow's ON session).
+    """
+    pt = dt.astimezone(PT_TZ)
+    if pt.hour >= _SESSION_HOUR:
+        return (pt + timedelta(days=1)).date()
+    return pt.date()
+
+
 def midnight_pt(target_date: date) -> datetime:
     """Midnight of a date, localized to PT with correct DST offset."""
     return PT_TZ.localize(datetime(target_date.year, target_date.month, target_date.day))
@@ -59,3 +101,8 @@ def day_end_pt(target_date: date) -> datetime:
 def to_utc(dt: datetime) -> datetime:
     """Convert a timezone-aware datetime to UTC."""
     return dt.astimezone(pytz.UTC)
+
+
+def to_pt(dt: datetime) -> datetime:
+    """Convert a timezone-aware datetime to PT."""
+    return dt.astimezone(PT_TZ)

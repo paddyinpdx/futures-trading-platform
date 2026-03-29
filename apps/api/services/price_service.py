@@ -227,7 +227,9 @@ class IBKRPriceIngestPubService:
         Called from _flush_prices. Checks each ticker in latest_prices.
         Only runs once per (ticker, date) to avoid repeated queries.
         """
-        now_et = datetime.now(pytz.timezone("US/Eastern"))
+        from constants.market import ET_TZ
+
+        now_et = datetime.now(ET_TZ)
         if now_et.hour < 16:
             return
 

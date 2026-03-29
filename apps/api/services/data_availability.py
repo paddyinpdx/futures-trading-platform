@@ -20,7 +20,6 @@ from datetime import date, datetime, time
 from enum import Enum
 from typing import TYPE_CHECKING, Callable, Mapping, Optional, cast
 
-import pytz
 
 from constants.levels import (
     COMPUTED_LEVELS_BY_SOURCE,
@@ -1515,17 +1514,17 @@ async def check_backtest_requirements(
 
 async def get_backtest_trade_alerts(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
-    backtest_date: date,
-    tz: pytz.BaseTzInfo,
+    session_start_utc: datetime,
+    session_end_utc: datetime,
     ticker: Optional[str] = None,
 ) -> list[TradeAlertForBacktest]:
     """
-    Get trade alerts for backtesting on a given date.
+    Get trade alerts for backtesting within a session range.
 
     Args:
         db_pool: Database connection pool
-        backtest_date: The date to load alerts for
-        tz: Timezone for date comparison
+        session_start_utc: Session start (prev day 15:00 PT as UTC)
+        session_end_utc: Session end (trading date 15:00 PT as UTC)
         ticker: If set, only load alerts for this ticker
 
     Returns:
@@ -1533,7 +1532,7 @@ async def get_backtest_trade_alerts(
     """
     alert_repo = AlertRepository(db_pool)
     return await alert_repo.get_trade_alerts_for_backtest(
-        backtest_date=backtest_date,
-        tz=tz,
+        session_start_utc=session_start_utc,
+        session_end_utc=session_end_utc,
         ticker=ticker,
     )
