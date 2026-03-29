@@ -319,7 +319,23 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </Card>
       )}
 
-      {/* Charts Panel */}
+      {/* Session header + Charts Panel */}
+      {(() => {
+        const d = new Date(globalDate + 'T15:00:00')
+        const prev = new Date(d)
+        prev.setDate(prev.getDate() - 1)
+        const fmt = (dt: Date) =>
+          dt.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            timeZone: 'America/Los_Angeles',
+          })
+        return (
+          <div className='text-center text-sm text-muted-foreground mb-1'>
+            Trading Session: 1500 PT {fmt(prev)} — 1500 PT {fmt(d)}
+          </div>
+        )
+      })()}
       <ChartsPanel
         ticker={activeProfileTicker ?? 'MES'}
         date={globalDate}
