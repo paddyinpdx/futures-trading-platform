@@ -370,3 +370,60 @@ class TestRoutingWithTvid:
 
     def test_fvgnew_with_tvid_is_context(self):
         assert is_context_alert("FVGNEW|654321|MES|demand|6045|6040") is True
+
+
+# =============================================================================
+# alert_tvid / zone_tvid first-class fields
+# =============================================================================
+
+
+class TestAlertTvidField:
+    """parse_trade_alert() populates alert_tvid from TVID in parts[1]."""
+
+    def test_rev_with_tvid(self):
+        msg = "REV|384729|MES1!|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
+        result = parse_trade_alert(msg)
+        assert result["alert_tvid"] == "384729"
+
+    def test_rev_without_tvid(self):
+        msg = "REV|MES1!|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
+        result = parse_trade_alert(msg)
+        assert result.get("alert_tvid") is None
+
+    def test_fvgrev_with_tvid(self):
+        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45|654321"
+        result = parse_trade_alert(msg)
+        assert result["alert_tvid"] == "192837"
+
+    def test_mac_with_tvid(self):
+        msg = "MAC|112233|MNQ1!|bullish|Golden Cross|25699.25"
+        result = parse_trade_alert(msg)
+        assert result["alert_tvid"] == "112233"
+
+
+class TestZoneTvidField:
+    """parse_trade_alert() populates zone_tvid for FVGREV from last pipe field."""
+
+    def test_fvgrev_zone_tvid_extracted(self):
+        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45|654321"
+        result = parse_trade_alert(msg)
+        assert result["zone_tvid"] == "654321"
+
+    def test_fvgrev_no_zone_tvid_when_last_field_not_six_digits(self):
+        """Legacy FVGREV messages without zone TVID should have no zone_tvid."""
+        msg = "FVGREV|192837|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
+        result = parse_trade_alert(msg)
+        assert result.get("zone_tvid") is None
+
+    def test_fvgrev_legacy_no_tvid_no_zone_tvid(self):
+        """Very old FVGREV messages without any TVID."""
+        msg = "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
+        result = parse_trade_alert(msg)
+        assert result.get("alert_tvid") is None
+        assert result.get("zone_tvid") is None
+
+    def test_rev_has_no_zone_tvid(self):
+        """Only FVGREV gets zone_tvid, not REV."""
+        msg = "REV|384729|MES1!|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
+        result = parse_trade_alert(msg)
+        assert result.get("zone_tvid") is None

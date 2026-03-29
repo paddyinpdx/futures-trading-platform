@@ -36,9 +36,13 @@ def lookup_zone_tvid(level: str, price: float, zones: Sequence[ZoneLikeDict]) ->
         zone_top = float(zone.get("top", zone.get("top_price", 0)))
         zone_bottom = float(zone.get("bottom", zone.get("bottom_price", 0)))
         if abs(price - zone_top) < 0.01 or abs(price - zone_bottom) < 0.01:
+            # Prefer tvid column, fall back to parsing tv_alert_message
+            tvid = zone.get("tvid")
+            if isinstance(tvid, str) and tvid:
+                return tvid
             msg = zone.get("tv_alert_message", "")
             if msg:
-                tvid = extract_tvid(msg)
-                if tvid != "000000":
-                    return tvid
+                parsed = extract_tvid(msg)
+                if parsed != "000000":
+                    return parsed
     return None

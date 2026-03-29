@@ -232,12 +232,10 @@ class AlertRepository(BaseRepository):
                    AND t.status = 'pending' AND t.approval_required = false
                  LIMIT 1
                 ) as pending_limit_retracement,
-                -- For FVGREV alerts: resolve zone DB id from zone TVID (last pipe segment)
-                CASE WHEN a.source = 'FVGREV' THEN (
+                -- For FVGREV alerts: resolve zone DB id from zone TVID
+                CASE WHEN a.source = 'FVGREV' AND a.zone_tvid IS NOT NULL THEN (
                     SELECT z.id FROM zones z
-                    WHERE split_part(z.tv_alert_message, '|', 2)
-                        = split_part(a.tv_alert_message, '|',
-                            array_length(string_to_array(a.tv_alert_message, '|'), 1))
+                    WHERE z.tvid = a.zone_tvid
                     LIMIT 1
                 ) END as zone_id
             FROM trade_alerts a
@@ -448,17 +446,21 @@ class AlertRepository(BaseRepository):
         # asyncpg requires JSON string for JSONB inserts (auto-deserialization only applies to reads)
         raw_metadata = alert.get("metadata")
         metadata = json.dumps(raw_metadata) if raw_metadata else None
+        alert_tvid = alert.get("alert_tvid")
+        zone_tvid = alert.get("zone_tvid")
 
         if custom_timestamp:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 ON CONFLICT (ticker, source, direction, created_at)
                     WHERE replaced_by_backfill_id IS NULL
                 DO UPDATE SET price = EXCLUDED.price,
                              tv_alert_message = EXCLUDED.tv_alert_message,
-                             metadata = EXCLUDED.metadata
+                             metadata = EXCLUDED.metadata,
+                             alert_tvid = EXCLUDED.alert_tvid,
+                             zone_tvid = EXCLUDED.zone_tvid
                 RETURNING id
             """,
                 custom_timestamp,
@@ -469,12 +471,14 @@ class AlertRepository(BaseRepository):
                 message,
                 alert.get("icons"),
                 metadata,
+                alert_tvid,
+                zone_tvid,
             )
         else:
             row = await self.fetchrow(
                 """
-                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons, metadata)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                INSERT INTO trade_alerts (ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                 RETURNING id
             """,
                 ticker,
@@ -484,6 +488,8 @@ class AlertRepository(BaseRepository):
                 message,
                 alert.get("icons"),
                 metadata,
+                alert_tvid,
+                zone_tvid,
             )
         assert row is not None  # INSERT RETURNING always returns a row
         return UUID(str(row["id"])), True
@@ -893,6 +899,7 @@ class AlertRepository(BaseRepository):
         bottom: float,
         source: Optional[str] = None,
         tv_alert_message: Optional[str] = None,
+        tvid: Optional[str] = None,
     ) -> Optional[int]:
         """
         Store a new FVG zone if it doesn't already exist.
@@ -904,6 +911,7 @@ class AlertRepository(BaseRepository):
             bottom: Bottom price of zone
             source: Source indicator
             tv_alert_message: Original TradingView alert message
+            tvid: 6-digit TradingView zone ID
         """
         if "bull" in zone_type:
             zone_name = "demand"
@@ -932,8 +940,8 @@ class AlertRepository(BaseRepository):
 
         zone_id: int = await self.fetchval(
             """
-            INSERT INTO zones (ticker, name, top_price, bottom_price, tv_alert_message)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO zones (ticker, name, top_price, bottom_price, tv_alert_message, tvid)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id
         """,
             ticker,
@@ -941,6 +949,7 @@ class AlertRepository(BaseRepository):
             Decimal(str(top)),
             Decimal(str(bottom)),
             tv_alert_message,
+            tvid,
         )
         return zone_id
 

@@ -12,7 +12,6 @@ import pytest
 import pytz
 
 from utils.transformers import (
-    _extract_tvid,
     safe_float,
     safe_int,
     safe_round,
@@ -739,26 +738,6 @@ class TestTransformPendingTradePartialExit:
         assert result["initial_quantity"] == 5
 
 
-class TestExtractTvidHelper:
-    """Tests for _extract_tvid wrapper function."""
-
-    def test_extracts_tvid_from_alert_message(self):
-        """Should extract 6-digit TVID from pipe-delimited message."""
-        assert _extract_tvid("REV|384729|MES|bullish|Pinbar|6050") == "384729"
-
-    def test_returns_default_for_none(self):
-        """Should return '000000' when message is None."""
-        assert _extract_tvid(None) == "000000"
-
-    def test_returns_default_for_empty_string(self):
-        """Should return '000000' for empty string."""
-        assert _extract_tvid("") == "000000"
-
-    def test_returns_default_for_no_tvid(self):
-        """Should return '000000' when message has no TVID."""
-        assert _extract_tvid("REV|MES|bullish|Pinbar|6050") == "000000"
-
-
 class TestTransformBaseTradeFieldsTvid:
     """Tests for tvid field in transform_base_trade_fields output."""
 
@@ -782,23 +761,28 @@ class TestTransformBaseTradeFieldsTvid:
             "tags": None,
         }
 
-    def test_tvid_extracted_from_tv_alert_message(self, sample_trade):
-        """Should include tvid in trade_alert when tv_alert_message has a valid TVID."""
-        sample_trade["tv_alert_message"] = "REV|384729|MES|bullish|Pinbar|6050"
+    def test_tvid_from_alert_tvid_column(self, sample_trade):
+        """Should use alert_tvid column directly."""
+        sample_trade["alert_tvid"] = "384729"
         result = transform_base_trade_fields(sample_trade)
         assert result["trade_alert"]["tvid"] == "384729"
         assert result["trade_alert"]["source"] == "REV"
 
-    def test_tvid_default_when_no_alert_message(self, sample_trade):
-        """Should default to '000000' when tv_alert_message is absent."""
+    def test_tvid_default_when_no_alert_tvid(self, sample_trade):
+        """Should default to '000000' when alert_tvid is absent."""
         result = transform_base_trade_fields(sample_trade)
         assert result["trade_alert"]["tvid"] == "000000"
 
-    def test_tvid_default_when_alert_message_none(self, sample_trade):
-        """Should default to '000000' when tv_alert_message is None."""
-        sample_trade["tv_alert_message"] = None
+    def test_zone_tvid_from_column(self, sample_trade):
+        """Should include zone_tvid from the column."""
+        sample_trade["zone_tvid"] = "654321"
         result = transform_base_trade_fields(sample_trade)
-        assert result["trade_alert"]["tvid"] == "000000"
+        assert result["trade_alert"]["zone_tvid"] == "654321"
+
+    def test_zone_tvid_null_when_absent(self, sample_trade):
+        """Should be None when zone_tvid column is absent."""
+        result = transform_base_trade_fields(sample_trade)
+        assert result["trade_alert"]["zone_tvid"] is None
 
     def test_tvid_default_when_message_has_no_tvid(self, sample_trade):
         """Should default to '000000' when message lacks TVID."""

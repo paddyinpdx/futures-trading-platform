@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict H6UXsS3gQKVxQg6eSLeMP5cY4OfFlldboOigS5gJ2a8bbJbYmGdEy0wqorHecK5
+\restrict OnyjCqWRErt5cufsYEOfKsOSK6JydC6px5gmN1qDbVyFIIMgXeIA7EgE9l6A31s
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -526,7 +526,9 @@ CREATE TABLE public.trade_alerts (
     icons text,
     internal_source text,
     metadata jsonb,
-    replaced_by_backfill_id integer
+    replaced_by_backfill_id integer,
+    alert_tvid text,
+    zone_tvid text
 );
 
 
@@ -1015,7 +1017,8 @@ CREATE TABLE public.zones (
     invalidated_at timestamp with time zone,
     tv_alert_message text,
     health numeric(5,4) DEFAULT 1.0 NOT NULL,
-    replaced_by_backfill_id integer
+    replaced_by_backfill_id integer,
+    tvid text
 );
 
 
@@ -1633,6 +1636,13 @@ CREATE INDEX idx_zones_replaced ON public.zones USING btree (replaced_by_backfil
 
 
 --
+-- Name: idx_zones_tvid; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_zones_tvid ON public.zones USING btree (tvid) WHERE (tvid IS NOT NULL);
+
+
+--
 -- Name: trade_alert_qualifications_alert_run_unique; Type: INDEX; Schema: public; Owner: keryx
 --
 
@@ -1753,5 +1763,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict H6UXsS3gQKVxQg6eSLeMP5cY4OfFlldboOigS5gJ2a8bbJbYmGdEy0wqorHecK5
+\unrestrict OnyjCqWRErt5cufsYEOfKsOSK6JydC6px5gmN1qDbVyFIIMgXeIA7EgE9l6A31s
 

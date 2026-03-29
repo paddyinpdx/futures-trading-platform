@@ -383,6 +383,10 @@ class ParsedTradeAlertDict(TypedDict, total=False):
         TradeAlertMetadataDict
     ]  # Alert metadata (REV: alert candle OHLC, FVGREV: zone data)
 
+    # TVID columns (populated at ingestion, stored in DB)
+    alert_tvid: Optional[str]  # 6-digit TradingView alert ID
+    zone_tvid: Optional[str]  # 6-digit zone TVID (FVGREV only)
+
     # Added when alert is stored/retrieved from DB
     timestamp: Optional[str]  # ISO format timestamp string
 
@@ -745,6 +749,7 @@ class ZoneSummaryRow(TypedDict):
     timestamp: datetime
     source: str
     health: NotRequired[Decimal]
+    tvid: NotRequired[str | None]
 
 
 class ZoneAtTimeRow(TypedDict):
@@ -1615,6 +1620,7 @@ class BackfillZoneRow(TypedDict):
     bottom_price: Decimal
     source: str
     tv_alert_message: str
+    tvid: str | None
 
 
 class BackfillLevelAlertRow(TypedDict):

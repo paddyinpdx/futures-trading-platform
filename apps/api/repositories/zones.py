@@ -58,6 +58,7 @@ class ZoneRepository(BaseRepository):
                 'zones' as source,
                 health,
                 tv_alert_message,
+                tvid,
                 invalidated_at
             FROM zones
             WHERE {where_clause}
@@ -66,11 +67,9 @@ class ZoneRepository(BaseRepository):
         return cast(List[ZoneSummaryRow], await self.fetch(query, *params))
 
     async def get_zones_by_tvids(self, tvids: list[str]) -> list[ZoneSummaryRow]:
-        """Get zones matching a list of TVIDs extracted from tv_alert_message."""
+        """Get zones matching a list of TVIDs."""
         if not tvids:
             return []
-        # tv_alert_message format: FVGNEW|TVID|ticker|...
-        # Match any zone whose TVID field matches
         placeholders = ", ".join(f"${i + 1}" for i in range(len(tvids)))
         query = f"""
             SELECT
@@ -82,9 +81,10 @@ class ZoneRepository(BaseRepository):
                 'zones' as source,
                 health,
                 tv_alert_message,
+                tvid,
                 invalidated_at
             FROM zones
-            WHERE split_part(tv_alert_message, '|', 2) IN ({placeholders})
+            WHERE tvid IN ({placeholders})
               AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
         """
@@ -266,12 +266,13 @@ class ZoneRepository(BaseRepository):
         top_price: Decimal,
         bottom_price: Decimal,
         tv_alert_message: str,
+        tvid: str | None = None,
     ) -> bool:
         """Insert a zone, skipping duplicates. Returns True if inserted."""
         result = await self.execute(
             """
-            INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message, tvid)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT DO NOTHING
             """,
             created_at,
@@ -280,6 +281,7 @@ class ZoneRepository(BaseRepository):
             top_price,
             bottom_price,
             tv_alert_message,
+            tvid,
         )
         return "INSERT 0 1" in result
 

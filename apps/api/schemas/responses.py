@@ -407,6 +407,10 @@ class TradeAlertInfo(BaseModel):
 
     source: Optional[str] = Field(default=None, description="Alert source (REV, REVM, FVGREV)")
     tvid: str = Field(default="000000", description="TradingView alert ID for chart correlation")
+    zone_tvid: Optional[str] = Field(default=None, description="Referenced zone TVID (FVGREV only)")
+    tv_alert_message: Optional[str] = Field(
+        default=None, description="Raw TradingView alert message"
+    )
 
 
 class StopInfo(BaseModel):

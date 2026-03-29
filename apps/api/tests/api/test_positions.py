@@ -15,6 +15,7 @@ These tests validate that trade data is logically consistent.
 """
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from uuid import uuid4, UUID
 
 from dateutil import parser as date_parser
@@ -813,6 +814,96 @@ class TestIsCarriedOverFlag:
             assert trade.get("is_carried_over") is True, (
                 f"Trade {trade['id']} in carried_over array should have is_carried_over=True"
             )
+
+
+class TestZoneTvidInClosedTrades:
+    """Verify zone_tvid flows through to /trades/closed for FVGREV trades."""
+
+    @pytest.fixture(autouse=True)
+    async def _create_fvgrev_trade(self, db_pool):
+        """Create an FVGREV trade with alert_tvid and zone_tvid populated."""
+        import pytz
+
+        pt = pytz.timezone("America/Los_Angeles")
+        self.trade_id = uuid4()
+        self.alert_id = uuid4()
+        self.qual_id = uuid4()
+        rth = pt.localize(datetime(2026, 3, 20, 9, 0))
+
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message, alert_tvid, zone_tvid)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            """,
+            self.alert_id,
+            "MNQ",
+            "FVGREV",
+            "bearish",
+            Decimal("25748.50"),
+            "FVGREV|574800|MNQ1!|bearish|25748.5|Supply zone reversal|25701|25641|25851|10:00|969600",
+            "574800",
+            "969600",
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+            VALUES ($1, $2, $3)
+            """,
+            self.qual_id,
+            self.alert_id,
+            '{"tags": [], "action": "trade"}',
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trades (id, ticker, direction, entry_price, exit_price, status, opened_at, closed_at,
+                                pnl_points, trade_alert_qualification_id, price_source, quantity, initial_quantity,
+                                peak_pnl_pts, max_drawdown_pts, trading_account)
+            VALUES ($1, 'MNQ', 'short', 25748.50, 25808.50, 'closed', $2, $3,
+                    -60.0, $4, 'test', 3, 3, 37.8, -62.5, 'Paper')
+            """,
+            self.trade_id,
+            rth,
+            rth + timedelta(hours=5),
+            self.qual_id,
+        )
+        yield
+        await db_pool.execute("DELETE FROM trades WHERE id = $1", self.trade_id)
+        await db_pool.execute("DELETE FROM trade_alert_qualifications WHERE id = $1", self.qual_id)
+        await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", self.alert_id)
+
+    @pytest.mark.asyncio
+    async def test_zone_tvid_in_response(self, client):
+        """FVGREV closed trades must include zone_tvid in trade_alert."""
+        response = await client.get("trades/closed?date=2026-03-20")
+        assert response.status_code == 200
+        data = response.json()
+
+        matching = [t for t in data["trades"] if t["id"] == str(self.trade_id)]
+        assert len(matching) == 1, f"Expected trade {self.trade_id} in closed trades"
+        trade = matching[0]
+
+        assert trade["trade_alert"]["source"] == "FVGREV"
+        assert trade["trade_alert"]["tvid"] == "574800"
+        assert trade["trade_alert"]["zone_tvid"] == "969600"
+
+    @pytest.mark.asyncio
+    async def test_non_fvgrev_has_null_zone_tvid(self, client, test_data):
+        """Non-FVGREV trades should have zone_tvid=null."""
+        trade_id = await test_data.create_trade(
+            direction="long",
+            source="REV",
+            status="closed",
+            exit_price=6010.0,
+            pnl_points=15.0,
+            closed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+        )
+        response = await client.get("trades/closed")
+        assert response.status_code == 200
+        data = response.json()
+
+        matching = [t for t in data["trades"] if t["id"] == trade_id]
+        assert len(matching) == 1
+        assert matching[0]["trade_alert"]["zone_tvid"] is None
 
 
 class TestTradeStatsValues:

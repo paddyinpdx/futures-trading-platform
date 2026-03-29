@@ -175,6 +175,7 @@ class ContextAlertService:
         bottom_price: float,
         source: str,
         message: str = "",
+        tvid: str | None = None,
     ) -> ContextAlertResult:
         """
         Store a single new zone (FVGNEW).
@@ -197,6 +198,7 @@ class ContextAlertService:
             bottom_price,
             source,
             message,
+            tvid=tvid,
         )
         log_info(f"Zone new: {ticker} | {zone_type} {bottom_price} - {top_price}")
 

@@ -695,6 +695,10 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
             tvid, data_parts = _detect_tvid(parts)
             p = data_parts  # [ticker, ...remaining]
 
+            # Store alert_tvid as a first-class field
+            if tvid != "000000":
+                result["alert_tvid"] = tvid
+
             if p:
                 ticker_part = normalize_ticker(p[0])
                 if ticker_part:
@@ -768,6 +772,10 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     result["metadata"] = fvg_meta
                 except (ValueError, TypeError):
                     log_warning(f"FVGREV parse error: could not parse zone data from {parts}")
+                # Extract zone_tvid from last field of original message
+                last_field = parts[-1].strip()
+                if _TVID_RE.match(last_field):
+                    result["zone_tvid"] = last_field
                 return result  # Fully parsed, no need for fallback parsing
 
             elif result["source"] == "MAC" and len(p) >= 4:

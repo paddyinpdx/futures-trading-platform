@@ -137,6 +137,7 @@ async def handle_context_alert(
             bottom_price=zone_new_parsed["bottom_price"],
             source=source,
             message=message,
+            tvid=zone_new_parsed.get("tvid"),
         )
 
     # FVGFILL alerts are ignored — zone invalidation is handled by ZoneHealthTracker

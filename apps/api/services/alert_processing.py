@@ -505,9 +505,12 @@ class TradeAlertProcessingService:
         bottom: float,
         source: Optional[str] = None,
         tv_alert_message: Optional[str] = None,
+        tvid: Optional[str] = None,
     ) -> None:
         """Store a zone (FVG, etc.)."""
-        await self.alert_repo.store_zone(ticker, zone_type, top, bottom, source, tv_alert_message)
+        await self.alert_repo.store_zone(
+            ticker, zone_type, top, bottom, source, tv_alert_message, tvid=tvid
+        )
 
     async def store_gap(
         self,

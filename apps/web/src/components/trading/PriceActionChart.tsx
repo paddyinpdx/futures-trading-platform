@@ -229,6 +229,7 @@ interface ZoneAnnotation {
   bottom: number
   type: 'demand' | 'supply'
   role: 'source' | 'target' // source = FVGREV originated here, target = TP target
+  tvid: string
 }
 
 interface ExitAnnotation {
@@ -296,6 +297,17 @@ function drawZones(
     ctx.lineTo(canvasWidth, n(bottomY))
     ctx.stroke()
     ctx.restore()
+
+    // Zone TVID label centered just above zone
+    if (zone.tvid && zone.tvid !== '000000') {
+      ctx.save()
+      ctx.font = '10px monospace'
+      ctx.fillStyle = zoneColor
+      ctx.globalAlpha = isSource ? 0.7 : 0.5
+      ctx.textAlign = 'center'
+      ctx.fillText(zone.tvid, canvasWidth / 2, Math.min(n(topY), n(bottomY)) - 2)
+      ctx.restore()
+    }
   }
 }
 
@@ -740,10 +752,9 @@ export const PriceActionChart = memo(function PriceActionChart({
       for (const trade of allTrades) {
         if (
           trade.trade_alert?.source === 'FVGREV'
-          && trade.trade_alert.tv_alert_message
+          && trade.trade_alert.zone_tvid
         ) {
-          const zid = trade.trade_alert.tv_alert_message.split('|')[11]?.trim()
-          if (zid) sourceZids.add(zid)
+          sourceZids.add(trade.trade_alert.zone_tvid)
         }
         if (trade.targets) {
           for (const target of trade.targets) {
@@ -761,7 +772,7 @@ export const PriceActionChart = memo(function PriceActionChart({
       const zones = allTvids.length > 0 ? await api.getZonesByTvids(allTvids) : []
 
       zonesRef.current = zones.map((z) => {
-        const tvid = z.tv_alert_message?.split('|')[1] ?? ''
+        const tvid = z.tvid ?? ''
         return {
           top: z.top,
           bottom: z.bottom,
@@ -769,6 +780,7 @@ export const PriceActionChart = memo(function PriceActionChart({
           role: sourceZids.has(tvid)
             ? ('source' as const)
             : ('target' as const),
+          tvid,
         }
       })
 

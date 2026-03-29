@@ -608,6 +608,7 @@ def parse_row_by_type(
                     bottom_price=bottom_price,
                     source=source,
                     tv_alert_message=tv_alert_message,
+                    tvid=_tvid if _tvid != "000000" else None,
                 )
 
             # SUP/RES/SUPFILL/RESFILL: S/R zone creation and invalidation
@@ -632,6 +633,7 @@ def parse_row_by_type(
                     bottom_price=bottom_price,
                     source=source,
                     tv_alert_message=tv_alert_message,
+                    tvid=_tvid if _tvid != "000000" else None,
                 )
 
             # Skip non-zone sources (e.g., FVGREV trade alerts mixed in zone CSV)
@@ -659,6 +661,7 @@ def parse_row_by_type(
             bottom_price=bottom_price,
             source=source,
             tv_alert_message=tv_alert_message,
+            tvid=None,
         )
 
     elif data_type == "level_alerts":
@@ -909,6 +912,7 @@ async def insert_rows_by_type(
                 zone_row["top_price"],
                 zone_row["bottom_price"],
                 zone_row["tv_alert_message"],
+                tvid=zone_row.get("tvid"),
             )
             if was_inserted:
                 inserted += 1

@@ -701,6 +701,72 @@ class TestStoreZone:
         assert len(rows) == 1
 
 
+class TestStoreTvidColumns:
+    """Tests for alert_tvid and zone_tvid columns on trade_alerts, and tvid on zones."""
+
+    @pytest.mark.asyncio
+    async def test_trade_alert_stores_alert_tvid(self, db):
+        """alert_tvid from parsed alert should persist to the DB column."""
+        repo = AlertRepository(db)
+        alert_id, is_new = await repo.store_trade_alert(
+            {
+                "type": "trade_alert",
+                "message": "REV|384729|MES1!|bullish|Engulfment|78|6950|6965|6948|6963",
+                "ticker": "MES",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6963.0,
+                "alert_tvid": "384729",
+            }
+        )
+        assert is_new
+        row = await db.fetchrow(
+            "SELECT alert_tvid, zone_tvid FROM trade_alerts WHERE id = $1", alert_id
+        )
+        assert row["alert_tvid"] == "384729"
+        assert row["zone_tvid"] is None
+
+    @pytest.mark.asyncio
+    async def test_fvgrev_stores_zone_tvid(self, db):
+        """FVGREV alerts should persist both alert_tvid and zone_tvid."""
+        repo = AlertRepository(db)
+        alert_id, is_new = await repo.store_trade_alert(
+            {
+                "type": "trade_alert",
+                "message": "FVGREV|192837|SPX|bullish|6911.5|Demand zone|6905|6875|6900|09:45|654321",
+                "ticker": "SPX",
+                "source": "FVGREV",
+                "direction": "bullish",
+                "price": 6911.5,
+                "alert_tvid": "192837",
+                "zone_tvid": "654321",
+            }
+        )
+        assert is_new
+        row = await db.fetchrow(
+            "SELECT alert_tvid, zone_tvid FROM trade_alerts WHERE id = $1", alert_id
+        )
+        assert row["alert_tvid"] == "192837"
+        assert row["zone_tvid"] == "654321"
+
+    @pytest.mark.asyncio
+    async def test_zone_stores_tvid(self, db):
+        """Zone tvid should persist to the zones.tvid column."""
+        repo = AlertRepository(db)
+        zone_id = await repo.store_zone(
+            ticker="MES",
+            zone_type="bull_fvg",
+            top=6055.00,
+            bottom=6050.00,
+            source="FVG",
+            tv_alert_message="FVGNEW|654321|MES|demand|6055|6050",
+            tvid="654321",
+        )
+        assert zone_id is not None
+        row = await db.fetchrow("SELECT tvid FROM zones WHERE id = $1", zone_id)
+        assert row["tvid"] == "654321"
+
+
 class TestStoreGap:
     """Tests for store_gap method."""
 

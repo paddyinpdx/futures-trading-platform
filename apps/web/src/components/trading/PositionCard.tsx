@@ -157,6 +157,8 @@ export function PositionCard({
 
   const direction = position.direction
   const isMacTrade = position.trade_alert?.source === 'MAC'
+  const isFvgrev = position.trade_alert?.source === 'FVGREV'
+  const zoneTvid = isFvgrev ? position.trade_alert?.zone_tvid ?? null : null
   const isCancelledPending = isPending
     && (position.status === 'cancelled' || position.status === 'expired'
       || position.status === 'invalidated')
@@ -293,15 +295,29 @@ export function PositionCard({
             </div>
             {position.trade_alert?.tvid && position.trade_alert.tvid !== '000000'
               && ['REV', 'REVM', 'FVGREV'].includes(position.trade_alert?.source ?? '') && (
-              <div
-                className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
-                onClick={(e) => {
-                  e.stopPropagation()
-                  navigator.clipboard.writeText(position.trade_alert!.tvid)
-                }}
-                title='Click to copy TVID'
-              >
-                TVID: {position.trade_alert.tvid}
+              <div className='flex items-center gap-2'>
+                <div
+                  className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    navigator.clipboard.writeText(position.trade_alert!.tvid)
+                  }}
+                  title='Click to copy Alert TVID'
+                >
+                  Alert TVID: {position.trade_alert.tvid}
+                </div>
+                {zoneTvid && zoneTvid !== '000000' && (
+                  <div
+                    className='text-[10px] text-muted-foreground/60 cursor-pointer hover:text-muted-foreground transition-colors'
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      navigator.clipboard.writeText(zoneTvid)
+                    }}
+                    title='Click to copy Zone TVID'
+                  >
+                    Zone TVID: {zoneTvid}
+                  </div>
+                )}
               </div>
             )}
           </div>

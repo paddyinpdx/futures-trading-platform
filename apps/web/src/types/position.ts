@@ -14,6 +14,7 @@ export interface PartialExit {
 export interface TradeAlertInfo {
   source: string | null
   tvid: string
+  zone_tvid?: string | null
   tv_alert_message?: string | null
 }
 
