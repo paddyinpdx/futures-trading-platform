@@ -89,7 +89,7 @@ class TestPendingOrderLogs:
 
     @pytest.mark.asyncio
     async def test_pending_invalidated_writes_log(self, db):
-        """When cancel_pending_price is violated, TradeLogger.log is called with PENDING INVALIDATED."""
+        """When fvgrev_invalid_price is violated, TradeLogger.log is called with PENDING INVALIDATED."""
         service = TradeService(db, _CONFIG)
 
         trade_id = await insert_test_trade(
@@ -97,7 +97,7 @@ class TestPendingOrderLogs:
             direction="long",
             entry_price=6950.0,
             limit_price=6945.0,
-            cancel_pending_price=6930.0,
+            fvgrev_invalid_price=6930.0,
             status="pending",
             exit_settings="{}",
         )

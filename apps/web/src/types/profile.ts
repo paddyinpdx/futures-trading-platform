@@ -38,20 +38,12 @@ export interface TakeProfitSettings {
   fallback_pts?: number | null // If no KL target within this distance, use as fixed TP
 }
 
-export interface FVGRevLimitOrderSettings {
-  enabled: boolean
-  retracement_levels: number[] // Fib levels to try in order (e.g. [0.618, 0.786])
-  stop_buffer_pts: number // Points beyond extreme for stop loss
-}
-
 // Consolidated exit settings - 1:1 with UI controls
 export interface ExitSettings {
   // Stop loss (initial + optional tighter stop)
   stop_loss?: StopLossSettings
   // Unified take profit
   take_profit?: TakeProfitSettings
-  // FVGREV limit order on stop-exceeds
-  fvgrev_limit_order?: FVGRevLimitOrderSettings
 }
 
 export interface RestrictionCriterion {

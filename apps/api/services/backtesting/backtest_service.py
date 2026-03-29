@@ -743,13 +743,6 @@ async def _run_backtest_impl(
                 if qual_breakdown:
                     summary["qualification_breakdown"] = cast(JsonValue, qual_breakdown)
 
-                # FVGREV entry type breakdown (immediate vs fib limit)
-                from utils.stats import compute_fvgrev_entry_breakdown
-
-                fvgrev_breakdown = compute_fvgrev_entry_breakdown(all_trades)
-                if fvgrev_breakdown:
-                    summary["fvgrev_entry_breakdown"] = cast(JsonValue, fvgrev_breakdown)
-
         # Log aggregated run results — read from summary (single source of truth)
         run_elapsed = time.perf_counter() - run_start_time
         bt_id_short = (backtest_run_id or "")[:8]

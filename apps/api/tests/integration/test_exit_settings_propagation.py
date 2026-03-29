@@ -362,7 +362,6 @@ class TestExitSettingsSchemaValidation:
         tested_fields = {
             "stop_loss",
             "take_profit",
-            "use_alert_stop",
         }
 
         missing = schema_fields - tested_fields

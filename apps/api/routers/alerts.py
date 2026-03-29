@@ -104,14 +104,6 @@ def _format_trade_alert(alert: dict[str, object]) -> dict[str, object]:
             else:
                 alert_dict["qualification_details"] = {"qualification_trace": qualification_trace}
 
-    # Cast pending_limit_retracement from text to float
-    plr = alert_dict.get("pending_limit_retracement")
-    if plr is not None and isinstance(plr, str):
-        try:
-            alert_dict["pending_limit_retracement"] = float(plr)
-        except (ValueError, TypeError):
-            alert_dict["pending_limit_retracement"] = None
-
     alert_dict["alert_type"] = "trade"
     return alert_dict
 

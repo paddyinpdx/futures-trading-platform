@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 16flUoZhtadY9PjoegnszQ5WhCK9UCdZ8a19aoFlgUoubCsfE8twx2SnLQNKpPf
+\restrict hx7G9PMVqRu01ZMciMgPyNLq5f8b7zVy7a64xFfHqEvO2kmyywl9R4smu9zGtXr
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -710,7 +710,7 @@ CREATE TABLE public.trades (
     ema_at_open numeric(10,2),
     remaining_quantity integer DEFAULT 1 NOT NULL,
     initial_quantity integer DEFAULT 1 NOT NULL,
-    cancel_pending_price numeric(10,2),
+    fvgrev_invalid_price numeric(10,2),
     expires_at timestamp with time zone,
     pnl_points numeric(10,2),
     tighter_stop_triggered boolean DEFAULT false NOT NULL,
@@ -918,10 +918,10 @@ COMMENT ON COLUMN public.trades.initial_quantity IS 'Original number of contract
 
 
 --
--- Name: COLUMN trades.cancel_pending_price; Type: COMMENT; Schema: public; Owner: keryx
+-- Name: COLUMN trades.fvgrev_invalid_price; Type: COMMENT; Schema: public; Owner: keryx
 --
 
-COMMENT ON COLUMN public.trades.cancel_pending_price IS 'Price that invalidates pending order (FVGREV extreme)';
+COMMENT ON COLUMN public.trades.fvgrev_invalid_price IS 'Price that invalidates pending order (FVGREV extreme)';
 
 
 --
@@ -1764,5 +1764,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 16flUoZhtadY9PjoegnszQ5WhCK9UCdZ8a19aoFlgUoubCsfE8twx2SnLQNKpPf
+\unrestrict hx7G9PMVqRu01ZMciMgPyNLq5f8b7zVy7a64xFfHqEvO2kmyywl9R4smu9zGtXr
 

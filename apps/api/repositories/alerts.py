@@ -226,12 +226,6 @@ class AlertRepository(BaseRepository):
                     {traded_filter}
                       AND t.status IN ('open', 'closed', 'closing')
                 ) as traded,
-                (SELECT t.exit_settings->>'fvgrev_retracement_level'
-                 FROM trades t
-                 {traded_filter}
-                   AND t.status = 'pending' AND t.approval_required = false
-                 LIMIT 1
-                ) as pending_limit_retracement,
                 -- For FVGREV alerts: resolve zone DB id from zone TVID
                 CASE WHEN a.source = 'FVGREV' AND a.zone_tvid IS NOT NULL THEN (
                     SELECT z.id FROM zones z
@@ -442,7 +436,7 @@ class AlertRepository(BaseRepository):
             return existing["id"], False
 
         # No recent duplicate found, insert new trade alert
-        # Get metadata (FVGREV alerts include cancel_pending_price, confirm_time)
+        # Get metadata (FVGREV alerts include fvgrev_invalid_price, confirm_time)
         # asyncpg requires JSON string for JSONB inserts (auto-deserialization only applies to reads)
         raw_metadata = alert.get("metadata")
         metadata = json.dumps(raw_metadata) if raw_metadata else None
@@ -451,7 +445,7 @@ class AlertRepository(BaseRepository):
         # Extract fvgrev_invalid_price from metadata for the dedicated column
         fvgrev_invalid_price = None
         if isinstance(raw_metadata, dict):
-            fvgrev_invalid_price = raw_metadata.get("cancel_pending_price")
+            fvgrev_invalid_price = raw_metadata.get("fvgrev_invalid_price")
 
         if custom_timestamp:
             row = await self.fetchrow(

@@ -65,9 +65,8 @@ from schemas.trading_profiles import (
 )
 from services.profile_config import get_profile_config_service
 from utils.config import get_trading_account_label
-from utils.exceptions import AlertStopExceedsProfileError, CircuitBreakerBlockedError
+from utils.exceptions import CircuitBreakerBlockedError
 
-from services.trading._entry_logic import compute_fvgrev_entry
 from utils.instruments import get_contract_multiplier
 from utils.tvid import lookup_zone_tvid
 from events import (
@@ -315,30 +314,6 @@ class TradeService:
                     else None,
                     "reason": e.code.lower(),
                 }
-            except AlertStopExceedsProfileError as e:
-                # Try FVGREV limit order at fib retracement
-                limit_result = await self._try_fvgrev_limit_order(
-                    e,
-                    alert_id,
-                    alert,
-                    trade_alert_qualification_id=result.trade_alert_qualification_id,
-                    account_name=account_name,
-                    time_context=time_context,
-                    backtest_run_id=backtest_run_id,
-                    position_config=position_config,
-                    profile_name=profile_name,
-                )
-                if limit_result:
-                    return limit_result
-                log_info(f"Trade skipped: {e}")
-                return {
-                    "action": "skip",
-                    "alert_id": str(result.alert_id),
-                    "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
-                    if result.trade_alert_qualification_id
-                    else None,
-                    "reason": e.code.lower(),
-                }
             return {
                 "action": "opened",
                 "trade_id": str(trade["id"]),
@@ -448,30 +423,6 @@ class TradeService:
                 else None,
                 "reason": e.code.lower(),
             }
-        except AlertStopExceedsProfileError as e:
-            # Try FVGREV limit order at fib retracement
-            limit_result = await self._try_fvgrev_limit_order(
-                e,
-                alert_id,
-                alert,
-                trade_alert_qualification_id=trade_alert_qualification_id,
-                account_name=account_name,
-                time_context=time_context,
-                backtest_run_id=backtest_run_id,
-                position_config=position_config,
-                profile_name=profile_name,
-            )
-            if limit_result:
-                return limit_result
-            log_info(f"Trade skipped: {e}")
-            return {
-                "action": "skip",
-                "alert_id": str(alert_id),
-                "trade_alert_qualification_id": str(trade_alert_qualification_id)
-                if trade_alert_qualification_id
-                else None,
-                "reason": e.code.lower(),
-            }
         return {
             "action": "opened",
             "trade_id": str(trade["id"]),
@@ -480,95 +431,6 @@ class TradeService:
             if trade_alert_qualification_id
             else None,
             "trade": trade,
-        }
-
-    async def _try_fvgrev_limit_order(
-        self,
-        e: AlertStopExceedsProfileError,
-        alert_id: UUID,
-        alert: ParsedTradeAlertDict,
-        trade_alert_qualification_id: Optional[UUID],
-        account_name: Optional[str],
-        time_context: Optional[TimeContext],
-        backtest_run_id: Optional[str],
-        position_config: Optional[PositionSettings],
-        profile_name: Optional[str],
-    ) -> Optional[TradeActionResultDict]:
-        """Try to place a FVGREV limit order at a fib retracement when stop exceeds profile.
-
-        Returns a result dict if a pending limit was created, or None to fall through to skip.
-        """
-        if e.details.get("source") != "FVGREV":
-            return None
-
-        # Get FVGREV limit order config from profile
-        config_service = get_profile_config_service()
-        if not config_service:
-            return None
-        exit_settings = await config_service.get_exit_settings()
-        fvgrev_config = exit_settings.fvgrev_limit_order
-        if not fvgrev_config or not fvgrev_config.enabled:
-            return None
-
-        cancel_pending_price = e.details.get("cancel_pending_price")
-        if cancel_pending_price is None:
-            return None
-
-        alert_entry = float(alert.get("price") or 0)
-        direction = alert.get("direction") or "bullish"
-        profile_stop = e.details["profile_stop"]
-
-        entry_result = compute_fvgrev_entry(
-            alert_entry=alert_entry,
-            cancel_pending_price=cancel_pending_price,
-            profile_stop_points=profile_stop,
-            direction=direction,
-            retracement_levels=fvgrev_config.retracement_levels,
-            stop_buffer_pts=fvgrev_config.stop_buffer_pts,
-        )
-
-        if entry_result.entry_type != "limit" or entry_result.limit_price is None:
-            log_info(
-                f"FVGREV fib retrace: {entry_result.entry_type} "
-                f"(alert_entry={alert_entry}, cancel={cancel_pending_price}, "
-                f"profile_stop={profile_stop}, range={abs(alert_entry - cancel_pending_price):.1f})"
-            )
-            return None
-
-        log_info(
-            f"FVGREV limit order: {entry_result.retracement_level} retrace "
-            f"@ ${entry_result.limit_price:.2f}, stop ${entry_result.stop_price:.2f}",
-            "🔜",
-        )
-
-        trade = await self.create_pending_trade(
-            alert_id,
-            alert,
-            limit_price=entry_result.limit_price,
-            cancel_pending_price=cancel_pending_price,
-            price_stop_loss=entry_result.stop_price,
-            trade_alert_qualification_id=trade_alert_qualification_id,
-            account_name=account_name,
-            time_context=time_context,
-            position_config=position_config,
-            profile_name=profile_name,
-            backtest_run_id=backtest_run_id,
-        )
-
-        # Store retracement level in exit_settings for UI badge
-        await self.trade_repo.set_exit_settings_field(
-            trade["id"], "fvgrev_retracement_level", entry_result.retracement_level
-        )
-
-        return {
-            "action": "pending_limit",
-            "trade_id": str(trade["id"]),
-            "alert_id": str(alert_id),
-            "trade_alert_qualification_id": str(trade_alert_qualification_id)
-            if trade_alert_qualification_id
-            else None,
-            "trade": trade,
-            "retracement_level": entry_result.retracement_level,
         }
 
     async def create_pending_trade(
@@ -585,7 +447,7 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         position_config: Optional[PositionSettings] = None,
         profile_name: Optional[str] = None,
-        cancel_pending_price: Optional[float] = None,
+        fvgrev_invalid_price: Optional[float] = None,
         expires_at: Optional[datetime] = None,
         backtest_run_id: Optional[str] = None,
         quantity_override: Optional[int] = None,
@@ -605,7 +467,7 @@ class TradeService:
             time_context: For backtesting (uses context.current_time for opened_at)
             position_config: Position settings (ticker, quantity) - validated Pydantic model
             profile_name: Profile to use for exit settings. If None, uses active profile.
-            cancel_pending_price: Price that invalidates the pending order (e.g., signal candle extreme)
+            fvgrev_invalid_price: Price that invalidates the pending order (e.g., signal candle extreme)
             expires_at: When this pending order expires (None = no time-based expiration)
             quantity_override: Explicit quantity override (e.g., from manual trade UI)
         """
@@ -683,8 +545,8 @@ class TradeService:
             "approval_required": approval_required,
             "opened_at": simulation_timestamp,
         }
-        if cancel_pending_price is not None:
-            trade_data["cancel_pending_price"] = Decimal(str(cancel_pending_price))
+        if fvgrev_invalid_price is not None:
+            trade_data["fvgrev_invalid_price"] = Decimal(str(fvgrev_invalid_price))
         if expires_at is not None:
             trade_data["expires_at"] = expires_at
         if backtest_run_id is not None:
@@ -1608,9 +1470,9 @@ class TradeService:
         Check pending limit orders for triggering or invalidation.
 
         For each pending order, checks two conditions:
-        1. Invalidation: If cancel_pending_price is set and violated, cancel the order
-           - Bullish: invalidate if price drops below cancel_pending_price
-           - Bearish: invalidate if price rises above cancel_pending_price
+        1. Invalidation: If fvgrev_invalid_price is set and violated, cancel the order
+           - Bullish: invalidate if price drops below fvgrev_invalid_price
+           - Bearish: invalidate if price rises above fvgrev_invalid_price
         2. Triggering: If limit price is reached, convert to open trade
            - Bullish: trigger when price drops to/below limit (buy the dip)
            - Bearish: trigger when price rises to/above limit (sell the rally)
@@ -1633,7 +1495,7 @@ class TradeService:
         for pending in pending_trades:
             limit_price = float(pending.get("limit_price") or pending.get("entry_price", 0))
             direction = pending.get("direction", "bullish")
-            cancel_price = pending.get("cancel_pending_price")
+            cancel_price = pending.get("fvgrev_invalid_price")
 
             # Check time-based expiration (e.g., REV retrace 30-min expiry)
             expires_at = pending.get("expires_at")
@@ -1657,7 +1519,7 @@ class TradeService:
                     )
                     continue
 
-            # Check for invalidation (e.g., cancel_pending_price violated)
+            # Check for invalidation (e.g., fvgrev_invalid_price violated)
             if cancel_price is not None:
                 cancel_price_float = float(cancel_price)
                 should_invalidate = False
@@ -1673,7 +1535,7 @@ class TradeService:
                     invalidations.append(pending)
                     log_info(
                         f"Pending {direction} order invalidated: "
-                        f"price ${current_price:.2f} violated cancel_pending_price ${cancel_price_float:.2f}"
+                        f"price ${current_price:.2f} violated fvgrev_invalid_price ${cancel_price_float:.2f}"
                     )
                     inv_now = (
                         time_context.current_time
@@ -2309,8 +2171,6 @@ class TradeService:
         tags = ",".join(qualification_tags) if qualification_tags else ""
 
         # Get exit_settings and resolve to static prices BEFORE closing opposing trades.
-        # The alert stop check may reject the trade (AlertStopExceedsProfileError),
-        # and we must not close opposing trades for a trade that won't open.
         # Both live and backtest: exit_settings_config from active profile via subscriber
         # Fallback to profile_name lookup only for manual trades
         if exit_settings_config:
@@ -2331,67 +2191,8 @@ class TradeService:
             log_debug(
                 f"_create_trade: profile={profile_name}, exit_settings_resolved={exit_settings_resolved is not None}"
             )
-        # For alerts with cancel_pending_price metadata, validate the alert's
-        # extreme distance against the profile stop loss.
-        # - If extreme_delta > profile_stop → skip the trade (entry too far from zone)
-        # - If extreme_delta <= profile_stop → always use profile_stop (never tighten)
-        # - If no profile stop → use extreme as fallback
-        # - FVGREV: always uses alert stop logic
-        # - REV/REVM: only when profile has use_alert_stop: true
-        alert_source = alert.get("source", "")
-        use_alert_stop = alert_source == "FVGREV" or (
-            alert_source in ("REV", "REVM")
-            and exit_settings_resolved is not None
-            and exit_settings_resolved.get("use_alert_stop") is True
-        )
-        if use_alert_stop:
-            alert_metadata = alert.get("metadata")
-            # Defensive: metadata may be a JSON string if JSONB wasn't auto-deserialized
-            if isinstance(alert_metadata, str):
-                import json as _json
-
-                alert_metadata = _json.loads(alert_metadata)
-            cancel_price = alert_metadata.get("cancel_pending_price") if alert_metadata else None
-            if cancel_price is not None:
-                extreme_delta = abs(float(entry_price) - float(cancel_price))
-                if exit_settings_resolved is None:
-                    exit_settings_resolved = {}
-                sl_dict: StopLossSettingsDict | None = exit_settings_resolved.get("stop_loss")
-                # Compare in points: convert resolved price back to points for comparison
-                profile_stop_price = sl_dict.get("price") if isinstance(sl_dict, dict) else None
-                profile_stop_pts = (
-                    abs(float(entry_price) - profile_stop_price)
-                    if profile_stop_price is not None
-                    else None
-                )
-                if profile_stop_pts is not None:
-                    if extreme_delta > profile_stop_pts:
-                        raise AlertStopExceedsProfileError(
-                            extreme_delta,
-                            profile_stop_pts,
-                            alert_source or "",
-                            cancel_pending_price=float(cancel_price),
-                        )
-                    # extreme_delta <= profile_stop: use profile stop (never tighten)
-                    log_info(
-                        f"{alert_source} trade: extreme={extreme_delta:.2f}pts <= "
-                        f"profile={profile_stop_pts:.2f}pts → using profile stop"
-                    )
-                else:
-                    # No profile stop — resolve extreme to absolute price
-                    is_long_alert = direction in ("long", "bullish")
-                    extreme_price = (
-                        float(entry_price) - extreme_delta
-                        if is_long_alert
-                        else float(entry_price) + extreme_delta
-                    )
-                    exit_settings_resolved["stop_loss"] = StopLossSettingsDict(price=extreme_price)
-                    log_info(
-                        f"{alert_source} trade: no profile stop, "
-                        f"using extreme={extreme_delta:.2f}pts (${extreme_price:.2f})"
-                    )
-
         # Close opposite direction trades before opening new one.
+        alert_source = alert.get("source", "")
         # Source-aware: only close trades from the same "family" as the new trade.
         # MAC trades only close other MAC trades; REV/REVM/FVGREV only close each other.
         from constants.market import REVERSAL_SOURCES
@@ -3185,8 +2986,6 @@ class TradeService:
             )
         if exit_settings.time_based and exit_settings.time_based.enabled:
             resolved["time_based"] = exit_settings.time_based.model_dump()
-        if exit_settings.use_alert_stop is not None:
-            resolved["use_alert_stop"] = exit_settings.use_alert_stop
 
         # Restore pre-resolved targets (manual trades pass targets directly)
         if pre_resolved_targets:

@@ -145,7 +145,7 @@ class TradeRow(TypedDict, total=False):
     quantity: int
     exit_settings: Optional[JsonValue]
     ema_at_open: Optional[Decimal]
-    cancel_pending_price: Optional[Decimal]  # Price that invalidates pending order
+    fvgrev_invalid_price: Optional[Decimal]  # Price that invalidates pending order
     expires_at: Optional[datetime]  # Time-based expiration for pending orders
     # Scale-out fields
     remaining_quantity: int
@@ -240,7 +240,7 @@ class TradeCreateInput(TypedDict, total=False):
     config_snapshot: Optional[JsonValue]
     opened_at: Optional[datetime]  # For backtests
     ema_at_open: Optional[Decimal]  # EMA price at trade entry for exit tracking
-    cancel_pending_price: Optional[Decimal]  # Price that invalidates pending order
+    fvgrev_invalid_price: Optional[Decimal]  # Price that invalidates pending order
     expires_at: Optional[datetime]  # Time-based expiration for pending orders
     alert_source: Optional[str]  # Source (REV, FVGREV, etc.) — not a DB column, for cache only
     contract_ticker: Optional[str]  # IBKR resolved contract (e.g., "MNQM6")
@@ -337,7 +337,7 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     - alert_candle_open/high/low/close: alert candle OHLC
 
     Legacy REV fields:
-    - cancel_pending_price: price that invalidates setup (alert candle extreme)
+    - fvgrev_invalid_price: price that invalidates setup (alert candle extreme)
     - confirm_time: HH:MM in PT when bar confirms (FVGREV), ISO datetime (REV legacy)
 
     """
@@ -350,7 +350,7 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     alert_candle_close: float  # Alert candle close
 
     # Legacy REV / FVGREV fields
-    cancel_pending_price: float  # Extreme low/high that invalidates setup
+    fvgrev_invalid_price: float  # Extreme low/high that invalidates setup
     confirm_time: str  # HH:MM in PT (FVGREV, e.g. "09:45") or ISO datetime (REV legacy)
     # TVID for chart-to-Keryx correlation
     tvid: str  # 6-digit zero-padded ID from TradingView indicator
@@ -1245,15 +1245,6 @@ class ExitSettingsDict(TypedDict, total=False):
 
     # Time-based exit rules
     time_based: NotRequired[dict[str, object]]
-
-    # Alert-based stop loss (REV opt-in, FVGREV always on)
-    use_alert_stop: Optional[bool]
-
-    # FVGREV limit order on stop-exceeds-profile
-    fvgrev_limit_order: NotRequired[Optional[dict[str, object]]]
-
-    # Retracement level used for a FVGREV limit order (stored on pending trade)
-    fvgrev_retracement_level: NotRequired[Optional[float]]
 
     # Unified take profit targets list
     targets: NotRequired[list[TargetDict]]

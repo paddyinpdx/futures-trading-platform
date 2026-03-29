@@ -5,7 +5,6 @@ These are pure functions with no dependencies - they take data and return comput
 Used by both TradeStatsService and the backtester.
 """
 
-import json
 from datetime import datetime, tzinfo
 from uuid import UUID
 
@@ -471,54 +470,6 @@ def compute_qualification_breakdown(
         "skip_detail": skip_detail,
         "per_day": per_day,
     }
-
-
-def compute_fvgrev_entry_breakdown(
-    trades: list[TradeRowWithContext],
-) -> dict[str, object] | None:
-    """Compute FVGREV entry type breakdown from trades.
-
-    Extracts fvgrev_retracement_level from exit_settings to categorize
-    FVGREV trades as immediate (no fib), limit (with fib level), or pending.
-
-    Returns None if no FVGREV trades exist.
-    """
-    fvgrev_trades = [t for t in trades if t.get("alert_source") == "FVGREV"]
-    if not fvgrev_trades:
-        return None
-
-    immediate = 0
-    limit_by_level: dict[str, int] = {}
-    pending = 0
-
-    for trade in fvgrev_trades:
-        exit_settings = trade.get("exit_settings")
-        if isinstance(exit_settings, str):
-            exit_settings = json.loads(exit_settings)
-
-        fib_level = (
-            exit_settings.get("fvgrev_retracement_level")
-            if isinstance(exit_settings, dict)
-            else None
-        )
-        status = trade.get("status")
-
-        if fib_level is not None:
-            key = str(fib_level)
-            limit_by_level[key] = limit_by_level.get(key, 0) + 1
-        elif status == "pending":
-            pending += 1
-        else:
-            immediate += 1
-
-    result: dict[str, object] = {
-        "total": len(fvgrev_trades),
-        "immediate": immediate,
-        "limit": limit_by_level,
-    }
-    if pending:
-        result["pending"] = pending
-    return result
 
 
 def compute_max_open_trades(trades: list[TradeRowWithContext]) -> int:

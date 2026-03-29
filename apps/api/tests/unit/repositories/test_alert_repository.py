@@ -768,7 +768,7 @@ class TestStoreTvidColumns:
 
     @pytest.mark.asyncio
     async def test_fvgrev_stores_invalid_price_from_metadata(self, db):
-        """fvgrev_invalid_price column should be populated from metadata.cancel_pending_price."""
+        """fvgrev_invalid_price column should be populated from metadata.fvgrev_invalid_price."""
         repo = AlertRepository(db)
         alert_id, is_new = await repo.store_trade_alert(
             {
@@ -780,7 +780,7 @@ class TestStoreTvidColumns:
                 "price": 6911.5,
                 "alert_tvid": "192837",
                 "zone_tvid": "654321",
-                "metadata": {"cancel_pending_price": 6905.0, "confirm_time": "09:45"},
+                "metadata": {"fvgrev_invalid_price": 6905.0, "confirm_time": "09:45"},
             }
         )
         assert is_new

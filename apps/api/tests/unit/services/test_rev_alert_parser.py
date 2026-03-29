@@ -53,7 +53,7 @@ class TestRevNewFormat:
         assert result["pattern_type"] == "Pinbar"
         assert result["price"] == pytest.approx(6050.0)
         assert result["metadata"] is not None
-        assert result["metadata"]["cancel_pending_price"] == pytest.approx(6045.5)
+        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6045.5)
         assert result["metadata"]["confirm_time"] == "2026-02-10T09:15:00"
 
     def test_bearish_rev_7_part(self):
@@ -61,7 +61,7 @@ class TestRevNewFormat:
         assert result["source"] == "REV"
         assert result["direction"] == "bearish"
         assert result["price"] == pytest.approx(6080.25)
-        assert result["metadata"]["cancel_pending_price"] == pytest.approx(6085.75)
+        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6085.75)
         assert result["metadata"]["confirm_time"] == "2026-02-10T10:30:00"
 
 
@@ -69,7 +69,7 @@ class TestRevWithConfidence:
     """Test 8-part REV format: same as 7-part plus confidence score.
 
     Confidence (parts[7]) is stored only in the raw tv_alert_message.
-    Metadata should contain cancel_pending_price and confirm_time, same as 7-part.
+    Metadata should contain fvgrev_invalid_price and confirm_time, same as 7-part.
     """
 
     def test_8_part_with_confidence(self):
@@ -80,7 +80,7 @@ class TestRevWithConfidence:
         assert result["price"] == pytest.approx(6050.0)
         # Metadata should still be the same as 7-part
         assert result["metadata"] is not None
-        assert result["metadata"]["cancel_pending_price"] == pytest.approx(6045.5)
+        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6045.5)
         assert result["metadata"]["confirm_time"] == "2026-02-10T09:15:00"
 
     def test_confidence_not_in_metadata(self):
@@ -104,10 +104,10 @@ class TestRevmVariant:
         result = parse_trade_alert("REVM|MES|bearish|Manual|6080.00|6085.50|2026-02-10T11:00:00")
         assert result["source"] == "REVM"
         assert result["metadata"] is not None
-        assert result["metadata"]["cancel_pending_price"] == pytest.approx(6085.5)
+        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6085.5)
         assert result["metadata"]["confirm_time"] == "2026-02-10T11:00:00"
 
     def test_revm_8_part(self):
         result = parse_trade_alert("REVM|MES|bullish|Manual|6050.00|6045.50|2026-02-10T09:15:00|75")
         assert result["source"] == "REVM"
-        assert result["metadata"]["cancel_pending_price"] == pytest.approx(6045.5)
+        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6045.5)

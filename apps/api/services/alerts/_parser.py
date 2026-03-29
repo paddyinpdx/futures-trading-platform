@@ -662,7 +662,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
        - Example: "REV|SPX|bullish|Consolidation Breakout|6935.88"
     3. Pipe-delimited FVGREV format: "FVGREV|TICKER|DIRECTION|ENTRY|REASON|EXTREME|ZONE_LOW|ZONE_HIGH|CONFIRM_TIME"
        - Example: "FVGREV|SPX|bullish|6911.5|Demand zone reversal|6905|6875|6900|09:45"
-       - Includes metadata with cancel_pending_price; zone boundaries are skipped (zone TVID links to zones table)
+       - Includes metadata with fvgrev_invalid_price; zone boundaries are skipped (zone TVID links to zones table)
     4. Pipe-delimited MAC format: "MAC|TICKER|DIR|PATTERN|PRICE"
        - Example: "MAC|MNQ1!|bullish|Golden Cross|25699.25"
        - Moving Average Cross (5m 8 EMA / 21 EMA)
@@ -742,7 +742,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     if len(p) >= 6:
                         try:
                             meta: TradeAlertMetadataDict = {
-                                "cancel_pending_price": float(p[4]),
+                                "fvgrev_invalid_price": float(p[4]),
                                 "confirm_time": p[5],
                             }
                             if tvid != "000000":
@@ -764,7 +764,7 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                 # Store FVGREV-specific data in metadata
                 try:
                     fvg_meta: TradeAlertMetadataDict = {
-                        "cancel_pending_price": float(p[4]),  # Extreme (stop reference)
+                        "fvgrev_invalid_price": float(p[4]),  # Extreme (stop reference)
                         "confirm_time": p[7],
                     }
                     if tvid != "000000":

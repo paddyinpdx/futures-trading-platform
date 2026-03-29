@@ -842,7 +842,7 @@ class TestBackfillMetadataPreservation:
 
     @pytest.mark.asyncio
     async def test_fvgrev_backfill_preserves_metadata(self, client, db_pool):
-        """FVGREV backfill must store metadata with cancel_pending_price."""
+        """FVGREV backfill must store metadata with fvgrev_invalid_price."""
         ts = datetime(2026, 1, 15, 10, 0, 0)
         msg = "FVGREV|192837|BFTST|bearish|25748.5|Supply zone reversal|25801.75|25641|25851.75|10:00|969600"
         csv = self._create_csv_content([self._create_csv_row(ts, msg)])
@@ -868,7 +868,7 @@ class TestBackfillMetadataPreservation:
         assert metadata is not None, (
             "metadata must not be NULL — this was the root cause of broken fib retrace entries"
         )
-        assert metadata["cancel_pending_price"] == 25801.75
+        assert metadata["fvgrev_invalid_price"] == 25801.75
 
         # Dedicated columns must be populated
         assert row["alert_tvid"] == "192837"

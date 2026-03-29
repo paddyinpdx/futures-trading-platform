@@ -352,53 +352,8 @@ def _build_trades_sheet(
             else:
                 val_cell.font = _DEFAULT_FONT
 
-        # --- FVGREV Entry Breakdown (right of stats) ---
-        fvgrev_trades = [t for t in trades if t.get("alert_source") == "FVGREV"]
-        immediate = 0
-        limit_618 = 0
-        limit_786 = 0
-        pending = 0
-        for trade in fvgrev_trades:
-            ex_settings = trade.get("exit_settings")
-            if isinstance(ex_settings, str):
-                ex_settings = json.loads(ex_settings)
-            fib = (
-                ex_settings.get("fvgrev_retracement_level")
-                if isinstance(ex_settings, dict)
-                else None
-            )
-            status = trade.get("status")
-            if fib is not None:
-                if abs(float(fib) - 0.618) < 0.01:  # type: ignore[arg-type]
-                    limit_618 += 1
-                elif abs(float(fib) - 0.786) < 0.01:  # type: ignore[arg-type]
-                    limit_786 += 1
-            elif status == "pending":
-                pending += 1
-            else:
-                immediate += 1
-
-        fvg_col = stats_col + 3
-        fvg_rows: list[tuple[str, int]] = [
-            ("FVGREV Total", len(fvgrev_trades)),
-            ("Immediate Entry", immediate),
-            ("Limit @ 0.618", limit_618),
-            ("Limit @ 0.786", limit_786),
-        ]
-        if pending:
-            fvg_rows.append(("Pending", pending))
-
-        for i, (label, count) in enumerate(fvg_rows):
-            r = 1 + i
-            lbl_cell = ws.cell(row=r, column=fvg_col, value=label)
-            lbl_cell.font = bold
-            lbl_cell.fill = _ranking_bg
-            val_cell = ws.cell(row=r, column=fvg_col + 1, value=count)
-            val_cell.fill = _ranking_bg
-            val_cell.font = _DEFAULT_FONT
-
         # --- Trade Duration Breakdown (5m buckets, below stats) ---
-        dur_start_row = max(len(stats_rows), len(fvg_rows)) + 3
+        dur_start_row = len(stats_rows) + 3
         dur_col = stats_col
 
         # Compute durations in minutes
@@ -476,11 +431,7 @@ def _build_trades_sheet(
             if max_abs == 0:
                 max_abs = 1
 
-            heat_row = (
-                (dur_start_row + len(buckets) + 3)
-                if durations
-                else (max(len(stats_rows), len(fvg_rows)) + 4)
-            )
+            heat_row = (dur_start_row + len(buckets) + 3) if durations else (len(stats_rows) + 4)
             title_cell = ws.cell(
                 row=heat_row, column=stats_col, value="P&L ($) by Trade Open Hour x Source"
             )
@@ -521,15 +472,9 @@ def _build_trades_sheet(
                             else Font(size=_SZ, color="C62828")
                         )
 
-        # Auto-width all stats + FVGREV + duration columns
-        max_rows = (
-            dur_start_row + len(buckets) + 1
-            if durations
-            else max(len(stats_rows), len(fvg_rows)) + 1
-        )
-        for ci in range(
-            stats_col, max(fvg_col + 2, dur_col + len(dur_headers) if durations else 0)
-        ):
+        # Auto-width all stats + duration columns
+        max_rows = dur_start_row + len(buckets) + 1 if durations else len(stats_rows) + 1
+        for ci in range(stats_col, dur_col + len(dur_headers) if durations else stats_col + 2):
             cl = get_column_letter(ci)
             mx = 0
             for r in range(1, max_rows + 1):

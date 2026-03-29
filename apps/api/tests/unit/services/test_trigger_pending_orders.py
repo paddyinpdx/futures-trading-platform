@@ -10,7 +10,7 @@ Tests cover:
 - Short limit orders trigger when price rises to/above limit
 - Orders not triggered when price moves in wrong direction
 - Edge cases: no pending, multiple pending, limit vs entry price
-- FVGREV invalidation via cancel_pending_price
+- FVGREV invalidation via fvgrev_invalid_price
 """
 
 from unittest.mock import AsyncMock, patch
@@ -364,11 +364,11 @@ class TestPendingOrderEdgeCases:
 
 
 class TestFVGREVInvalidation:
-    """Test FVGREV pending order invalidation when cancel_pending_price is violated."""
+    """Test FVGREV pending order invalidation when fvgrev_invalid_price is violated."""
 
     @pytest.mark.asyncio
     async def test_bullish_invalidated_when_price_drops_below_cancel_price(self, db):
-        """Bullish FVGREV should invalidate when price drops below cancel_pending_price."""
+        """Bullish FVGREV should invalidate when price drops below fvgrev_invalid_price."""
         service = TradeService(db, _CONFIG)
 
         trade_id = await insert_test_trade(
@@ -376,7 +376,7 @@ class TestFVGREVInvalidation:
             direction="long",
             entry_price=6010.0,
             limit_price=6010.0,
-            cancel_pending_price=6000.0,
+            fvgrev_invalid_price=6000.0,
             status="pending",
             exit_settings="{}",
         )
@@ -393,7 +393,7 @@ class TestFVGREVInvalidation:
 
     @pytest.mark.asyncio
     async def test_bullish_not_invalidated_when_price_above_cancel_price(self, db):
-        """Bullish FVGREV should NOT invalidate when price is above cancel_pending_price."""
+        """Bullish FVGREV should NOT invalidate when price is above fvgrev_invalid_price."""
         service = TradeService(db, _CONFIG)
 
         trade_id = await insert_test_trade(
@@ -401,7 +401,7 @@ class TestFVGREVInvalidation:
             direction="long",
             entry_price=6010.0,
             limit_price=6010.0,
-            cancel_pending_price=6000.0,
+            fvgrev_invalid_price=6000.0,
             status="pending",
             exit_settings="{}",
         )
@@ -418,7 +418,7 @@ class TestFVGREVInvalidation:
 
     @pytest.mark.asyncio
     async def test_bearish_invalidated_when_price_rises_above_cancel_price(self, db):
-        """Bearish FVGREV should invalidate when price rises above cancel_pending_price."""
+        """Bearish FVGREV should invalidate when price rises above fvgrev_invalid_price."""
         service = TradeService(db, _CONFIG)
 
         trade_id = await insert_test_trade(
@@ -426,7 +426,7 @@ class TestFVGREVInvalidation:
             direction="short",
             entry_price=5990.0,
             limit_price=5990.0,
-            cancel_pending_price=6000.0,
+            fvgrev_invalid_price=6000.0,
             status="pending",
             exit_settings="{}",
         )
@@ -442,7 +442,7 @@ class TestFVGREVInvalidation:
 
     @pytest.mark.asyncio
     async def test_bearish_not_invalidated_when_price_below_cancel_price(self, db):
-        """Bearish FVGREV should NOT invalidate when price is below cancel_pending_price."""
+        """Bearish FVGREV should NOT invalidate when price is below fvgrev_invalid_price."""
         service = TradeService(db, _CONFIG)
 
         trade_id = await insert_test_trade(
@@ -450,7 +450,7 @@ class TestFVGREVInvalidation:
             direction="short",
             entry_price=5990.0,
             limit_price=5990.0,
-            cancel_pending_price=6000.0,
+            fvgrev_invalid_price=6000.0,
             status="pending",
             exit_settings="{}",
         )
@@ -466,7 +466,7 @@ class TestFVGREVInvalidation:
 
     @pytest.mark.asyncio
     async def test_no_cancel_price_never_invalidates(self, db):
-        """Pending orders without cancel_pending_price should never be invalidated."""
+        """Pending orders without fvgrev_invalid_price should never be invalidated."""
         service = TradeService(db, _CONFIG)
 
         trade_id = await insert_test_trade(
@@ -480,7 +480,7 @@ class TestFVGREVInvalidation:
 
         service._create_trade = AsyncMock()
 
-        # Price well above limit — won't trigger, and no cancel_pending_price
+        # Price well above limit — won't trigger, and no fvgrev_invalid_price
         await service.trigger_pending_orders(ticker="MES", current_price=7000.0, time_context=None)
 
         service._create_trade.assert_not_called()
@@ -498,7 +498,7 @@ class TestFVGREVInvalidation:
             direction="long",
             entry_price=6010.0,
             limit_price=6005.0,
-            cancel_pending_price=6000.0,
+            fvgrev_invalid_price=6000.0,
             status="pending",
             exit_settings="{}",
         )

@@ -1321,10 +1321,10 @@ class TestCancelTrade:
         """Should mark a pending trade as invalidated (FVGREV pivot violated)."""
         repo = TradeRepository(db)
 
-        # Create a pending trade with cancel_pending_price (FVGREV style)
+        # Create a pending trade with fvgrev_invalid_price (FVGREV style)
         row = await db.fetchrow("""
             INSERT INTO trades (ticker, trading_account, direction,
-                entry_price, status, opened_at, limit_price, cancel_pending_price)
+                entry_price, status, opened_at, limit_price, fvgrev_invalid_price)
             VALUES ('MES', 'Test', 'long', 6010.00, 'pending', NOW(), 6010.00, 6000.00)
             RETURNING id
         """)

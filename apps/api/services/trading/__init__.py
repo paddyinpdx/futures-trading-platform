@@ -25,7 +25,6 @@ Usage:
 from .trade_service import TradeService
 from .trade_monitoring_service import TradeMonitoringService
 from ._exit_orchestration import TradeMonitoringResult, TradeExitDecision
-from ._entry_logic import compute_fvgrev_entry, FVGRevEntryResult
 
 # Alias for future rename
 TradeManagementService = TradeService
@@ -36,6 +35,4 @@ __all__ = [
     "TradeMonitoringService",
     "TradeMonitoringResult",
     "TradeExitDecision",
-    "compute_fvgrev_entry",
-    "FVGRevEntryResult",
 ]

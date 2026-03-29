@@ -323,7 +323,7 @@ class TestTradeAlertWithTvid:
         assert result["ticker"] == "MES"
         assert result["direction"] == "bearish"
         assert result["price"] == pytest.approx(6080.0)
-        assert result["metadata"]["cancel_pending_price"] == pytest.approx(6085.5)
+        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6085.5)
         assert result["metadata"]["tvid"] == "111222"
 
     def test_rev_5part_with_tvid(self):
@@ -342,7 +342,7 @@ class TestTradeAlertWithTvid:
         assert result["ticker"] == "SPX"
         assert result["direction"] == "bullish"
         assert result["price"] == pytest.approx(6911.5)
-        assert result["metadata"]["cancel_pending_price"] == pytest.approx(6905.0)
+        assert result["metadata"]["fvgrev_invalid_price"] == pytest.approx(6905.0)
         assert result["metadata"]["confirm_time"] == "09:45"
         assert result["metadata"]["tvid"] == "192837"
         assert "zone_low" not in result["metadata"]
