@@ -267,21 +267,26 @@ class AlertRepository(BaseRepository):
         Returns:
             List of trade alert dicts with stored confidence if available
         """
-        query = """
+        conditions = [
+            "DATE(a.created_at AT TIME ZONE $1) = $2",
+            "a.direction IS NOT NULL",
+            "a.replaced_by_backfill_id IS NULL",
+        ]
+        params: list[object] = [str(tz), backtest_date]
+        if ticker:
+            params.append(ticker)
+            conditions.append(f"a.ticker = ${len(params)}")
+
+        query = f"""
             SELECT a.id, a.ticker, a.direction, a.price,
                    a.source, a.tv_alert_message, a.created_at as timestamp,
                    a.metadata
             FROM trade_alerts a
-            WHERE DATE(a.created_at AT TIME ZONE $1) = $2
-              AND a.direction IS NOT NULL
-              AND a.replaced_by_backfill_id IS NULL
-              AND ($3::text IS NULL OR a.ticker = $3)
+            WHERE {" AND ".join(conditions)}
             ORDER BY a.created_at
         """
 
-        return cast(
-            list[TradeAlertForBacktest], await self.fetch(query, str(tz), backtest_date, ticker)
-        )
+        return cast(list[TradeAlertForBacktest], await self.fetch(query, *params))
 
     async def get_level_alerts(
         self,
