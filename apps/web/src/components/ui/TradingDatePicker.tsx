@@ -144,8 +144,8 @@ export function TradingDatePicker({
       return true
     }
 
-    // Disable weekends
-    if (isWeekend(date)) {
+    // Disable Saturdays (Sunday is valid for futures — Globex opens 3 PM PT)
+    if (date.getDay() === 6) {
       return true
     }
 

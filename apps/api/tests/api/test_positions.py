@@ -742,7 +742,7 @@ class TestIsCarriedOverFlag:
         import pytz
 
         pt = pytz.timezone("America/Los_Angeles")
-        rth_close = pt.localize(datetime(2026, 3, 15, 13, 0))  # 1:00 PM PT
+        rth_close = pt.localize(datetime(2026, 3, 17, 13, 0))  # 1:00 PM PT (Tuesday)
 
         # Trade opened before RTH close, closed after → CO
         self.carried_trade_id = await test_data.create_trade(
@@ -774,7 +774,7 @@ class TestIsCarriedOverFlag:
     @pytest.mark.asyncio
     async def test_carried_over_trade_has_flag_true(self, client):
         """Trade open at RTH close should have is_carried_over=True."""
-        response = await client.get("trades/closed?date=2026-03-15")
+        response = await client.get("trades/closed?date=2026-03-17")
         assert response.status_code == 200
         data = response.json()
 
@@ -790,7 +790,7 @@ class TestIsCarriedOverFlag:
     @pytest.mark.asyncio
     async def test_same_day_trade_has_flag_false(self, client):
         """Trade closed before RTH close should have is_carried_over=False."""
-        response = await client.get("trades/closed?date=2026-03-15")
+        response = await client.get("trades/closed?date=2026-03-17")
         assert response.status_code == 200
         data = response.json()
 
@@ -806,7 +806,7 @@ class TestIsCarriedOverFlag:
     @pytest.mark.asyncio
     async def test_carried_over_section_also_has_flag(self, client):
         """Trades in the carried_over array should also have is_carried_over=True."""
-        response = await client.get("trades/closed?date=2026-03-15")
+        response = await client.get("trades/closed?date=2026-03-17")
         assert response.status_code == 200
         data = response.json()
 

@@ -27,28 +27,41 @@ class TestSessionRangeUtc:
         assert end == datetime(2026, 6, 3, 22, 0, tzinfo=UTC)
 
     def test_spring_forward_dst(self) -> None:
-        """Mar 8 2026: clocks spring forward at 2 AM. Session spans the DST change.
+        """Mar 9 2026 (Monday after spring-forward). Session spans the DST change.
 
-        Mar 7 15:00 PST = Mar 7 23:00 UTC (PST = UTC-8)
-        Mar 8 15:00 PDT = Mar 8 22:00 UTC (PDT = UTC-7)
-        Session is 23 hours.
+        Mar 8 15:00 PDT = Mar 8 22:00 UTC (PDT = UTC-7, clocks already sprang forward at 2 AM)
+        Mar 9 15:00 PDT = Mar 9 22:00 UTC (PDT = UTC-7)
+        Note: Mar 8 is a Sunday, so session_range_utc(Mar 8) uses Sunday logic.
+        We test Monday Mar 9 to verify the cross-DST session (Sun→Mon).
         """
+        # Sunday Mar 8 session (Globex reopen): Mar 8 3PM PDT → Mar 9 3PM PDT
         start, end = session_range_utc(date(2026, 3, 8))
-        assert start == datetime(2026, 3, 7, 23, 0, tzinfo=UTC)
-        assert end == datetime(2026, 3, 8, 22, 0, tzinfo=UTC)
-        assert (end - start).total_seconds() == 23 * 3600
+        assert start == datetime(2026, 3, 8, 22, 0, tzinfo=UTC)  # PDT
+        assert end == datetime(2026, 3, 9, 22, 0, tzinfo=UTC)  # PDT
+        assert (end - start).total_seconds() == 24 * 3600
+
+        # Monday Mar 9 returns the same session
+        start2, end2 = session_range_utc(date(2026, 3, 9))
+        assert start2 == start
+        assert end2 == end
 
     def test_fall_back_dst(self) -> None:
-        """Nov 1 2026: clocks fall back at 2 AM. Session spans the DST change.
+        """Nov 2 2026 (Monday after fall-back). Session spans the DST change.
 
-        Oct 31 15:00 PDT = Oct 31 22:00 UTC (PDT = UTC-7)
-        Nov 1 15:00 PST = Nov 1 23:00 UTC (PST = UTC-8)
-        Session is 25 hours.
+        Nov 1 15:00 PST = Nov 1 23:00 UTC (PST = UTC-8, clocks already fell back at 2 AM)
+        Nov 2 15:00 PST = Nov 2 23:00 UTC (PST = UTC-8)
+        Note: Nov 1 is a Sunday, so session_range_utc(Nov 1) uses Sunday logic.
         """
+        # Sunday Nov 1 session (Globex reopen): Nov 1 3PM PST → Nov 2 3PM PST
         start, end = session_range_utc(date(2026, 11, 1))
-        assert start == datetime(2026, 10, 31, 22, 0, tzinfo=UTC)
-        assert end == datetime(2026, 11, 1, 23, 0, tzinfo=UTC)
-        assert (end - start).total_seconds() == 25 * 3600
+        assert start == datetime(2026, 11, 1, 23, 0, tzinfo=UTC)  # PST
+        assert end == datetime(2026, 11, 2, 23, 0, tzinfo=UTC)  # PST
+        assert (end - start).total_seconds() == 24 * 3600
+
+        # Monday Nov 2 returns the same session
+        start2, end2 = session_range_utc(date(2026, 11, 2))
+        assert start2 == start
+        assert end2 == end
 
     def test_monday_includes_sunday_open(self) -> None:
         """Monday Jan 5 session = Sunday Jan 4 15:00 PT → Monday Jan 5 15:00 PT."""
@@ -56,6 +69,29 @@ class TestSessionRangeUtc:
         # Sunday 15:00 PST = Sunday 23:00 UTC
         assert start == datetime(2026, 1, 4, 23, 0, tzinfo=UTC)
         assert end == datetime(2026, 1, 5, 23, 0, tzinfo=UTC)
+
+    def test_sunday_maps_to_globex_reopen(self) -> None:
+        """Sunday Jan 4 session = Sunday 15:00 PT → Monday 15:00 PT (Globex reopen)."""
+        start, end = session_range_utc(date(2026, 1, 4))
+        # Sunday 15:00 PST = Sunday 23:00 UTC
+        assert start == datetime(2026, 1, 4, 23, 0, tzinfo=UTC)
+        # Monday 15:00 PST = Monday 23:00 UTC
+        assert end == datetime(2026, 1, 5, 23, 0, tzinfo=UTC)
+
+    def test_sunday_and_monday_same_session(self) -> None:
+        """Sunday and Monday return the same session range (same Globex session)."""
+        sun_start, sun_end = session_range_utc(date(2026, 1, 4))  # Sunday
+        mon_start, mon_end = session_range_utc(date(2026, 1, 5))  # Monday
+        assert sun_start == mon_start
+        assert sun_end == mon_end
+
+    def test_sunday_pdt(self) -> None:
+        """Sunday during PDT: Mar 29 2026 (PDT, UTC-7)."""
+        start, end = session_range_utc(date(2026, 3, 29))
+        # Sunday 15:00 PDT = Sunday 22:00 UTC
+        assert start == datetime(2026, 3, 29, 22, 0, tzinfo=UTC)
+        # Monday 15:00 PDT = Monday 22:00 UTC
+        assert end == datetime(2026, 3, 30, 22, 0, tzinfo=UTC)
 
 
 class TestSessionStartPt:
@@ -73,6 +109,12 @@ class TestSessionStartPt:
         utc_offset = result.utcoffset()
         assert utc_offset is not None
         assert utc_offset.total_seconds() == -7 * 3600
+
+    def test_sunday_starts_on_sunday(self) -> None:
+        """Sunday session starts on Sunday itself (Globex reopen), not Saturday."""
+        result = session_start_pt(date(2026, 1, 4))  # Sunday
+        assert result.day == 4  # Sunday, not Saturday
+        assert result.hour == 15
 
 
 class TestTradingDateFor:

@@ -58,19 +58,38 @@ def session_range_utc(trading_date: date) -> tuple[datetime, datetime]:
 
     When user selects "Jan 6", this returns (Jan 5 3PM PT as UTC, Jan 6 3PM PT as UTC).
     Handles DST by localizing each boundary independently.
+
+    Sunday special case: Globex reopens Sunday 3PM PT, so Sunday maps to
+    Sun 3PM PT → Mon 3PM PT (same session as Monday's trading date).
     """
-    prev_day = trading_date - timedelta(days=1)
-    start_local = PT_TZ.localize(
-        datetime(prev_day.year, prev_day.month, prev_day.day, _SESSION_HOUR, 0)
-    )
-    end_local = PT_TZ.localize(
-        datetime(trading_date.year, trading_date.month, trading_date.day, _SESSION_HOUR, 0)
-    )
+    if trading_date.weekday() == 6:  # Sunday
+        next_day = trading_date + timedelta(days=1)
+        start_local = PT_TZ.localize(
+            datetime(trading_date.year, trading_date.month, trading_date.day, _SESSION_HOUR, 0)
+        )
+        end_local = PT_TZ.localize(
+            datetime(next_day.year, next_day.month, next_day.day, _SESSION_HOUR, 0)
+        )
+    else:
+        prev_day = trading_date - timedelta(days=1)
+        start_local = PT_TZ.localize(
+            datetime(prev_day.year, prev_day.month, prev_day.day, _SESSION_HOUR, 0)
+        )
+        end_local = PT_TZ.localize(
+            datetime(trading_date.year, trading_date.month, trading_date.day, _SESSION_HOUR, 0)
+        )
     return (start_local.astimezone(pytz.utc), end_local.astimezone(pytz.utc))
 
 
 def session_start_pt(trading_date: date) -> datetime:
-    """3:00 PM PT on the day before trading_date. The ON session open."""
+    """3:00 PM PT on the day before trading_date. The ON session open.
+
+    Sunday special case: session starts on Sunday itself (Globex reopen).
+    """
+    if trading_date.weekday() == 6:  # Sunday
+        return PT_TZ.localize(
+            datetime(trading_date.year, trading_date.month, trading_date.day, _SESSION_HOUR, 0)
+        )
     prev_day = trading_date - timedelta(days=1)
     return PT_TZ.localize(datetime(prev_day.year, prev_day.month, prev_day.day, _SESSION_HOUR, 0))
 

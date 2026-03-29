@@ -99,7 +99,7 @@ export function GlobalDatePicker() {
 
   return (
     <div className='flex items-center gap-2'>
-      <span className='text-sm text-muted-foreground'>RTH Date:</span>
+      <span className='text-sm text-muted-foreground'>Date:</span>
       <TradingDatePicker
         value={pendingDate}
         onChange={setPendingDate}

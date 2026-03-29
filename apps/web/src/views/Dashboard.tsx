@@ -322,8 +322,19 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
       {/* Session header + Charts Panel */}
       {(() => {
         const d = new Date(globalDate + 'T15:00:00')
-        const prev = new Date(d)
-        prev.setDate(prev.getDate() - 1)
+        const dayOfWeek = d.getDay() // 0=Sun, 6=Sat
+        let sessionStart: Date
+        let sessionEnd: Date
+        if (dayOfWeek === 0) {
+          // Sunday: Globex opens Sun 3PM PT → Mon 3PM PT
+          sessionStart = new Date(d)
+          sessionEnd = new Date(d)
+          sessionEnd.setDate(sessionEnd.getDate() + 1)
+        } else {
+          sessionStart = new Date(d)
+          sessionStart.setDate(sessionStart.getDate() - 1)
+          sessionEnd = new Date(d)
+        }
         const fmt = (dt: Date) =>
           dt.toLocaleDateString('en-US', {
             month: 'short',
@@ -332,7 +343,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           })
         return (
           <div className='text-center text-sm text-muted-foreground mb-1'>
-            Trading Session: 1500 PT {fmt(prev)} — 1500 PT {fmt(d)}
+            Trading Session: 1500 PT {fmt(sessionStart)} — 1500 PT {fmt(sessionEnd)}
           </div>
         )
       })()}
