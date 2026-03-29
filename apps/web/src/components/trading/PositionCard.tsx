@@ -82,6 +82,8 @@ interface PositionCardProps {
   isPending?: boolean
   onCancelPending?: () => void
   onEditPending?: (position: Position) => void
+  /** Trading date (YYYY-MM-DD) for the session being viewed. Used to show date prefix on cross-day trades. */
+  tradingDate?: string
 }
 
 function formatDuration(startTime: string, endTime?: string): string {
@@ -143,6 +145,7 @@ export function PositionCard({
   isPending = false,
   onCancelPending,
   onEditPending,
+  tradingDate,
 }: PositionCardProps) {
   const [showCloseConfirm, setShowCloseConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -158,13 +161,22 @@ export function PositionCard({
     && (position.status === 'cancelled' || position.status === 'expired'
       || position.status === 'invalidated')
   const duration = isClosed ? formatDuration(position.opened_at, position.closed_at) : null
-  const entryTime = isCarriedOver
-    ? formatTime(position.opened_at, undefined, true)
-    : formatTime(position.opened_at, position.closed_at ?? undefined)
+  // Show date prefix when trade's calendar date (in PT) differs from the trading date
+  const ptDateStr = (ts: string) =>
+    new Date(ts).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' })
+  const needsDatePrefix = tradingDate
+    ? ptDateStr(position.opened_at) !== ptDateStr(tradingDate + 'T12:00:00')
+      || !!(position.closed_at
+        && ptDateStr(position.closed_at) !== ptDateStr(tradingDate + 'T12:00:00'))
+    : false
+  const forceDate = isCarriedOver || needsDatePrefix
+  const entryTime = formatTime(
+    position.opened_at,
+    forceDate ? undefined : (position.closed_at ?? undefined),
+    forceDate,
+  )
   const exitTime = position.closed_at
-    ? (isCarriedOver
-      ? formatTime(position.closed_at, undefined, true)
-      : formatTime(position.closed_at, position.opened_at))
+    ? formatTime(position.closed_at, forceDate ? undefined : position.opened_at, forceDate)
     : null
 
   const remainingQty = position.remaining_quantity ?? position.quantity
@@ -308,7 +320,7 @@ export function PositionCard({
             {isCarriedOver && (
               <span
                 className='text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-semibold'
-                title='Carried Over from previous session'
+                title='Trade was open at RTH close'
               >
                 CO
               </span>

@@ -716,19 +716,32 @@ async def get_closed_trades(
             result["exits"] = [transform_partial_exit(e, mult) for e in exits]
         return result
 
+    # RTH close for this trading date (1:00 PM PT) — used for CO badge
+    from constants.market import PT_TZ, RTH_CLOSE_TIME
+
+    rth_close_pt = PT_TZ.localize(datetime.combine(target_date, RTH_CLOSE_TIME)).astimezone(
+        pytz.utc
+    )
+
+    def _is_carried_over(trade: TradeRowWithContext) -> bool:
+        """CO = trade was still open at RTH close (1:00 PM PT on trading date)."""
+        opened_at = trade.get("opened_at")
+        closed_at = trade.get("closed_at")
+        if opened_at is None or opened_at >= rth_close_pt:
+            return False
+        return closed_at is None or closed_at > rth_close_pt
+
     trades = []
     for trade in closed_trades:
         result = _build_closed_result(trade)
-        # Server-computed carry-over flag: opened before this day's start
-        opened_at = trade.get("opened_at")
-        result["is_carried_over"] = opened_at is not None and opened_at < ctx.day_start
+        result["is_carried_over"] = _is_carried_over(trade)
         trades.append(result)
 
     # Transform carried-over trades (opened this date, closed on a later date)
     carried_over = []
     for trade in closed_carried_over:
         result = _build_closed_result(trade)
-        result["is_carried_over"] = True
+        result["is_carried_over"] = _is_carried_over(trade)
         carried_over.append(result)
 
     # Combine: trades opened today that are still open + trades carried in from prior days

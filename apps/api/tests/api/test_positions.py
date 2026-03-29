@@ -726,43 +726,45 @@ class TestCarriedOverContent:
 class TestIsCarriedOverFlag:
     """Tests that closed trades include is_carried_over flag from the server.
 
-    The frontend previously computed carried-over status by comparing calendar
-    dates in browser-local time, which broke for overnight-session trades
-    (opened after midnight but during the prior trading session). The fix moves
-    this determination to the backend using the authoritative day boundary.
+    CO = trade was still open at RTH close (1:00 PM PT on trading date).
     """
 
     @pytest.fixture(autouse=True)
     async def _create_trades(self, test_data):
         """Create trades for the carried-over flag test.
 
-        - Trade A: opened yesterday, closed today → is_carried_over=True
-        - Trade B: opened and closed today → is_carried_over=False
-        """
-        now = datetime.now(timezone.utc)
-        yesterday = now - timedelta(days=1)
+        CO = trade was open at RTH close (1:00 PM PT on trading date).
 
-        # Trade opened yesterday, closed 30 min ago → carried over into today
+        - Trade A: opened before RTH close, closed after → is_carried_over=True
+        - Trade B: opened and closed before RTH close → is_carried_over=False
+        """
+        import pytz
+
+        pt = pytz.timezone("America/Los_Angeles")
+        rth_close = pt.localize(datetime(2026, 3, 15, 13, 0))  # 1:00 PM PT
+
+        # Trade opened before RTH close, closed after → CO
         self.carried_trade_id = await test_data.create_trade(
             direction="long",
             status="closed",
             entry_price=6000.0,
             exit_price=6020.0,
-            opened_at=yesterday,
-            closed_at=now - timedelta(minutes=30),
+            opened_at=rth_close - timedelta(hours=4),  # 9:00 AM PT
+            closed_at=rth_close + timedelta(minutes=90),  # 2:30 PM PT
             pnl_points=20.0,
             exit_reason="remainder_take_profit",
             peak_pnl_pts=22.0,
             quantity=2,
         )
 
-        # Trade opened and closed today → not carried over
+        # Trade opened and closed before RTH close → not CO
         self.same_day_trade_id = await test_data.create_trade(
             direction="short",
             status="closed",
             entry_price=6050.0,
             exit_price=6045.0,
-            closed_at=now - timedelta(minutes=10),
+            opened_at=rth_close - timedelta(hours=3),  # 10:00 AM PT
+            closed_at=rth_close - timedelta(hours=1),  # 12:00 PM PT
             pnl_points=5.0,
             exit_reason="remainder_take_profit",
             peak_pnl_pts=6.0,
@@ -770,25 +772,24 @@ class TestIsCarriedOverFlag:
 
     @pytest.mark.asyncio
     async def test_carried_over_trade_has_flag_true(self, client):
-        """Trade opened on a prior day should have is_carried_over=True in closed trades."""
-        response = await client.get("trades/closed")
+        """Trade open at RTH close should have is_carried_over=True."""
+        response = await client.get("trades/closed?date=2026-03-15")
         assert response.status_code == 200
         data = response.json()
 
-        # Find the carried trade in the 'trades' array (it closed today)
         matching = [t for t in data["trades"] if t["id"] == self.carried_trade_id]
         assert len(matching) == 1, (
             f"Expected carried-over trade {self.carried_trade_id} in closed trades"
         )
         trade = matching[0]
         assert trade.get("is_carried_over") is True, (
-            "Trade opened yesterday but closed today should have is_carried_over=True"
+            "Trade open at RTH close should have is_carried_over=True"
         )
 
     @pytest.mark.asyncio
     async def test_same_day_trade_has_flag_false(self, client):
-        """Trade opened and closed on the same day should have is_carried_over=False."""
-        response = await client.get("trades/closed")
+        """Trade closed before RTH close should have is_carried_over=False."""
+        response = await client.get("trades/closed?date=2026-03-15")
         assert response.status_code == 200
         data = response.json()
 
@@ -798,13 +799,13 @@ class TestIsCarriedOverFlag:
         )
         trade = matching[0]
         assert trade.get("is_carried_over") is False, (
-            "Trade opened and closed on the same day should have is_carried_over=False"
+            "Trade closed before RTH close should have is_carried_over=False"
         )
 
     @pytest.mark.asyncio
     async def test_carried_over_section_also_has_flag(self, client):
         """Trades in the carried_over array should also have is_carried_over=True."""
-        response = await client.get("trades/closed")
+        response = await client.get("trades/closed?date=2026-03-15")
         assert response.status_code == 200
         data = response.json()
 

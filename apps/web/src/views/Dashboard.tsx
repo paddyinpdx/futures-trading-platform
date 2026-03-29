@@ -547,6 +547,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                   position={position}
                   isClosed={true}
                   isCarriedOver={position.is_carried_over ?? false}
+                  tradingDate={globalDate}
                 />
               ))}
             </div>
@@ -586,13 +587,13 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           </div>
         )}
 
-      {/* Carried Over Trades - opened on this date but closed on a later date */}
+      {/* Carried Over Trades - opened this session, closed on a later session */}
       {displayedCarriedOver.length > 0 && (
         <div>
           <div className='flex items-center gap-3 mb-4'>
             <h2 className='text-2xl font-bold'>Carried Over</h2>
             <span className='text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20'>
-              Closed on later date
+              Closed on later session
             </span>
           </div>
           <div className='grid gap-4 md:grid-cols-2 lg:grid-cols-3'>
@@ -602,6 +603,7 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
                 position={position}
                 isClosed={true}
                 isCarriedOver={true}
+                tradingDate={globalDate}
               />
             ))}
           </div>

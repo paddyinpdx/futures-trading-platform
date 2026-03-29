@@ -205,11 +205,12 @@ class AlertQualifierSubscriber:
         # Compute backtest date for qualification outcome tracking
         _bt_meta_date: str | None = None
         if event.backtest_run_id:
-            pt = pytz.timezone(TIMEZONE_PT)
+            from utils.time import now_pt, trading_date_for
+
             if event.time_context and event.time_context.current_time:
-                _bt_meta_date = event.time_context.current_time.astimezone(pt).strftime("%Y-%m-%d")
+                _bt_meta_date = trading_date_for(event.time_context.current_time).isoformat()
             else:
-                _bt_meta_date = datetime.now(pt).strftime("%Y-%m-%d")
+                _bt_meta_date = trading_date_for(now_pt()).isoformat()
 
         def _record_outcome(action: str, skip_reason: str | None = None) -> None:
             if _bt_meta_date is not None:
