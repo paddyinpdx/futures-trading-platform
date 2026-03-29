@@ -272,20 +272,26 @@ class TestBacktestOpenPositions:
     @pytest.mark.asyncio
     async def test_backtest_open_trade_visible_in_closed_endpoint(self, client, test_data):
         """GET /trades/closed with backtest toggle returns open backtest trades in open_positions."""
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        run_id = await test_data.insert_backtest_run(date_start=today)
+        import pytz
+
+        # Use a fixed date with time well within the session (10 AM PT)
+        # to avoid session boundary issues when test runs after 3 PM PT
+        pt = pytz.timezone("America/Los_Angeles")
+        target_date = "2026-03-20"
+        opened_at = pt.localize(datetime(2026, 3, 20, 10, 0))
+        run_id = await test_data.insert_backtest_run(date_start=target_date)
 
         await test_data.create_trade(
             direction="short",
             status="open",
             entry_price=24500.0,
             backtest_run_id=run_id,
-            opened_at=datetime.now(timezone.utc),
+            opened_at=opened_at,
         )
 
         response = await client.get(
             "trades/closed",
-            params={"date": today, "exclude_backtest": False, "backtest_run_id": run_id},
+            params={"date": target_date, "exclude_backtest": False, "backtest_run_id": run_id},
         )
         assert response.status_code == 200
         data = response.json()

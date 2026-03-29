@@ -313,7 +313,7 @@ class TradeService:
                     "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
                     if result.trade_alert_qualification_id
                     else None,
-                    "reason": str(e),
+                    "reason": e.code.lower(),
                 }
             except AlertStopExceedsProfileError as e:
                 # Try FVGREV limit order at fib retracement
@@ -337,7 +337,7 @@ class TradeService:
                     "trade_alert_qualification_id": str(result.trade_alert_qualification_id)
                     if result.trade_alert_qualification_id
                     else None,
-                    "reason": str(e),
+                    "reason": e.code.lower(),
                 }
             return {
                 "action": "opened",
@@ -441,12 +441,12 @@ class TradeService:
             )
         except CircuitBreakerBlockedError as e:
             return {
-                "action": "circuit_breaker_blocked",
+                "action": "skip",
                 "alert_id": str(alert_id),
                 "trade_alert_qualification_id": str(trade_alert_qualification_id)
                 if trade_alert_qualification_id
                 else None,
-                "reason": str(e),
+                "reason": e.code.lower(),
             }
         except AlertStopExceedsProfileError as e:
             # Try FVGREV limit order at fib retracement
@@ -470,7 +470,7 @@ class TradeService:
                 "trade_alert_qualification_id": str(trade_alert_qualification_id)
                 if trade_alert_qualification_id
                 else None,
-                "reason": str(e),
+                "reason": e.code.lower(),
             }
         return {
             "action": "opened",
@@ -528,6 +528,11 @@ class TradeService:
         )
 
         if entry_result.entry_type != "limit" or entry_result.limit_price is None:
+            log_info(
+                f"FVGREV fib retrace: {entry_result.entry_type} "
+                f"(alert_entry={alert_entry}, cancel={cancel_pending_price}, "
+                f"profile_stop={profile_stop}, range={abs(alert_entry - cancel_pending_price):.1f})"
+            )
             return None
 
         log_info(

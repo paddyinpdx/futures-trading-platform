@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict OnyjCqWRErt5cufsYEOfKsOSK6JydC6px5gmN1qDbVyFIIMgXeIA7EgE9l6A31s
+\restrict 16flUoZhtadY9PjoegnszQ5WhCK9UCdZ8a19aoFlgUoubCsfE8twx2SnLQNKpPf
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -528,7 +528,8 @@ CREATE TABLE public.trade_alerts (
     metadata jsonb,
     replaced_by_backfill_id integer,
     alert_tvid text,
-    zone_tvid text
+    zone_tvid text,
+    fvgrev_invalid_price numeric
 );
 
 
@@ -1763,5 +1764,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict OnyjCqWRErt5cufsYEOfKsOSK6JydC6px5gmN1qDbVyFIIMgXeIA7EgE9l6A31s
+\unrestrict 16flUoZhtadY9PjoegnszQ5WhCK9UCdZ8a19aoFlgUoubCsfE8twx2SnLQNKpPf
 

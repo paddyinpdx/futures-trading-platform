@@ -451,6 +451,7 @@ def parse_row_by_type(
         )
 
     if data_type == "trade_alerts":
+        parsed = None
         if len(parts) == 1 and "|" in parts[0]:
             # New unified format: pipe-delimited alert message
             # Delegate to shared parser (handles REV, MAC, ORB, FVGREV formats)
@@ -507,6 +508,9 @@ def parse_row_by_type(
             "price": Decimal(str(price)),
             "source": source,
             "tv_alert_message": tv_alert_message,
+            "metadata": parsed.get("metadata") if parsed else None,
+            "alert_tvid": parsed.get("alert_tvid") if parsed else None,
+            "zone_tvid": parsed.get("zone_tvid") if parsed else None,
         }
         return result
 
@@ -859,6 +863,9 @@ async def insert_rows_by_type(
                 price=float(trade_row["price"]),
                 message=trade_row["tv_alert_message"],
                 timestamp=trade_row["created_at"],
+                metadata=trade_row.get("metadata"),
+                alert_tvid=trade_row.get("alert_tvid"),
+                zone_tvid=trade_row.get("zone_tvid"),
             )
             _alert_id, is_new = await alert_service.store_trade_alert(
                 alert_input, publish_event=False

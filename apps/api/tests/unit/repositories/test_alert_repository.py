@@ -766,6 +766,56 @@ class TestStoreTvidColumns:
         row = await db.fetchrow("SELECT tvid FROM zones WHERE id = $1", zone_id)
         assert row["tvid"] == "654321"
 
+    @pytest.mark.asyncio
+    async def test_fvgrev_stores_invalid_price_from_metadata(self, db):
+        """fvgrev_invalid_price column should be populated from metadata.cancel_pending_price."""
+        repo = AlertRepository(db)
+        alert_id, is_new = await repo.store_trade_alert(
+            {
+                "type": "trade_alert",
+                "message": "FVGREV|192837|SPX|bullish|6911.5|Demand zone|6905|6875|6900|09:45|654321",
+                "ticker": "SPX",
+                "source": "FVGREV",
+                "direction": "bullish",
+                "price": 6911.5,
+                "alert_tvid": "192837",
+                "zone_tvid": "654321",
+                "metadata": {"cancel_pending_price": 6905.0, "confirm_time": "09:45"},
+            }
+        )
+        assert is_new
+        row = await db.fetchrow(
+            "SELECT fvgrev_invalid_price FROM trade_alerts WHERE id = $1", alert_id
+        )
+        assert float(row["fvgrev_invalid_price"]) == 6905.0
+
+    @pytest.mark.asyncio
+    async def test_non_fvgrev_has_null_invalid_price(self, db):
+        """Non-FVGREV alerts should have NULL fvgrev_invalid_price even with metadata."""
+        repo = AlertRepository(db)
+        alert_id, _ = await repo.store_trade_alert(
+            {
+                "type": "trade_alert",
+                "message": "REV|384729|MES1!|bullish|Engulfment|78|6950|6965|6948|6963",
+                "ticker": "MES",
+                "source": "REV",
+                "direction": "bullish",
+                "price": 6963.0,
+                "alert_tvid": "384729",
+                "metadata": {
+                    "confidence": 78.0,
+                    "alert_candle_open": 6950.0,
+                    "alert_candle_high": 6965.0,
+                    "alert_candle_low": 6948.0,
+                    "alert_candle_close": 6963.0,
+                },
+            }
+        )
+        row = await db.fetchrow(
+            "SELECT fvgrev_invalid_price FROM trade_alerts WHERE id = $1", alert_id
+        )
+        assert row["fvgrev_invalid_price"] is None
+
 
 class TestStoreGap:
     """Tests for store_gap method."""

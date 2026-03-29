@@ -1547,9 +1547,7 @@ class TradeOpeningSubscriber:
             else:
                 log_debug(f"Trade not opened for alert {event.alert_id}: {result.get('reason')}")
                 reason = result.get("reason") or result_action
-                await self._set_skip_reason(
-                    alert_id, f"trade_skipped: {reason}", effective_backtest_run_id
-                )
+                await self._set_skip_reason(alert_id, reason, effective_backtest_run_id)
 
             return {
                 "action": result_action,

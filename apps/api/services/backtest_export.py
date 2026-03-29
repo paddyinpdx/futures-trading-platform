@@ -454,6 +454,73 @@ def _build_trades_sheet(
                 pts_cell = ws.cell(row=r, column=dur_col + 4, value=round(pts, 2))
                 pts_cell.font = _GREEN_FONT if pts > 0 else _RED_FONT if pts < 0 else _DEFAULT_FONT
 
+        # --- Heatmap: P&L by Trade Open Hour × Source ---
+        from collections import defaultdict
+
+        hour_source_pnl: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        for trade in trades:
+            opened_at = trade.get("opened_at")
+            if not opened_at:
+                continue
+            opened_pt_dt = opened_at.astimezone(pt)
+            hour_str = opened_pt_dt.strftime("%H:00")
+            src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+            pnl = get_trade_pnl_dollars(trade)
+            hour_source_pnl[hour_str][src] += pnl
+
+        if hour_source_pnl:
+            heat_sources = sorted({s for hrs in hour_source_pnl.values() for s in hrs})
+            heat_hours = sorted(hour_source_pnl.keys())
+            all_vals = [hour_source_pnl[h].get(s, 0) for h in heat_hours for s in heat_sources]
+            max_abs = max(abs(v) for v in all_vals) if all_vals else 1
+            if max_abs == 0:
+                max_abs = 1
+
+            heat_row = (
+                (dur_start_row + len(buckets) + 3)
+                if durations
+                else (max(len(stats_rows), len(fvg_rows)) + 4)
+            )
+            title_cell = ws.cell(
+                row=heat_row, column=stats_col, value="P&L ($) by Trade Open Hour x Source"
+            )
+            title_cell.font = Font(size=_SZ, bold=True)
+            heat_row += 1
+
+            ws.cell(row=heat_row, column=stats_col, value="Hour").font = bold
+            for j, src in enumerate(heat_sources):
+                ws.cell(row=heat_row, column=stats_col + 1 + j, value=src).font = bold
+
+            for i, hour in enumerate(heat_hours):
+                ws.cell(row=heat_row + 1 + i, column=stats_col, value=hour).font = _DEFAULT_FONT
+                for j, src in enumerate(heat_sources):
+                    val = round(hour_source_pnl[hour].get(src, 0), 2)
+                    cell = ws.cell(row=heat_row + 1 + i, column=stats_col + 1 + j)
+                    if val == 0:
+                        cell.value = "—"
+                        cell.font = _DEFAULT_FONT
+                    else:
+                        cell.value = val
+                        cell.number_format = _CURRENCY_FMT
+                        intensity = min(abs(val) / max_abs, 1.0)
+                        if val > 0:
+                            r_c = int(255 - intensity * 120)
+                            g_c = int(255 - intensity * 40)
+                            b_c = int(255 - intensity * 120)
+                        else:
+                            r_c = int(255 - intensity * 3)
+                            g_c = int(255 - intensity * 140)
+                            b_c = int(255 - intensity * 120)
+                        hex_color = f"{r_c:02X}{g_c:02X}{b_c:02X}"
+                        cell.fill = PatternFill(
+                            start_color=hex_color, end_color=hex_color, fill_type="solid"
+                        )
+                        cell.font = (
+                            Font(size=_SZ, color="2E7D32")
+                            if val > 0
+                            else Font(size=_SZ, color="C62828")
+                        )
+
         # Auto-width all stats + FVGREV + duration columns
         max_rows = (
             dur_start_row + len(buckets) + 1
@@ -611,67 +678,6 @@ def _build_trades_charts(
         ws.add_chart(c2, f"{get_column_letter(chart_col)}{chart_row}")
         chart_row += 35
         tbl_row += 1
-
-    # --- Heatmap: P&L by Trade Open Hour × Source ---
-    hour_source_pnl: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for trade in trades:
-        opened_at = trade.get("opened_at")
-        if not opened_at:
-            continue
-        opened_pt = opened_at.astimezone(pt)
-        hour_str = opened_pt.strftime("%H:00")
-        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
-        pnl = get_trade_pnl_dollars(trade)
-        hour_source_pnl[hour_str][src] += pnl
-
-    if hour_source_pnl:
-        heat_sources = sorted({s for hrs in hour_source_pnl.values() for s in hrs})
-        heat_hours = sorted(hour_source_pnl.keys())
-        all_vals = [hour_source_pnl[h].get(s, 0) for h in heat_hours for s in heat_sources]
-        max_abs = max(abs(v) for v in all_vals) if all_vals else 1
-        if max_abs == 0:
-            max_abs = 1
-
-        heat_start_row = chart_row
-        title_cell = ws.cell(
-            row=heat_start_row, column=1, value="P&L ($) by Trade Open Hour x Source"
-        )
-        title_cell.font = Font(size=_SZ, bold=True)
-        heat_start_row += 1
-
-        ws.cell(row=heat_start_row, column=1, value="Hour").font = bold
-        for j, src in enumerate(heat_sources):
-            ws.cell(row=heat_start_row, column=2 + j, value=src).font = bold
-
-        for i, hour in enumerate(heat_hours):
-            ws.cell(row=heat_start_row + 1 + i, column=1, value=hour).font = _DEFAULT_FONT
-            for j, src in enumerate(heat_sources):
-                val = round(hour_source_pnl[hour].get(src, 0), 2)
-                cell = ws.cell(row=heat_start_row + 1 + i, column=2 + j)
-                if val == 0:
-                    cell.value = "—"
-                    cell.font = _DEFAULT_FONT
-                else:
-                    cell.value = val
-                    cell.number_format = _CURRENCY_FMT
-                    intensity = min(abs(val) / max_abs, 1.0)
-                    if val > 0:
-                        r = int(255 - intensity * 120)
-                        g = int(255 - intensity * 40)
-                        b = int(255 - intensity * 120)
-                    else:
-                        r = int(255 - intensity * 3)
-                        g = int(255 - intensity * 140)
-                        b = int(255 - intensity * 120)
-                    hex_color = f"{r:02X}{g:02X}{b:02X}"
-                    cell.fill = PatternFill(
-                        start_color=hex_color, end_color=hex_color, fill_type="solid"
-                    )
-                    cell.font = (
-                        Font(size=_SZ, color="2E7D32")
-                        if val > 0
-                        else Font(size=_SZ, color="C62828")
-                    )
 
     _auto_column_width(ws)
     _widen_chart_col(ws, "F", 75)

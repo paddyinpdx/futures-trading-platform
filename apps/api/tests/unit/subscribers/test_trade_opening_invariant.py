@@ -164,7 +164,6 @@ class TestTradeOpeningInvariant:
         assert result["action"] == "error"
         skip_reason = await _get_skip_reason(db, alert_id)
         assert skip_reason is not None
-        assert "trade_skipped" in skip_reason
         assert "unexpected action: foo" in skip_reason
 
     @pytest.mark.asyncio
@@ -182,8 +181,7 @@ class TestTradeOpeningInvariant:
         assert result["action"] == "skip"
         skip_reason = await _get_skip_reason(db, alert_id)
         assert skip_reason is not None
-        assert "trade_skipped" in skip_reason
-        assert "trading_disabled" in skip_reason
+        assert skip_reason == "trading_disabled"
 
     @pytest.mark.asyncio
     async def test_rev_exit_only_closes_opposing_but_no_trade(self, db):

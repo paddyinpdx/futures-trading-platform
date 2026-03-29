@@ -118,6 +118,8 @@ class TradeAlertService:
                 "icons": alert.icons,
                 "timestamp": alert.timestamp,
                 "metadata": alert.metadata,
+                "alert_tvid": alert.alert_tvid,
+                "zone_tvid": alert.zone_tvid,
             },
         )
 

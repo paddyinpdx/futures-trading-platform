@@ -822,3 +822,93 @@ class TestBackfillTimestampPreservation:
             """
         )
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'TESTTS'")
+
+
+class TestBackfillMetadataPreservation:
+    """Backfilled trade alerts must preserve metadata, alert_tvid, zone_tvid, and fvgrev_invalid_price.
+
+    This class exists because a bug was discovered where CSV backfill stored
+    tv_alert_message but dropped parsed metadata, causing fvgrev_invalid_price
+    to be NULL and breaking the fib retrace entry feature for all backfilled alerts.
+    """
+
+    def _create_csv_content(self, rows: list[str]) -> str:
+        header = "Date,Message"
+        return "\n".join([header] + rows)
+
+    def _create_csv_row(self, timestamp: datetime, message: str) -> str:
+        ts_iso = timestamp.strftime("%Y-%m-%dT%H:%M:%S")
+        return f'{ts_iso},"{ts_iso},{message}"'
+
+    @pytest.mark.asyncio
+    async def test_fvgrev_backfill_preserves_metadata(self, client, db_pool):
+        """FVGREV backfill must store metadata with cancel_pending_price."""
+        ts = datetime(2026, 1, 15, 10, 0, 0)
+        msg = "FVGREV|192837|BFTST|bearish|25748.5|Supply zone reversal|25801.75|25641|25851.75|10:00|969600"
+        csv = self._create_csv_content([self._create_csv_row(ts, msg)])
+
+        response = await client.post(
+            "/alerts/backfill/upload",
+            files={"file": ("test_fvgrev.csv", io.BytesIO(csv.encode()), "text/csv")},
+            data={"data_type": "trade_alerts"},
+        )
+        assert response.status_code == 200
+
+        row = await db_pool.fetchrow(
+            "SELECT metadata, alert_tvid, zone_tvid, fvgrev_invalid_price FROM trade_alerts WHERE ticker = 'BFTST'"
+        )
+        assert row is not None, "FVGREV alert should be stored"
+
+        # Metadata must be populated (not NULL)
+        import json
+
+        metadata = (
+            json.loads(row["metadata"]) if isinstance(row["metadata"], str) else row["metadata"]
+        )
+        assert metadata is not None, (
+            "metadata must not be NULL — this was the root cause of broken fib retrace entries"
+        )
+        assert metadata["cancel_pending_price"] == 25801.75
+
+        # Dedicated columns must be populated
+        assert row["alert_tvid"] == "192837"
+        assert row["zone_tvid"] == "969600"
+        assert float(row["fvgrev_invalid_price"]) == 25801.75
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'BFTST'")
+
+    @pytest.mark.asyncio
+    async def test_rev_backfill_preserves_ohlc_metadata(self, client, db_pool):
+        """REV backfill must store alert candle OHLC in metadata."""
+        ts = datetime(2026, 1, 15, 10, 0, 0)
+        msg = "REV|384729|BFTST|bullish|Engulfment|78|6950.25|6965.50|6948.00|6963.25"
+        csv = self._create_csv_content([self._create_csv_row(ts, msg)])
+
+        response = await client.post(
+            "/alerts/backfill/upload",
+            files={"file": ("test_rev.csv", io.BytesIO(csv.encode()), "text/csv")},
+            data={"data_type": "trade_alerts"},
+        )
+        assert response.status_code == 200
+
+        row = await db_pool.fetchrow(
+            "SELECT metadata, alert_tvid FROM trade_alerts WHERE ticker = 'BFTST'"
+        )
+        assert row is not None, "REV alert should be stored"
+
+        import json
+
+        metadata = (
+            json.loads(row["metadata"]) if isinstance(row["metadata"], str) else row["metadata"]
+        )
+        assert metadata is not None, "REV metadata must not be NULL — needed for body ratio checks"
+        assert metadata["alert_candle_open"] == 6950.25
+        assert metadata["alert_candle_high"] == 6965.50
+        assert metadata["alert_candle_low"] == 6948.00
+        assert metadata["alert_candle_close"] == 6963.25
+        assert metadata["confidence"] == 78.0
+        assert row["alert_tvid"] == "384729"
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'BFTST'")

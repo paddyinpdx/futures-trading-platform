@@ -43,3 +43,5 @@ class TradeAlertRequest(BaseModel):
         default=None,
         description="Alert-specific metadata (e.g., REV alert candle OHLC, FVGREV zone data)",
     )
+    alert_tvid: Optional[str] = Field(default=None, description="6-digit TradingView alert ID")
+    zone_tvid: Optional[str] = Field(default=None, description="6-digit zone TVID (FVGREV only)")

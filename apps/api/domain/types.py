@@ -1596,6 +1596,9 @@ class BackfillTradeAlertRow(TypedDict):
     price: Decimal
     source: str
     tv_alert_message: str
+    metadata: TradeAlertMetadataDict | None
+    alert_tvid: str | None
+    zone_tvid: str | None
 
 
 class BackfillLevelRow(TypedDict):
