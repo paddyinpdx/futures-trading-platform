@@ -924,6 +924,7 @@ async def _run_single_day_impl(
         db_pool=db_pool,
         backtest_date=backtest_date,
         tz=tz,
+        ticker=trade_ticker,
     )
 
     trade_alerts: list[TradeAlertForBacktest] = list(raw_trade_alerts)

@@ -385,6 +385,15 @@ class TradeMonitoringService:
         period = sma_cfg.get("period", 200)
         threshold = sma_cfg.get("threshold_points", 5.0)
 
+        # Grace period: MAC alerts fire near the SMA, so give the trade time
+        # to develop before checking SMA exit. Default 10 × 5m candles = 50 min.
+        grace_minutes = sma_cfg.get("grace_minutes", 50)
+        opened_at = trade.get("opened_at")
+        if opened_at and current_time:
+            elapsed = (current_time - opened_at).total_seconds() / 60.0
+            if elapsed < grace_minutes:
+                return None
+
         # Compute 1m SMA from price data
         ticker = trade.get("ticker", "")
         sma_value = await self._get_sma_level(ticker, "1m", period, time_context)
@@ -400,7 +409,7 @@ class TradeMonitoringService:
             return TradeExitDecision(
                 trade_id=trade["id"],
                 trade=trade,
-                reason="mac_sma_exit",
+                reason="tp:mac_1m200sma_exit",
                 exit_underlying=Decimal(str(current_price)),
             )
         elif direction == "short" and current_price > sma_value + threshold:
@@ -411,7 +420,7 @@ class TradeMonitoringService:
             return TradeExitDecision(
                 trade_id=trade["id"],
                 trade=trade,
-                reason="mac_sma_exit",
+                reason="tp:mac_1m200sma_exit",
                 exit_underlying=Decimal(str(current_price)),
             )
 
@@ -435,26 +444,37 @@ class TradeMonitoringService:
         interval_minutes = parse_timeframe_minutes(timeframe)
         cache_key = (ticker, timeframe, period, "sma")
 
-        # Check cache first (works for both backtest and live)
-        if cache_key in self._ema_cache:
-            cached_val, cached_time = self._ema_cache[cache_key]
-            cache_ttl = timedelta(seconds=interval_minutes * 60)
-            now = datetime.now(self.tz)
-            if now - cached_time < cache_ttl:
-                return cached_val
+        # Backtest mode: compute from prices up to current_time only
+        if time_context and time_context.prices and time_context.current_time:
+            # Cache on candle boundary — SMA only changes when a new candle closes
+            candle_boundary = time_context.current_time.replace(second=0, microsecond=0)
+            bt_cache_key = (*cache_key, candle_boundary)
+            if bt_cache_key in self._ema_cache:
+                return self._ema_cache[bt_cache_key][0]
 
-        # Backtest mode: compute from TimeContext prices
-        if time_context and time_context.prices:
-            candles = build_candles_from_ticks(time_context.prices, interval_minutes)
+            # Filter to prices that have actually occurred in simulation
+            cutoff = time_context.current_time
+            prices = [(ts, p) for ts, p in time_context.prices if ts <= cutoff]
+            if time_context.warmup_prices:
+                prices = time_context.warmup_prices + prices
+            candles = build_candles_from_ticks(prices, interval_minutes)
             if len(candles) < period:
                 return None
             closes = [c[1] for c in candles]  # (time, close)
             sma_values = compute_sma(closes, period)
             for val in reversed(sma_values):
                 if val is not None:
-                    self._ema_cache[cache_key] = (val, datetime.now(self.tz))
+                    self._ema_cache[bt_cache_key] = (val, datetime.now(self.tz))
                     return val
             return None
+
+        # Live mode: check cache first
+        if cache_key in self._ema_cache:
+            cached_val, cached_time = self._ema_cache[cache_key]
+            cache_ttl = timedelta(seconds=interval_minutes * 60)
+            now = datetime.now(self.tz)
+            if now - cached_time < cache_ttl:
+                return cached_val
 
         # Live mode: compute from continuous-frame prices (offset-adjusted)
         from services.price_fetch_service import get_price_fetch_service

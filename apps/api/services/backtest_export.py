@@ -48,13 +48,10 @@ _EXIT_COLORS: dict[str, str] = {
     "daily_loss_circuit_breaker": "B71C1C",
     "tighter_stop": "E65100",
     "tp:fallback": "2E7D32",
-    "tp:D8EMA": "1B5E20",
-    "tp:fvg_demand_top": "4CAF50",
-    "tp:fvg_supply_bottom": "66BB6A",
-    "tp:prior_rth_low": "81C784",
-    "tp:prior_rth_high": "A5D6A7",
-    "mac_sma_exit": "FF8F00",
-    "direction_change": "1565C0",
+    "tp:mac_1m200sma_exit": "43A047",
+    "tp:other": "81C784",
+    "rev_direction_change": "1565C0",
+    "mac_direction_change": "42A5F5",
     "ema_exit": "7B1FA2",
     "eod_close": "455A64",
     "max_contracts_reached": "78909C",
@@ -243,6 +240,7 @@ def _build_trades_sheet(
     headers = [
         "Opened",
         "Closed",
+        "Duration",
         "Source",
         "Direction",
         "Ticker",
@@ -273,38 +271,51 @@ def _build_trades_sheet(
         dir_font = _RED_FONT if is_bearish else _GREEN_FONT
         pnl_pts = round(float(trade.get("pnl_points", 0) or 0), 2)
 
+        # Compute duration
+        dur_minutes: float | None = None
+        if opened_at and closed_at:
+            dur_seconds = (closed_at - opened_at).total_seconds()
+            if dur_seconds <= 24 * 3600:
+                dur_minutes = dur_seconds / 60.0
+
         _write_dt(ws, row_idx, 1, opened_at, pt)
         _write_dt(ws, row_idx, 2, closed_at, pt)
+        # Duration as "Xh Ym" or "Ym"
+        if dur_minutes is not None:
+            hours = int(dur_minutes // 60)
+            mins = int(dur_minutes % 60)
+            dur_str = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
+            ws.cell(row=row_idx, column=3, value=dur_str)
         ws.cell(
             row=row_idx,
-            column=3,
+            column=4,
             value=trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"),
         )
-        dir_cell = ws.cell(row=row_idx, column=4, value=direction)
+        dir_cell = ws.cell(row=row_idx, column=5, value=direction)
         dir_cell.font = dir_font
-        ws.cell(row=row_idx, column=5, value=trade.get("ticker", ""))
+        ws.cell(row=row_idx, column=6, value=trade.get("ticker", ""))
 
-        entry_cell = ws.cell(row=row_idx, column=6, value=float(trade.get("entry_price", 0)))
+        entry_cell = ws.cell(row=row_idx, column=7, value=float(trade.get("entry_price", 0)))
         entry_cell.number_format = _PRICE_FMT
-        exit_cell = ws.cell(row=row_idx, column=7, value=float(trade.get("exit_price", 0) or 0))
+        exit_cell = ws.cell(row=row_idx, column=8, value=float(trade.get("exit_price", 0) or 0))
         exit_cell.number_format = _PRICE_FMT
 
-        pts_cell = ws.cell(row=row_idx, column=8, value=pnl_pts)
+        pts_cell = ws.cell(row=row_idx, column=9, value=pnl_pts)
         pts_cell.font = _GREEN_FONT if pnl_pts > 0 else _RED_FONT if pnl_pts < 0 else _DEFAULT_FONT
 
-        pnl_cell = ws.cell(row=row_idx, column=9, value=round(pnl_dollars, 2))
+        pnl_cell = ws.cell(row=row_idx, column=10, value=round(pnl_dollars, 2))
         pnl_cell.number_format = _CURRENCY_FMT
         pnl_cell.font = (
             _GREEN_FONT if pnl_dollars > 0 else _RED_FONT if pnl_dollars < 0 else _DEFAULT_FONT
         )
 
-        ws.cell(row=row_idx, column=10, value=exit_reason)
-        ws.cell(row=row_idx, column=11, value=trade.get("initial_quantity", 1))
+        ws.cell(row=row_idx, column=11, value=exit_reason)
+        ws.cell(row=row_idx, column=12, value=trade.get("initial_quantity", 1))
 
     _auto_column_width(ws, auto_filter=True)
     ws.freeze_panes = "A2"
 
-    tbl_col = 13  # column for stats/charts area (right of trade data)
+    tbl_col = 14  # column for stats/charts area (right of trade data)
 
     # --- Headline Stats (yellow background, above charts) ---
     _ranking_bg = PatternFill(start_color="FFFFCC", end_color="FFFFCC", fill_type="solid")
@@ -388,11 +399,75 @@ def _build_trades_sheet(
             val_cell.fill = _ranking_bg
             val_cell.font = _DEFAULT_FONT
 
-        # Auto-width all stats + FVGREV columns
-        for ci in range(stats_col, fvg_col + 2):
+        # --- Trade Duration Breakdown (5m buckets, below stats) ---
+        dur_start_row = max(len(stats_rows), len(fvg_rows)) + 3
+        dur_col = stats_col
+
+        # Compute durations in minutes
+        durations: list[tuple[float, float]] = []  # (minutes, pnl_pts)
+        for trade in trades:
+            t_opened = trade.get("opened_at")
+            t_closed = trade.get("closed_at")
+            if t_opened and t_closed:
+                delta = (t_closed - t_opened).total_seconds() / 60.0
+                if delta > 24 * 60:
+                    continue  # skip gap artifacts
+                pnl_pts = float(trade.get("pnl_points", 0) or 0)
+                durations.append((delta, pnl_pts))
+
+        if durations:
+            # Build 5-minute buckets
+            max_dur = max(d for d, _ in durations)
+            bucket_size = 5
+            num_buckets = int(max_dur // bucket_size) + 1
+            # Cap at reasonable number of rows, merge tail into last bucket
+            max_buckets = 30
+            if num_buckets > max_buckets:
+                num_buckets = max_buckets
+
+            buckets: list[tuple[str, int, int, int, float]] = []
+            for b in range(num_buckets):
+                lo = b * bucket_size
+                hi = lo + bucket_size
+                if b == num_buckets - 1:
+                    label = f"{lo}m+"
+                    bucket_trades = [(d, p) for d, p in durations if d >= lo]
+                else:
+                    label = f"{lo}-{hi}m"
+                    bucket_trades = [(d, p) for d, p in durations if lo <= d < hi]
+                if not bucket_trades:
+                    continue
+                wins = sum(1 for _, p in bucket_trades if p > 0)
+                losses = sum(1 for _, p in bucket_trades if p < 0)
+                total_pnl = sum(p for _, p in bucket_trades)
+                buckets.append((label, len(bucket_trades), wins, losses, total_pnl))
+
+            dur_headers = ["Duration", "Trades", "Wins", "Losses", "Points"]
+            for j, h in enumerate(dur_headers):
+                cell = ws.cell(row=dur_start_row, column=dur_col + j, value=h)
+                cell.font = bold
+                cell.fill = _ranking_bg
+            for i, (label, count, wins, losses, pts) in enumerate(buckets):
+                r = dur_start_row + 1 + i
+                ws.cell(row=r, column=dur_col, value=label)
+                ws.cell(row=r, column=dur_col + 1, value=count)
+                ws.cell(row=r, column=dur_col + 2, value=wins)
+                ws.cell(row=r, column=dur_col + 3, value=losses)
+                pts_cell = ws.cell(row=r, column=dur_col + 4, value=round(pts, 2))
+                pts_cell.font = _GREEN_FONT if pts > 0 else _RED_FONT if pts < 0 else _DEFAULT_FONT
+
+        # Auto-width all stats + FVGREV + duration columns
+        max_rows = (
+            dur_start_row + len(buckets) + 1
+            if durations
+            else max(len(stats_rows), len(fvg_rows)) + 1
+        )
+        for ci in range(
+            stats_col, max(fvg_col + 2, dur_col + len(dur_headers) if durations else 0)
+        ):
             cl = get_column_letter(ci)
             mx = 0
-            for r in range(1, max(len(stats_rows), len(fvg_rows)) + 1):
+            for r in range(1, max_rows + 1):
                 cv = ws.cell(row=r, column=ci).value
                 if cv is not None:
                     mx = max(mx, len(str(cv)))
@@ -1196,6 +1271,14 @@ def _build_exits_charts(
 
     from openpyxl.chart import BarChart, Reference
 
+    def _group_exit_reason(reason: str) -> str:
+        """Group granular TP reasons into chart-friendly categories."""
+        if reason in ("tp:fallback", "tp:mac_1m200sma_exit"):
+            return reason
+        if reason.startswith("tp:"):
+            return "tp:other"
+        return reason
+
     exit_reasons: list[str] = []
     sources: list[str] = []
     for trade in trades:
@@ -1203,7 +1286,7 @@ def _build_exits_charts(
         for ex in exits_by_trade.get(trade["id"], []):
             reason = ex.get("exit_reason", "")
             if reason:
-                exit_reasons.append(reason)
+                exit_reasons.append(_group_exit_reason(reason))
                 sources.append(src)
 
     # Build pivot data (needed by chart 3)
@@ -1214,7 +1297,7 @@ def _build_exits_charts(
             for ex in exits_by_trade.get(trade["id"], []):
                 reason = ex.get("exit_reason", "")
                 if reason:
-                    pivot[src][reason] += 1
+                    pivot[src][_group_exit_reason(reason)] += 1
 
     # Vertical layout: charts in col A, data tables to the right
     chart_col = 1

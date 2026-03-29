@@ -163,6 +163,8 @@ def format_trade_close_for_tts(trade: TradeRow) -> str:
         "close_eod_due_to_margin_reqts": "overnight margin trim",
         "settlement": "settlement",
         "direction_change": "direction change",
+        "rev_direction_change": "rev direction change",
+        "mac_direction_change": "mac direction change",
         "manual": "manually closed",
         "price_target": "price target hit",
         "price_stop": "price stop loss",

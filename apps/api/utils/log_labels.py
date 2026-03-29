@@ -24,6 +24,8 @@ EXIT_REASON_LABELS: dict[str, str] = {
     "eod_close": "EOD Close",
     "manual": "Manual",
     "direction_change": "Direction Change",
+    "rev_direction_change": "REV Direction Change",
+    "mac_direction_change": "MAC Direction Change",
     "partial_close": "Partial Close",
     "daily_loss_circuit_breaker": "Daily Loss Circuit Breaker",
     "close_eod_due_to_margin_reqts": "EOD Margin Trim",

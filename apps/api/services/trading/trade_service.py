@@ -2003,6 +2003,7 @@ class TradeService:
             time_context,
             backtest_run_id,
             source_filter=REVERSAL_SOURCES,
+            reason="rev_direction_change",
         )
 
     async def close_opposing_mac_trades(
@@ -2018,7 +2019,12 @@ class TradeService:
         REV or FVGREV trades.
         """
         return await self._close_opposing_trades(
-            ticker, direction, time_context, backtest_run_id, source_filter=frozenset({"MAC"})
+            ticker,
+            direction,
+            time_context,
+            backtest_run_id,
+            source_filter=frozenset({"MAC"}),
+            reason="mac_direction_change",
         )
 
     async def _close_opposing_trades(
@@ -2028,11 +2034,13 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         backtest_run_id: Optional[str] = None,
         source_filter: Optional[frozenset[str]] = None,
+        reason: str = "direction_change",
     ) -> int:
         """Close opposing-direction trades, optionally filtered by alert source.
 
         Args:
             source_filter: If set, only close trades whose alert_source is in this set.
+            reason: Exit reason string (e.g. rev_direction_change, mac_direction_change).
 
         Returns:
             Number of trades closed.
@@ -2063,7 +2071,7 @@ class TradeService:
             closed = await self.close_trade(
                 trade["id"],
                 exit_price,
-                "direction_change",
+                reason,
                 time_context=time_context,
             )
             if closed is not None:
@@ -2386,10 +2394,13 @@ class TradeService:
         _MAC_SOURCES = frozenset({"MAC"})
         if alert_source == "MAC":
             create_source_filter: frozenset[str] | None = _MAC_SOURCES
+            create_reason = "mac_direction_change"
         elif alert_source in REVERSAL_SOURCES:
             create_source_filter = REVERSAL_SOURCES
+            create_reason = "rev_direction_change"
         else:
             create_source_filter = None  # Unknown source: close all (backward compat)
+            create_reason = "direction_change"
 
         direction_change_count = await self._close_opposing_trades(
             ticker,
@@ -2397,6 +2408,7 @@ class TradeService:
             time_context,
             backtest_run_id,
             source_filter=create_source_filter,
+            reason=create_reason,
         )
 
         backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None

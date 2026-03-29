@@ -254,17 +254,15 @@ class AlertRepository(BaseRepository):
         self,
         backtest_date: date,
         tz: pytz.BaseTzInfo,
+        ticker: Optional[str] = None,
     ) -> list[TradeAlertForBacktest]:
         """
-        Get all trade alerts for backtesting on a given date.
-
-        Note: Filtering by (source, ticker) is now handled by TradeAlertProcessingService,
-        which is the single source of truth for alert eligibility. The backtester loads
-        all alerts and lets the trade manager decide which are tradeable.
+        Get trade alerts for backtesting on a given date.
 
         Args:
             backtest_date: The date to load alerts for
             tz: Timezone for date comparison
+            ticker: If set, only load alerts for this ticker
 
         Returns:
             List of trade alert dicts with stored confidence if available
@@ -277,10 +275,13 @@ class AlertRepository(BaseRepository):
             WHERE DATE(a.created_at AT TIME ZONE $1) = $2
               AND a.direction IS NOT NULL
               AND a.replaced_by_backfill_id IS NULL
+              AND ($3::text IS NULL OR a.ticker = $3)
             ORDER BY a.created_at
         """
 
-        return cast(list[TradeAlertForBacktest], await self.fetch(query, str(tz), backtest_date))
+        return cast(
+            list[TradeAlertForBacktest], await self.fetch(query, str(tz), backtest_date, ticker)
+        )
 
     async def get_level_alerts(
         self,

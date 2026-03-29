@@ -18,7 +18,7 @@ Usage:
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
-from typing import TYPE_CHECKING, Callable, Mapping, cast
+from typing import TYPE_CHECKING, Callable, Mapping, Optional, cast
 
 import pytz
 
@@ -1517,26 +1517,23 @@ async def get_backtest_trade_alerts(
     db_pool: "asyncpg.Pool[asyncpg.Record]",
     backtest_date: date,
     tz: pytz.BaseTzInfo,
+    ticker: Optional[str] = None,
 ) -> list[TradeAlertForBacktest]:
     """
-    Get all trade alerts for backtesting on a given date.
-
-    Note: This no longer filters by (source, ticker) pairs. That filtering is now
-    handled by TradeAlertProcessingService, which is the single source of truth
-    for alert eligibility. The backtester loads all alerts and lets the trade
-    manager decide which are tradeable.
+    Get trade alerts for backtesting on a given date.
 
     Args:
         db_pool: Database connection pool
         backtest_date: The date to load alerts for
         tz: Timezone for date comparison
+        ticker: If set, only load alerts for this ticker
 
     Returns:
         List of trade alert dicts with stored confidence if available
     """
-    # Fetch all alerts for the date - filtering happens in trade manager
     alert_repo = AlertRepository(db_pool)
     return await alert_repo.get_trade_alerts_for_backtest(
         backtest_date=backtest_date,
         tz=tz,
+        ticker=ticker,
     )

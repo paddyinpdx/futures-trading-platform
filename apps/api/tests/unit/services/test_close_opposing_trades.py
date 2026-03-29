@@ -94,7 +94,7 @@ class TestRevExitDoesNotCloseMAC:
         service.close_trade.assert_called_once_with(
             revm_trade["id"],
             24300.0,
-            "direction_change",
+            "rev_direction_change",
             time_context=None,
         )
 
@@ -162,7 +162,7 @@ class TestMACExitOnlyClosesMAC:
         service.close_trade.assert_called_once_with(
             mac_trade["id"],
             24300.0,
-            "direction_change",
+            "mac_direction_change",
             time_context=None,
         )
 

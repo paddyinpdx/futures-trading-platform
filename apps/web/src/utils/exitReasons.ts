@@ -16,6 +16,8 @@ export function formatExitReason(reason: string): string {
     close_eod_due_to_margin_reqts: 'EOD Margin Trim',
     manual: 'Manual',
     direction_change: 'Direction Change',
+    rev_direction_change: 'REV Direction Change',
+    mac_direction_change: 'MAC Direction Change',
     partial_close: 'Partial Close',
   }
   if (labels[reason]) return labels[reason]
@@ -33,6 +35,8 @@ const EXIT_REASON_TEXT: Record<string, string> = {
   eod_close: 'text-gray-500',
   close_eod_due_to_margin_reqts: 'text-amber-600',
   direction_change: 'text-sky-500',
+  rev_direction_change: 'text-sky-500',
+  mac_direction_change: 'text-sky-400',
   manual: 'text-gray-500',
   partial_close: 'text-green-600',
 }
@@ -44,6 +48,8 @@ const EXIT_REASON_BADGE: Record<string, string> = {
   eod_close: 'border-gray-500 text-gray-500',
   close_eod_due_to_margin_reqts: 'border-amber-600 text-amber-600',
   direction_change: 'border-sky-500 text-sky-500',
+  rev_direction_change: 'border-sky-500 text-sky-500',
+  mac_direction_change: 'border-sky-400 text-sky-400',
   manual: 'border-gray-500 text-gray-500',
   partial_close: 'border-green-600 text-green-600',
 }
