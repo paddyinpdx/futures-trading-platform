@@ -568,7 +568,7 @@ async def get_open_trades(
         position["current_price"] = round(ticker_current_price, 2)
         position["points"] = round(price_diff, 2)
         position["pnl_pct"] = round(pnl_pct)
-        position["pnl_dollars"] = round(unrealized_pnl_dollars, 2)
+        position["pnl_dollars"] = round(total_trade_pnl, 2)
         position["peak_pnl_pts"] = round(peak_pnl_pts, 2)
         position["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
         position["max_drawdown_pts"] = round(max_drawdown_pts, 2)

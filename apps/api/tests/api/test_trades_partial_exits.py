@@ -1305,3 +1305,137 @@ class TestShortPositionPartialExits:
             await db_pool.execute("DELETE FROM trade_exits WHERE id = $1", exit_id)
             await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
             await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
+
+
+class TestPnlDollarsInvariant:
+    """pnl_dollars must equal realized + unrealized for open trades with partial exits."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("direction", "alert_direction", "exit_price", "current_price"),
+        [
+            ("short", "bearish", Decimal("5990.00"), Decimal("5985.00")),
+            ("long", "bullish", Decimal("6010.00"), Decimal("6015.00")),
+        ],
+        ids=["short", "long"],
+    )
+    async def test_pnl_dollars_equals_realized_plus_unrealized(
+        self, client, db_pool, direction, alert_direction, exit_price, current_price
+    ):
+        """Regression: pnl_dollars was previously set to unrealized only, causing
+        the frontend's (pnl_dollars - realized_pnl_dollars) to go negative even when
+        the remaining position was in profit.
+        """
+        trade_id = uuid4()
+        alert_id = uuid4()
+        qual_id = uuid4()
+        exit_id = uuid4()
+        price_id = None
+
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            """,
+            alert_id,
+            "MES",
+            "TEST",
+            alert_direction,
+            Decimal("6000.00"),
+            f"TEST|MES|{alert_direction}|Test|6000.00",
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alert_qualifications (id, trade_alert_id, qualification_details)
+            VALUES ($1, $2, $3)
+            """,
+            qual_id,
+            alert_id,
+            '{"tags": [], "action": "trade"}',
+        )
+        await db_pool.execute(
+            """
+            INSERT INTO trades (
+                id, trade_alert_qualification_id, ticker, trading_account, direction,
+                entry_price, exit_settings, status, quantity,
+                initial_quantity, remaining_quantity, tighter_stop_triggered,
+                peak_pnl_pts, max_drawdown_pts, price_source
+            ) VALUES (
+                $1, $2, $3, $4, $5,
+                $6, $7, $8, $9,
+                $10, $11, $12,
+                $13, $14, $15
+            )
+            """,
+            trade_id,
+            qual_id,
+            "MES",
+            "Test",
+            direction,
+            Decimal("6000.00"),
+            '{"stop_loss": {"initial": 10.0}}',
+            "open",
+            10,
+            10,
+            5,
+            False,
+            Decimal("0"),
+            Decimal("0"),
+            "test",
+        )
+        exit_time = datetime.now(timezone.utc) - timedelta(minutes=5)
+        await db_pool.execute(
+            """
+            INSERT INTO trade_exits (
+                id, trade_id, exit_sequence, quantity, exit_price, exit_reason,
+                pnl_points, closed_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            """,
+            exit_id,
+            trade_id,
+            1,
+            5,
+            exit_price,
+            "tp:key_level",
+            Decimal("10.00"),
+            exit_time,
+        )
+        # Entry 6000, exit at ±10 pts, current at ±15 pts → 5 remaining at +15 pts each
+        row = await db_pool.fetchrow(
+            """
+            INSERT INTO prices (ticker, price, source)
+            VALUES ($1, $2, $3)
+            RETURNING id
+            """,
+            "MES",
+            current_price,
+            "test",
+        )
+        price_id = row["id"]
+
+        try:
+            response = await client.get("trades/open")
+            assert response.status_code == 200
+
+            trades = response.json().get("trades", [])
+            trade = next((t for t in trades if t["id"] == str(trade_id)), None)
+            assert trade is not None, f"Trade {trade_id} not found in open trades"
+
+            # MES multiplier = $5/pt
+            # Realized: 5 contracts × 10 pts × $5 = $250
+            # Unrealized: 5 contracts × 15 pts × $5 = $375
+            # Total: $625
+            realized = trade["realized_pnl_dollars"]
+            pnl_total = trade["pnl_dollars"]
+            unrealized = pnl_total - realized
+
+            assert realized == 250.00, f"Expected realized $250, got ${realized}"
+            assert unrealized == 375.00, f"Expected unrealized $375, got ${unrealized}"
+            assert pnl_total == 625.00, f"Expected total $625, got ${pnl_total}"
+
+        finally:
+            await db_pool.execute("DELETE FROM trade_exits WHERE id = $1", exit_id)
+            await db_pool.execute("DELETE FROM trades WHERE id = $1", trade_id)
+            await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", alert_id)
+            if price_id:
+                await db_pool.execute("DELETE FROM prices WHERE id = $1", price_id)
