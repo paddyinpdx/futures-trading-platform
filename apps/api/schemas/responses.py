@@ -1410,6 +1410,7 @@ class ZoneItem(BaseModel):
     source: str = Field(description="Source of the zone data")
     ticker: Optional[str] = Field(default=None, description="Ticker symbol")
     health: float = Field(default=1.0, description="Zone health ratio 0.0-1.0")
+    tvid: Optional[str] = Field(default=None, description="Zone TVID for chart correlation")
     tv_alert_message: Optional[str] = Field(
         default=None, description="Raw TradingView alert message (contains TVID)"
     )
