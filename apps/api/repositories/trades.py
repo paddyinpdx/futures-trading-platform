@@ -451,7 +451,7 @@ class TradeRepository(BaseRepository):
             {self._TRADE_SELECT}
             WHERE t.ticker = $1
               AND t.opened_at >= $2
-              AND t.alert_source = 'MAC'
+              AND ta.source = 'MAC'
               {bt_filter}
             ORDER BY t.opened_at DESC
             LIMIT 1
