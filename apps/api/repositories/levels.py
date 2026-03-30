@@ -104,7 +104,9 @@ class LevelRepository(BaseRepository):
         if target_date:
             # Get most recent level per name on the specific date,
             # plus prior-day levels (stored on day N, relevant for day N+1)
-            prev_trading_day = get_most_recent_trading_day(ticker, target_date - timedelta(days=1))
+            prev_trading_day = get_most_recent_trading_day(
+                ticker, target_date - timedelta(days=1), include_extended=True
+            )
             prior_day_level_names = list(PRIOR_DAY_LEVELS)
             params: list[object] = [ticker, target_date, prev_trading_day, prior_day_level_names]
             if before:
@@ -539,7 +541,9 @@ class LevelRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        prev_trading_day = get_most_recent_trading_day(ticker, check_date - timedelta(days=1))
+        prev_trading_day = get_most_recent_trading_day(
+            ticker, check_date - timedelta(days=1), include_extended=True
+        )
         prior_day_level_names = list(PRIOR_DAY_LEVELS)
 
         rows = await self.fetch(

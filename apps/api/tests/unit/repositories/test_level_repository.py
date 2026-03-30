@@ -5,6 +5,8 @@ Tests use a real PostgreSQL database via testcontainers,
 with each test isolated via transaction rollback.
 """
 
+from datetime import date, datetime, timezone
+
 import pytest
 
 from repositories.levels import LevelRepository
@@ -128,3 +130,37 @@ class TestGetLevelsNearPrice:
         # Verify ordered by distance
         distances = [float(l["distance"]) for l in levels]
         assert distances == sorted(distances)
+
+
+class TestSundayPriorDayLevels:
+    """Prior RTH levels created at Sunday futures open must appear on Monday queries."""
+
+    @pytest.mark.asyncio
+    async def test_monday_query_finds_sunday_prior_rth_levels(self, db):
+        """KDL fires at Sunday 3 PM PT (futures open). Monday query must find these."""
+        repo = LevelRepository(db)
+
+        # Sunday 2026-03-29 15:05 PT = 2026-03-29 22:05 UTC
+        sunday_created = datetime(2026, 3, 29, 22, 5, 0, tzinfo=timezone.utc)
+        # Monday ON level created during the session
+        monday_created = datetime(2026, 3, 30, 13, 35, 0, tzinfo=timezone.utc)
+
+        await db.execute(
+            """
+            INSERT INTO levels (ticker, name, display_name, price, source, created_at)
+            VALUES
+                ('MNQ', 'settlement', 'Settlement', 23280.00, 'KDL', $1),
+                ('MNQ', 'prior_rth_high', 'Prior RTH High', 23664.25, 'KDL', $1),
+                ('MNQ', 'on_high', 'Overnight High', 23580.00, 'KDL', $2)
+            """,
+            sunday_created,
+            monday_created,
+        )
+
+        monday = date(2026, 3, 30)
+        levels = await repo.get_current_levels("MNQ", monday)
+        level_names = {l["name"] for l in levels}
+
+        assert "settlement" in level_names, "Settlement from Sunday open must appear on Monday"
+        assert "prior_rth_high" in level_names, "Prior RTH High from Sunday open must appear"
+        assert "on_high" in level_names, "ON High from Monday session must appear"
