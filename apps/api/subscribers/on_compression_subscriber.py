@@ -29,6 +29,11 @@ def get_cached_on_range(ticker: str) -> Optional[OnRange]:
     return _cached_on_ranges.get(ticker)
 
 
+def set_cached_on_range(ticker: str, on_range: OnRange) -> None:
+    """Write back to cache from the market-status endpoint on cache miss."""
+    _cached_on_ranges[ticker] = on_range
+
+
 class OnCompressionSubscriber:
     """Monitors overnight compression and notifies on tight sessions.
 

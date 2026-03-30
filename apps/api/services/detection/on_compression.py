@@ -203,7 +203,7 @@ class OnCompressionDetector:
             source=source,
         )
 
-        log_info(
+        log_debug(
             f"ON compression: {self.ticker} {trading_date} — "
             f"range {low:.2f}-{high:.2f} ({depth:.1f} pts, {classification}, "
             f"midX={crossings}, src={source})"

@@ -134,6 +134,10 @@ async def check_market_status(
                 from utils.time import today_pt
 
                 on_range = await detector.compute_on_range(db, today_pt())
+                if on_range is not None:
+                    from subscribers.on_compression_subscriber import set_cached_on_range
+
+                    set_cached_on_range(ticker, on_range)
 
             if on_range is not None:
                 response.on_compression = OnCompressionInfo(
