@@ -20,7 +20,7 @@ csv_end_date = input.time(timestamp("2026-03-01 23:59"), "End Date", group=group
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0,
     tooltip="Controls 200 SMA dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified as flat. Visual only — no effect on alerts.")
-enableMacAlerts = input.bool(false, "Enable MAC Alerts", group="Settings",
+enableMacAlerts = input.bool(true, "Enable MAC Alerts", group="Settings",
     tooltip="Send alerts and CSV logs for qualified golden/death cross events")
 enableMacLogging = input.bool(false, "Debug MAC Logging", group="Settings",
     tooltip="Enable to see detailed logs for MAC cross detection in Pine Logs")
@@ -140,13 +140,28 @@ death_cross_confirmed = ema_separation_signed <= -MIN_SEPARATION and ema_separat
 // Golden Cross confirmed: 8EMA is now MIN_SEPARATION pts ABOVE 21EMA, and wasn't before
 golden_cross_confirmed = ema_separation_signed >= MIN_SEPARATION and ema_separation_signed_prev < MIN_SEPARATION
 
-// Apply spacing filter (anti-whipsaw)
+// Apply spacing filter (anti-whipsaw) — min bars since last opposite cross
 golden_cross_spacing_ok = (bar_index - bar_index_last_death_cross) >= MIN_CROSS_SPACING
 death_cross_spacing_ok = (bar_index - bar_index_last_golden_cross) >= MIN_CROSS_SPACING
 
-// Combined: confirmed separation + spacing filter
-golden_cross = golden_cross_confirmed and golden_cross_spacing_ok
-death_cross = death_cross_confirmed and death_cross_spacing_ok
+// SMA override: bypass spacing filter when cross is on the favorable side of 1m 200 SMA
+// AND at least half the spacing threshold has elapsed
+golden_cross_half_spacing = (bar_index - bar_index_last_death_cross) >= MIN_CROSS_SPACING / 2
+death_cross_half_spacing = (bar_index - bar_index_last_golden_cross) >= MIN_CROSS_SPACING / 2
+golden_cross_sma_override = close > sma_1m_200 and golden_cross_half_spacing
+death_cross_sma_override = close < sma_1m_200 and death_cross_half_spacing
+
+// Suppress MAC detection during 1300-1500 PT (session transition)
+mac_hour_pt = hour(time, time_zone)
+mac_in_session = not (mac_hour_pt >= 13 and mac_hour_pt < 15)
+
+// Combined: confirmed separation + (spacing filter OR SMA override) + session window
+golden_cross = golden_cross_confirmed and (golden_cross_spacing_ok or golden_cross_sma_override) and mac_in_session
+death_cross = death_cross_confirmed and (death_cross_spacing_ok or death_cross_sma_override) and mac_in_session
+
+// Confirmed but blocked by spacing filter (and no SMA override)
+golden_cross_spacing_blocked = golden_cross_confirmed and not golden_cross_spacing_ok and not golden_cross_sma_override
+death_cross_spacing_blocked = death_cross_confirmed and not death_cross_spacing_ok and not death_cross_sma_override
 
 // Debug logging for MAC cross detection
 // Log when EMAs separate enough to potentially trigger (or when raw cross happens)
@@ -169,11 +184,17 @@ if enableMacLogging and (golden_cross_confirmed or death_cross_confirmed or gold
     else
         log.info("  (Raw cross detected - waiting for separation confirmation)")
 
-// Update tracking and send alerts
-if golden_cross_raw
+// Reset tracking at session open (15:00 PT) so first cross starts with clean spacing
+if mac_hour_pt == 15 and mac_hour_pt[1] != 15
+    bar_index_last_golden_cross := 0
+    bar_index_last_death_cross := 0
+
+// Update tracking — record both raw crosses and confirmed (qualified) crosses
+// Skip during session transition so dead-zone crosses don't affect post-open spacing
+if (golden_cross_raw or golden_cross) and mac_in_session
     bar_index_last_golden_cross := bar_index
 
-if death_cross_raw
+if (death_cross_raw or death_cross) and mac_in_session
     bar_index_last_death_cross := bar_index
 
 // --- MAC Alerts (optional) ---
@@ -199,6 +220,11 @@ plotshape(show_5m_mas and golden_cross_raw and not golden_cross ? crossover_yval
 plotshape(show_5m_mas and death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 40), size=size.normal, title="Death Cross")
 plotshape(show_5m_mas and death_cross_raw and not death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.tiny, title="Death Cross (Filtered)")
 plotshape(show_5m_mas and death_cross ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "💀")
+// Spacing-blocked crosses: ❌ above the cross point
+plotshape(show_5m_mas and golden_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 40), size=size.normal, title="Golden Cross (Spacing Blocked)")
+plotshape(show_5m_mas and golden_cross_spacing_blocked ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "❌", title="Golden Cross Spacing ❌")
+plotshape(show_5m_mas and death_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 40), size=size.normal, title="Death Cross (Spacing Blocked)")
+plotshape(show_5m_mas and death_cross_spacing_blocked ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "❌", title="Death Cross Spacing ❌")
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:
