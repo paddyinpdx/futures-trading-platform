@@ -48,6 +48,7 @@ from events import (
 from utils.instruments import get_trade_pnl_dollars, is_market_open
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.pushover_service import send_push
+from services.tts_preferences import tts_enabled
 from services.tts_service import announce
 from utils.transformers import serialize_for_json, transform_target_fields
 from utils.tts_formatters import (
@@ -218,8 +219,9 @@ class TradeMonitoringSubscriber:
             # Announce closed trades via TTS (skip during backtest)
             # Log is handled by trade_service.py close_trade (canonical log point)
             if closed_trades and not is_backtest:
-                for trade in closed_trades:
-                    announce(format_trade_close_for_tts(trade))
+                if await tts_enabled("tts_trade_closes"):
+                    for trade in closed_trades:
+                        announce(format_trade_close_for_tts(trade))
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in trade monitoring: {e}")
@@ -329,11 +331,12 @@ class TradePendingSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradePendingEvent", serialize_for_json(event.trade))
 
-            trade = event.trade
-            ticker = trade.get("ticker", "unknown")
-            direction = trade.get("direction", "unknown")
-            limit_price = float(trade.get("limit_price") or trade.get("entry_price", 0))
-            announce(format_pending_trade_for_tts(ticker, direction, limit_price), icons="⏳")
+            if await tts_enabled("tts_trade_opens"):
+                trade = event.trade
+                ticker = trade.get("ticker", "unknown")
+                direction = trade.get("direction", "unknown")
+                limit_price = float(trade.get("limit_price") or trade.get("entry_price", 0))
+                announce(format_pending_trade_for_tts(ticker, direction, limit_price), icons="⏳")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradePendingSubscriber: {e}")
@@ -357,7 +360,13 @@ class TradeTriggeredSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
-            announce(format_trade_open_for_tts(event.trade), icons="⚡")
+            if await tts_enabled("tts_trade_opens"):
+                announce(
+                    format_trade_open_for_tts(
+                        event.trade, cast(Optional[str], event.trade.get("alert_source"))
+                    ),
+                    icons="⚡",
+                )
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeTriggeredSubscriber: {e}")
@@ -388,7 +397,8 @@ class TradeOpenedSubscriber:
                     payload["alert_metadata"] = event.alert_metadata
                 await send_to_frontend("TradeOpenedEvent", payload)
 
-            announce(format_trade_open_for_tts(event.trade), icons="🎯")
+            if await tts_enabled("tts_trade_opens"):
+                announce(format_trade_open_for_tts(event.trade, event.alert_source), icons="🎯")
 
             # Push notification
             try:
@@ -431,7 +441,8 @@ class TradeClosedSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
 
-            announce(format_trade_close_for_tts(event.trade))
+            if await tts_enabled("tts_trade_closes"):
+                announce(format_trade_close_for_tts(event.trade))
 
             # Push notification
             try:
@@ -492,18 +503,19 @@ class TradePartialCloseSubscriber:
                     },
                 )
 
-            announce(
-                format_partial_close_for_tts(
-                    ticker=event.ticker,
-                    direction=event.direction,
-                    quantity=event.quantity,
-                    remaining_quantity=event.remaining_quantity,
-                    exit_reason=event.exit_reason,
-                    pnl_points=event.pnl_points,
-                    pnl_dollars=event.pnl_dollars,
-                ),
-                icons="📤",
-            )
+            if await tts_enabled("tts_trade_closes"):
+                announce(
+                    format_partial_close_for_tts(
+                        ticker=event.ticker,
+                        direction=event.direction,
+                        quantity=event.quantity,
+                        remaining_quantity=event.remaining_quantity,
+                        exit_reason=event.exit_reason,
+                        pnl_points=event.pnl_points,
+                        pnl_dollars=event.pnl_dollars,
+                    ),
+                    icons="📤",
+                )
 
             # Push notification
             try:
@@ -743,11 +755,12 @@ class TradeRippingSubscriber:
                     sign = "+" if pnl >= 0 else ""
                     dir_label = "Long" if direction in ("long", "bullish") else "Short"
 
-                    announce(
-                        f"{ticker} {dir_label} is ripping. "
-                        f"Currently {sign}{pnl:.0f} points from entry.",
-                        icons="🚀",
-                    )
+                    if await tts_enabled("tts_trade_momentum"):
+                        announce(
+                            f"{ticker} {dir_label} is ripping. "
+                            f"Currently {sign}{pnl:.0f} points from entry.",
+                            icons="🚀",
+                        )
 
                     try:
                         await send_push(
@@ -824,14 +837,11 @@ class TradeAlertDisqualifiedSubscriber:
                     },
                 )
 
-            # Skip TTS for alerts disqualified due to type disabled or ticker mismatch —
-            # the user doesn't want to hear about these at all
-            if event.disqualification_reason.startswith(
-                (
-                    "alert_type_disabled",
-                    "alert_ticker_mismatch",
-                )
-            ):
+            if event.disqualification_reason.startswith("alert_ticker_mismatch"):
+                return
+
+            tts_key = f"tts_trade_alerts_{event.source.lower()}"
+            if not await tts_enabled(tts_key):
                 return
 
             msg = format_qualification_result_for_tts(
@@ -849,40 +859,15 @@ class TradeAlertDisqualifiedSubscriber:
 class TradeAlertTTSSubscriber:
     """Announces trade alerts via TTS when they are stored."""
 
-    def __init__(
-        self,
-        get_profile_config_service: Optional[Callable[[], ProfileConfigService | None]] = None,
-    ):
-        self.get_profile_config_service = get_profile_config_service
-
     async def handle(self, event: TradeAlertStoredEvent) -> None:
         """Announce trade alert via TTS (skip during backtest)."""
         if event.time_context is not None:
             return
 
         try:
-            # Check if this alert source is enabled in the active profile
-            if self.get_profile_config_service:
-                pcs = self.get_profile_config_service()
-                if pcs:
-                    try:
-                        settings = await pcs.get_profile_settings()
-                        from services.data_availability import ALERT_TYPE_TO_SOURCES
-
-                        source_to_type = {
-                            s: t for t, codes in ALERT_TYPE_TO_SOURCES.items() for s in codes
-                        }
-                        alert_type_key = source_to_type.get(event.source)
-                        if alert_type_key:
-                            config = getattr(
-                                settings.qualification.alert_types, alert_type_key, None
-                            )
-                            if config and not config.enabled:
-                                log_debug(f"Skipping TTS for disabled alert type: {event.source}")
-                                return
-                    except Exception as e:  # noqa: BLE001 - fail closed: skip TTS if check fails
-                        log_error(f"Error checking alert type enabled status, skipping TTS: {e}")
-                        return
+            tts_key = f"tts_trade_alerts_{event.source.lower()}"
+            if not await tts_enabled(tts_key):
+                return
 
             msg = format_trade_alert_for_tts(
                 source=event.source,
@@ -891,7 +876,7 @@ class TradeAlertTTSSubscriber:
                 price=event.price,
                 message=event.message,
             )
-            log_debug(f"Alert received: {msg}")
+            announce(msg, icons="💥")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeAlertTTSSubscriber: {e}")
@@ -928,7 +913,8 @@ class ProfileConfigChangedSubscriber:
 
             if event.reason == "activated":
                 msg = f"Trading profile changed to {event.profile_name}"
-                announce(msg, icons="⚙️")
+                if await tts_enabled("tts_profile_changes"):
+                    announce(msg, icons="⚙️")
                 log_info(f"Profile activated: {msg}")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
@@ -944,22 +930,27 @@ class GapDetectedSubscriber:
     """Forwards gap detection events to frontend."""
 
     async def handle(self, event: GapDetectedEvent) -> None:
-        """Send gap detection to frontend."""
-        if should_suppress_broadcast():
-            return
-
+        """Send gap detection to frontend and TTS."""
         try:
-            await send_to_frontend(
-                "GapDetectedEvent",
-                {
-                    "ticker": event.ticker,
-                    "gap_type": event.gap_type,
-                    "gap_size": event.gap_size,
-                    "open_price": event.open_price,
-                    "previous_close": event.previous_close,
-                    "timestamp": event.timestamp.isoformat(),
-                },
-            )
+            if not should_suppress_broadcast():
+                await send_to_frontend(
+                    "GapDetectedEvent",
+                    {
+                        "ticker": event.ticker,
+                        "gap_type": event.gap_type,
+                        "gap_size": event.gap_size,
+                        "open_price": event.open_price,
+                        "previous_close": event.previous_close,
+                        "timestamp": event.timestamp.isoformat(),
+                    },
+                )
+
+            if await tts_enabled("tts_gaps"):
+                direction = "up" if event.gap_type == "gap_up" else "down"
+                announce(
+                    f"{event.ticker} gap {direction}. {abs(event.gap_size):.1f} points.",
+                    icons="📊",
+                )
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting gap detection: {e}")
 
@@ -1070,15 +1061,20 @@ def register_subscribers(
         on_compression = OnCompressionSubscriber(get_db_pool=get_db_pool)
         event_bus.subscribe("PriceUpdatedEvent", on_compression.handle, skip_during_backtest=True)
 
+    # Level cross detection — TTS when 1m candle closes through structural levels
+    if get_db_pool:
+        from subscribers.level_cross_subscriber import LevelCrossSubscriber
+
+        level_cross = LevelCrossSubscriber(get_db_pool=get_db_pool)
+        event_bus.subscribe("PriceUpdatedEvent", level_cross.handle, skip_during_backtest=True)
+
     trade_updated = TradeSettingsChangedSubscriber()
     event_bus.subscribe(
         "TradeSettingsChangedEvent", trade_updated.handle, skip_during_backtest=True
     )
 
     # Alert event subscribers - TTS announcement (skip_during_backtest)
-    alert_tts = TradeAlertTTSSubscriber(
-        get_profile_config_service=get_profile_config_service,
-    )
+    alert_tts = TradeAlertTTSSubscriber()
     event_bus.subscribe("TradeAlertStoredEvent", alert_tts.handle, skip_during_backtest=True)
 
     alert_disqualified = TradeAlertDisqualifiedSubscriber()

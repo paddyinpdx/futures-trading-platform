@@ -114,6 +114,12 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
                         played_today.add(i)
                         continue
 
+                    from services.tts_preferences import tts_enabled
+
+                    if not await tts_enabled("tts_scheduled"):
+                        played_today.add(i)
+                        continue
+
                     message = item["message"]
                     voice = voice_config.get("voices", {}).get("scheduled")
 

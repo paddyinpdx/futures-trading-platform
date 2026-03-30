@@ -31,8 +31,6 @@ class SystemConfig(BaseModel):
     # Runtime settings from system_settings DB table
     enabled: bool = Field(default=True, description="Whether the trading system is enabled")
     live_trading: bool = Field(default=False, description="True = Live, False = Paper")
-    announce_trades: bool = Field(default=True, description="TTS announce trade events")
-    announce_report: bool = Field(default=True, description="TTS announce daily reports")
     require_approval_always: bool = Field(
         default=False, description="Require manual approval for all trades"
     )

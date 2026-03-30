@@ -467,4 +467,7 @@ async def notify_trade_error(
         await send_to_frontend("TradeErrorEvent", payload)
     # TTS even during backtests would be noisy — only announce in live/sim mode
     if not is_backtest_running():
-        announce(f"Trade error for {source}: {error_msg}", icons="🚨")
+        from services.tts_preferences import tts_enabled
+
+        if await tts_enabled("tts_errors"):
+            announce(f"Trade error for {source}: {error_msg}", icons="🚨")

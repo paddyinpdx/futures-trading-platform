@@ -64,8 +64,6 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
             for key in (
                 "enabled",
                 "live_trading",
-                "announce_trades",
-                "announce_report",
                 "require_approval_always",
                 "mock_rth_start_time",
             ):

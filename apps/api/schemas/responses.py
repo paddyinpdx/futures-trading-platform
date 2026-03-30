@@ -228,6 +228,30 @@ class ErrorResponse(BaseModel):
     details: Optional[dict[str, Any]] = None
 
 
+class TTSPreferencesResponse(BaseModel):
+    """TTS preference toggles. All keys are booleans."""
+
+    tts_trade_alerts_rev: bool = Field(description="REV alerts (received + disqualified)")
+    tts_trade_alerts_mac: bool = Field(description="MAC alerts (received + disqualified)")
+    tts_trade_alerts_fvgrev: bool = Field(description="FVGREV alerts (received + disqualified)")
+    tts_trade_opens: bool = Field(description="Trade pending/triggered/opened")
+    tts_trade_closes: bool = Field(description="Trade full close and partial close")
+    tts_trade_momentum: bool = Field(description="Ripping notifications")
+    tts_profile_changes: bool = Field(description="Profile activated")
+    tts_scheduled: bool = Field(description="Market open/close, time reminders")
+    tts_errors: bool = Field(description="Trade execution errors")
+    tts_report: bool = Field(description="Daily report")
+    tts_gaps: bool = Field(description="Gap detection at open")
+    tts_on_compression: bool = Field(description="Tight overnight range alert")
+    tts_prior_rth_high_low_cross: bool = Field(description="1m close through prior RTH high/low")
+    tts_prior_on_high_low_cross: bool = Field(description="1m close through prior ON high/low")
+    tts_settlement_cross: bool = Field(description="1m close through settlement")
+    tts_poc_cross: bool = Field(description="1m close through POC")
+    tts_val_cross: bool = Field(description="1m close through VAL")
+    tts_vah_cross: bool = Field(description="1m close through VAH")
+    tts_prior_hb_cross: bool = Field(description="1m close through prior halfback")
+
+
 # --- Trade Responses ---
 
 

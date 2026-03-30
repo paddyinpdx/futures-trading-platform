@@ -497,7 +497,10 @@ async def startup_event():
             log_info("Price polling will retry IBKR connection automatically")
 
     from events import init_event_bus
+    from services.tts_preferences import init_tts_preferences
     from subscribers import register_subscribers, register_alert_subscribers
+
+    init_tts_preferences(_get_db_pool)
 
     event_bus = init_event_bus()
     event_bus.set_db_pool(db_pool)

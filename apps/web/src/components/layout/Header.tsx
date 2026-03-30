@@ -2,6 +2,7 @@ import { api } from '@/api/client'
 import { AnnouncementDisplay } from '@/components/common/AnnouncementDisplay'
 import { AudioPlayer } from '@/components/common/AudioPlayer'
 import { ConnectionStatus } from '@/components/common/ConnectionStatus'
+import { TTSSettingsDialog } from '@/components/common/TTSSettingsDialog'
 import { TickerDisplay } from '@/components/layout/TickerDisplay'
 import { IBKRExecutionsDialog } from '@/components/trading/IBKRExecutionsDialog'
 import { PnLDisplay } from '@/components/trading/PnLDisplay'
@@ -29,6 +30,7 @@ const getTodayDate = (): string => {
 
 export function Header() {
   const [showFills, setShowFills] = useState(false)
+  const [showTTSSettings, setShowTTSSettings] = useState(false)
   const {
     tickerPrices,
     globalDate,
@@ -156,9 +158,17 @@ export function Header() {
             )}
           </div>
           <ConnectionStatus />
+          <button
+            onClick={() => setShowTTSSettings(true)}
+            className='text-sm hover:opacity-70 cursor-pointer transition-opacity'
+            title='TTS Preferences'
+          >
+            📢
+          </button>
           <AudioPlayer />
         </div>
       </div>
+      <TTSSettingsDialog open={showTTSSettings} onOpenChange={setShowTTSSettings} />
       <IBKRExecutionsDialog
         isOpen={showFills}
         onClose={() => setShowFills(false)}

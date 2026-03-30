@@ -93,20 +93,25 @@ def format_pending_trade_for_tts(ticker: str, direction: str, limit_price: float
     return f"Pending {ticker} {direction} order at {int(limit_price)}"
 
 
-def format_trade_open_for_tts(trade: TradeRow) -> str:
+def format_trade_open_for_tts(trade: TradeRow, alert_source: str | None = None) -> str:
     """
     Format trade open for TTS announcement.
 
     Args:
         trade: Trade dict with keys: ticker, direction, entry_price
+        alert_source: Optional alert source code (REV, MAC, FVGREV)
 
     Returns:
-        TTS-friendly string
+        TTS-friendly string like "Opened MNQ short for FVG reversal at 25400."
     """
     ticker = trade.get("contract_ticker") or trade.get("ticker", "futures")
     direction = trade.get("direction", "")
     entry_price = trade.get("entry_price", 0)
-    return f"Opened {ticker} {direction} at {int(entry_price)}."
+    source_text = ""
+    if alert_source:
+        name = _SOURCE_NAMES.get(alert_source, alert_source)
+        source_text = f" for {name}"
+    return f"Opened {ticker} {direction}{source_text} at {int(entry_price)}."
 
 
 def format_partial_close_for_tts(

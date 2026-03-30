@@ -93,10 +93,14 @@ class OnCompressionSubscriber:
                 if on_range.classification == "tight" and not self._pre_open_announced:
                     self._pre_open_announced = True
                     depth_str = f"{on_range.depth:.0f}"
-                    announce(
-                        f"{ticker} overnight range is tight at {depth_str} points. "
-                        f"Watch for breakout at the open."
-                    )
+
+                    from services.tts_preferences import tts_enabled
+
+                    if await tts_enabled("tts_on_compression"):
+                        announce(
+                            f"{ticker} overnight range is tight at {depth_str} points. "
+                            f"Watch for breakout at the open."
+                        )
                     await send_push(
                         f"ON Compression: {ticker}",
                         f"Range: {on_range.high:.2f}-{on_range.low:.2f} "

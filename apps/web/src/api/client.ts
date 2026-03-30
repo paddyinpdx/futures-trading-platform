@@ -961,6 +961,17 @@ class KeryxAPI {
 
     return response.json()
   }
+  // TTS Preferences
+  async getTTSPreferences(): Promise<Record<string, boolean>> {
+    return this.request('/settings/tts')
+  }
+
+  async updateTTSPreferences(updates: Record<string, boolean>): Promise<Record<string, boolean>> {
+    return this.request('/settings/tts', {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    })
+  }
 }
 
 export const api = new KeryxAPI()
