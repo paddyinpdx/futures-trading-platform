@@ -84,8 +84,6 @@ def build_candles_from_ticks(
     candles: dict[datetime, float] = {}
 
     for ts, price in ticks:
-        # Floor timestamp to interval boundary
-        # Use minutes since midnight to compute the bucket
         total_minutes = ts.hour * 60 + ts.minute
         bucket_minutes = (total_minutes // interval_minutes) * interval_minutes
         bucket_start = ts.replace(
@@ -96,7 +94,6 @@ def build_candles_from_ticks(
         )
         bar_close_time = bucket_start + interval
 
-        # Last tick in bucket wins (close price)
         candles[bar_close_time] = price
 
     return sorted(candles.items())
@@ -138,10 +135,8 @@ def build_candle_open_close_from_ticks(
         bar_close_time = bucket_start + interval
 
         if bar_close_time in candles:
-            # Keep original open, update close
             candles[bar_close_time] = (candles[bar_close_time][0], price)
         else:
-            # First tick in bucket → both open and close
             candles[bar_close_time] = (price, price)
 
     return [(t, o, c) for t, (o, c) in sorted(candles.items())]
@@ -225,11 +220,9 @@ def compute_conviction_fading(
 
     n = len(candles)
 
-    # Compute directional body sizes
     bull_bodies = [max(close - open_, 0.0) for _, open_, close in candles]
     bear_bodies = [max(open_ - close, 0.0) for _, open_, close in candles]
 
-    # Compute running SMAs
     avg_bull = compute_sma(bull_bodies, sma_period)
     avg_bear = compute_sma(bear_bodies, sma_period)
 
@@ -417,7 +410,6 @@ def compute_ema(
 
     result: list[float | None] = [None] * len(closes)
 
-    # EMA multiplier
     k = 2.0 / (period + 1)
 
     if seed is not None:
@@ -437,7 +429,6 @@ def compute_ema(
     if len(closes) < period:
         return result
 
-    # SMA for first EMA value
     sma = sum(closes[:period]) / period
     result[period - 1] = sma
 
@@ -470,7 +461,6 @@ def compute_sma(closes: list[float], period: int) -> list[float | None]:
     if len(closes) < period:
         return result
 
-    # Running sum for efficient SMA calculation
     window_sum = sum(closes[:period])
     result[period - 1] = window_sum / period
 
@@ -520,12 +510,10 @@ def compute_atr(
     if len(tr_values) < period:
         return result
 
-    # First ATR = SMA of first `period` TR values
     first_atr = sum(tr_values[:period]) / period
     # ATR[period] in result (offset by 1 because TR starts at candle index 1)
     result[period] = first_atr
 
-    # Wilder's smoothing for remaining values
     prev_atr = first_atr
     for i in range(period, len(tr_values)):
         atr = (prev_atr * (period - 1) + tr_values[i]) / period
@@ -557,14 +545,12 @@ def build_daily_closes(
     eastern = pytz.timezone("US/Eastern")
     rth_close_hour = 16  # 4:00 PM ET
 
-    # Group by trading date (ET), only ticks at or before RTH close
     daily: dict[date, float] = {}
     for ts, price in ticks:
         ts_et = ts.astimezone(eastern)
         if ts_et.hour >= rth_close_hour:
             continue
         trading_date = ts_et.date()
-        # Last tick before 4 PM wins (RTH close)
         daily[trading_date] = price
 
     return sorted(daily.items())
@@ -646,15 +632,14 @@ def compute_vwap(
         return []
 
     result: list[tuple[datetime, float]] = []
-    cum_pv = 0.0  # cumulative price * volume
-    cum_v = 0  # cumulative volume
+    cum_pv = 0.0
+    cum_v = 0
     reset_idx = 0
 
     for ts, price, volume in bars:
         if volume is None or volume <= 0:
             continue
 
-        # Check if we've passed an anchor reset
         while reset_idx < len(anchor_resets) and ts >= anchor_resets[reset_idx]:
             cum_pv = 0.0
             cum_v = 0
@@ -756,7 +741,6 @@ def compute_vwap_bands(
         if volume is None or volume <= 0:
             continue
 
-        # Check if we've passed an anchor reset
         while reset_idx < len(anchor_resets) and ts >= anchor_resets[reset_idx]:
             cum_pv = 0.0
             cum_v = 0

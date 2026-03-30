@@ -36,7 +36,6 @@ class ZoneRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        # Build WHERE clause with date range
         where_conditions = ["ticker = $1", "replaced_by_backfill_id IS NULL"]
         if not include_invalidated:
             where_conditions.append("invalidated_at IS NULL")

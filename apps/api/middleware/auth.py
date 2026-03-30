@@ -60,7 +60,6 @@ def _decode_token(token: str, jwks: dict[str, Any], issuer: str, client_id: str)
     unverified_header = jwt.get_unverified_header(token)
     kid = unverified_header.get("kid")
 
-    # Find matching key in JWKS
     matching_key = None
     for key in jwks.get("keys", []):
         if key["kid"] == kid:

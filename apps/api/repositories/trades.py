@@ -26,7 +26,6 @@ from domain.types import (
 )
 from .base import BaseRepository
 
-# Status constants for parameterized queries
 OPEN_STATUSES = ["open"]
 CLOSED_STATUSES = ["closed"]
 PENDING_STATUSES = ["pending", "cancelled", "expired", "invalidated"]

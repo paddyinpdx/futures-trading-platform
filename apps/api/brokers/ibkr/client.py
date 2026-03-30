@@ -41,7 +41,6 @@ class FillCallback(Protocol):
     def __call__(self, fill: Fill, *, from_sync: bool = False) -> None: ...
 
 
-# Internal ticker → IBKR contract mapping
 _CONTRACT_MAP: dict[str, Contract] = {
     "MES": ContFuture("MES", exchange="CME"),
     "MNQ": ContFuture("MNQ", exchange="CME"),
@@ -64,16 +63,13 @@ class IBKRClient:
         self._ib = IB()
         self._tickers: dict[str, Ticker] = {}
         self._connected = False
-        # Track placed orders for status queries and modifications
         self._orders: dict[int, IBTrade] = {}
         # Cache qualified contracts so order methods don't need to re-qualify
         self._qualified_contracts: dict[str, Contract] = {}
         # Resolved contract tickers (e.g., "MNQM6") from IBKR qualification
         self._contract_tickers: dict[str, str] = {}
-        # Auto-reconnect state
         self._reconnect_task: Optional[asyncio.Task[None]] = None
         self._shutting_down: bool = False
-        # Fill/execution callbacks
         self._on_fill_callback: Optional[FillCallback] = None
         self._on_commission_callback: Optional[
             Callable[[IBTrade, Fill, CommissionReport], None]
@@ -81,7 +77,6 @@ class IBKRClient:
         # Rollover detection callback: (ticker, old_contract, new_contract) -> None
         self._on_rollover_callback: Optional[Callable[[str, str, str], None]] = None
 
-        # Register disconnect handler
         self._ib.disconnectedEvent += self._on_disconnect
 
     async def connect(self) -> None:
@@ -102,7 +97,6 @@ class IBKRClient:
                     self._ib.cancelMktData(old_ticker.contract)
             self._tickers.clear()
 
-            # Qualify and subscribe to contracts
             for ticker, contract in _CONTRACT_MAP.items():
                 try:
                     qualified = await self._ib.qualifyContractsAsync(contract)

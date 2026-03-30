@@ -56,7 +56,7 @@ def _serialize_for_redis(data: object) -> str:
             return {k: serialize_value(val) for k, val in v.items()}
         if isinstance(v, (list, tuple)):
             return [serialize_value(item) for item in v]
-        return cast(JsonValue, v)  # Primitives (str, int, float, bool, None)
+        return cast(JsonValue, v)
 
     if hasattr(data, "__dict__"):
         data = {k: serialize_value(v) for k, v in data.__dict__.items() if not k.startswith("_")}
@@ -226,12 +226,10 @@ class RedisEventBus:
                 raise
             # Group already exists, that's fine
 
-        # Register handler
         if stream not in self._stream_handlers:
             self._stream_handlers[stream] = []
         self._stream_handlers[stream].append(handler)
 
-        # Start consumer task if not already running
         task_key = f"{stream}:{group}"
         if task_key not in self._consumer_tasks:
             task = asyncio.create_task(
@@ -270,10 +268,8 @@ class RedisEventBus:
                 for stream_name, entries in messages:
                     for message_id, fields in entries:
                         try:
-                            # Deserialize data
                             data = _deserialize_from_redis(fields.get("data", "{}"))
 
-                            # Call all handlers
                             handlers = self._stream_handlers.get(stream_name, [])
                             for handler in handlers:
                                 try:
@@ -281,7 +277,6 @@ class RedisEventBus:
                                 except Exception as e:  # noqa: BLE001 - stream handler boundary
                                     log_error(f"Stream handler error: {e}")
 
-                            # Acknowledge message
                             if self._redis:
                                 await self._redis.xack(stream_name, group, message_id)
                             log_debug(f"Processed and acked message {message_id}")
@@ -348,16 +343,13 @@ class RedisEventBus:
             log_error("Redis not connected, cannot subscribe")
             return
 
-        # Register handler
         if channel not in self._pubsub_handlers:
             self._pubsub_handlers[channel] = []
         self._pubsub_handlers[channel].append(handler)
 
-        # Create pubsub if needed
         if self._pubsub is None:
             self._pubsub = self._redis.pubsub()
 
-        # Subscribe to channel
         if "*" in channel:
             await self._pubsub.psubscribe(channel)
         else:
@@ -365,7 +357,6 @@ class RedisEventBus:
 
         log_info(f"Subscribed to channel {channel}")
 
-        # Start listener task if not running
         if self._pubsub_task is None:
             self._pubsub_task = asyncio.create_task(self._pubsub_loop())
 
@@ -386,13 +377,11 @@ class RedisEventBus:
                 if not channel or not data_str:
                     continue
 
-                # Deserialize
                 try:
                     data = _deserialize_from_redis(data_str)
                 except json.JSONDecodeError:
                     data = data_str
 
-                # Call handlers (check both exact match and pattern matches)
                 handlers_called = set()
                 for pattern, handlers in self._pubsub_handlers.items():
                     if pattern == channel or (

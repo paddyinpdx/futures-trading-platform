@@ -13,12 +13,10 @@ import { toast } from 'sonner'
 
 export function useWebSocket() {
   useEffect(() => {
-    // Try to enable audio (may be suspended until user interaction)
     audioService.enable().catch((error) => {
       console.error('Failed to enable audio:', error)
     })
 
-    // Fetch all active (unfilled) gaps on startup
     api.getActiveGaps()
       .then((gaps) => {
         if (gaps.length > 0) {
@@ -29,7 +27,6 @@ export function useWebSocket() {
         console.error('Failed to fetch active gaps:', error)
       })
 
-    // Load config first, then start scheduler
     configService
       .load()
       .then(() => {
@@ -53,7 +50,6 @@ export function useWebSocket() {
       onConnect: () => {
         log('Connection successful. Waiting for alerts...')
         useSystemStore.getState().setConnected(true)
-        // Fetch initial data
         usePositionsStore.getState().fetchAll()
       },
 
@@ -71,7 +67,6 @@ export function useWebSocket() {
         await audioService.play(message.audio, message.text, message.sentAt)
       },
 
-      // Price Events
       PriceUpdatedEvent: (data) => {
         useSystemStore.getState().updatePrice(data.ticker, data.price)
       },
@@ -133,7 +128,6 @@ export function useWebSocket() {
           }
         }
 
-        // Summary always gets updated
         if (data.summary) {
           positionsStore.setSummary({
             ...data.summary,
@@ -141,7 +135,6 @@ export function useWebSocket() {
           })
         }
 
-        // Update system store with prices
         if (data.current_price) {
           useSystemStore.getState().updatePrice('SPX', data.current_price)
         }
@@ -213,7 +206,6 @@ export function useWebSocket() {
         })
       },
 
-      // Market Events
       GapDetectedEvent: (data) => {
         const newGap = {
           ticker: data.ticker,
@@ -223,18 +215,15 @@ export function useWebSocket() {
           created_at: data.timestamp,
         }
         const store = useSystemStore.getState()
-        // Replace existing gap for same ticker, keep others
         const existing = store.gaps.filter(g => g.ticker !== data.ticker)
         store.setGaps([...existing, newGap])
       },
 
-      // Error Events
       TradeErrorEvent: (data) => {
         toast.error(`Trade error (${data.source}): ${data.error}`, { duration: Infinity })
       },
     })
 
-    // Cleanup on unmount
     return () => {
       wsService.disconnect()
       schedulerService.stop()

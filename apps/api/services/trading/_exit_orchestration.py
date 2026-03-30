@@ -190,18 +190,15 @@ def evaluate_trade(
     direction = trade.get("direction", "long")
     entry_price = float(trade["entry_price"])
 
-    # P&L calculation
     if direction == "long":
         pnl_points = current_price - entry_price
     else:
         pnl_points = entry_price - current_price
 
-    # Peak P&L tracking
     if pnl_points > peak_pnl:
         peak_pnl = pnl_points
         result.peak_pnl_update = (trade["id"], Decimal(str(peak_pnl)))
 
-    # Max drawdown tracking
     current_drawdown = float(trade.get("max_drawdown_pts", 0) or 0)
     if pnl_points < current_drawdown:
         result.max_drawdown_update = (trade["id"], Decimal(str(pnl_points)))

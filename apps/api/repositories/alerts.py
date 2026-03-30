@@ -299,7 +299,6 @@ class AlertRepository(BaseRepository):
         Returns:
             List of level alert dicts
         """
-        # Build date range conditions
         date_conditions, date_params, param_idx = self.build_date_range_conditions(
             "a.created_at", start_date, end_date, param_idx=1
         )
@@ -411,8 +410,6 @@ class AlertRepository(BaseRepository):
             except (ValueError, AttributeError) as e:
                 log_debug(f"Failed to parse custom timestamp: {e}")
 
-        # Check for recent duplicate (within last 60 seconds)
-        # Includes source to catch duplicate indicators on the same chart
         existing = await self.fetchrow(
             """
             SELECT id
@@ -435,14 +432,12 @@ class AlertRepository(BaseRepository):
             log_debug(f"Duplicate trade alert detected, using existing ID: {existing['id']}")
             return existing["id"], False
 
-        # No recent duplicate found, insert new trade alert
         # Get metadata (FVGREV alerts include fvgrev_invalid_price, confirm_time)
         # asyncpg requires JSON string for JSONB inserts (auto-deserialization only applies to reads)
         raw_metadata = alert.get("metadata")
         metadata = json.dumps(raw_metadata) if raw_metadata else None
         alert_tvid = alert.get("alert_tvid")
         zone_tvid = alert.get("zone_tvid")
-        # Extract fvgrev_invalid_price from metadata for the dedicated column
         fvgrev_invalid_price = None
         if isinstance(raw_metadata, dict):
             fvgrev_invalid_price = raw_metadata.get("fvgrev_invalid_price")
@@ -726,7 +721,6 @@ class AlertRepository(BaseRepository):
 
         details_json = json.dumps(details)
 
-        # Batch mode: accumulate instead of writing
         if is_qual_batch_enabled():
             append_to_qual_batch((alert_id, details_json, None, skip_reason, backtest_run_id))
             return alert_id  # Placeholder
@@ -763,7 +757,6 @@ class AlertRepository(BaseRepository):
         Returns:
             Dict with alerts_total, alerts_traded, alerts_skipped
         """
-        # Count qualifications for this run within the day
         row = await self.fetchrow(
             """
             SELECT
@@ -833,7 +826,6 @@ class AlertRepository(BaseRepository):
         Returns:
             Dict with alerts_total, alerts_traded, alerts_skipped
         """
-        # Count qualifications without a backtest run
         row = await self.fetchrow(
             """
             SELECT
@@ -983,7 +975,6 @@ class AlertRepository(BaseRepository):
             ticker,
         )
 
-        # Insert new gap
         await self.execute(
             """
             INSERT INTO gaps (ticker, distance, direction, fill_price, tv_alert_message)
@@ -1273,7 +1264,6 @@ class AlertRepository(BaseRepository):
             max_ts_end_of_day,
         )
 
-        # Parse "DELETE N" result to get count
         if result and result.startswith("DELETE"):
             try:
                 return int(result.split()[1])
@@ -1359,7 +1349,6 @@ class AlertRepository(BaseRepository):
             max_ts,
         )
 
-        # Parse "DELETE N" result to get count
         if result and result.startswith("DELETE"):
             try:
                 return int(result.split()[1])

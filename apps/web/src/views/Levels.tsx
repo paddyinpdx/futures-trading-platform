@@ -10,7 +10,6 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { Loader2, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-// Static vs Dynamic source classification
 const STATIC_SOURCES = ['KDL', 'VPL']
 const DYNAMIC_SOURCES = ['MA', 'RVW', '2DVW']
 
@@ -21,7 +20,6 @@ const VPL_DISPLAY_NAMES: Record<string, string> = {
   val: 'Value Area Low',
 }
 
-// Check if viewing today's date
 function isToday(dateStr: string): boolean {
   const today = new Date()
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${
@@ -30,18 +28,15 @@ function isToday(dateStr: string): boolean {
   return dateStr === todayStr
 }
 
-// Tickers to always fetch for static levels
 const STATIC_TICKERS = ['MES', 'MNQ']
 
 export function Levels() {
-  // Persisted filter state
   const {
     searchText,
     setSearchText,
   } = useLevelsFiltersStore()
   const { globalDate, setGlobalDate, isMarketOpen } = useSystemStore()
 
-  // Non-persisted state
   const [levels, setLevels] = useState<Level[]>([])
   const [loading, setLoading] = useState(true)
   const [showUpload, setShowUpload] = useState(false)
@@ -51,7 +46,6 @@ export function Levels() {
     const fetchData = async () => {
       setLoading(true)
       try {
-        // Fetch data for MES and MNQ
         const allLevels: Level[] = []
 
         for (const ticker of STATIC_TICKERS) {
@@ -74,7 +68,6 @@ export function Levels() {
     const name = level.name.toLowerCase()
     const displayName = (level.display_name || level.name).toLowerCase()
 
-    // Gap Fill - special handling
     if (name === 'gap_fill' || displayName === 'gap fill') {
       return {
         badge: {
@@ -87,7 +80,6 @@ export function Levels() {
       }
     }
 
-    // VWAP levels
     if (name.includes('vwap') || level.source === 'RVW' || level.source === '2DVW') {
       return {
         badge: {
@@ -100,7 +92,6 @@ export function Levels() {
       }
     }
 
-    // 8 EMA (Green like TradingView)
     if ((name.includes('8ema') || displayName.includes('8 ema'))) {
       return {
         badge: {
@@ -113,7 +104,6 @@ export function Levels() {
       }
     }
 
-    // 21 EMA (Blue like TradingView)
     if ((name.includes('21ema') || displayName.includes('21 ema'))) {
       return {
         badge: {
@@ -126,7 +116,6 @@ export function Levels() {
       }
     }
 
-    // 50 EMA (Light blue like TradingView)
     if ((name.includes('50ema') || displayName.includes('50 ema'))) {
       return {
         badge: {
@@ -139,7 +128,6 @@ export function Levels() {
       }
     }
 
-    // 200 EMA/SMA (Maroon like TradingView)
     if (
       (name.includes('200ema') || name.includes('200sma') || displayName.includes('200 ema')
         || displayName.includes('200 sma'))
@@ -155,7 +143,6 @@ export function Levels() {
       }
     }
 
-    // Other MAs
     if (level.source === 'MA') {
       return {
         badge: {
@@ -168,7 +155,6 @@ export function Levels() {
       }
     }
 
-    // Volume Profile Levels (POC, VAH, VAL)
     if (level.source === 'VPL') {
       return {
         badge: {
@@ -181,7 +167,6 @@ export function Levels() {
       }
     }
 
-    // RTH High/Low
     if (name.includes('rth')) {
       return {
         badge: {
@@ -194,7 +179,6 @@ export function Levels() {
       }
     }
 
-    // Settlement
     if (name.includes('sett')) {
       return {
         badge: {
@@ -207,7 +191,6 @@ export function Levels() {
       }
     }
 
-    // Legacy POC source fallback
     if (name.includes('poc') || name.includes('vah') || name.includes('val')) {
       return {
         badge: {
@@ -220,7 +203,6 @@ export function Levels() {
       }
     }
 
-    // Key Daily Levels
     if (level.source === 'KDL') {
       return {
         badge: {
@@ -233,7 +215,6 @@ export function Levels() {
       }
     }
 
-    // Default
     return {
       badge: {
         icon: '📍',
@@ -245,31 +226,24 @@ export function Levels() {
     }
   }
 
-  // Get text color for level name and price based on level type
   const getLevelTextColor = (level: Level) => {
     const name = level.name.toLowerCase()
 
-    // Highs - green
     if (name.includes('high')) {
       return 'text-green-400'
     }
-    // Lows - red
     if (name.includes('low')) {
       return 'text-red-400'
     }
-    // Settlement - maroon
     if (name.includes('sett')) {
       return 'text-red-800 dark:text-red-300'
     }
-    // Halfbacks - blue
     if (name.includes('halfback')) {
       return 'text-blue-400'
     }
-    // Default
     return 'text-foreground'
   }
 
-  // Calculate ON and RTH range stats from levels
   const getRangeStats = (levelsList: Level[]) => {
     const findPrice = (name: string) => levelsList.find(l => l.name === name)?.price
 
@@ -308,12 +282,10 @@ export function Levels() {
     }
   }
 
-  // Filter and split levels into static and dynamic
   const filteredLevels = levels.filter((level) => {
     // Filter out gap_fill - it should only show on Zones & Gaps page
     if (level.name === 'gap_fill') return false
 
-    // Filter by search text
     if (searchText) {
       const searchLower = searchText.toLowerCase()
       const matchesSearch = level.name?.toLowerCase().includes(searchLower)
@@ -325,14 +297,12 @@ export function Levels() {
     return true
   })
 
-  // Split static levels by ticker and sort by price descending
   const mes1StaticLevels = filteredLevels
     .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MES')
     .sort((a, b) => b.price - a.price)
   const mnq1StaticLevels = filteredLevels
     .filter(l => STATIC_SOURCES.includes(l.source) && l.ticker === 'MNQ')
     .sort((a, b) => b.price - a.price)
-  // Split dynamic levels by ticker and sort by price descending
   const mes1DynamicLevels = filteredLevels
     .filter(l => DYNAMIC_SOURCES.includes(l.source) && l.ticker === 'MES')
     .sort((a, b) => b.price - a.price)
@@ -343,14 +313,12 @@ export function Levels() {
     !STATIC_SOURCES.includes(l.source) && !DYNAMIC_SOURCES.includes(l.source)
   )
 
-  // Determine dynamic levels section title
   const viewingToday = isToday(globalDate)
   const marketCurrentlyOpen = isMarketOpen()
   const dynamicSectionTitle = viewingToday && marketCurrentlyOpen
     ? 'Current Dynamic Levels'
     : 'Final Dynamic Levels'
 
-  // Get the latest timestamp from dynamic levels for "as of" display
   const latestMes1DynamicTimestamp = mes1DynamicLevels.length > 0
     ? new Date(Math.max(...mes1DynamicLevels.map(l => new Date(l.timestamp).getTime())))
     : null
@@ -373,7 +341,6 @@ export function Levels() {
           style.bgColor,
         )}
       >
-        {/* Type Badge */}
         <span
           className={cn(
             'px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border',
@@ -383,19 +350,16 @@ export function Levels() {
           {style.badge.icon} {style.badge.label}
         </span>
 
-        {/* Timestamp (shown for Other levels) */}
         {showTimestamp && (
           <span className='text-xs text-muted-foreground font-mono whitespace-nowrap'>
             {timeStr}
           </span>
         )}
 
-        {/* Name */}
         <span className={cn('flex-1 min-w-0 font-medium', textColor)}>
           {level.display_name || VPL_DISPLAY_NAMES[level.name] || level.name}
         </span>
 
-        {/* Date badge for KDL levels */}
         {level.source === 'KDL' && level.timestamp && (
           <span className='px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/60 bg-muted/30'>
             {new Date(level.timestamp).toLocaleDateString('en-US', {
@@ -406,7 +370,6 @@ export function Levels() {
           </span>
         )}
 
-        {/* Delta from previous level */}
         {prevPrice !== undefined && (
           <span
             className={cn(
@@ -419,7 +382,6 @@ export function Levels() {
           </span>
         )}
 
-        {/* Price */}
         <span
           className={cn(
             'px-2.5 py-1 rounded-full bg-black/20 border border-white/10 text-xs font-mono font-bold whitespace-nowrap',
@@ -434,7 +396,6 @@ export function Levels() {
 
   return (
     <div className='space-y-4'>
-      {/* Header */}
       <div className='flex items-center justify-between'>
         <h2 className='text-2xl font-bold'>Levels for {formatDateForTitle(globalDate)}</h2>
         <Button
@@ -447,9 +408,7 @@ export function Levels() {
         </Button>
       </div>
 
-      {/* Filter Row with Tabs */}
       <div className='flex items-center gap-4 flex-wrap'>
-        {/* Tabs */}
         <div className='flex rounded-md border border-border overflow-hidden'>
           <button
             onClick={() => setActiveTab('static')}
@@ -475,7 +434,6 @@ export function Levels() {
           </button>
         </div>
 
-        {/* Text Filter */}
         <div className='relative w-64'>
           <input
             type='text'
@@ -496,7 +454,6 @@ export function Levels() {
         </div>
       </div>
 
-      {/* Loading spinner modal */}
       <Dialog open={loading} onOpenChange={() => {}}>
         <DialogContent className='max-w-xs'>
           <div className='flex flex-col items-center gap-3 py-4'>
@@ -527,7 +484,6 @@ export function Levels() {
           <div className='space-y-6'>
             {activeTab === 'static' && (
               <div className='space-y-6'>
-                {/* MES Static Levels Section */}
                 {mes1StaticLevels.length > 0 && (() => {
                   const stats = getRangeStats(mes1StaticLevels)
                   return (
@@ -576,7 +532,6 @@ export function Levels() {
                   )
                 })()}
 
-                {/* MNQ Static Levels Section */}
                 {mnq1StaticLevels.length > 0 && (() => {
                   const stats = getRangeStats(mnq1StaticLevels)
                   return (
@@ -629,7 +584,6 @@ export function Levels() {
 
             {activeTab === 'dynamic' && (
               <div className='space-y-6'>
-                {/* MES Dynamic Levels Section */}
                 {mes1DynamicLevels.length > 0 && (
                   <div className='space-y-2'>
                     <h3 className='text-lg font-semibold text-muted-foreground flex items-center gap-2'>
@@ -663,7 +617,6 @@ export function Levels() {
                   </div>
                 )}
 
-                {/* MNQ Dynamic Levels Section */}
                 {mnq1DynamicLevels.length > 0 && (
                   <div className='space-y-2'>
                     <h3 className='text-lg font-semibold text-muted-foreground flex items-center gap-2'>
@@ -697,7 +650,6 @@ export function Levels() {
                   </div>
                 )}
 
-                {/* Other Levels Section (unknown sources) */}
                 {otherLevels.length > 0 && (
                   <div className='space-y-2'>
                     <h3 className='text-lg font-semibold text-muted-foreground flex items-center gap-2'>
@@ -713,12 +665,10 @@ export function Levels() {
           </div>
         )}
 
-      {/* Upload Modal */}
       <UploadModal
         open={showUpload}
         onOpenChange={setShowUpload}
         onSuccess={(dateRange) => {
-          // Set the date picker to the start of the uploaded range
           setGlobalDate(dateRange.start)
         }}
       />

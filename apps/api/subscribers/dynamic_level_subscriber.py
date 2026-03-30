@@ -84,7 +84,6 @@ class DynamicLevelSubscriber:
         targets_changed = False
         stop_changed = False
 
-        # Check targets
         targets = cast(list[TargetDict], exit_settings.get("targets", []))
         for target in targets:
             if target.get("status") == "filled":
@@ -106,7 +105,6 @@ class DynamicLevelSubscriber:
             target["level_updated_at"] = now_iso
             targets_changed = True
 
-        # Check stop loss
         sl = cast("StopLossSettingsDict | None", exit_settings.get("stop_loss"))
         if isinstance(sl, dict) and sl.get("level") == event.level_name:
             # Validate: for long, stop must be < entry; for short, > entry
@@ -126,16 +124,13 @@ class DynamicLevelSubscriber:
         if not targets_changed and not stop_changed:
             return
 
-        # Persist changes
         if targets_changed:
-            # Re-sort by points ascending
             targets.sort(key=lambda t: t.get("points", 0))
             await trading_engine.trade_repo.update_trade_targets(trade_id, targets)
             log_info(
                 f"DynamicLevel: updated {event.level_name} target on trade "
                 f"{str(trade_id)[:8]} → {event.new_price:.2f}"
             )
-            # Modify IBKR limit orders for changed targets
             if trading_engine._ibkr and trade.get("entry_order_id"):
                 for t in targets:
                     oid = t.get("order_id")
@@ -152,7 +147,6 @@ class DynamicLevelSubscriber:
                 f"{str(trade_id)[:8]} → {event.new_price:.2f}"
             )
 
-            # Modify broker stop order if one exists
             stop_order_id = trade.get("stop_order_id")
             if stop_order_id and trading_engine._ibkr:
                 try:
@@ -164,7 +158,6 @@ class DynamicLevelSubscriber:
                         f"DynamicLevel: failed to modify IBKR stop order {stop_order_id}: {e}"
                     )
 
-        # Broadcast update via WebSocket
         updated_trade = await trading_engine.trade_repo.get_trade_by_id(trade_id)
         if updated_trade:
             await get_event_bus().publish(

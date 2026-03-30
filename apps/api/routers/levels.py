@@ -65,7 +65,6 @@ async def get_current_levels(
     levels = await repos.levels.get_current_levels(ticker, target_date, before=before_ts)
 
     if isinstance(source, str):
-        # Fast path: filter to requested sources, skip expensive MA computation
         source_set = {s.strip() for s in source.split(",")}
         items = [
             _add_icons(cast(LevelDict, dict(level)))
@@ -73,7 +72,6 @@ async def get_current_levels(
             if level["source"] in source_set
         ]
     else:
-        # Full path: compute fresh MA levels from price data
         from context.time import compute_ma_levels_for_date
 
         effective_date = target_date or date.today()

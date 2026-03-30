@@ -47,7 +47,6 @@ class LevelRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         if as_of_time:
-            # Historical lookup for backtesting
             row = await self.fetchrow(
                 """
                 SELECT price FROM levels
@@ -61,7 +60,6 @@ class LevelRepository(BaseRepository):
                 as_of_time,
             )
         else:
-            # Current level
             row = await self.fetchrow(
                 """
                 SELECT price FROM levels
@@ -102,8 +100,6 @@ class LevelRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         if target_date:
-            # Get most recent level per name on the specific date,
-            # plus prior-day levels (stored on day N, relevant for day N+1)
             prev_trading_day = get_most_recent_trading_day(
                 ticker, target_date - timedelta(days=1), include_extended=True
             )
@@ -136,7 +132,6 @@ class LevelRepository(BaseRepository):
                 await self.fetch(query, *params),
             )
         else:
-            # Get overall most recent level per name
             if before:
                 query = """
                     SELECT DISTINCT ON (name)
@@ -254,7 +249,6 @@ class LevelRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         if window_start:
-            # Get level within time window
             row = await self.fetchrow(
                 """
                 SELECT name, price, created_at
@@ -272,7 +266,6 @@ class LevelRepository(BaseRepository):
                 window_start,
             )
         else:
-            # Get most recent level up to as_of_time
             row = await self.fetchrow(
                 """
                 SELECT name, price, created_at

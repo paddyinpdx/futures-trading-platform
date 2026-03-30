@@ -174,7 +174,6 @@ def compute_tag_analysis(trades: list[TradeRowWithContext]) -> dict[str, TagAnal
                 tag_stats[tag]["wins"] += 1
             tag_stats[tag]["total_pnl"] += get_trade_pnl_dollars(trade)
 
-    # Round total_pnl
     for tag in tag_stats:
         tag_stats[tag]["total_pnl"] = round(tag_stats[tag]["total_pnl"], 2)
 

@@ -98,7 +98,6 @@ class GapRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        # Build WHERE clause with date range
         where_conditions = ["ticker = $1", "replaced_by_backfill_id IS NULL"]
         params: list[str | date] = [ticker]
         date_conditions, date_params, _ = self.build_date_range_conditions(

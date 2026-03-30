@@ -72,16 +72,12 @@ class TradeMonitoringService:
         self.repos = Repositories(db_pool)
         self._trade_logger = TradeLogger(self.repos)
 
-        # Cache for computed indicator values: (ticker, timeframe, period[, type]) -> (value, time)
         self._ema_cache: dict[object, tuple[float, datetime]] = {}
 
-        # Parse market times from typed config
         self.market_close = self._parse_time(system_config.market_close)
-        # EOD exit happens 1 minute before market close (calculate from market_close)
         close_parts = system_config.market_close.split(":")
         close_hour = int(close_parts[0])
         close_minute = int(close_parts[1])
-        # Subtract 1 minute
         eod_minute = close_minute - 1
         eod_hour = close_hour
         if eod_minute < 0:
@@ -221,7 +217,6 @@ class TradeMonitoringService:
                     )
                 return result
 
-        # Use time_context for all time-based decisions — always in PT
         from utils.time import to_pt
 
         check_time_pt = to_pt(current_timestamp)

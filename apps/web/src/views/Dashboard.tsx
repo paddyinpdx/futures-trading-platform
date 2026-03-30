@@ -13,7 +13,6 @@ import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
 import { AlertTriangle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-// Shared stats interface - same data for today and historical
 interface TradeStats {
   total_trades: number
   wins: number
@@ -54,7 +53,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [showCloseAllConfirm, setShowCloseAllConfirm] = useState(false)
   const [closingAll, setClosingAll] = useState(false)
 
-  // IBKR Positions state
   const [ibkrPositions, setIbkrPositions] = useState<
     Array<{ ticker: string; quantity: number; avg_cost: number; unrealized_pnl: number }>
   >([])
@@ -62,21 +60,16 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
   const [ibkrPnlChangedAt, setIbkrPnlChangedAt] = useState<Date | null>(null)
   const [ibkrAgo, setIbkrAgo] = useState('')
   const ibkrPrevPnlRef = useRef<string | null>(null)
-  // Position reconciliation state
   const [positionMismatches, setPositionMismatches] = useState<
     Array<{ ticker: string; ibkr_quantity: number; keryx_quantity: number; difference: number }>
   >([])
-  // Unified stats - used for both today and historical (same format)
   const [stats, setStats] = useState<TradeStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(false)
 
-  // Historical positions (for the positions grid when viewing past dates)
   const [historicalPositions, setHistoricalPositions] = useState<Position[]>([])
 
-  // Carried-over trades (opened on viewed date but closed on a later date)
   const [carriedOverPositions, setCarriedOverPositions] = useState<Position[]>([])
 
-  // Historical open positions (still open during the viewed date)
   const [historicalOpenPositions, setHistoricalOpenPositions] = useState<Position[]>([])
 
   // Track the current request to prevent race conditions when switching dates quickly
@@ -86,12 +79,10 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   // Fetch stats and positions for any date (unified approach)
   const fetchData = useCallback(async () => {
-    // Cancel any in-flight request
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
     }
 
-    // Create new abort controller for this request
     const abortController = new AbortController()
     abortControllerRef.current = abortController
 
@@ -245,7 +236,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
     }
   }
 
-  // Loading state
   const isLoading = isToday
     ? (loading && openPositions.length === 0 && closedPositions.length === 0) || statsLoading
     : statsLoading
@@ -275,7 +265,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
 
   return (
     <div className='space-y-6'>
-      {/* Stats Row */}
       <StatsGrid
         totalTrades={stats?.total_trades ?? 0}
         wins={stats?.wins ?? 0}
@@ -290,7 +279,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         backtestOpenWarning={!excludeBacktest && (stats?.open_count ?? 0) > 0}
       />
 
-      {/* Trade Alert Types + Exit Breakdown */}
       {(stats?.source_breakdown && Object.keys(stats.source_breakdown).length > 0) && (
         <Card>
           <CardContent className='py-3'>
@@ -319,7 +307,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </Card>
       )}
 
-      {/* Session header + Charts Panel */}
       {(() => {
         const d = new Date(globalDate + 'T15:00:00')
         const dayOfWeek = d.getDay() // 0=Sun, 6=Sat
@@ -356,7 +343,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         backtestRunId={backtestRunId ?? undefined}
       />
 
-      {/* Pending Orders Grid - only show for today */}
       {isToday && (
         <div>
           <h2 className='text-2xl font-bold mb-4'>Pending Orders</h2>
@@ -384,7 +370,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         </div>
       )}
 
-      {/* Open Positions Grid */}
       {(() => {
         const displayedOpenPositions = isToday ? openPositions : historicalOpenPositions
         if (!isToday && displayedOpenPositions.length === 0) return null
@@ -541,7 +526,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
         )
       })()}
 
-      {/* Closed/Historical Positions Grid */}
       {displayedClosedPositions.length > 0
         ? (
           <div>
@@ -614,7 +598,6 @@ export function Dashboard({ onEditPendingOrder }: DashboardProps) {
           </div>
         )}
 
-      {/* Carried Over Trades - opened this session, closed on a later session */}
       {displayedCarriedOver.length > 0 && (
         <div>
           <div className='flex items-center gap-3 mb-4'>

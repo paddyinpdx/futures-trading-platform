@@ -11,7 +11,6 @@ type TabType =
   | 'backtest'
   | 'profiles'
 
-// Get today's date in YYYY-MM-DD format (local timezone)
 const getTodayDate = (): string => {
   const now = new Date()
   const year = now.getFullYear()
@@ -60,7 +59,6 @@ interface SystemStore {
   // Market status - SINGLE SOURCE OF TRUTH for market open/closed
   marketStatus: MarketStatus | null
 
-  // Historical mode state
   historicalPrices: HistoricalPrices
   historicalPnL: number | null
   historicalPoints: number | null
@@ -90,7 +88,6 @@ interface SystemStore {
   fetchMarketStatus: (ticker?: string) => Promise<void>
   isMarketOpen: () => boolean
 
-  // Historical mode actions
   setHistoricalPrices: (prices: HistoricalPrices) => void
   setHistoricalPnL: (pnl: number | null) => void
   setHistoricalPoints: (points: number | null) => void
@@ -225,7 +222,6 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     return get().marketStatus?.is_open ?? false
   },
 
-  // Historical mode actions
   setHistoricalPrices: (prices) => {
     set({ historicalPrices: prices })
   },
@@ -246,9 +242,9 @@ export const useSystemStore = create<SystemStore>((set, get) => ({
     set({
       globalDate: date || getTodayDate(),
       backtestProfileName: profileName ?? null,
-      historicalPrices: {}, // Will be fetched by Header
+      historicalPrices: {},
       historicalPnL: pnl ?? null, // Use provided P&L or fetch later
-      historicalPoints: null, // Will be fetched by Header
+      historicalPoints: null,
     })
   },
 

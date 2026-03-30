@@ -159,9 +159,6 @@ async def check_market_status(
     return MarketDateCheckResponse(is_closed=not is_tday, is_trading_day=is_tday, reason=reason)
 
 
-# --- Trade-specific helpers ---
-
-
 async def get_trade_or_error(
     repos: Repositories, trade_uuid: UUID, required_status: Optional[str] = None
 ) -> TradeRow:
@@ -182,9 +179,6 @@ async def get_trade_or_error(
         )
 
     return trade
-
-
-# --- Trade categorization helpers (shared by /stats and /closed) ---
 
 
 @dataclass
@@ -346,9 +340,6 @@ async def _compute_unrealized_pnl(
     return last_prices, total_pts, total_dollars
 
 
-# --- Endpoints ---
-
-
 @router.get("/stats", response_model=TradeStatsResponse, summary="Trade Stats")
 async def get_trade_stats(
     date: Optional[str] = Query(
@@ -402,14 +393,12 @@ async def get_trade_stats(
     closed_trades = ctx.closed_trades
     latest_run = ctx.latest_run
 
-    # Fetch exits for accurate exit breakdown (counts every individual exit)
     trade_ids = [t["id"] for t in closed_trades]
     exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
 
     # Compute full stats using shared function
     stats = compute_full_trade_stats(closed_trades, exits_by_trade, display_tz=engine.tz)
 
-    # Derive open count from carried-over data (single source of truth — no separate query)
     all_open = still_open_from_today + still_open_from_prior
     open_count = len(all_open)
 
@@ -418,7 +407,6 @@ async def get_trade_stats(
         repos, all_open, target_date
     )
 
-    # Get alert stats: match the backtest context
     if ctx.backtest_run_id is not None:
         alert_stats = await repos.alerts.get_qualification_stats_for_run(
             ctx.backtest_run_id, day_start=ctx.day_start, day_end=ctx.day_end
@@ -428,7 +416,6 @@ async def get_trade_stats(
             day_start=ctx.day_start, day_end=ctx.day_end
         )
 
-    # Compute max drawdown directly from trade P&L sequence
     dollar_per_point: float | None = None
     if closed_trades:
         first = closed_trades[0]
@@ -440,7 +427,6 @@ async def get_trade_stats(
 
     drawdown = compute_max_drawdown(closed_trades, exits_by_trade, dollar_per_point)
 
-    # Build per-trade summaries for client-side cross-filtering
     trade_summaries = [
         TradeSummaryItem(
             alert_source=t.get("alert_source") or ("Manual" if t.get("manual") else "Unknown"),
@@ -529,7 +515,6 @@ async def get_open_trades(
 
     trades = await _get_scoped_open_trades(repos, engine.tz, exclude_backtest)
 
-    # Batch fetch partial exits for all trades
     trade_ids = [trade["id"] for trade in trades]
     exits_by_trade = await repos.trades.get_exits_for_trades(trade_ids)
 
@@ -543,39 +528,32 @@ async def get_open_trades(
         if not ticker:
             raise ValueError(f"Trade {trade['id']} missing required 'ticker' field")
 
-        # Get current price
         ticker_current_price = (
             (await engine.price_provider.get_price(ticker) if engine.price_provider else None)
             or await get_ticker_price(db, ticker)
             or entry_price
         )
 
-        # P&L calculation (for remaining contracts)
         remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
         pnl_pct = ((ticker_current_price - entry_price) / entry_price) * 100 if entry_price else 0
         if trade.get("direction") == "short":
             pnl_pct = -pnl_pct
 
         contract_multiplier = get_contract_multiplier(ticker)
-        # Points (direction-adjusted price difference)
         price_diff = ticker_current_price - entry_price
         if trade.get("direction") == "short":
             price_diff = -price_diff
-        # Unrealized P&L is for remaining contracts only
         unrealized_pnl_dollars = price_diff * contract_multiplier * remaining_qty
 
-        # Get partial exits and calculate realized P&L
         partial_exits = exits_by_trade.get(trade["id"], [])
         realized_pnl_dollars = sum(
             float(e["pnl_points"]) * contract_multiplier * e["quantity"] for e in partial_exits
         )
 
-        # Total P&L = realized + unrealized
         total_trade_pnl = realized_pnl_dollars + unrealized_pnl_dollars
         total_pnl_pct += pnl_pct
         total_pnl_dollars += total_trade_pnl
 
-        # Peak/drawdown (already stored in points)
         peak_pnl_pts = float(trade.get("peak_pnl_pts", 0) or 0)
         max_drawdown_pts = float(trade.get("max_drawdown_pts", 0) or 0)
         if price_diff > peak_pnl_pts:
@@ -597,7 +575,6 @@ async def get_open_trades(
         position["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
         position.update(transform_target_fields(trade))
 
-        # Add partial exit fields
         position.update(transform_partial_exit_fields(trade, partial_exits))
 
         result_trades.append(position)
@@ -685,7 +662,6 @@ async def get_closed_trades(
             if xp is not None:
                 trade["exit_price"] = Decimal(str(float(xp) + offset))
 
-    # Batch fetch exits for all trades (closed + carried-over + carried-in)
     trade_ids = [trade["id"] for trade in closed_trades]
     carried_ids = [t["id"] for t in ctx.carried_over_raw]
     carried_in_ids = [t["id"] for t in ctx.carried_in_from_prior]
@@ -747,7 +723,6 @@ async def get_closed_trades(
     # Combine: trades opened today that are still open + trades carried in from prior days
     all_open = still_open_from_today + still_open_from_prior
 
-    # Fetch last price of the day for each ticker (for unrealized P&L on historical open trades)
     last_prices: dict[str, float] = {}
     if all_open:
         open_tickers = {trade.get("ticker", "") for trade in all_open if trade.get("ticker")}
@@ -756,7 +731,6 @@ async def get_closed_trades(
             if last_price is not None:
                 last_prices[t] = last_price
 
-    # Transform open positions (historical — use last price of day for unrealized P&L)
     open_positions = []
     for trade in all_open:
         position = transform_base_trade_fields(trade)
@@ -771,7 +745,6 @@ async def get_closed_trades(
         entry_price = float(trade.get("entry_price", 0))
         direction = trade.get("direction", "")
 
-        # Compute unrealized P&L from last price of the day
         closing_price = last_prices.get(ticker)
         if closing_price is not None and entry_price:
             if direction == "long":
@@ -787,7 +760,6 @@ async def get_closed_trades(
             position["pnl_pct"] = None
             position["pnl_dollars"] = None
 
-        # peak/drawdown already stored in points
         peak_pts = float(trade.get("peak_pnl_pts", 0) or 0)
         dd_pts = float(trade.get("max_drawdown_pts", 0) or 0)
         position["peak_pnl_pts"] = round(peak_pts, 2)
@@ -797,7 +769,6 @@ async def get_closed_trades(
 
         open_positions.append(position)
 
-    # Stuck closing trades (only for today, non-backtest)
     stuck_closing = []
     if exclude_backtest:
         stuck_closing_raw = await repos.trades.get_stuck_closing_trades(older_than_seconds=60)
@@ -840,7 +811,6 @@ async def get_pending_trades(
     from utils.time import session_range_utc, trading_date_for, now_pt
 
     today_start, _ = session_range_utc(trading_date_for(now_pt()))
-    # Live context: show non-backtest pending trades only
     pending_raw = await repos.trades.get_pending_trades(today_start)
     pending = [transform_pending_trade(p) for p in pending_raw]
     return PendingTradesResponse(pending_trades=pending, count=len(pending))
@@ -901,7 +871,6 @@ async def update_trade_price_profit_target(
     if not isinstance(exit_settings_raw, dict):
         exit_settings_raw = {}
 
-    # Get old value for logging (from first manual target if exists)
     old_value = None
     existing_targets = cast(list[TargetDict], exit_settings_raw.get("targets", []))
     if isinstance(existing_targets, list) and existing_targets and entry_price:
@@ -912,7 +881,6 @@ async def update_trade_price_profit_target(
                 old_value = entry_price + first_pts if is_long else entry_price - first_pts
                 break
 
-    # Build new manual targets from request
     new_manual: list[TargetDict] = []
     if body.targets is not None:
         for t in body.targets:
@@ -952,10 +920,8 @@ async def update_trade_price_profit_target(
         auto_targets = []
     merged: list[TargetDict] = auto_targets + new_manual
 
-    # Sort by points ascending
     merged.sort(key=lambda t: float(t.get("points", 0)))
 
-    # Validate total non-zero quantity doesn't exceed remaining
     total_qty = sum(
         int(t.get("quantity", 0))
         for t in merged
@@ -987,7 +953,6 @@ async def update_trade_price_profit_target(
             if new_tp_order_ids != tp_oids:
                 await repos.trades.update_tp_order_ids(trade_uuid, new_tp_order_ids)
 
-    # Log the manual edit to trade_logs
     logger = TradeLogger(repos)
     await logger.log_target_edited(
         trade_id=trade_uuid,
@@ -1026,7 +991,6 @@ async def update_trade_price_stop_loss(
 
     new_price = round_price_for_ticker(float(body.price_stop_loss), trade.get("ticker", "MES"))
 
-    # Read current stop price for logging the previous value
     raw_exit = trade.get("exit_settings")
     if isinstance(raw_exit, str):
         import json
@@ -1040,7 +1004,6 @@ async def update_trade_price_stop_loss(
     old_price = sl_dict.get("price") if isinstance(sl_dict, dict) else None
     old_value: Optional[float] = float(old_price) if isinstance(old_price, (int, float)) else None
 
-    # Look up zone TVID for FVG boundary stops
     stop_tvid: Optional[str] = None
     if body.stop_level and body.stop_level.startswith("fvg_"):
         from utils.tvid import lookup_zone_tvid
@@ -1056,7 +1019,6 @@ async def update_trade_price_stop_loss(
         trade_uuid, new_price, body.stop_level, stop_tvid
     )
 
-    # Log the manual edit to trade_logs
     logger = TradeLogger(repos)
     now = datetime.now(pytz.UTC)
     await logger.log_stop_edited(
@@ -1066,7 +1028,6 @@ async def update_trade_price_stop_loss(
         context_time=now,
     )
 
-    # Modify broker stop order if IBKR connected
     from main import _get_ibkr_client
 
     ibkr = _get_ibkr_client()
@@ -1093,9 +1054,6 @@ async def update_trade_price_stop_loss(
     )
 
 
-# --- Advanced Trade Operations (TTS + Broadcast) ---
-
-
 @router.patch("/{trade_id}/pending")
 async def update_pending_trade(
     trade_id: str,
@@ -1108,7 +1066,6 @@ async def update_pending_trade(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
-    # Build updates for repository method
     updates = PendingTradeUpdateInput(
         direction=body.direction,
         limit_price=body.limit_price,
@@ -1117,7 +1074,6 @@ async def update_pending_trade(
         price_profit_target=body.price_profit_target,
     )
 
-    # Check if any updates provided
     has_updates = any(
         [
             body.direction is not None,
@@ -1157,7 +1113,6 @@ async def open_manual_trade(
     Bypasses confidence threshold and max trades check.
     Does not create alert or confidence entries.
     """
-    # Check if market is open (respects allow_extended_hours from active profile)
     allow_extended = False
     from services.profile_config import get_profile_config_service
 
@@ -1175,7 +1130,6 @@ async def open_manual_trade(
             code="MARKET_CLOSED",
         )
 
-    # Validate ticker matches active profile's position ticker
     if pcs:
         try:
             pos_settings = await pcs.get_position_settings()
@@ -1248,7 +1202,6 @@ async def open_manual_trade(
             message=f"Pending {body.ticker} {body.direction} order created at ${body.price}",
         )
 
-    # Open the trade immediately (market order)
     try:
         trade = await engine.open_manual_trade(
             ticker=body.ticker,
@@ -1302,7 +1255,6 @@ async def close_trade_manually(
             operation="close",
         )
 
-    # Validate quantity before fetching price
     remaining = trade.get("remaining_quantity", trade.get("quantity", 1))
     if quantity is not None:
         if quantity < 1:
@@ -1316,7 +1268,6 @@ async def close_trade_manually(
                 operation="partial_close",
             )
 
-    # Get current ticker price
     ticker = trade.get("ticker")
     if not ticker:
         raise ValueError(f"Trade {trade_id} missing required 'ticker' field")
@@ -1325,7 +1276,6 @@ async def close_trade_manually(
         raise QuoteNotAvailableError(symbol=ticker, reason="No price available")
     current_price = Decimal(str(ticker_price))
 
-    # Partial close: quantity specified and less than remaining
     if quantity is not None and quantity < remaining:
         result = await engine.partial_close_trade(
             trade_uuid, quantity, float(current_price), "manual"
@@ -1341,7 +1291,6 @@ async def close_trade_manually(
             "remaining_quantity": result.get("remaining_quantity", remaining - quantity),
         }
 
-    # Full close (quantity omitted or == remaining)
     # TradeClosedEvent is published internally by trade_service.close_trade()
     closed = await engine.close_trade(trade_uuid, current_price, "manual")
 
@@ -1385,7 +1334,6 @@ async def close_all_trades_manually(
     closed_trades: list[dict[str, object]] = []
 
     for trade in trades:
-        # Get current price for this trade's ticker
         ticker = trade.get("ticker")
         if not ticker:
             log_error(f"Trade {trade['id']} missing ticker, skipping")
@@ -1454,10 +1402,8 @@ async def get_trade_logs(
 
     logs = await repos.trade_logs.get_by_trade_id(trade_uuid)
 
-    # Get backtest_run_id from trade (if it's a backtest trade)
     backtest_run_id = trade.get("backtest_run_id")
 
-    # Build log items with safe datetime access
     log_items = []
     for log in logs:
         created_at = log.get("created_at")

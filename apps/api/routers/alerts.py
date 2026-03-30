@@ -33,7 +33,6 @@ def _validate_rth(ticker: str, timestamp_str: Optional[str]) -> None:
     Raises:
         HTTPException: If alert is outside RTH
     """
-    # Parse timestamp - use provided or current time
     if timestamp_str:
         try:
             ts = datetime.fromisoformat(timestamp_str.replace("Z", "+00:00"))
@@ -42,16 +41,13 @@ def _validate_rth(ticker: str, timestamp_str: Optional[str]) -> None:
     else:
         ts = datetime.now(pytz.UTC)
 
-    # Convert to PT
     ts_pt = ts.astimezone(PT_TZ)
 
-    # Parse market hours from constants
     open_parts = MARKET_OPEN.split(":")
     close_parts = MARKET_CLOSE.split(":")
     open_minutes = int(open_parts[0]) * 60 + int(open_parts[1])
     close_minutes = int(close_parts[0]) * 60 + int(close_parts[1])
 
-    # Get current time in minutes
     current_minutes = ts_pt.hour * 60 + ts_pt.minute
 
     if current_minutes < open_minutes or current_minutes >= close_minutes:
@@ -78,7 +74,6 @@ def _format_trade_alert(alert: dict[str, object]) -> dict[str, object]:
     if "tv_alert_message" in alert_dict:
         alert_dict["message"] = alert_dict.pop("tv_alert_message")
 
-    # Parse qualification_details if it's a JSON string
     qd = alert_dict.get("qualification_details")
     if qd and isinstance(qd, str):
         try:
@@ -89,14 +84,12 @@ def _format_trade_alert(alert: dict[str, object]) -> dict[str, object]:
     # Merge qualification_trace into qualification_details for frontend
     qualification_trace = alert_dict.pop("qualification_trace", None)
     if qualification_trace:
-        # Parse if it's a JSON string
         if isinstance(qualification_trace, str):
             try:
                 qualification_trace = json.loads(qualification_trace)
             except (json.JSONDecodeError, TypeError):
                 qualification_trace = None
 
-        # Merge into qualification_details
         if qualification_trace:
             qd = alert_dict.get("qualification_details")
             if isinstance(qd, dict):
@@ -318,7 +311,6 @@ async def submit_manual_alert(
 
     Alerts are validated to be within regular trading hours (RTH).
     """
-    # Extract ticker from message (format: SOURCE|TICKER|...)
     parts = request.message.split("|")
     if len(parts) < 2 or not parts[1].strip():
         raise HTTPException(
@@ -326,10 +318,8 @@ async def submit_manual_alert(
         )
     ticker = parts[1].strip()
 
-    # Validate alerts are within RTH
     _validate_rth(ticker, request.timestamp)
 
-    # Build payload dict with optional timestamp
     payload = {"message": request.message}
     if request.timestamp:
         payload["timestamp"] = request.timestamp

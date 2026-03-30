@@ -138,7 +138,6 @@ class AlertConsumer:
             db_pool = self._get_db_pool()
             trading_engine = self._get_trading_engine()
 
-            # Process through existing handler
             result = await handle_trade_alert(
                 message=str(message),
                 payload=None,  # No payload from Redis
@@ -183,7 +182,6 @@ class AlertConsumer:
             db_pool = self._get_db_pool()
             trading_engine = self._get_trading_engine()
 
-            # Process through existing handler
             result = await handle_context_alert(
                 message=str(message),
                 db_pool=db_pool,
@@ -217,7 +215,6 @@ async def start_alert_consumers(
     """
     global _alert_consumer
 
-    # Check if Redis is configured
     redis_url = os.environ.get("REDIS_URL")
     if not redis_url:
         log_info("REDIS_URL not configured - alert consumer disabled (using direct webhook)")
@@ -226,14 +223,12 @@ async def start_alert_consumers(
     # Lazy import redis_bus (only when actually starting)
     from events.redis_bus import init_redis_bus
 
-    # Initialize Redis bus
     try:
         await init_redis_bus(redis_url)
     except Exception as e:  # noqa: BLE001 - Redis init failure
         log_warning(f"Failed to initialize Redis: {e} - alert consumer disabled")
         return None
 
-    # Create and start consumer
     _alert_consumer = AlertConsumer(
         get_db_pool=get_db_pool,
         get_trading_engine=get_trading_engine,
@@ -251,7 +246,6 @@ async def stop_alert_consumers() -> None:
         await _alert_consumer.stop()
         _alert_consumer = None
 
-    # Close Redis connection
     from events.redis_bus import close_redis_bus
 
     await close_redis_bus()

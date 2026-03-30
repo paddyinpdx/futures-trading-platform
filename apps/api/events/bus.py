@@ -61,9 +61,8 @@ if TYPE_CHECKING:
 _SKIP_PERSISTENCE = {"PriceUpdatedEvent"}
 
 
-# Event types that should be published to Redis Pub/Sub for cross-process communication
 _REDIS_PUBSUB_EVENTS = {
-    "PriceUpdatedEvent",  # Ephemeral price updates
+    "PriceUpdatedEvent",
 }
 
 
@@ -132,7 +131,6 @@ class EventBus:
         """
         self._backtest_mode = enabled
         if enabled:
-            # Pre-build filtered handler list (excludes live-only handlers)
             self._backtest_handlers = {}
             for event_type, handlers in self._subscribers.items():
                 filtered = [h for h in handlers if id(h) not in self._skip_during_backtest_handlers]
@@ -197,14 +195,12 @@ class EventBus:
 
         handlers = self._subscribers.get(event_type, [])
 
-        # Format payload for logging and persistence (serialize for JSON)
         raw_payload: object
         if hasattr(data, "__dict__"):
             raw_payload = {k: v for k, v in data.__dict__.items() if not k.startswith("_")}
         else:
             raw_payload = data
 
-        # Serialize to JSON-compatible types (UUID, Decimal, datetime -> str/float)
         payload = serialize_for_json(raw_payload)
 
         # Extract timestamp for persistence (backtesting uses historical time)
@@ -221,14 +217,12 @@ class EventBus:
                     self._event_repo.insert(event_type, payload, created_at=event_timestamp)
                 )
 
-        # Publish to Redis Pub/Sub for cross-process events (fire and forget)
         if self._redis_enabled and event_type in _REDIS_PUBSUB_EVENTS:
             asyncio.create_task(self._publish_to_redis(event_type, data, payload))
 
         if not handlers:
             return
 
-        # Call all handlers concurrently
         tasks: list[asyncio.Task[object]] = []
         for handler in handlers:
             try:
@@ -239,7 +233,6 @@ class EventBus:
                     f"Error creating task for {getattr(handler, '__name__', repr(handler))}: {e}"
                 )
 
-        # Wait for all handlers to complete (with error handling)
         if tasks:
             results = await asyncio.gather(*tasks, return_exceptions=True)
             for i, result in enumerate(results):
@@ -271,11 +264,9 @@ class EventBus:
 
             # Determine channel based on event type
             if event_type == "PriceUpdatedEvent":
-                # Use ticker-specific channel for price events
                 ticker = getattr(data, "ticker", "unknown")
                 channel = f"events:prices:{ticker}"
             else:
-                # Generic UI events channel
                 channel = "events:ui"
 
             await redis_bus.publish_pubsub(channel, payload)

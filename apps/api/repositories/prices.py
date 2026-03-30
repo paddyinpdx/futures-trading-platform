@@ -70,7 +70,6 @@ class PriceRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         if as_of_time:
-            # Historical lookup for backtesting
             row = await self.fetchrow(
                 """
                 SELECT price FROM prices
@@ -82,7 +81,6 @@ class PriceRepository(BaseRepository):
                 as_of_time,
             )
         else:
-            # Current price
             row = await self.fetchrow(
                 """
                 SELECT price FROM prices
@@ -115,7 +113,6 @@ class PriceRepository(BaseRepository):
         if not tickers:
             return {}
 
-        # Normalize all tickers
         normalized = [self.normalize_ticker(t) for t in tickers]
 
         rows = await self.fetch(
@@ -351,7 +348,6 @@ class PriceRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
-        # Get the last price from the previous trading day (before as_of_date)
         # Use UTC range for index usage
         day_start, _ = day_range_utc(as_of_date)
         row = await self.fetchrow(

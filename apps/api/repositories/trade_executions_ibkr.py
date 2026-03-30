@@ -148,7 +148,6 @@ class TradeExecutionIBKRRepository(BaseRepository):
             order_ids,
             since,
         )
-        # Result is like "UPDATE N"
         count = int(result.split()[-1])
         return count
 

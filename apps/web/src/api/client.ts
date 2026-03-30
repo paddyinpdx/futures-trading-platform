@@ -89,7 +89,6 @@ class KeryxAPI {
     }
   }
 
-  // Health Status
   async getStatus(silent = false): Promise<SystemStatus> {
     return this.request('/health', undefined, false, silent)
   }
@@ -99,7 +98,6 @@ class KeryxAPI {
     return this.request(`/trades/market-status?ticker=${ticker}`)
   }
 
-  // Check if a specific date is a trading day
   async isDateTradingDay(
     date: string,
     ticker: string,
@@ -107,7 +105,6 @@ class KeryxAPI {
     return this.request(`/trades/market-status?date=${date}&ticker=${ticker}`)
   }
 
-  // Positions
   async getOpenPositions(excludeBacktest?: boolean): Promise<{
     positions: Position[]
     current_price: number
@@ -245,7 +242,6 @@ class KeryxAPI {
     return this.request(path)
   }
 
-  // Trades
   async getTrades(): Promise<Trade[]> {
     const response = await this.request<{ open_trades: Trade[] }>('/trades')
     return response.open_trades
@@ -374,7 +370,6 @@ class KeryxAPI {
     }, true)
   }
 
-  // Gaps
   async getActiveGaps(): Promise<
     Array<{
       ticker: string
@@ -436,7 +431,6 @@ class KeryxAPI {
     return this.request(`/gaps/history?${params}`)
   }
 
-  // Alerts
   async getAlerts(
     limit = 100,
     offset = 0,
@@ -482,7 +476,6 @@ class KeryxAPI {
     return this.request('/alerts/check-qual-data', undefined, false, silent)
   }
 
-  // Candles
   async getCandles(ticker: string, date: string, interval = 5): Promise<Candle[]> {
     const res = await this.request<{ items: Candle[]; count: number }>(
       `/candles/${ticker}?date=${date}&interval=${interval}`,
@@ -490,7 +483,6 @@ class KeryxAPI {
     return res.items
   }
 
-  // Levels
   async getLevels(
     ticker: string,
     date?: string,
@@ -552,7 +544,6 @@ class KeryxAPI {
     return response.items
   }
 
-  // Backtest
   async runBacktest(config: BacktestRequest, signal?: AbortSignal): Promise<{
     run_id: string
     date_range_start: string
@@ -628,7 +619,6 @@ class KeryxAPI {
     }, true)
   }
 
-  // Trading Profiles
   async getTradingProfiles(): Promise<{ profiles: TradingProfile[]; total: number }> {
     return this.request('/trading-profiles')
   }
@@ -728,7 +718,6 @@ class KeryxAPI {
     return result
   }
 
-  // Backtest Runs
   async getBacktestRuns(
     limit = 50,
     offset = 0,
@@ -794,7 +783,6 @@ class KeryxAPI {
     return { blob, filename }
   }
 
-  // IBKR Executions
   async getTradeExecutions(tradeId: string): Promise<{
     trade_id: string
     executions: Array<{
@@ -907,7 +895,6 @@ class KeryxAPI {
     return this.request(`/broker/daily-pnl?date=${date}`)
   }
 
-  // Backfill - CSV Upload
   private async getAuthHeaders(): Promise<Record<string, string>> {
     const token = await getAccessToken()
     return token ? { Authorization: `Bearer ${token}` } : {}

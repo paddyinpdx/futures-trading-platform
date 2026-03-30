@@ -32,7 +32,6 @@ export function Zones() {
   )
   const [tvidFilter, setTvidFilter] = useState('')
 
-  // Persist settings to localStorage
   useEffect(() => {
     localStorage.setItem('zones-days-back', zoneDaysBack.toString())
   }, [zoneDaysBack])
@@ -209,7 +208,6 @@ export function Zones() {
   // Filter zones (API already handles date filtering)
   const filteredZones = useMemo(() =>
     zones.filter((zone) => {
-      // Filter out zones smaller than 0.75 points
       const zoneSize = zone.top - zone.bottom
       if (zoneSize < 0.75) return false
 
@@ -222,7 +220,6 @@ export function Zones() {
       return true
     }), [zones, tvidFilter])
 
-  // Helper to classify zone type (handles bull_fvg, bear_fvg, supply, demand, etc.)
   const isSupplyZone = (zone: Zone) => {
     const type = zone.zone_type.toLowerCase()
     return type === 'supply' || type.includes('bear') || type.includes('supply')

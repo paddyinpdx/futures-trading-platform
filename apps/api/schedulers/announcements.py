@@ -69,12 +69,10 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
         today = now.date()
         weekday = now.weekday()
 
-        # Reset at midnight
         if current_time.hour == 0 and current_time.minute == 0:
             played_today = set()
             log_debug("Announcement scheduler: Reset played_today for new day")
 
-        # Refresh holiday/early-close status once per day
         if cached_date != today:
             is_tday, _ = is_trading_day(today, "SPX")
             is_holiday = not is_tday
@@ -84,36 +82,29 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
                 f"Announcement scheduler: date={today} holiday={is_holiday} early_close={is_early}"
             )
 
-        # Check each scheduled announcement
         for i, item in enumerate(announcements):
             try:
-                # Parse time
                 hour, minute = map(int, item["time"].split(":"))
                 announcement_time = dt_time(hour, minute)
 
-                # Check if it's time and not already played
                 if (
                     current_time.hour == announcement_time.hour
                     and current_time.minute == announcement_time.minute
                     and i not in played_today
                 ):
-                    # Parse days
                     days = [
                         day_map[d.lower()]
                         for d in item.get("days", ["mon", "tue", "wed", "thu", "fri"])
                     ]
 
-                    # Check if today is a scheduled day
                     if weekday not in days:
                         continue
 
-                    # Check holiday skip
                     if item.get("skip_holidays", False) and is_holiday:
                         log_debug(f"Skipping announcement (holiday): {item['message'][:30]}...")
                         played_today.add(i)
                         continue
 
-                    # Check early close conditions
                     if item.get("early_close_only", False) and not is_early:
                         played_today.add(i)
                         continue
@@ -123,7 +114,6 @@ async def announcement_scheduler(  # type: ignore[explicit-any]  # YAML config
                         played_today.add(i)
                         continue
 
-                    # All conditions met - send announcement
                     message = item["message"]
                     voice = voice_config.get("voices", {}).get("scheduled")
 

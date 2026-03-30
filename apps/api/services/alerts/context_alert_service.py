@@ -147,7 +147,6 @@ class ContextAlertService:
                 display_name = None
             await self.alert_repo.store_level(ticker, name, price, source, display_name, message)
 
-        # Store gap metadata if present (from KDL alerts)
         if gap_metadata:
             distance = gap_metadata.get("distance")
             direction = gap_metadata.get("direction")

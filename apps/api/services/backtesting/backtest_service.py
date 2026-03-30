@@ -335,7 +335,6 @@ def _create_event_stream(
         List of (timestamp, event_type, data) tuples sorted by timestamp
     """
 
-    # Convert to unified format with timezone
     def ensure_tz(ts: datetime) -> datetime:
         return tz.localize(ts) if ts.tzinfo is None else ts
 
@@ -346,7 +345,6 @@ def _create_event_stream(
         (ensure_tz(a["timestamp"]), "alert", a) for a in alerts
     ]
 
-    # Merge and sort by timestamp
     all_events: list[tuple[datetime, str, Union[float, TradeAlertForBacktest]]] = (
         price_events + alert_events
     )
@@ -492,7 +490,6 @@ async def _run_backtest_impl(
         dates_processed = []
         all_price_coverage: list[dict[str, JsonValue]] = []
         all_context_data: list[dict[str, JsonValue]] = []
-        # Load rollover schedule for skipping roll dates
         from repositories.contract_rollovers import ContractRolloverRepository
 
         _roll_repo = ContractRolloverRepository(db_pool)

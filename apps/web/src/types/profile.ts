@@ -1,5 +1,3 @@
-// Trading Profile Types
-
 export interface PositionSettings {
   ticker: string // 'SPY', 'QQQ', 'MES', 'MNQ'
   quantity: number // Number of contracts/shares
@@ -110,9 +108,7 @@ export interface TradingProfileSettings {
     }
   }
   management: {
-    // All exit settings consolidated here
     exit_settings?: ExitSettings
-    // Other settings
     max_open_contracts_rth?: number
     max_open_contracts_overnight?: number | null
     daily_loss_limit?: number | null

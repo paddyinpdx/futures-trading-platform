@@ -19,7 +19,6 @@ export function Alerts() {
   const { currentPrice, globalDate, isGlobalDateToday, setGlobalDate } = useSystemStore()
   const { excludeBacktest, backtestRunId } = usePositionsStore()
 
-  // Persisted filter state
   const {
     tradeableSearchText,
     setTradeableSearchText,
@@ -29,7 +28,6 @@ export function Alerts() {
     setHoursFilter,
   } = useAlertsFiltersStore()
 
-  // Available profiles
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
   const defaultProfileSet = useRef(false)
 
@@ -131,10 +129,8 @@ export function Alerts() {
     }
   }
 
-  // Trade alerts: actionable alerts (REV, REVM, FVGREV, etc.)
   const tradeableAlerts = alerts.filter((alert) => alert.alert_type === 'trade')
 
-  // Filter tradeable alerts (with all filters)
   const filteredTradeableAlerts = tradeableAlerts.filter((alert) => {
     if (tradeableSearchText) {
       const searchLower = tradeableSearchText.toLowerCase()
@@ -147,7 +143,6 @@ export function Alerts() {
     return true
   })
 
-  // Determine if filters are active for tradeable alerts
   const hasActiveFilters = tradeableSearchText.trim() !== ''
 
   return (

@@ -4,19 +4,15 @@ import { persist } from 'zustand/middleware'
 type HoursFilter = 'rth' | 'extended' | 'all'
 
 interface AlertsFiltersStore {
-  // Trade trigger alerts filters
   tradeableSearchText: string
   setTradeableSearchText: (text: string) => void
 
-  // Informational alerts filters
   informationalSearchText: string
   setInformationalSearchText: (text: string) => void
 
-  // Confidence filter
   minConfidence: number
   setMinConfidence: (confidence: number) => void
 
-  // Direction filters
   selectedDirections: string[]
   setSelectedDirections: (directions: string[]) => void
   toggleDirection: (direction: string) => void
@@ -25,7 +21,6 @@ interface AlertsFiltersStore {
   selectedProfile: string
   setSelectedProfile: (profile: string) => void
 
-  // Hours filter
   hoursFilter: HoursFilter
   setHoursFilter: (filter: HoursFilter) => void
 }

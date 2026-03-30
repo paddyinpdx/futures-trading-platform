@@ -42,13 +42,11 @@ async def health(
     engine=Depends(get_trading_engine_optional),
 ):
     """Get the current service status and health information."""
-    # Check IBKR connection and market data
     from main import _get_ibkr_client
 
     _ibkr_client = _get_ibkr_client()
     ibkr_connected = _ibkr_client.is_connected() if _ibkr_client is not None else None
 
-    # Build IBKR health details
     ibkr_health = None
     if _ibkr_client is not None:
         ibkr_health = {
@@ -56,13 +54,10 @@ async def health(
             "tickers": _ibkr_client.get_market_data_status() if ibkr_connected else {},
         }
 
-    # Check webhook health via external URL
     webhook_health = await _check_webhook_health()
 
-    # Market status (uses pandas_market_calendars + FOMC dates)
     market = get_market_status("MES")
 
-    # Active contract rollovers
     active_rollovers: list[dict[str, object]] = []
     if repos is not None:
         from services.rollover_service import get_active_rollovers

@@ -50,7 +50,6 @@ ibkr_client: Optional["IBKRClient"] = None
 price_provider: Optional[DbPriceProvider] = None
 ibkr_execution_service: Optional["IBKRExecutionService"] = None
 
-# --- Configuration ---
 WS_PORT = 8001
 WS_HOST = "0.0.0.0"
 
@@ -90,7 +89,6 @@ async def get_db_pool():
         return db_pool
 
     async with _init_lock:
-        # Double-check after acquiring lock
         if db_pool is not None:
             return db_pool
 
@@ -116,14 +114,12 @@ async def get_db_pool():
 
             # Price provider created after PriceService init (needs latest_prices ref)
 
-            # Initialize ProfileConfigService and load active profile
             from services.profile_config import (
                 ProfileConfigService,
                 ProfileValidationError,
                 set_profile_config_service,
             )
 
-            # Load SystemConfig from database + constants
             system_config = await load_system_config(db_pool)
 
             # ProfileConfigService needs system config as dict
@@ -136,7 +132,6 @@ async def get_db_pool():
             await profile_config_service.load_active_profile()
             set_profile_config_service(profile_config_service)
 
-            # Initialize trade service with typed SystemConfig + profile settings
             # If active profile is invalid, fail fast at startup
             try:
                 profile_settings = await profile_config_service.get_profile_settings()
@@ -150,7 +145,6 @@ async def get_db_pool():
                 log_error("Fix the active profile or activate a valid profile before starting")
                 raise SystemExit(1) from e
 
-            # Determine IBKR trading mode from env/config (paper or live)
             broker_config = config.get("broker", {})
             ibkr_mode: str | None = (
                 os.environ.get("IBKR_TRADING_MODE", broker_config.get("mode"))
@@ -168,7 +162,6 @@ async def get_db_pool():
             )
 
             # Initialize IBKRClient from broker config (optional — app works without IBKR)
-            # Only initialize if explicitly configured via env var or system config
             broker_config = config.get("broker", {})
             ibkr_enabled = os.environ.get("IBKR_GATEWAY_HOST") or broker_config.get("gateway_host")
             if ibkr_enabled:
@@ -194,7 +187,6 @@ async def get_db_pool():
                     ibkr_client = IBKRClient(host=ibkr_host, port=ibkr_port)
                     log_info(f"IBKRClient configured: {ibkr_host}:{ibkr_port} ({ibkr_mode})")
 
-                    # Wire IBKRClient into TradeService for order management
                     trading_engine._ibkr = ibkr_client
 
                     # Initialize IBKR execution service for fill capture
@@ -206,13 +198,10 @@ async def get_db_pool():
                     ibkr_execution_service = _IBKRExecutionService(db_pool)
                     ibkr_client.set_fill_callback(ibkr_execution_service.on_fill)
                     ibkr_client.set_commission_callback(ibkr_execution_service.on_commission)
-                    # Wire finalize callback: fill confirmation → trade close
                     ibkr_execution_service.set_finalize_callback(trading_engine.finalize_close)
-                    # Wire TP fill callback: limit order fill → partial close
                     ibkr_execution_service.set_tp_fill_callback(trading_engine.handle_tp_fill)
                     log_info("IBKR execution service initialized")
 
-                    # Wire rollover detection callback
                     _te = trading_engine  # Capture for closure
 
                     def _on_rollover(ticker: str, old_sym: str, new_sym: str) -> None:
@@ -246,7 +235,6 @@ async def get_db_pool():
                                     await rollover_service.adjust_open_trades(
                                         _te, ticker, adj.offset_points
                                     )
-                                # TTS + push notification
                                 msg = (
                                     f"Contract rollover detected for {ticker}. "
                                     f"Move TV alerts to new contract until continuous contract updates."
@@ -275,7 +263,6 @@ async def get_db_pool():
                     "IBKR not configured (set IBKR_GATEWAY_HOST or broker.gateway_host to enable)"
                 )
 
-            # Initialize IBKR price ingestion (polls IBKR, buffers, flushes to DB)
             from services.price_service import init_ibkr_ingest_service
 
             ps = init_ibkr_ingest_service(
@@ -283,7 +270,6 @@ async def get_db_pool():
                 get_ibkr_client=_get_ibkr_client,
             )
 
-            # Initialize PriceFetchService (frame-aware price reads)
             from services.price_fetch_service import init_price_fetch_service
 
             init_price_fetch_service(get_db_pool=_get_db_pool)
@@ -293,7 +279,6 @@ async def get_db_pool():
             price_provider = DbPriceProvider(db_pool, latest_prices=ps.latest_prices)
             trading_engine.price_provider = price_provider
 
-            # Store in app.state for dependency injection in routers
             app.state.db_pool = db_pool
             app.state.trading_engine = trading_engine
             app.state.config = config
@@ -309,9 +294,6 @@ async def get_db_pool():
             return None
 
 
-# --- Global State ---
-
-# Define tags in alphabetical order for OpenAPI/Swagger UI
 openapi_tags = [
     {"name": "Alerts"},
     {"name": "Backtest"},
@@ -329,7 +311,6 @@ openapi_tags = [
 
 app = FastAPI(openapi_tags=openapi_tags, dependencies=[Depends(require_auth)])
 
-# CORS middleware for development (allow any localhost port)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^http://localhost:\d+$",
@@ -369,12 +350,9 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-# --- WebSocket Handling ---
 async def audio_websocket_handler(websocket: ServerConnection):
     """Handles new WebSocket connections."""
-    # In production, validate JWT from query string before accepting
     if os.environ.get("KERYX_ENVIRONMENT") == "production":
-        # Extract token from query string: wss://keryx.io/ws?token=<jwt>
         from urllib.parse import parse_qs, urlparse
 
         parsed = urlparse(str(websocket.request.path if websocket.request else ""))
@@ -394,7 +372,6 @@ async def audio_websocket_handler(websocket: ServerConnection):
         log_debug(f"Client disconnected: {websocket.remote_address}")
 
 
-# --- Announcement Endpoint (no database storage) ---
 @app.post("/tts/announce", tags=["TTS"])
 async def announce(body: TTSAnnounceRequest):
     """
@@ -403,13 +380,11 @@ async def announce(body: TTSAnnounceRequest):
     """
     log_info(f"Announcement: {body.message}", body.icon or "📢")
 
-    # Broadcast TTS without storing to database
     tts_announce(body.message, voice=body.voice, icons=body.icon)
 
     return {"status": "ok", "action": "announced"}
 
 
-# --- Router Registration ---
 app.include_router(settings_router)
 app.include_router(trading_router)
 app.include_router(alerts_router)
@@ -424,7 +399,6 @@ app.include_router(alerts_backfill_router)
 app.include_router(trading_profiles_router)
 
 
-# --- Accessor functions for schedulers ---
 def _get_trading_engine():
     return trading_engine
 
@@ -448,7 +422,6 @@ async def startup_event():
 
     log_debug("startup_event starting")
 
-    # Initialize Pushover push notifications
     from services.pushover_service import configure as configure_pushover
 
     configure_pushover(
@@ -456,7 +429,6 @@ async def startup_event():
         user_key=os.environ.get("PUSHOVER_USER_KEY", ""),
     )
 
-    # Initialize TTS (AWS Polly)
     tts_enabled = os.environ.get("DISABLE_TTS", "").lower() not in ("true", "1", "yes")
     if tts_enabled:
         import boto3
@@ -498,7 +470,6 @@ async def startup_event():
         try:
             await ibkr_client.connect()
 
-            # Startup position reconciliation check
             if db_pool and ibkr_client.is_connected():
                 try:
                     from services.position_reconciliation_service import (
@@ -525,12 +496,11 @@ async def startup_event():
             log_warning(f"IBKR Gateway not available at startup: {e}")
             log_info("Price polling will retry IBKR connection automatically")
 
-    # Initialize event bus and register subscribers
     from events import init_event_bus
     from subscribers import register_subscribers, register_alert_subscribers
 
     event_bus = init_event_bus()
-    event_bus.set_db_pool(db_pool)  # Enable event persistence
+    event_bus.set_db_pool(db_pool)
     register_subscribers(
         event_bus=event_bus,
         get_trading_engine=_get_trading_engine,
@@ -553,10 +523,8 @@ async def startup_event():
         get_price_provider=_get_price_provider,
     )
 
-    # Start price polling (always enabled during market hours)
     asyncio.create_task(get_ibkr_ingest_service().start_polling())
 
-    # Start alert consumers (Redis Stream consumers)
     # These consume alerts published by the webhook service
     from consumers import start_alert_consumers
 
@@ -565,7 +533,6 @@ async def startup_event():
         get_trading_engine=_get_trading_engine,
     )
 
-    # TTS-related schedulers (skip if TTS is disabled)
     if tts_enabled:
         # Trade monitoring is now event-driven (triggered by PRICE alerts in alert handler)
         # Time-based events (EOD close) are handled by TradeMonitoringService
@@ -579,11 +546,9 @@ async def shutdown_event():
     """Cleanup on shutdown."""
     log_info("Shutdown initiated...")
 
-    # Disconnect IBKR
     if ibkr_client is not None:
         await ibkr_client.disconnect()
 
-    # Stop alert consumers
     from consumers import stop_alert_consumers
 
     await stop_alert_consumers()

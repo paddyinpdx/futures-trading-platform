@@ -122,14 +122,12 @@ async def get_open_position_fills(
     if ibkr_client is None or not ibkr_client.is_connected():
         return OpenPositionFillsResponse(positions=[], fills=[], connected=False)
 
-    # Fetch IBKR positions, open trade fills, and Keryx quantities in parallel
     ibkr_positions, fills, keryx_qty_by_ticker = await asyncio.gather(
         ibkr_client.get_positions(),
         repos.trade_executions_ibkr.get_open_trade_fills(),
         repos.trades.get_aggregate_position_by_ticker(),
     )
 
-    # Build per-ticker position summaries
     position_summaries = []
     for pos in ibkr_positions:
         if pos["quantity"] == 0:
@@ -149,7 +147,6 @@ async def get_open_position_fills(
             }
         )
 
-    # Serialize fills
     items = []
     for f in fills:
         trade_id_val = f["trade_id"]

@@ -36,7 +36,6 @@ const MAC_DEFAULT_CONFIG = {
   exit_settings: MAC_DEFAULT_EXIT_SETTINGS,
 }
 
-// Supported position tickers (micro futures only)
 const ALLOWED_TICKERS = ['MES', 'MNQ']
 
 export function TradingProfiles() {
@@ -58,7 +57,6 @@ export function TradingProfiles() {
       setLoading(true)
       const data = await api.getTradingProfiles()
       setProfiles(data.profiles)
-      // Auto-select BACKTEST profile, then fall back to first
       if (!selectedProfile && data.profiles.length > 0) {
         const backtestProfile = data.profiles.find(
           (p: TradingProfile) => p.name === 'BACKTEST',
@@ -82,7 +80,6 @@ export function TradingProfiles() {
     setSelectedProfile(profile)
     const settings = JSON.parse(JSON.stringify(profile.settings))
 
-    // Auto-migrate unsupported tickers to SPX
     let migrated = false
 
     if (settings.position?.ticker && !ALLOWED_TICKERS.includes(settings.position.ticker)) {
@@ -90,7 +87,6 @@ export function TradingProfiles() {
       migrated = true
     }
 
-    // Initialize take_profit with defaults if not present
     if (!settings.management?.exit_settings?.take_profit) {
       settings.management = {
         ...settings.management,

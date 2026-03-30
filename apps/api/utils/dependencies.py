@@ -24,8 +24,6 @@ from domain.types import SystemConfigDict
 from repositories import Repositories
 from utils.exceptions import ServiceUnavailableError
 
-# --- Required Dependencies (raise 503 if not available) ---
-
 
 async def get_trading_engine(request: Request) -> Any:
     """Dependency that provides the trading engine."""
@@ -43,9 +41,6 @@ async def get_db(request: Request) -> Any:
     if not pool:
         raise ServiceUnavailableError("Database not connected", code="DATABASE_UNAVAILABLE")
     return pool
-
-
-# --- Optional Dependencies (return None if not available) ---
 
 
 async def get_trading_engine_optional(request: Request) -> Optional[Any]:
@@ -67,9 +62,6 @@ def get_config(request: Request) -> SystemConfigDict:
 def get_price_cache(request: Request) -> dict[str, Any]:
     """Dependency that provides the price cache."""
     return getattr(request.app.state, "price_cache", {})
-
-
-# --- Repository Dependencies ---
 
 
 async def get_repositories(request: Request) -> Repositories:

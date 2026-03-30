@@ -146,7 +146,6 @@ def format_tags(tags: Any) -> str:
 def get_direction(trade: TradeRow) -> str:
     """Get trade direction from trade record (long/short)."""
     direction = trade.get("direction", "long")
-    # Normalize legacy values
     if direction == "bullish":
         return "long"
     elif direction == "bearish":
@@ -309,7 +308,6 @@ def transform_target_fields(trade: TradeRow) -> dict[str, Any]:
 
     exit_settings = trade.get("exit_settings")
     if exit_settings:
-        # Handle JSON string from database
         if isinstance(exit_settings, str):
             try:
                 exit_settings = json.loads(exit_settings)
@@ -454,7 +452,6 @@ def transform_history_position(
     result = transform_base_trade_fields(trade)
     result.update(transform_exit_fields(trade))
 
-    # Derive pnl_pct and pnl_dollars from stored pnl_points
     pnl_pts = float(trade.get("pnl_points") or 0)
     entry_price = float(trade.get("entry_price") or 0)
     result["pnl_pct"] = round(derive_pnl_pct(pnl_pts, entry_price), 2)
@@ -510,7 +507,6 @@ def transform_open_trade(trade: TradeRowWithContext) -> dict[str, Any]:
     """
     result = dict(trade)
 
-    # Convert JSONB string fields to dicts
     result["config_snapshot"] = safe_jsonb(trade.get("config_snapshot"))
     result["qualification_details"] = safe_jsonb(trade.get("qualification_details"))
     result["exit_settings"] = safe_jsonb(trade.get("exit_settings"))

@@ -104,7 +104,6 @@ async def handle_context_alert(
 
     alert_type = parsed["type"]
 
-    # Log with relevant data for each type (use casts for type-safe key access)
     if alert_type == "price":
         price_log = cast(ParsedSingleLevelAlertDict, parsed)
         log_debug(f"Level Received: {ticker} @ {price_log.get('price')}", "📊")
@@ -124,7 +123,6 @@ async def handle_context_alert(
     if not db_pool:
         return {"status": "ok", "type": "data", "storage": "disabled"}
 
-    # Create context alert service for data storage
     context_service = ContextAlertService(db_pool)
 
     # Handle new zone notifications (FVGNEW)
@@ -145,7 +143,6 @@ async def handle_context_alert(
         log_debug(f"Ignoring FVGFILL alert (health tracker manages invalidation): {message}")
         return {"status": "ok", "type": "zone_fill", "zone_type": "ignored"}
 
-    # Handle batch level updates (KDL/MPL)
     if parsed["type"] == "levels":
         levels_parsed = cast(ParsedLevelsAlertDict, parsed)
         levels_dict = levels_parsed.get("levels", {})
@@ -159,7 +156,6 @@ async def handle_context_alert(
             gap_metadata=levels_parsed.get("gap"),
         )
 
-    # Handle single level updates (MA/RVW/2DVW)
     if parsed["type"] == "level":
         level_parsed = cast(ParsedSingleLevelAlertDict, parsed)
         return await context_service.store_level(
@@ -229,7 +225,6 @@ async def handle_trade_alert(
     if not parsed.get("price"):
         parsed["price"] = extract_price_from_message(message)
 
-    # Strip "!" from ticker for consistent storage
     parsed_ticker = parsed.get("ticker")
     if not parsed_ticker:
         log_error(f"Alert missing ticker, cannot process: {message}")
@@ -242,7 +237,6 @@ async def handle_trade_alert(
     icons = select_icons(message)
     source = parsed.get("source")
 
-    # Initialize result (type allows reassignment to various result types)
     result: dict[str, str] | ProximityAlertResultDict = {
         "action": "skipped",
         "reason": "no database pool",
@@ -251,7 +245,6 @@ async def handle_trade_alert(
     if not db_pool:
         return {"status": "ok", "parsed": parsed, "trade": result}
 
-    # Track alert variable for error logging
     alert = None
 
     try:
@@ -262,11 +255,9 @@ async def handle_trade_alert(
             result = {"action": "skipped", "reason": "unknown source"}
 
         elif source.upper() in ("REV", "REVM", "MAC", "FVGREV"):
-            # Trade alerts - store via TradeAlertService (event-driven flow)
             direction = parsed.get("direction")
             price = parsed.get("price")
             if direction and direction in ("bullish", "bearish") and price is not None:
-                # Parse timestamp if string, pass through if datetime
                 ts_raw = parsed.get("timestamp")
                 ts_value: datetime | None = None
                 if isinstance(ts_raw, datetime):
@@ -274,7 +265,6 @@ async def handle_trade_alert(
                 elif isinstance(ts_raw, str):
                     ts_value = datetime.fromisoformat(ts_raw)
 
-                # Auto-adjust price for active rollover
                 alert_price = float(price)
                 metadata_dict = (
                     cast(dict[str, object], parsed.get("metadata"))
@@ -314,7 +304,6 @@ async def handle_trade_alert(
                 result = {"action": "skipped", "reason": f"malformed {source} alert"}
 
         else:
-            # Other sources - store as proximity alerts (informational)
             proximity_service = LevelProximityAlertService(db_pool)
             price = float(parsed.get("price") or 0)
             result = await proximity_service.store_proximity_alert(

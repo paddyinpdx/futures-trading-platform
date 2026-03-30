@@ -61,7 +61,6 @@ async def load_system_config(db_pool: Optional[asyncpg.Pool] = None) -> SystemCo
             settings_repo = SystemSettingsRepository(db_pool)
             db_settings = await settings_repo.get_all()
 
-            # Map DB settings to SystemConfig fields
             for key in (
                 "enabled",
                 "live_trading",

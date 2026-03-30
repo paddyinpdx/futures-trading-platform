@@ -57,7 +57,6 @@ class OnCompressionSubscriber:
         ticker = event.ticker
         timestamp = event.timestamp
 
-        # Convert timestamp to PT to determine trading date
         ts_pt = timestamp.astimezone(PT_TZ)
 
         # ON session runs 15:00 PT → 06:30 PT. Don't compute until the session
@@ -67,7 +66,6 @@ class OnCompressionSubscriber:
 
         trading_date = ts_pt.date()
 
-        # New trading day: reset state
         if trading_date != self._current_date:
             self._current_date = trading_date
             self._computed_tickers.clear()
@@ -76,11 +74,9 @@ class OnCompressionSubscriber:
             _cached_date = trading_date
             log_debug(f"ON compression subscriber: new trading day {trading_date}")
 
-        # Already computed for this ticker today
         if ticker in self._computed_tickers:
             return
 
-        # Compute ON range on first tick after RTH open (ON session is complete)
         try:
             db_pool = self._get_db_pool()
             detector = OnCompressionDetector(ticker)
@@ -94,7 +90,6 @@ class OnCompressionSubscriber:
                     f"depth={on_range.depth:.1f} pts midX={on_range.midpoint_crossings}"
                 )
 
-                # TTS + push for tight ON range
                 if on_range.classification == "tight" and not self._pre_open_announced:
                     self._pre_open_announced = True
                     depth_str = f"{on_range.depth:.0f}"

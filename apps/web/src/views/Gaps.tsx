@@ -32,7 +32,6 @@ export function Gaps() {
   const [gapDaysBack, setGapDaysBack] = useState(() => getStoredValue('gaps-days-back', 90))
   const [showUpload, setShowUpload] = useState(false)
 
-  // Fetch gaps from API when lookback changes
   useEffect(() => {
     let cancelled = false
 
@@ -44,7 +43,6 @@ export function Gaps() {
         )
         if (!cancelled) {
           const allGaps = results.flatMap(r => r.items)
-          // Sort by date descending
           allGaps.sort((a, b) =>
             new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
           )
@@ -69,7 +67,6 @@ export function Gaps() {
     }
   }, [gapDaysBack])
 
-  // Persist settings to localStorage
   useEffect(() => {
     localStorage.setItem('gaps-days-back', gapDaysBack.toString())
   }, [gapDaysBack])
@@ -87,7 +84,6 @@ export function Gaps() {
     }
   }
 
-  // Filter to only unfilled gaps
   const unfilledGaps = gaps.filter((gap) => !gap.filled_at)
 
   return (

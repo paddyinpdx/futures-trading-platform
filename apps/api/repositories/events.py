@@ -37,12 +37,10 @@ class EventRepository:
             UUID of the inserted event, or None on failure
         """
         try:
-            # Convert any non-JSON-serializable types
             serializable_payload = self._make_serializable(payload)
 
             async with self.db_pool.acquire() as conn:
                 if created_at is not None:
-                    # Use provided timestamp (for backtesting)
                     row = await conn.fetchrow(
                         """
                         INSERT INTO events (event_type, payload, created_at)
@@ -54,7 +52,6 @@ class EventRepository:
                         created_at,
                     )
                 else:
-                    # Use database default NOW()
                     row = await conn.fetchrow(
                         """
                         INSERT INTO events (event_type, payload)

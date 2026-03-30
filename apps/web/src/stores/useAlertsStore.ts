@@ -22,7 +22,6 @@ interface AlertsStore {
   getTodayAlertsCount: () => number
 }
 
-// Helper to check if alert is from today (PT timezone)
 const isToday = (timestamp: string) => {
   const alertDate = new Date(timestamp)
   const today = new Date()
@@ -34,7 +33,6 @@ const isToday = (timestamp: string) => {
   return ptDateStr === ptTodayStr
 }
 
-// Helper to filter out unwanted system alerts
 const shouldShowAlert = (alert: Alert) => {
   // Only filter out specific system messages, keep everything else
   if (alert.message?.includes('No trades completed today')) return false
@@ -96,12 +94,10 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
         api.getAlerts(limit, 0, 'level', actualStartDate, actualEndDate),
       ])
 
-      // Combine and sort by timestamp (newest first)
       const allAlerts = [...tradeResult.items, ...levelResult.items].sort((a, b) =>
         new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       )
 
-      // Filter out unwanted system alerts
       const filteredAlerts = allAlerts.filter(shouldShowAlert)
 
       set({ alerts: filteredAlerts, loading: false, sourceFilter: tradeResult.source_filter })
@@ -111,11 +107,9 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
   },
 
   addAlert: (alert) => {
-    // Filter out unwanted system alerts
     if (!shouldShowAlert(alert)) return
 
     set((state) => {
-      // Check if alert already exists (deduplication)
       if (state.alerts.some((a) => a.id === alert.id)) {
         return state // Don't add duplicate
       }
@@ -134,7 +128,6 @@ export const useAlertsStore = create<AlertsStore>((set, get) => ({
 
   getTodayAlertsCount: () => {
     const { alerts } = get()
-    // Only count tradeable alerts (with confidence > 0)
     return alerts.filter((alert) =>
       isToday(alert.timestamp)
       && alert.confidence != null

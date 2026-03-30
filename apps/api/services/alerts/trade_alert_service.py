@@ -106,7 +106,6 @@ class TradeAlertService:
         Returns:
             Tuple of (alert_id, is_new_alert)
         """
-        # Convert to dict for repository
         alert_dict = cast(
             ParsedTradeAlertDict,
             {
@@ -126,12 +125,10 @@ class TradeAlertService:
         # Store to database
         alert_id, is_new = await self.repos.alerts.store_trade_alert(alert_dict, self.timezone)
 
-        # Skip event publishing for duplicate alerts
         if not is_new:
             log_debug(f"Duplicate alert, skipping event: {alert_id}")
             return alert_id, False
 
-        # Publish event for downstream processing
         if publish_event:
             event = TradeAlertStoredEvent(
                 alert_id=str(alert_id),

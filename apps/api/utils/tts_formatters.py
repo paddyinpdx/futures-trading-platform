@@ -8,14 +8,12 @@ This module is a pure formatter - no database access.
 from domain.types import TradeRow
 from utils.instruments import get_trade_pnl_dollars
 
-# Source code → human-readable name for trade alert TTS
 _SOURCE_NAMES: dict[str, str] = {
     "REV": "reversal",
     "REVM": "manual reversal",
     "FVGREV": "FVG reversal",
 }
 
-# Skip reason code → spoken phrase
 # Full colon-separated reasons are checked first, then base reason as fallback
 _SKIP_REASON_SPEECH: dict[str, str] = {
     "outside_allowed_window": "outside its allowed trading window",

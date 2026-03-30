@@ -93,7 +93,6 @@ async def broadcast_positions_pnl_update(
     pnl_update = await trading_engine.get_positions_pnl_update()
     open_count = len(pnl_update.get("open_positions", []))
 
-    # Debug logging to trace P&L update issues (visible when LOG_LEVEL=DEBUG)
     if open_count > 0:
         log_debug(
             f"[PNL_BROADCAST] {ticker}: open={open_count}, "
@@ -254,8 +253,6 @@ class PositionsSnapshotSubscriber:
         self._last_broadcast = now
 
         try:
-            # Use lightweight P&L update for periodic broadcasts
-            # Full snapshots only sent on trade lifecycle events
             await broadcast_positions_pnl_update(self.get_trading_engine, ticker=event.ticker)
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"[POSITIONS_SNAPSHOT] EXCEPTION for {event.ticker}: {type(e).__name__}: {e}")
@@ -331,9 +328,7 @@ class TradePendingSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradePendingEvent", serialize_for_json(event.trade))
-                # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
-            # Log is handled by trade_service.py (canonical log point)
             trade = event.trade
             ticker = trade.get("ticker", "unknown")
             direction = trade.get("direction", "unknown")
@@ -362,7 +357,6 @@ class TradeTriggeredSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
-            # Log is handled by trade_service.py (canonical log point)
             announce(format_trade_open_for_tts(event.trade), icons="⚡")
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
@@ -393,9 +387,7 @@ class TradeOpenedSubscriber:
                 if event.alert_metadata:
                     payload["alert_metadata"] = event.alert_metadata
                 await send_to_frontend("TradeOpenedEvent", payload)
-                # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
-            # Log is handled by trade_service.py (canonical log point)
             announce(format_trade_open_for_tts(event.trade), icons="🎯")
 
             # Push notification
@@ -438,9 +430,7 @@ class TradeClosedSubscriber:
         try:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
-                # No snapshot - frontend calls fetchAll() on trade events (REST authoritative)
 
-            # Log is handled by trade_service.py close_trade (canonical log point)
             announce(format_trade_close_for_tts(event.trade))
 
             # Push notification
@@ -502,7 +492,6 @@ class TradePartialCloseSubscriber:
                     },
                 )
 
-            # Log is handled by trade_service.py partial_close_trade (canonical log point)
             announce(
                 format_partial_close_for_tts(
                     ticker=event.ticker,
@@ -550,7 +539,6 @@ class _EMATracker:
         self.prev_ema_short: float | None = None
         self._mult_short = 2.0 / (period_short + 1)
         self._mult_long = 2.0 / (period_long + 1)
-        # 5m bar building
         self._current_bar_5m: int = -1
         self._bar_close: float = 0.0
 
@@ -663,7 +651,6 @@ class TradeRippingSubscriber:
             if closes:
                 tracker.seed(closes)
             else:
-                # No price history — seed with current price
                 tracker.ema_short = event.exit_price
                 tracker.ema_long = event.exit_price
                 tracker.prev_ema_short = event.exit_price
@@ -676,7 +663,6 @@ class TradeRippingSubscriber:
             }
             self._non_ripping_bars[trade_id] = 0
 
-            # Get actual entry price from trade record
             trade = await trading_engine.trade_repo.get_trade_by_id(
                 __import__("uuid").UUID(trade_id)
             )
@@ -706,7 +692,6 @@ class TradeRippingSubscriber:
         if not self._trackers:
             return
 
-        # Process each tracked trade
         to_remove: list[str] = []
         for trade_id, tracker in self._trackers.items():
             info = self._trade_info.get(trade_id)
@@ -716,9 +701,8 @@ class TradeRippingSubscriber:
             bar_closed = tracker.update_tick(event.price, event.timestamp)
 
             if not bar_closed:
-                continue  # Only check on 5m bar closes
+                continue
 
-            # Check ripping criteria
             direction = str(info["direction"])
             entry_price = float(info["entry_price"])  # type: ignore[arg-type]
             ticker = event.ticker
@@ -780,7 +764,6 @@ class TradeRippingSubscriber:
                         f"{sign}{pnl:.0f} pts, slope={slope:.1f}, gap={ema_gap:.0f}"
                     )
             else:
-                # Not ripping this bar — count toward cooldown
                 self._non_ripping_bars[trade_id] = self._non_ripping_bars.get(trade_id, 0) + 1
                 if self._non_ripping_bars[trade_id] >= self._COOLDOWN_BARS:
                     log_debug(
@@ -979,11 +962,6 @@ class GapDetectedSubscriber:
             )
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error broadcasting gap detection: {e}")
-
-
-# =============================================================================
-# Level Touch Subscriber
-# =============================================================================
 
 
 # =============================================================================

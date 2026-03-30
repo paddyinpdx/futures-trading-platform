@@ -67,7 +67,6 @@ class SystemSettingsRepository(BaseRepository):
             key: Setting key
             value: Value to store (bool, int, string, None)
         """
-        # Convert Python value to JSONB
         json_value = json.dumps(value)
         await self.execute(
             """

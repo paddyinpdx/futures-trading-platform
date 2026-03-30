@@ -15,7 +15,6 @@
  */
 import type { AudioMessage, WebSocketMessage, WebSocketMessageHandlers } from '@/types/events'
 
-// Re-export types for consumers
 export type { AudioMessage, WebSocketMessage, WebSocketMessageHandlers as MessageHandlers }
 
 export class WebSocketService {
@@ -29,7 +28,6 @@ export class WebSocketService {
   private intentionalDisconnect = false
 
   connect(urlBuilder: () => Promise<string>, handlers: WebSocketMessageHandlers) {
-    // Cancel any pending reconnect from a previous connection
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -149,7 +147,6 @@ export class WebSocketService {
       return
     }
 
-    // Calculate delay with exponential backoff, capped at maxReconnectDelay
     const delay = Math.min(
       this.reconnectDelay * Math.pow(2, this.reconnectAttempts),
       this.maxReconnectDelay,
@@ -157,10 +154,8 @@ export class WebSocketService {
 
     console.log(`[WS] Reconnecting in ${delay}ms... (attempt ${this.reconnectAttempts + 1})`)
 
-    // Store timer so it can be cancelled if connect() is called again
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      // Double-check we still need to reconnect
       if (this.intentionalDisconnect) return
       if (
         this.ws
@@ -176,7 +171,6 @@ export class WebSocketService {
 
   disconnect() {
     this.intentionalDisconnect = true
-    // Cancel any pending reconnect
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null

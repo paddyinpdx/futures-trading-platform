@@ -16,7 +16,6 @@ import { ComparePanel } from '@/components/backtest/ComparePanel'
 import type { TradingProfile, DataAvailabilityResponse, BacktestRun, BacktestRequest } from '@/api/types'
 import type { BacktestResult, BacktestSummary, CircuitBreakerInfo, RunSlot } from '@/types/backtest'
 
-// Date helpers
 const getTwoYearsAgo = () => {
   const d = new Date()
   d.setFullYear(d.getFullYear() - 2)
@@ -205,10 +204,8 @@ function parseOverrideText(
   return { override: result, error: null }
 }
 
-// localStorage keys
 const BACKTEST_SELECTED_PROFILE_KEY = 'backtest-selected-profile'
 
-// Legacy keys to clean up
 const LEGACY_KEYS = [
   'keryx_backtest_run_id',
   'keryx_backtest_selected_profile_tab',
@@ -219,49 +216,38 @@ const LEGACY_KEYS = [
 export function Backtest() {
   const { setActiveTab, enterHistoricalMode } = useSystemStore()
 
-  // Zustand store for cross-tab-navigation caching
   const store = useBacktestStore()
   const {
     runs, startDate, endDate, selectedProfile, resultsTab,
     selectedDay, configSnapshot, recentRuns,
   } = store
 
-  // Derive legacy fields from runs[0] for compatibility
   const currentRunId = runs[0]?.runId ?? null
   const result = runs[0]?.result ?? null
 
-  // Clean up legacy localStorage keys on mount
   useEffect(() => {
     LEGACY_KEYS.forEach(key => localStorage.removeItem(key))
   }, [])
 
-  // Loading state for initial fetch of latest run
   const [isRehydrating, setIsRehydrating] = useState(!result)
   const [rehydratingInfo] = useState<string | null>(null)
 
-  // UI state
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>('')
   const abortControllersRef = React.useRef<AbortController[]>([])
-  // Track if user has manually changed dates (for future use)
   const [, setDatesChangedByUser] = useState(false)
 
-  // Prior run selection (dropdown value before clicking Load)
   const [selectedPriorRunId, setSelectedPriorRunId] = useState<string>('')
   const runIdInputRef = useRef<HTMLInputElement>(null)
 
-  // Profile snapshot state (fetched on-demand)
   const [configSnapshotLoading, setConfigSnapshotLoading] = useState(false)
 
-  // Profile selection (single profile) — always re-fetched, may have changed
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
 
-  // Data availability check state
   const [availabilityResult, setAvailabilityResult] = useState<DataAvailabilityResponse | null>(null)
   const [availabilityLoading, setAvailabilityLoading] = useState(false)
   const [availabilityCheckedAt, setAvailabilityCheckedAt] = useState<string | null>(null)
 
-  // Parse override text for each variation slot (using each slot's own profile)
   const variationErrors = runs.slice(1).map(slot => {
     if (!slot.overrideText.trim()) return null
     const slotProfileSettings = profiles.find(p => p.name === slot.profileName)?.settings ?? null

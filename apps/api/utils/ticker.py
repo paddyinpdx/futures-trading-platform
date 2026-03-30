@@ -27,12 +27,10 @@ def normalize_ticker(ticker: str) -> str:
     if stripped in _FUTURES_ALIASES:
         return _FUTURES_ALIASES[stripped]
 
-    # Accept specific contract months: MNQM2026, MESH26, MESU6, etc.
     match = _SPECIFIC_CONTRACT_RE.match(stripped)
     if match:
         return match.group(1)  # Return base ticker (MNQ, MES)
 
-    # Reject unexpected futures suffixes (MES2, MNQ3, etc.)
     match = re.match(r"^(MES|MNQ)(\d+)$", stripped)
     if match:
         raise ValueError(

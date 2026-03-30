@@ -115,24 +115,19 @@ class TradeAlertProcessingService:
         self.system_config = system_config
         self.tz = pytz.timezone(system_config.timezone)
 
-        # Initialize repositories
         self.repos = Repositories(db_pool)
         self.alert_repo = AlertRepository(db_pool)
         self.trade_repo = TradeRepository(db_pool)
         self.level_repo = LevelRepository(db_pool)
         self.zone_repo = ZoneRepository(db_pool)
 
-        # Price provider for alert qualification
         self.price_provider = price_provider
 
-        # Parse times from typed config
         self.market_open = self._parse_time(system_config.market_open)
         self.market_close = self._parse_time(system_config.market_close)
 
-        # Store qualification config for later access
         self._qualification_config: QualificationConfigDict = qualification_config or {}
 
-        # Initialize trade alert qualifier (always enabled)
         self.qualifier = TradeAlertQualifier(self._qualification_config, self.tz)
 
         log_info("TradeAlertProcessingService initialized")
@@ -179,10 +174,8 @@ class TradeAlertProcessingService:
         Returns:
             TradeAlertProcessingResult with action and metadata
         """
-        # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
 
-        # Store the alert (or use existing ID for backtesting)
         if existing_alert_id:
             from uuid import UUID
 
@@ -195,7 +188,6 @@ class TradeAlertProcessingService:
                 alert, self.system_config.timezone
             )
 
-        # Skip processing for duplicate alerts (same ticker/source/price/direction within 60s)
         if not is_new_alert:
             log_debug(f"Skipping duplicate alert {alert_id}")
             return TradeAlertProcessingResult(
@@ -241,7 +233,6 @@ class TradeAlertProcessingService:
         # These checks happen AFTER qualification so we always have a record
         # =======================================================================
 
-        # Fetch management settings from profile (used for market hours, max trades, last entry)
         profile_config_service = get_profile_config_service()
         management = None
         if profile_config_service:
@@ -250,7 +241,6 @@ class TradeAlertProcessingService:
             except Exception:  # noqa: BLE001 - graceful fallback to defaults
                 pass
 
-        # Check market hours (ticker-aware, respects allow_opening_trades_during_extended_hours)
         ticker = alert.get("ticker") or ""
         check_datetime = self._get_check_datetime(alert, simulation_timestamp)
         allow_extended = (
@@ -270,7 +260,6 @@ class TradeAlertProcessingService:
                 qualification_result=qualification_result,
             )
 
-        # Check if qualifier says skip (e.g., gate blocked)
         if qualification_result and qualification_result.action == "skip":
             log_debug(f"Alert skipped: reason: {qualification_result.skip_reason}")
             return TradeAlertProcessingResult(
@@ -303,7 +292,6 @@ class TradeAlertProcessingService:
                     qualification_result=qualification_result,
                 )
 
-        # Ready to trade
         return TradeAlertProcessingResult(
             action="ready_to_trade",
             alert_id=alert_id,

@@ -29,7 +29,6 @@ export function toTitleCase(s: string): string {
   return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-// Display names for structural levels (maps stored DB names to human-readable names)
 export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   // KDL (Key Daily Levels)
   prior_rth_high: 'Prior RTH High',

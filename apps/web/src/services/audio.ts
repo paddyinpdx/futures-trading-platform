@@ -51,7 +51,6 @@ export class AudioService {
       return
     }
 
-    // Deduplicate: check if same alert was played recently
     if (alertText) {
       const now = Date.now()
       const lastPlayed = this.recentAlerts.get(alertText)
@@ -61,7 +60,6 @@ export class AudioService {
       }
       this.recentAlerts.set(alertText, now)
 
-      // Cleanup old entries (older than 10 seconds)
       for (const [key, timestamp] of this.recentAlerts.entries()) {
         if (now - timestamp > 10000) {
           this.recentAlerts.delete(key)
@@ -89,13 +87,10 @@ export class AudioService {
         log('Audio context resumed')
       }
 
-      // Decode audio data
       const buffer = await this.context.decodeAudioData(audioBytes.slice(0))
 
-      // Add to queue
       this.queue.push(buffer)
 
-      // Start playback if not already playing
       if (!this.playing) {
         this.playNext()
       }
@@ -139,17 +134,13 @@ export class AudioService {
   }
 
   clearQueue() {
-    // Stop current playback
     if (this.currentSource) {
       try {
         this.currentSource.stop()
-      } catch {
-        // Ignore if already stopped
-      }
+      } catch { /* already stopped */ }
       this.currentSource = null
     }
 
-    // Clear queue
     this.queue = []
     this.playing = false
     log('🔇 Queue cleared')

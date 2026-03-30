@@ -132,16 +132,12 @@ async def run_backtest(
     repos: Repositories = Depends(get_repositories),
 ) -> BacktestResultResponse:
     """Run a backtest with a trading profile and persist to history."""
-    # Build config for this run (resolves profile)
     run_config, resolved_profile_name = await _build_run_config(body, request, repos)
 
-    # Validate all requirements are met (raises 422 if not)
     _validate_backtest_request(body, run_config, resolved_profile_name)
 
-    # After validation, profile name is guaranteed to be set
     assert resolved_profile_name is not None  # Validated above
 
-    # Determine date range (validation ensures at least one is set)
     if body.date_range:
         date_start = body.date_range.start
         date_end = body.date_range.end
@@ -150,14 +146,12 @@ async def run_backtest(
         date_start = body.date
         date_end = body.date
 
-    # Get ticker from profile (validation ensures it exists)
     resolved_ticker = run_config.position.ticker
 
     # Create backtest run record (always saved for trade linkage)
     # DA check removed — TimeContext loads prices anyway and reports coverage via [TIMING] logs.
     # The standalone /backtest/check-availability endpoint remains for explicit checks.
 
-    # Get quantity from profile
     resolved_quantity = run_config.position.quantity
 
     # Build config snapshot, preserving the original override for UI re-display
@@ -209,15 +203,12 @@ async def run_backtest(
         result = await backtesting.run_backtest(backtest_config, db, engine, config)
         duration_ms = int((time.time() - start_time) * 1000)
 
-        # Check for concurrency rejection (all worker slots occupied)
         if result.get("error") and "workers are busy" in str(result.get("error", "")):
             await repos.backtest_runs.fail(run_id, str(result["error"]))
             raise HTTPException(status_code=429, detail=str(result["error"]))
 
-        # Update run record status
         error_msg: str | None = None
 
-        # Parse price coverage from result
         raw_coverage = result.get("price_coverage", [])
         price_coverage = (
             [PriceCoverageDay.model_validate(c) for c in raw_coverage if isinstance(c, dict)]
@@ -225,7 +216,6 @@ async def run_backtest(
             else []
         )
 
-        # Parse context data from result
         raw_context = result.get("context_data", [])
         context_data = (
             [ContextDataDay.model_validate(c) for c in raw_context if isinstance(c, dict)]
@@ -233,14 +223,12 @@ async def run_backtest(
             else []
         )
 
-        # Extract summary for both persistence and response
         raw_summary = result.get("summary")
 
         if result.get("status") == "cancelled":
             await repos.backtest_runs.cancel(run_id)
             status = "cancelled"
         elif "error" not in result:
-            # Persist price coverage + context data to data_availability column
             da_data: dict[str, JsonValue] | None = None
             da_parts: dict[str, JsonValue] = {}
             if price_coverage:
@@ -262,7 +250,6 @@ async def run_backtest(
             await repos.backtest_runs.fail(run_id, error_msg or "Unknown error")
             status = "failed"
 
-        # Build response with inline summary stats (computed from cache before flush)
         response = BacktestResultResponse(
             run_id=str(run_id),
             date_range_start=str(date_start),
@@ -293,7 +280,6 @@ async def _build_run_config(
     run_config: dict[str, JsonValue] = {}
     resolved_profile_name: str | None = None
 
-    # Start with profile settings if specified
     if body.profile_name:
         profile = await repos.trading_profiles.get_by_name(body.profile_name)
         if profile:
@@ -302,7 +288,6 @@ async def _build_run_config(
                 run_config = settings
             resolved_profile_name = body.profile_name
     else:
-        # Use active profile from config service
         config_service = getattr(request.app.state, "profile_config_service", None)
         if config_service:
             active_profile = await config_service.get_active_profile()
@@ -312,7 +297,6 @@ async def _build_run_config(
                     run_config = settings
                 resolved_profile_name = cast(str | None, active_profile.get("name"))
 
-    # Apply settings_override if provided
     if body.settings_override:
         override = cast(dict[str, JsonValue], body.settings_override)
         run_config = deep_merge(run_config, override)
@@ -359,7 +343,6 @@ def _validate_backtest_request(
     """
     errors = []
 
-    # 1. Must have a date
     if not body.date and not body.date_range:
         errors.append("Either 'date' or 'date_range' is required")
 
@@ -374,7 +357,6 @@ def _validate_backtest_request(
     if not run_config.position.ticker:
         errors.append("Profile is missing 'position.ticker' configuration")
 
-    # 4. At least one alert type must be enabled
     alert_types = run_config.qualification.alert_types
     enabled_alert_types = [
         name
@@ -433,7 +415,6 @@ async def cancel_backtest_run(
     """
     # Update DB for cross-process cancellation (worker checks this between days)
     await repos.backtest_runs.cancel(run_id)
-    # Also update in-process set (legacy compatibility)
     backtesting.cancel_backtest(str(run_id))
     return {"status": "cancelled", "run_id": str(run_id)}
 
@@ -477,12 +458,10 @@ async def get_backtest_run(
     repos: Repositories = Depends(get_repositories),
 ):
     """Details of a specific backtest run. Accepts full UUID or short prefix (8+ chars)."""
-    # Try full UUID first
     try:
         full_id = UUID(run_id)
         run = await repos.backtest_runs.get_by_id(full_id, lightweight=lightweight)
     except ValueError:
-        # Short prefix — resolve via prefix match
         if len(run_id) < 8:
             raise HTTPException(
                 status_code=400, detail="Run ID prefix must be at least 8 characters"
@@ -554,7 +533,6 @@ async def check_availability(
     the results without actually running the backtest. Use this to validate
     data availability before committing to a potentially slow backtest run.
     """
-    # Parse dates
     try:
         parsed_start = dt_date.fromisoformat(start_date)
     except ValueError as e:
@@ -567,12 +545,10 @@ async def check_availability(
         except ValueError as e:
             raise ValidationError(f"Invalid end_date format: {e}", code="INVALID_DATE_FORMAT")
 
-    # Get profile settings
     profile = await repos.trading_profiles.get_by_name(profile_name)
     if not profile:
         raise HTTPException(status_code=404, detail=f"Profile '{profile_name}' not found")
 
-    # Run DA check
     settings_dict = profile.get("settings")
     if not isinstance(settings_dict, dict):
         raise HTTPException(status_code=500, detail="Profile settings malformed")

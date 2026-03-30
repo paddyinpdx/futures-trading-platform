@@ -129,7 +129,6 @@ async def preview_tp_targets(
     targets = []
     for rt, qty in zip(resolved, quantities, strict=False):
         level_name = rt.get("level_name", "key_level")
-        # Strip trailing price suffix: 'fvg_supply_bottom_6050.0' -> 'fvg_supply_bottom'
         if level_name.startswith("fvg_"):
             parts = level_name.rsplit("_", 1)
             if len(parts) == 2:

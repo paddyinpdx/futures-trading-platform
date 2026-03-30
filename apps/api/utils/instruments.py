@@ -58,38 +58,36 @@ class MarketStatusResult(TypedDict):
     reason: Optional[str]
 
 
-# Futures instrument configuration
 FUTURES_CONFIG: dict[str, FuturesConfig] = {
     "MES": {
-        "symbol": "/MES",  # CME symbol
+        "symbol": "/MES",
         "name": "Micro E-mini S&P 500",
         "contract_multiplier": 5,  # $5 per point
         "tick_size": 0.25,
     },
     "MNQ": {
-        "symbol": "/MNQ",  # CME symbol
+        "symbol": "/MNQ",
         "name": "Micro E-mini Nasdaq-100",
         "contract_multiplier": 2,  # $2 per point
         "tick_size": 0.25,
     },
 }
 
-# Stock/ETF instrument configuration
 STOCKS_CONFIG: dict[str, StocksConfig] = {
     "SPX": {
         "symbol": "$SPX",
         "name": "S&P 500 Index",
-        "contract_multiplier": 1,  # Stocks have 1:1 P&L
+        "contract_multiplier": 1,
     },
     "SPY": {
         "symbol": "SPY",
         "name": "SPDR S&P 500 ETF",
-        "contract_multiplier": 1,  # Stocks have 1:1 P&L
+        "contract_multiplier": 1,
     },
     "QQQ": {
         "symbol": "QQQ",
         "name": "Invesco QQQ Trust",
-        "contract_multiplier": 1,  # Stocks have 1:1 P&L
+        "contract_multiplier": 1,
     },
 }
 
@@ -141,7 +139,6 @@ def get_instrument_type(ticker: str) -> str:
     if normalized in FUTURES_CONFIG:
         return "future"
 
-    # Everything else is a stock/ETF
     return "stock"
 
 
@@ -162,7 +159,6 @@ def get_contract_multiplier(ticker: str) -> int:
     if normalized in STOCKS_CONFIG:
         return STOCKS_CONFIG[normalized]["contract_multiplier"]
 
-    # Default for other stocks
     return 1
 
 
@@ -257,11 +253,9 @@ def is_trading_day(
         - (True, None) for valid trading days
         - (False, "Weekend (Saturday)") etc. for non-trading days
     """
-    # Saturday → always closed
     if check_date.weekday() == 5:
         return False, "Weekend (Saturday)"
 
-    # Sunday → open only for futures with extended hours (Globex)
     if check_date.weekday() == 6:
         if is_futures_ticker(ticker) and include_extended:
             return True, None
@@ -354,9 +348,9 @@ def is_market_open(
         # CME Globex: reopens Sun 1500 PT, runs through overnight to Fri 1700 PT.
         # Only blocked: Saturday, Sunday before 1500 PT, maintenance (1415-1500 PT),
         # and Friday after 1700 PT.
-        if weekday == 5:  # Saturday: always closed
+        if weekday == 5:
             return False
-        if weekday == 6:  # Sunday: open from 1500 PT (Globex open)
+        if weekday == 6:
             return current_time >= GLOBEX_SUNDAY_OPEN
         if GLOBEX_MAINTENANCE_START <= current_time < GLOBEX_MAINTENANCE_END:
             return False
@@ -364,7 +358,6 @@ def is_market_open(
             return False
         return True
 
-    # Weekends: always closed (stocks and default futures)
     if weekday >= 5:
         return False
 
@@ -473,7 +466,6 @@ def get_market_status(ticker: str) -> MarketStatusResult:
     include_ext = is_futures_ticker(ticker)
     is_tday, reason = is_trading_day(today, ticker, include_extended=include_ext)
 
-    # Get exchange calendar for market hours
     exchange = "CME_Equity" if is_futures_ticker(ticker) else "NYSE"
 
     market_open_dt = None
@@ -552,7 +544,6 @@ def get_rth_session(target_date: date, ticker: str) -> tuple[time, time] | None:
     Returns:
         Tuple of (open_pt, close_pt) times in Pacific, or None if closed
     """
-    # Weekends: no session
     if target_date.weekday() >= 5:
         return None
 
@@ -621,7 +612,7 @@ def _check_market_hours_fallback(now_et: datetime, ticker: str) -> bool:
         True if within trading hours
     """
     weekday = now_et.weekday()
-    if weekday >= 5:  # Weekend
+    if weekday >= 5:
         return False
 
     current_time = now_et.time()
