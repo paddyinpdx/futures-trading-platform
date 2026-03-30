@@ -828,6 +828,12 @@ class TimeContext:
         if not ticks_so_far:
             return None
 
+        from utils.time import filter_ticks_rth
+
+        ticks_so_far = filter_ticks_rth(ticks_so_far, self.current_time)
+        if not ticks_so_far:
+            return None
+
         if normalize_by_range:
             ohlc = build_candles_ohlc_from_ticks(ticks_so_far, 5)
             candles: (

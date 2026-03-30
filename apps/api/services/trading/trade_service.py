@@ -159,18 +159,14 @@ class TradeService:
         self._ibkr = ibkr_client
         self._ibkr_mode = ibkr_mode
 
-        # Initialize repositories
         self.repos = Repositories(db_pool)
         self.trade_repo = self.repos.trades
         self.alert_repo = AlertRepository(db_pool)
 
-        # Shared trade logger (avoids re-creating Repositories per log call)
         self._trade_logger = TradeLogger(self.repos)
 
-        # Price provider for alert qualification and exit checks
         self.price_provider = price_provider
 
-        # Parse market times from typed config
         self.market_open = self._parse_time(system_config.market_open)
         self.market_close = self._parse_time(system_config.market_close)
 
@@ -2360,8 +2356,6 @@ class TradeService:
                     log_debug("Key level TP: no eligible levels found ahead of trade")
 
             # Fallback TP: if no KL target within fallback_pts, use fixed-interval
-            # targets matching the profile's distribution (e.g., 2 targets at 70/30
-            # → TP1 at 100pts, TP2 at 200pts)
             fallback_pts = tp_settings.get("fallback_pts")
             if fallback_pts and isinstance(fallback_pts, (int, float)):
                 fallback_pts = float(fallback_pts)

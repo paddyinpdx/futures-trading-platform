@@ -176,9 +176,7 @@ class AlertQualifierSubscriber:
         from services.trading._qualification import TradeAlertQualifier
 
         tz = pytz.timezone(system_config.get("timezone", TIMEZONE_PT))
-        # Build the qualifier config dict from typed settings
         # exclude alert_types (used for routing, not qualification gating)
-        # Cast to QualificationConfigDict since model_dump() returns dict[str, Any]
         qualifier_config: QualificationConfigDict = cast(
             QualificationConfigDict,
             settings.qualification.model_dump(exclude={"alert_types"}),
@@ -202,7 +200,6 @@ class AlertQualifierSubscriber:
         from repositories.alerts import AlertRepository
         from utils.qual_batch import record_qual_outcome
 
-        # Compute backtest date for qualification outcome tracking
         _bt_meta_date: str | None = None
         if event.backtest_run_id:
             from utils.time import now_pt, trading_date_for
@@ -226,8 +223,6 @@ class AlertQualifierSubscriber:
                 "trade_alert_qualification_id": None,
             }
 
-        # Get settings via ProfileConfigService - single source of truth
-        # Use typed ProfileSettings, not legacy dict format
         settings: Optional[ProfileSettings] = None
         effective_backtest_run_id: Optional[UUID] = (
             None  # UUID of backtest run for qualification storage
@@ -272,7 +267,6 @@ class AlertQualifierSubscriber:
                 "trade_alert_qualification_id": None,
             }
 
-        # Create alert repository early - needed for both skip and qualification paths
         alert_repo = AlertRepository(db_pool)
 
         # =======================================================================
@@ -281,7 +275,6 @@ class AlertQualifierSubscriber:
         # alert types. This is the SINGLE SOURCE OF TRUTH for alert eligibility -
         # both live and backtest paths go through here.
         # =======================================================================
-        # Use typed settings directly - no need for additional validation
         position_ticker = settings.position.ticker
         usable_pairs = _build_usable_alert_pairs(settings, position_ticker)
 
@@ -538,7 +531,6 @@ class AlertQualifierSubscriber:
                     alert_dir = "long" if event.direction == "bullish" else "short"
 
                     if last_dir == alert_dir:
-                        # Same direction — check policy
                         mac_block_reason: str | None = None
                         if policy == "strict":
                             mac_block_reason = "mac_same_direction"
@@ -804,7 +796,6 @@ class AlertQualifierSubscriber:
                 sibling_ticker=qdata.sibling_ticker,
             )
 
-            # Store qualification record and capture the ID
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
             trade_alert_qualification_id = await alert_repo.store_qualification(
                 alert_id, result, backtest_run_id=effective_backtest_run_id
@@ -812,7 +803,6 @@ class AlertQualifierSubscriber:
 
             qualification_tags = result.tags
 
-            # Check qualification result action
             if result.action == "skip":
                 skip_reason = result.skip_reason or "unknown"
                 # Format "outside_allowed_window:HH:MM" as "HHMM alert time is outside_allowed_window"
@@ -885,10 +875,8 @@ class AlertQualifierSubscriber:
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error qualifying alert {event.alert_id}: {e}")
 
-            # Publish disqualified on error
             await self._publish_disqualified(event, f"qualification_error: {e}", None)
 
-            # Notify user via TTS + UI toast
             from services.tts_service import notify_trade_error
 
             await notify_trade_error(
@@ -930,9 +918,8 @@ class AlertQualifierSubscriber:
                 if result
                 else None,
                 qualification_tags=tags,
-                trade_opened=False,  # Not yet - TradeOpeningSubscriber handles this
+                trade_opened=False,
                 trade_id=None,
-                # Propagate backtest context
                 time_context=event.time_context,
                 backtest_run_id=event.backtest_run_id,
                 metadata=event.metadata,
@@ -961,7 +948,6 @@ class AlertQualifierSubscriber:
                 qualification_details=cast(dict[str, JsonValue], result.to_dict())
                 if result
                 else None,
-                # Propagate backtest context
                 time_context=event.time_context,
                 backtest_run_id=event.backtest_run_id,
             ),
@@ -995,7 +981,6 @@ class AlertQualifierSubscriber:
             if sibling_ticker == position_ticker:
                 sibling_ticker = None
 
-        # OC gate parameters
         oc_sma_period = oc_cfg.sma_period
         oc_lookback = oc_cfg.lookback
         oc_normalize = oc_cfg.normalize_by_range
@@ -1030,7 +1015,6 @@ class AlertQualifierSubscriber:
                     sibling_levels = None
                     sibling_price = None
 
-            # Compute conviction fading from price data
             cf_detail = event.time_context.get_computed_conviction_fading_detailed(
                 context_ticker,
                 sma_period=oc_sma_period,
@@ -1043,7 +1027,6 @@ class AlertQualifierSubscriber:
             ):
                 market_conditions = self._build_market_conditions(cf_detail, oc_threshold, oc_mode)
         else:
-            # Live mode - query database via repositories
             level_repo = LevelRepository(db_pool)
             zone_repo = ZoneRepository(db_pool)
             levels = await level_repo.get_levels_as_dict(context_ticker)
@@ -1098,7 +1081,11 @@ class AlertQualifierSubscriber:
             ]
             alert_time_val = event.timestamp
 
-            # Compute conviction fading from price ticks
+            if alert_time_val and price_series:
+                from utils.time import filter_ticks_rth
+
+                price_series = filter_ticks_rth(price_series, alert_time_val)
+
             from utils.indicators import (
                 build_candle_open_close_from_ticks,
                 build_candles_ohlc_from_ticks,
@@ -1189,14 +1176,11 @@ class AlertQualifierSubscriber:
         timezone = system_config.get("timezone", TIMEZONE_PT)
         tz = pytz.timezone(timezone)
 
-        # Determine current time
         if event.time_context and event.time_context.current_time:
             current_time = event.time_context.current_time
         else:
             current_time = datetime.now(tz)
 
-        # Fetch open contract count and compute opposing contracts
-        # Uses effective state: backtest trades + post-backtest SIM trades.
         open_contracts = 0
         opposing_contracts = 0
         if db_pool:
@@ -1226,7 +1210,6 @@ class AlertQualifierSubscriber:
         # Last entry time during RTH (always pass, including backtests)
         last_entry_time_during_rth: Optional[str] = settings.management.last_entry_time_during_rth
 
-        # Per-source allowed trading windows
         allowed_windows_minutes: list[tuple[int, int]] = []
         alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
         if alert_type_key:
@@ -1312,7 +1295,6 @@ class TradeOpeningSubscriber:
         ticker = event.ticker
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
 
-        # Prefer event's backtest context, fall back to parameters
         effective_backtest_run_id = event.backtest_run_id or backtest_run_id
         effective_time_context = event.time_context or time_context
         is_backtest = bool(effective_backtest_run_id)
@@ -1351,7 +1333,6 @@ class TradeOpeningSubscriber:
             else:
                 log_debug(f"REV exit blocked by body ratio gate: {event.source} {event.direction}")
 
-            # Should this REV also open a trade?
             qd = event.qualification_details or {}
             if qd.get("action", "trade") == "exit_only":
                 skip_reason = str(qd.get("skip_reason", "rev_exit_only"))
@@ -1361,7 +1342,6 @@ class TradeOpeningSubscriber:
                     "reason": skip_reason,
                     "trade": None,
                 }
-            # Otherwise fall through to normal trade opening
 
         # =======================================================================
         # MAC EXIT: close opposing MAC trades (MAC-source only)
@@ -1429,10 +1409,7 @@ class TradeOpeningSubscriber:
                 except ProfileValidationError:
                     pass
 
-        # Open the trade
         try:
-            # Load settings (position, exit) — ProfileConfigService handles both
-            # live (DB lookup) and backtest (override set by backtest_service).
             settings: Optional[ProfileSettings] = None
             profile_config_service = self.get_profile_config_service()
             if profile_config_service:
@@ -1457,7 +1434,6 @@ class TradeOpeningSubscriber:
                 else None
             )
 
-            # Reconstruct qualification_result from event.qualification_details
             qualification_result = None
             if event.qualification_details:
                 from services.trading._qualification import TradeAlertQualificationResult
@@ -1565,7 +1541,6 @@ class TradeOpeningSubscriber:
                 alert_id, f"trade_open_error: {e}", effective_backtest_run_id
             )
 
-            # Notify user via TTS + UI toast
             from services.tts_service import notify_trade_error
 
             await notify_trade_error(
@@ -1610,7 +1585,6 @@ def register_alert_subscribers(
     get_trading_engine: Optional[Callable[[], TradeService | None]] = None,
     get_price_provider: Optional[Callable[[], PriceProvider | None]] = None,
 ) -> None:
-    # Alert qualifier - qualifies stored alerts
     qualifier = AlertQualifierSubscriber(
         get_db_pool=get_db_pool,
         get_profile_config_service=get_profile_config_service,
@@ -1618,7 +1592,6 @@ def register_alert_subscribers(
     )
     event_bus.subscribe("TradeAlertStoredEvent", qualifier.handle)
 
-    # Trade opener - opens trades from qualified alerts
     if get_trading_engine is not None:
         opener = TradeOpeningSubscriber(
             get_trading_engine=get_trading_engine,

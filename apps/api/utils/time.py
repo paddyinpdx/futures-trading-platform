@@ -125,3 +125,26 @@ def to_utc(dt: datetime) -> datetime:
 def to_pt(dt: datetime) -> datetime:
     """Convert a timezone-aware datetime to PT."""
     return dt.astimezone(PT_TZ)
+
+
+def filter_ticks_rth(
+    ticks: list[tuple[datetime, float]],
+    reference_time: datetime,
+) -> list[tuple[datetime, float]]:
+    """During RTH, filter ticks to only those after today's RTH open.
+
+    During ON session (before RTH open), returns ticks unchanged.
+    Prevents ON session data from polluting RTH-scoped analysis
+    (different regime, different participants).
+    """
+    from constants.market import RTH_OPEN_TIME
+
+    ref_pt = reference_time.astimezone(PT_TZ)
+    if ref_pt.time() < RTH_OPEN_TIME:
+        return ticks
+
+    rth_open_pt = ref_pt.replace(
+        hour=RTH_OPEN_TIME.hour, minute=RTH_OPEN_TIME.minute, second=0, microsecond=0
+    )
+    rth_open_utc = rth_open_pt.astimezone(pytz.UTC)
+    return [(ts, p) for ts, p in ticks if ts >= rth_open_utc]

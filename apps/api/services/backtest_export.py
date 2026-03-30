@@ -57,14 +57,19 @@ _EXIT_COLORS: dict[str, str] = {
     "friday_flat": "37474F",
     "max_contracts_reached": "78909C",
 }
+# Green shades for dynamic top-5 TP levels
+_TP_COLORS = ["1B5E20", "33691E", "558B2F", "689F38", "7CB342"]
 _EXIT_COLOR_DEFAULT = "9E9E9E"
 
 
-def _color_exit_series(chart: object, reasons: list[str]) -> None:
+def _color_exit_series(
+    chart: object, reasons: list[str], color_map: dict[str, str] | None = None
+) -> None:
     """Apply consistent colors to chart series based on exit reason names."""
+    colors = color_map or _EXIT_COLORS
     for i, series in enumerate(chart.series):  # type: ignore[attr-defined]
         reason = reasons[i] if i < len(reasons) else ""
-        series.graphicalProperties.solidFill = _EXIT_COLORS.get(reason, _EXIT_COLOR_DEFAULT)
+        series.graphicalProperties.solidFill = colors.get(reason, _EXIT_COLOR_DEFAULT)
 
 
 def _widen_chart_col(ws: Worksheet, col: str = "A", width: float = 140) -> None:
@@ -1220,9 +1225,24 @@ def _build_exits_charts(
 
     from openpyxl.chart import BarChart, Reference
 
+    # First pass: collect raw TP reasons to find the top 5
+    _raw_tp_counts: Counter[str] = Counter()
+    for trade in trades:
+        for ex in exits_by_trade.get(trade["id"], []):
+            reason = ex.get("exit_reason", "")
+            if reason.startswith("tp:") and reason not in ("tp:fallback", "tp:mac_1m200sma_exit"):
+                _raw_tp_counts[reason] += 1
+    _top_tp_list = [r for r, _ in _raw_tp_counts.most_common(5)]
+    _top_tp = frozenset(_top_tp_list)
+    _exit_color_map = dict(_EXIT_COLORS)
+    for i, tp_name in enumerate(_top_tp_list):
+        _exit_color_map[tp_name] = _TP_COLORS[i] if i < len(_TP_COLORS) else _EXIT_COLOR_DEFAULT
+
     def _group_exit_reason(reason: str) -> str:
-        """Group granular TP reasons into chart-friendly categories."""
+        """Top 5 TP exits get their own entry; rest grouped as tp:other."""
         if reason in ("tp:fallback", "tp:mac_1m200sma_exit"):
+            return reason
+        if reason in _top_tp:
             return reason
         if reason.startswith("tp:"):
             return "tp:other"
@@ -1298,13 +1318,15 @@ def _build_exits_charts(
         c1.add_data(data_ref, titles_from_data=True)
         c1.set_categories(cats_ref)
         c1.width = 28
-        c1.height = 16
+        c1.height = 20
         _style_chart(c1)
+        if c1.legend:
+            c1.legend.position = "b"
         # Color each bar by exit reason — for single-series bar chart,
         # we need to color individual data points
         if c1.series:
             for i, (reason, _) in enumerate(reason_counts):
-                color = _EXIT_COLORS.get(reason, _EXIT_COLOR_DEFAULT)
+                color = _exit_color_map.get(reason, _EXIT_COLOR_DEFAULT)
                 pt = DataPoint(idx=i)
                 pt.graphicalProperties.solidFill = color
                 c1.series[0].data_points.append(pt)
@@ -1351,15 +1373,20 @@ def _build_exits_charts(
             c2.add_data(data_ref, titles_from_data=True)
             c2.set_categories(cats_ref)
             c2.width = 28
-            c2.height = 16
+            c2.height = 28
             c2.x_axis.txPr = _chart_rtp
             c2.x_axis.delete = False
             c2.x_axis.tickLblPos = "low"
             c2.y_axis.txPr = _chart_rtp
+            # Shrink plot area to 55% height, leaving room for legend below
+            from openpyxl.chart.layout import Layout, ManualLayout
+
+            c2.layout = Layout(manualLayout=ManualLayout(x=0.05, y=0.05, w=0.9, h=0.55))
             if c2.legend:
                 c2.legend.txPr = _chart_rtp
+                c2.legend.position = "b"
             # Apply same colors to stacked series
-            _color_exit_series(c2, active_reasons)
+            _color_exit_series(c2, active_reasons, _exit_color_map)
             ws.add_chart(c2, f"{get_column_letter(chart_col)}{chart_row}")
 
     _auto_column_width(ws)
