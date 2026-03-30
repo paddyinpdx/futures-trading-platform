@@ -67,7 +67,7 @@ from services.profile_config import get_profile_config_service
 from utils.config import get_trading_account_label
 from utils.exceptions import CircuitBreakerBlockedError
 
-from utils.instruments import get_contract_multiplier
+from utils.instruments import compute_open_trade_pnl, get_contract_multiplier
 from utils.tvid import lookup_zone_tvid
 from events import (
     TradeClosedEvent,
@@ -3228,30 +3228,25 @@ class TradeService:
             # Fetch open trades (uses backtest filtering)
             open_trades = await self.get_open_trades_filtered()
 
+            # Batch-load partial exits for realized P&L
+            trade_ids = [trade["id"] for trade in open_trades]
+            exits_by_trade = await self.repos.trades.get_exits_for_trades(trade_ids)
+
             # Calculate P&L for each open position
             open_pnl_updates: list[PositionPnlUpdateEntryDict] = []
             for trade in open_trades:
-                # Get ticker and trade parameters
                 ticker = trade.get("ticker")
                 if not ticker:
                     log_error(f"Trade {trade.get('id')} missing ticker, skipping P&L update")
                     continue
-                from utils.instruments import get_futures_multiplier
 
-                # contract_multiplier defaults to 1 for non-futures
-                mult = get_futures_multiplier(ticker)
-                contract_multiplier: float = float(mult) if mult else 1.0
-                # Use remaining_quantity for trades with partial exits
-                # Use explicit None check because 0 is valid (all contracts exited)
                 remaining = trade.get("remaining_quantity")
                 quantity: int = remaining if remaining is not None else (trade.get("quantity") or 1)
                 entry_price = float(trade["entry_price"])
 
-                # Get current price (match REST endpoint's fallback chain)
                 current_price = entry_price
                 if self.price_provider:
                     current_price = await self.price_provider.get_price(ticker) or entry_price
-                # Fallback: direct DB query if price_provider failed
                 if current_price == entry_price:
                     db_price = await self.repos.prices.get_ticker_price(ticker)
                     if db_price is not None:
@@ -3261,32 +3256,28 @@ class TradeService:
                             f"[PNL] No price found for {ticker}, using entry_price={entry_price}"
                         )
 
-                # P&L calculation
-                price_diff = current_price - entry_price
-                if trade.get("direction") in ("bearish", "short"):
-                    price_diff = -price_diff
+                pnl = compute_open_trade_pnl(
+                    entry_price=entry_price,
+                    current_price=current_price,
+                    direction=trade.get("direction", "long"),
+                    ticker=ticker,
+                    remaining_qty=quantity,
+                    partial_exits=exits_by_trade.get(trade["id"], []),
+                    peak_pnl_pts=float(trade.get("peak_pnl_pts") or 0),
+                    max_drawdown_pts=float(trade.get("max_drawdown_pts") or 0),
+                )
 
-                pnl_pct = (price_diff / entry_price) * 100 if entry_price else 0
-                pnl_dollars = price_diff * contract_multiplier * quantity
-
-                # Peak P&L and max drawdown from DB (already in points)
-                peak_pnl_pts = float(trade.get("peak_pnl_pts") or 0)
-                max_drawdown_pts = float(trade.get("max_drawdown_pts") or 0)
-                peak_pnl_dollars = peak_pnl_pts * contract_multiplier * quantity
-                max_drawdown_dollars = max_drawdown_pts * contract_multiplier * quantity
-
-                # Only send frequently-changing fields
                 open_pnl_updates.append(
                     {
                         "id": str(trade["id"]),
                         "current_price": current_price,
-                        "points": round(price_diff, 2),
-                        "pnl_pct": round(pnl_pct, 2),
-                        "pnl_dollars": round(pnl_dollars, 2),
-                        "peak_pnl_pts": round(peak_pnl_pts, 2),
-                        "peak_pnl_dollars": round(peak_pnl_dollars, 2),
-                        "max_drawdown_pts": round(max_drawdown_pts, 2),
-                        "max_drawdown_dollars": round(max_drawdown_dollars, 2),
+                        "points": round(pnl.price_diff, 2),
+                        "pnl_pct": round(pnl.pnl_pct, 2),
+                        "pnl_dollars": round(pnl.total_dollars, 2),
+                        "peak_pnl_pts": round(pnl.peak_pnl_pts, 2),
+                        "peak_pnl_dollars": round(pnl.peak_pnl_dollars, 2),
+                        "max_drawdown_pts": round(pnl.max_drawdown_pts, 2),
+                        "max_drawdown_dollars": round(pnl.max_drawdown_dollars, 2),
                         "price_updated_at": datetime.now(pytz.UTC).isoformat(),
                     }
                 )

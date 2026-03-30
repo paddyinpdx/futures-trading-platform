@@ -9,10 +9,14 @@ This module provides helpers to determine instrument type and trading parameters
 including market holiday detection using the pandas_market_calendars library.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
-from typing import Optional, TypedDict
+from typing import TYPE_CHECKING, Optional, TypedDict
+
+if TYPE_CHECKING:
+    from domain.types import TradeExitRow
 
 import pandas_market_calendars as mcal
 import pytz
@@ -598,6 +602,58 @@ def get_trade_pnl_dollars(trade: Mapping[str, object]) -> float:
     init_qty = trade.get("initial_quantity")
     qty = int(init_qty) if init_qty is not None else int(trade.get("quantity") or 1)  # type: ignore[call-overload]
     return derive_pnl_dollars(pnl_points, ticker, qty)
+
+
+@dataclass(frozen=True, slots=True)
+class OpenTradePnl:
+    """Computed P&L fields for an open trade at a given price."""
+
+    price_diff: float
+    pnl_pct: float
+    unrealized_dollars: float
+    realized_dollars: float
+    total_dollars: float
+    peak_pnl_pts: float
+    peak_pnl_dollars: float
+    max_drawdown_pts: float
+    max_drawdown_dollars: float
+
+
+def compute_open_trade_pnl(
+    entry_price: float,
+    current_price: float,
+    direction: str,
+    ticker: str,
+    remaining_qty: int,
+    partial_exits: Sequence["TradeExitRow"],
+    peak_pnl_pts: float = 0.0,
+    max_drawdown_pts: float = 0.0,
+) -> OpenTradePnl:
+    """Single source of truth for open trade P&L computation."""
+    multiplier = get_contract_multiplier(ticker)
+
+    price_diff = current_price - entry_price
+    if direction in ("short", "bearish"):
+        price_diff = -price_diff
+
+    pnl_pct = derive_pnl_pct(price_diff, entry_price)
+    unrealized = price_diff * multiplier * remaining_qty
+    realized = sum(float(e["pnl_points"]) * multiplier * e["quantity"] for e in partial_exits)
+
+    if price_diff > peak_pnl_pts:
+        peak_pnl_pts = price_diff
+
+    return OpenTradePnl(
+        price_diff=price_diff,
+        pnl_pct=pnl_pct,
+        unrealized_dollars=unrealized,
+        realized_dollars=realized,
+        total_dollars=realized + unrealized,
+        peak_pnl_pts=peak_pnl_pts,
+        peak_pnl_dollars=peak_pnl_pts * multiplier * remaining_qty,
+        max_drawdown_pts=max_drawdown_pts,
+        max_drawdown_dollars=max_drawdown_pts * multiplier * remaining_qty,
+    )
 
 
 def _check_market_hours_fallback(now_et: datetime, ticker: str) -> bool:

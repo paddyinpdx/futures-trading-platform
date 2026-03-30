@@ -57,6 +57,7 @@ from events import (
     get_event_bus,
 )
 from utils.instruments import (
+    compute_open_trade_pnl,
     get_contract_multiplier,
     get_market_status,
     get_trade_pnl_dollars,
@@ -535,44 +536,32 @@ async def get_open_trades(
         )
 
         remaining_qty = trade.get("remaining_quantity") or trade.get("quantity", 1)
-        pnl_pct = ((ticker_current_price - entry_price) / entry_price) * 100 if entry_price else 0
-        if trade.get("direction") == "short":
-            pnl_pct = -pnl_pct
-
-        contract_multiplier = get_contract_multiplier(ticker)
-        price_diff = ticker_current_price - entry_price
-        if trade.get("direction") == "short":
-            price_diff = -price_diff
-        unrealized_pnl_dollars = price_diff * contract_multiplier * remaining_qty
-
         partial_exits = exits_by_trade.get(trade["id"], [])
-        realized_pnl_dollars = sum(
-            float(e["pnl_points"]) * contract_multiplier * e["quantity"] for e in partial_exits
+
+        pnl = compute_open_trade_pnl(
+            entry_price=entry_price,
+            current_price=ticker_current_price,
+            direction=trade.get("direction", "long"),
+            ticker=ticker,
+            remaining_qty=remaining_qty,
+            partial_exits=partial_exits,
+            peak_pnl_pts=float(trade.get("peak_pnl_pts", 0) or 0),
+            max_drawdown_pts=float(trade.get("max_drawdown_pts", 0) or 0),
         )
 
-        total_trade_pnl = realized_pnl_dollars + unrealized_pnl_dollars
-        total_pnl_pct += pnl_pct
-        total_pnl_dollars += total_trade_pnl
+        total_pnl_pct += pnl.pnl_pct
+        total_pnl_dollars += pnl.total_dollars
 
-        peak_pnl_pts = float(trade.get("peak_pnl_pts", 0) or 0)
-        max_drawdown_pts = float(trade.get("max_drawdown_pts", 0) or 0)
-        if price_diff > peak_pnl_pts:
-            peak_pnl_pts = price_diff
-
-        peak_pnl_dollars = peak_pnl_pts * contract_multiplier * remaining_qty
-        max_drawdown_dollars = max_drawdown_pts * contract_multiplier * remaining_qty
-
-        # Build trade dict
         position = transform_base_trade_fields(trade)
         position["price_updated_at"] = datetime.now(pytz.UTC).isoformat()
         position["current_price"] = round(ticker_current_price, 2)
-        position["points"] = round(price_diff, 2)
-        position["pnl_pct"] = round(pnl_pct)
-        position["pnl_dollars"] = round(total_trade_pnl, 2)
-        position["peak_pnl_pts"] = round(peak_pnl_pts, 2)
-        position["peak_pnl_dollars"] = round(peak_pnl_dollars, 2)
-        position["max_drawdown_pts"] = round(max_drawdown_pts, 2)
-        position["max_drawdown_dollars"] = round(max_drawdown_dollars, 2)
+        position["points"] = round(pnl.price_diff, 2)
+        position["pnl_pct"] = round(pnl.pnl_pct)
+        position["pnl_dollars"] = round(pnl.total_dollars, 2)
+        position["peak_pnl_pts"] = round(pnl.peak_pnl_pts, 2)
+        position["peak_pnl_dollars"] = round(pnl.peak_pnl_dollars, 2)
+        position["max_drawdown_pts"] = round(pnl.max_drawdown_pts, 2)
+        position["max_drawdown_dollars"] = round(pnl.max_drawdown_dollars, 2)
         position.update(transform_target_fields(trade))
 
         position.update(transform_partial_exit_fields(trade, partial_exits))
