@@ -178,7 +178,7 @@ async def generate_backtest_export(
     # --- Sheet 3b: Alert Qual Charts (separate sheet so filtering doesn't affect charts) ---
     _CHART_TAB_COLOR = "1A237E"  # dark blue
 
-    ws_qual_charts = wb.create_sheet("Alert Qual Charts")
+    ws_qual_charts = wb.create_sheet("Trade Qualification Result")
     ws_qual_charts.sheet_properties.tabColor = _CHART_TAB_COLOR
     _build_qualifications_charts(ws_qual_charts, qualifications)
 
@@ -230,6 +230,14 @@ async def generate_backtest_export(
     filename = f"backtest_{short_id}_{date_start}_{date_end}_{pts_str}pts_{pnl_str}.xlsx"
 
     return buffer, filename
+
+
+def _get_trade_source(trade: TradeRowWithContext) -> str:
+    """Display source for a trade. MAC trades from fib retrace show as MAC_LIMIT."""
+    src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+    if src == "MAC" and trade.get("trade_skip_reason") == "pending_retrace_limit":
+        return "MAC_LIMIT"
+    return str(src)
 
 
 def _build_trades_sheet(
@@ -289,11 +297,7 @@ def _build_trades_sheet(
         # Duration in minutes (numeric for proper sorting)
         if dur_minutes is not None:
             ws.cell(row=row_idx, column=3, value=round(dur_minutes, 1))
-        ws.cell(
-            row=row_idx,
-            column=4,
-            value=trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"),
-        )
+        ws.cell(row=row_idx, column=4, value=_get_trade_source(trade))
         dir_cell = ws.cell(row=row_idx, column=5, value=direction)
         dir_cell.font = dir_font
         ws.cell(row=row_idx, column=6, value=trade.get("ticker", ""))
@@ -424,7 +428,7 @@ def _build_trades_sheet(
                 continue
             opened_pt_dt = opened_at.astimezone(pt)
             hour_str = opened_pt_dt.strftime("%H:00")
-            src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+            src = _get_trade_source(trade)
             pnl = get_trade_pnl_dollars(trade)
             hour_source_pnl[hour_str][src] += pnl
 
@@ -524,7 +528,7 @@ def _build_trades_charts(
     dir_by_source: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     exit_by_source: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for trade in trades:
-        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+        src = _get_trade_source(trade)
         direction = trade.get("direction", "unknown")
         dir_by_source[src][direction] += 1
         for ex in exits_by_trade.get(trade["id"], []):
@@ -583,7 +587,7 @@ def _build_trades_charts(
     # --- Table + Chart 2: Points by Source ---
     pts_by_source: dict[str, float] = defaultdict(float)
     for trade in trades:
-        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+        src = _get_trade_source(trade)
         pts_by_source[src] += float(trade.get("pnl_points", 0) or 0)
 
     if pts_by_source:
@@ -743,6 +747,8 @@ def _build_qualifications_charts(
         action_by_source[src][act] += 1
         if sr:
             skip_reasons.append(sr.split(":")[0].strip())
+        elif act == "trade":
+            skip_reasons.append("trade")
 
     if not actions:
         return
@@ -802,7 +808,7 @@ def _build_qualifications_charts(
     )
     if reason_counts:
         reason_tbl_start = tbl_row
-        ws.cell(row=tbl_row, column=tbl_col, value="Skip Reason").font = bold
+        ws.cell(row=tbl_row, column=tbl_col, value="Qualification Result").font = bold
         ws.cell(row=tbl_row, column=tbl_col + 1, value="Count").font = bold
         tbl_row += 1
         for reason, count in reason_counts:
@@ -814,7 +820,7 @@ def _build_qualifications_charts(
         c2 = BarChart()
         c2.type = "col"
         c2.style = 10
-        c2.title = "Skip Reasons\n(outside_allowed_window not shown)"
+        c2.title = "Qualification Results\n(outside_allowed_window not shown)"
         c2.y_axis.title = "Count"
         data_ref = Reference(
             ws, min_col=tbl_col + 1, min_row=reason_tbl_start, max_row=reason_data_end
@@ -1178,7 +1184,7 @@ def _build_exits_sheet(
             ws.cell(
                 row=row_idx,
                 column=2,
-                value=trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown"),
+                value=_get_trade_source(trade),
             )
             dir_cell = ws.cell(row=row_idx, column=3, value=direction)
             dir_cell.font = dir_font
@@ -1251,7 +1257,7 @@ def _build_exits_charts(
     exit_reasons: list[str] = []
     sources: list[str] = []
     for trade in trades:
-        src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+        src = _get_trade_source(trade)
         for ex in exits_by_trade.get(trade["id"], []):
             reason = ex.get("exit_reason", "")
             if reason:
@@ -1262,7 +1268,7 @@ def _build_exits_charts(
     pivot: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     if exit_reasons and sources:
         for trade in trades:
-            src = trade.get("alert_source") or ("Manual" if trade.get("manual") else "Unknown")
+            src = _get_trade_source(trade)
             for ex in exits_by_trade.get(trade["id"], []):
                 reason = ex.get("exit_reason", "")
                 if reason:

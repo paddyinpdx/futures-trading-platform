@@ -25,11 +25,12 @@ const getTwoYearsAgo = () => {
   return `${year}-${month}-${day}`
 }
 
-const getToday = () => {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
+const getMaxBacktestDate = () => {
+  const pt = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }))
+  const target = pt.getHours() >= 15 ? new Date(pt.getTime() + 86400000) : pt
+  const year = target.getFullYear()
+  const month = String(target.getMonth() + 1).padStart(2, '0')
+  const day = String(target.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
 
@@ -273,7 +274,7 @@ export function Backtest() {
       checkDate.setDate(checkDate.getDate() - 1)
     }
 
-    return getToday()
+    return getMaxBacktestDate()
   }, [])
 
   // Initialize page on mount - use cached store data or fetch from API
@@ -878,7 +879,7 @@ export function Backtest() {
                   setDatesChangedByUser(true)
                 }}
                 min={getTwoYearsAgo()}
-                max={getToday()}
+                max={getMaxBacktestDate()}
                 disabled={loading || isRehydrating}
                 className="p-2 border rounded bg-background text-sm"
                 style={{ colorScheme: 'dark' }}
@@ -900,7 +901,7 @@ export function Backtest() {
                   setDatesChangedByUser(true)
                 }}
                 min={getTwoYearsAgo()}
-                max={getToday()}
+                max={getMaxBacktestDate()}
                 disabled={loading || isRehydrating}
                 className="p-2 border rounded bg-background text-sm"
                 style={{ colorScheme: 'dark' }}

@@ -11,7 +11,7 @@ interface AlertCardProps {
   alert: Alert
 }
 
-const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'FVGREV'])
+const TRADE_ALERT_SOURCES = new Set(['REV', 'REVM', 'MAC', 'FVGREV'])
 
 interface CongestionLevel {
   name: string
@@ -563,7 +563,21 @@ export function AlertCard({ alert }: AlertCardProps) {
 
       {/* Trade Badge - shows trade status for qualified alerts */}
       {/* Priority: 1. Skipped (skip reason), 2. Pending approval, 3. Traded, 4. Error (qualified but no outcome) */}
-      {alert.trade_skip_reason
+      {alert.trade_skip_reason === 'pending_retrace_limit'
+        ? (
+          <button
+            onClick={() => hasQualTrace && setShowQualification(true)}
+            className={cn(
+              'px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 text-xs font-bold whitespace-nowrap',
+              hasQualTrace
+                ? 'cursor-pointer hover:bg-cyan-500/30 transition-colors'
+                : 'cursor-default',
+            )}
+          >
+            Pending Limit
+          </button>
+        )
+        : alert.trade_skip_reason
         ? (() => {
           const reasonDisplay = getSkipReasonDisplay(alert.trade_skip_reason)
           return (

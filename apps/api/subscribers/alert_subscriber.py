@@ -19,7 +19,7 @@ TradeOpeningSubscriber:
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Callable, Optional, cast
 from uuid import UUID
 
@@ -27,8 +27,9 @@ import asyncpg
 import pytz
 
 from constants.market import TIMEZONE_PT
-from utils.instruments import is_market_open
+from utils.instruments import is_market_open, round_price_for_ticker
 from domain.types import (
+    ExitSettingsDict,
     FVGZoneDict,
     JsonValue,
     LevelLookupDict,
@@ -1493,6 +1494,72 @@ class TradeOpeningSubscriber:
                         "targets": [],
                         "sma_exit": sma_cfg.model_dump(),
                     }
+
+                    # MAC alert price is the MA crossover level, which can lag
+                    # the current market by 30+ pts in fast moves — enter via
+                    # fib retrace limit instead of chasing at market.
+                    _MAC_RETRACE_THRESHOLD = 30.0
+                    _MAC_RETRACE_FIB = 0.5
+                    _MAC_RETRACE_EXPIRY_BARS = 6
+                    if trading_engine.price_provider:
+                        alert_price = float(alert_data.get("price") or 0)
+                        current_price_val = await trading_engine.price_provider.get_price(
+                            ticker, effective_time_context
+                        )
+                        if current_price_val and alert_price:
+                            slippage = abs(alert_price - current_price_val)
+                            if slippage > _MAC_RETRACE_THRESHOLD:
+                                fib_limit = current_price_val + _MAC_RETRACE_FIB * (
+                                    alert_price - current_price_val
+                                )
+                                fib_limit = round_price_for_ticker(fib_limit, ticker)
+
+                                sim_now: datetime = (
+                                    effective_time_context.current_time
+                                    if effective_time_context
+                                    and effective_time_context.current_time
+                                    else datetime.now(pytz.UTC)
+                                )
+                                expires_at = sim_now + timedelta(
+                                    minutes=_MAC_RETRACE_EXPIRY_BARS * 5
+                                )
+
+                                mac_exit_dict: ExitSettingsDict = {
+                                    "stop_loss": {"initial": stop_initial},
+                                    "targets": [],
+                                    "sma_exit": sma_cfg.model_dump(),
+                                }
+
+                                log_info(
+                                    f"MAC entry retrace: slippage={slippage:.1f}pts "
+                                    f"> {_MAC_RETRACE_THRESHOLD}pt threshold, "
+                                    f"alert=${alert_price:.2f}, market=${current_price_val:.2f}, "
+                                    f"limit=${fib_limit:.2f} (50% fib), "
+                                    f"expires in {_MAC_RETRACE_EXPIRY_BARS} bars"
+                                )
+
+                                pending = await trading_engine.create_pending_trade(
+                                    alert_id=alert_id,
+                                    alert=alert_data,
+                                    limit_price=fib_limit,
+                                    trade_alert_qualification_id=trade_alert_qualification_id,
+                                    account_name=effective_account,
+                                    time_context=effective_time_context,
+                                    position_config=effective_position_config,
+                                    expires_at=expires_at,
+                                    backtest_run_id=effective_backtest_run_id,
+                                    exit_settings_override=mac_exit_dict,
+                                )
+                                await self._set_skip_reason(
+                                    alert_id,
+                                    "pending_retrace_limit",
+                                    effective_backtest_run_id,
+                                )
+                                return TradeOpeningHandlerResultDict(
+                                    action="pending",
+                                    reason="mac_entry_retrace",
+                                    trade=pending,
+                                )
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,

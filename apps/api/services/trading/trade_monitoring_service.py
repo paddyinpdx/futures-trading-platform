@@ -455,11 +455,16 @@ class TradeMonitoringService:
             if bt_cache_key in self._ema_cache:
                 return self._ema_cache[bt_cache_key][0]
 
-            # Filter to prices that have actually occurred in simulation
+            # Use conviction_prices (yesterday+today raw ticks) for 1m SMA —
+            # time_context.prices only has today, which is insufficient for
+            # 200-period SMA on multi-day trades (day 2+ would return None).
             cutoff = time_context.current_time
-            prices = [(ts, p) for ts, p in time_context.prices if ts <= cutoff]
-            if time_context.warmup_prices:
-                prices = time_context.warmup_prices + prices
+            source_prices = (
+                time_context.conviction_prices
+                if time_context.conviction_prices
+                else time_context.prices
+            )
+            prices = [(ts, p) for ts, p in source_prices if ts <= cutoff]
             candles = build_candles_from_ticks(prices, interval_minutes)
             if len(candles) < period:
                 return None

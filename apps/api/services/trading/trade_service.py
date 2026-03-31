@@ -447,6 +447,7 @@ class TradeService:
         expires_at: Optional[datetime] = None,
         backtest_run_id: Optional[str] = None,
         quantity_override: Optional[int] = None,
+        exit_settings_override: Optional[ExitSettingsDict] = None,
     ) -> TradeRow:
         """
         Create a pending limit order that will open when limit price is reached.
@@ -491,9 +492,11 @@ class TradeService:
         # Extract timestamp from historical context if provided
         simulation_timestamp = time_context.current_time if time_context else None
 
-        # Build exit_settings: use explicit params if provided, otherwise resolve from profile
+        # Build exit_settings: use override if provided, then explicit params, then profile
         exit_settings: ExitSettingsDict = {}
-        if targets is not None or price_stop_loss is not None:
+        if exit_settings_override is not None:
+            exit_settings = exit_settings_override
+        elif targets is not None or price_stop_loss is not None:
             # Explicit params provided
             if price_stop_loss is not None:
                 exit_settings["stop_loss"] = StopLossSettingsDict(price=price_stop_loss)
@@ -540,6 +543,7 @@ class TradeService:
             "exit_settings": cast(JsonValue, exit_settings) if exit_settings else None,
             "approval_required": approval_required,
             "opened_at": simulation_timestamp,
+            "alert_source": alert.get("source"),
         }
         if fvgrev_invalid_price is not None:
             trade_data["fvgrev_invalid_price"] = Decimal(str(fvgrev_invalid_price))
@@ -1632,6 +1636,7 @@ class TradeService:
                     "ticker": ticker,
                     "direction": direction,
                     "price": decision.trigger_price,
+                    "source": str(pending_data.get("alert_source") or ""),
                 },
                 trade_alert_qualification_id=decision.trade_alert_qualification_id,
                 account_name=pending_data.get("trading_account"),
@@ -2910,10 +2915,13 @@ class TradeService:
         if not exit_settings:
             return None
 
-        # Preserve pre-resolved targets before Pydantic validation drops them
+        # Preserve fields before Pydantic validation drops them (ExitSettings model
+        # doesn't have targets or sma_exit, so they'd be lost during model_validate)
         pre_resolved_targets: list[TargetDict] | None = None
+        pre_sma_exit: dict[str, object] | None = None
         if isinstance(exit_settings, dict):
             pre_resolved_targets = exit_settings.get("targets")
+            pre_sma_exit = exit_settings.get("sma_exit")
 
         # Normalize: always work with the typed model
         if not isinstance(exit_settings, ExitSettings):
@@ -2981,9 +2989,13 @@ class TradeService:
         if exit_settings.time_based and exit_settings.time_based.enabled:
             resolved["time_based"] = exit_settings.time_based.model_dump()
 
-        # Restore pre-resolved targets (manual trades pass targets directly)
-        if pre_resolved_targets:
+        # Restore pre-resolved targets (manual trades pass targets directly,
+        # MAC trades pass empty [] to suppress KL TP resolution)
+        if pre_resolved_targets is not None:
             resolved["targets"] = pre_resolved_targets
+        # Restore sma_exit (MAC trades store this for pending order round-trip)
+        if pre_sma_exit:
+            resolved["sma_exit"] = pre_sma_exit
 
         return resolved if resolved else None
 

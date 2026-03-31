@@ -288,6 +288,7 @@ class TradeRepository(BaseRepository):
             t.*,
             c.qualification_details,
             c.qualification_trace,
+            c.trade_skip_reason,
             ta.source as alert_source,
             ta.tv_alert_message,
             ta.alert_tvid,
