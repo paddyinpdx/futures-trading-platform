@@ -101,7 +101,7 @@ class OnCompressionSubscriber:
 
                     from services.tts_preferences import tts_enabled
 
-                    if await tts_enabled("tts_on_compression"):
+                    if await tts_enabled("tts_on_compression", ticker):
                         announce(
                             f"{ticker} overnight range is tight at {depth_str} points. "
                             f"Watch for breakout at the open."

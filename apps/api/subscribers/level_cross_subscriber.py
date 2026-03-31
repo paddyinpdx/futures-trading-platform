@@ -155,7 +155,7 @@ class LevelCrossSubscriber:
                 continue
 
             tts_key = LEVEL_TTS_MAP[level_name]
-            if not await tts_enabled(tts_key):
+            if not await tts_enabled(tts_key, ticker):
                 continue
 
             direction = "above" if crossed_above else "below"

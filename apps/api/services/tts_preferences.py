@@ -45,6 +45,10 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_prior_hb_cross": False,
 }
 
+# Ticker filter: "all" means no filtering, otherwise comma-separated tickers (e.g. "MNQ,MES")
+TTS_TICKER_DEFAULT = "all"
+_TTS_TICKER_KEY = "tts_ticker"
+
 _CACHE_TTL = 10.0  # seconds
 
 
@@ -52,6 +56,8 @@ class TtsPreferences:
     def __init__(self, get_db_pool: Callable[[], Optional["asyncpg.Pool"]]) -> None:
         self._get_db_pool = get_db_pool
         self._cache: dict[str, bool] | None = None
+        self._ticker_filter: str = TTS_TICKER_DEFAULT
+        self._allowed_tickers: set[str] | None = None
         self._cache_loaded_at: float = 0.0
 
     async def _load(self) -> dict[str, bool]:
@@ -60,6 +66,7 @@ class TtsPreferences:
             return self._cache
 
         result = dict(TTS_DEFAULTS)
+        ticker_filter = TTS_TICKER_DEFAULT
         pool = self._get_db_pool()
         if pool:
             try:
@@ -70,16 +77,35 @@ class TtsPreferences:
                 for key in TTS_DEFAULTS:
                     if key in all_settings:
                         result[key] = bool(all_settings[key])
+                if _TTS_TICKER_KEY in all_settings:
+                    raw = all_settings[_TTS_TICKER_KEY]
+                    if isinstance(raw, str) and raw:
+                        ticker_filter = raw
             except Exception as e:  # noqa: BLE001
                 log_debug(f"TTS preferences: could not load from DB, using defaults: {e}")
 
         self._cache = result
+        self._ticker_filter = ticker_filter
+        self._allowed_tickers = (
+            None
+            if ticker_filter == "all"
+            else {t.strip().upper() for t in ticker_filter.split(",")}
+        )
         self._cache_loaded_at = time.monotonic()
         return result
 
-    async def is_enabled(self, key: str) -> bool:
+    async def is_enabled(self, key: str, ticker: str | None = None) -> bool:
         prefs = await self._load()
-        return prefs.get(key, TTS_DEFAULTS.get(key, True))
+        if not prefs.get(key, TTS_DEFAULTS.get(key, True)):
+            return False
+        if ticker and self._allowed_tickers is not None:
+            if ticker.upper() not in self._allowed_tickers:
+                return False
+        return True
+
+    async def get_ticker_filter(self) -> str:
+        await self._load()
+        return self._ticker_filter
 
     async def get_all(self) -> dict[str, bool]:
         return await self._load()
@@ -102,7 +128,7 @@ def get_tts_preferences() -> TtsPreferences | None:
     return _instance
 
 
-async def tts_enabled(key: str) -> bool:
-    """Check if a TTS category is enabled. Returns True if prefs not initialized (fail-open)."""
+async def tts_enabled(key: str, ticker: str | None = None) -> bool:
+    """Check if a TTS category is enabled for a given ticker. Returns True if prefs not initialized (fail-open)."""
     prefs = _instance
-    return not prefs or await prefs.is_enabled(key)
+    return not prefs or await prefs.is_enabled(key, ticker)

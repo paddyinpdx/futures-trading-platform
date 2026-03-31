@@ -219,7 +219,7 @@ class TradeMonitoringSubscriber:
             # Announce closed trades via TTS (skip during backtest)
             # Log is handled by trade_service.py close_trade (canonical log point)
             if closed_trades and not is_backtest:
-                if await tts_enabled("tts_trade_closes"):
+                if await tts_enabled("tts_trade_closes", event.ticker):
                     for trade in closed_trades:
                         announce(format_trade_close_for_tts(trade))
 
@@ -331,9 +331,9 @@ class TradePendingSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradePendingEvent", serialize_for_json(event.trade))
 
-            if await tts_enabled("tts_trade_opens"):
-                trade = event.trade
-                ticker = trade.get("ticker", "unknown")
+            trade = event.trade
+            ticker = trade.get("ticker", "unknown")
+            if await tts_enabled("tts_trade_opens", ticker):
                 direction = trade.get("direction", "unknown")
                 limit_price = float(trade.get("limit_price") or trade.get("entry_price", 0))
                 announce(format_pending_trade_for_tts(ticker, direction, limit_price), icons="⏳")
@@ -360,7 +360,7 @@ class TradeTriggeredSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeTriggeredEvent", serialize_for_json(event.trade))
 
-            if await tts_enabled("tts_trade_opens"):
+            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
                 announce(
                     format_trade_open_for_tts(
                         event.trade, cast(Optional[str], event.trade.get("alert_source"))
@@ -397,7 +397,7 @@ class TradeOpenedSubscriber:
                     payload["alert_metadata"] = event.alert_metadata
                 await send_to_frontend("TradeOpenedEvent", payload)
 
-            if await tts_enabled("tts_trade_opens"):
+            if await tts_enabled("tts_trade_opens", event.trade.get("ticker")):
                 announce(format_trade_open_for_tts(event.trade, event.alert_source), icons="🎯")
 
             # Push notification
@@ -441,7 +441,7 @@ class TradeClosedSubscriber:
             if not should_suppress_broadcast():
                 await send_to_frontend("TradeClosedEvent", serialize_for_json(event.trade))
 
-            if await tts_enabled("tts_trade_closes"):
+            if await tts_enabled("tts_trade_closes", event.trade.get("ticker")):
                 announce(format_trade_close_for_tts(event.trade))
 
             # Push notification
@@ -503,7 +503,7 @@ class TradePartialCloseSubscriber:
                     },
                 )
 
-            if await tts_enabled("tts_trade_closes"):
+            if await tts_enabled("tts_trade_closes", event.ticker):
                 announce(
                     format_partial_close_for_tts(
                         ticker=event.ticker,
@@ -755,7 +755,7 @@ class TradeRippingSubscriber:
                     sign = "+" if pnl >= 0 else ""
                     dir_label = "Long" if direction in ("long", "bullish") else "Short"
 
-                    if await tts_enabled("tts_trade_momentum"):
+                    if await tts_enabled("tts_trade_momentum", ticker):
                         announce(
                             f"{ticker} {dir_label} is ripping. "
                             f"Currently {sign}{pnl:.0f} points from entry.",
@@ -841,7 +841,7 @@ class TradeAlertDisqualifiedSubscriber:
                 return
 
             tts_key = f"tts_trade_alerts_{event.source.lower()}"
-            if not await tts_enabled(tts_key):
+            if not await tts_enabled(tts_key, event.ticker):
                 return
 
             msg = format_qualification_result_for_tts(
@@ -866,7 +866,7 @@ class TradeAlertTTSSubscriber:
 
         try:
             tts_key = f"tts_trade_alerts_{event.source.lower()}"
-            if not await tts_enabled(tts_key):
+            if not await tts_enabled(tts_key, event.ticker):
                 return
 
             msg = format_trade_alert_for_tts(
@@ -945,7 +945,7 @@ class GapDetectedSubscriber:
                     },
                 )
 
-            if await tts_enabled("tts_gaps"):
+            if await tts_enabled("tts_gaps", event.ticker):
                 direction = "up" if event.gap_type == "gap_up" else "down"
                 announce(
                     f"{event.ticker} gap {direction}. {abs(event.gap_size):.1f} points.",

@@ -52,9 +52,7 @@ jobs:
         with:
           context: ./apps/api
           push: true
-          tags: |
-            ${{ env.API_IMAGE }}:latest
-            ${{ env.API_IMAGE }}:${{ github.sha }}
+          tags: ${{ env.API_IMAGE }}:latest
           build-args: |
             SKIP_TTS_MODELS=true
 
@@ -80,9 +78,7 @@ jobs:
           context: ./apps
           file: ./apps/webhook/Dockerfile
           push: true
-          tags: |
-            ${{ env.WEBHOOK_IMAGE }}:latest
-            ${{ env.WEBHOOK_IMAGE }}:${{ github.sha }}
+          tags: ${{ env.WEBHOOK_IMAGE }}:latest
 
   build-health:
     needs: typecheck
@@ -106,9 +102,7 @@ jobs:
           context: ./apps
           file: ./apps/health/Dockerfile
           push: true
-          tags: |
-            ${{ env.HEALTH_IMAGE }}:latest
-            ${{ env.HEALTH_IMAGE }}:${{ github.sha }}
+          tags: ${{ env.HEALTH_IMAGE }}:latest
 
   build-frontend:
     needs: typecheck
@@ -131,4 +125,4 @@ jobs:
         with:
           name: frontend-dist
           path: apps/web/dist/
-          retention-days: 30
+          retention-days: 3
