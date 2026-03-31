@@ -9,7 +9,7 @@ Tests cover:
 """
 
 from datetime import date, datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -326,3 +326,81 @@ class TestTimeExtractionHelpers:
         result = real_method(alert_processing_service, alert, simulation_timestamp=None)
 
         assert result is None
+
+
+# =============================================================================
+# Test: get_positions_pnl_update
+# =============================================================================
+
+
+class TestGetPositionsPnlUpdate:
+    """WebSocket P&L summary must use session boundaries, not calendar-day."""
+
+    @pytest.mark.asyncio
+    async def test_uses_session_range_not_calendar_day(
+        self, mock_db_pool, mock_system_config, mock_repos
+    ):
+        """Closed trades query should use session boundaries (3PM PT → 3PM PT)."""
+        from services.trading.trade_service import TradeService
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service.repos = mock_repos
+        service.trade_repo = mock_repos.trades
+        service.price_provider = None
+
+        mock_repos.trades.get_non_backtest_trades = AsyncMock(return_value=[])
+        mock_repos.trades.get_exits_for_trades = AsyncMock(return_value={})
+        mock_repos.trades.count_pending_trades = AsyncMock(return_value=0)
+        service.get_open_trades_filtered = AsyncMock(return_value=[])
+        service._build_ticker_prices = AsyncMock(return_value={})
+
+        # Session for Jan 15 trading date = Jan 14 3PM → Jan 15 3PM
+        fixed_now = datetime(2026, 1, 15, 10, 0, tzinfo=PT_TZ)
+        with patch("services.trading.trade_service.now_pt", return_value=fixed_now):
+            await service.get_positions_pnl_update()
+
+        call_args = mock_repos.trades.get_non_backtest_trades.call_args
+        start_utc, end_utc = call_args[0][1], call_args[0][2]
+
+        # Jan 14 3PM PST (UTC-8) = Jan 14 23:00 UTC
+        # Jan 15 3PM PST (UTC-8) = Jan 15 23:00 UTC
+        assert start_utc.hour == 23, f"Session start should be 23:00 UTC, got {start_utc}"
+        assert start_utc.day == 14, f"Session start should be Jan 14, got day {start_utc.day}"
+        assert end_utc.hour == 23, f"Session end should be 23:00 UTC, got {end_utc}"
+        assert end_utc.day == 15, f"Session end should be Jan 15, got day {end_utc.day}"
+
+    @pytest.mark.asyncio
+    async def test_summary_includes_closed_trade_pnl(
+        self, mock_db_pool, mock_system_config, mock_repos
+    ):
+        """Summary total_points should include closed trades from the session."""
+        from services.trading.trade_service import TradeService
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service.repos = mock_repos
+        service.trade_repo = mock_repos.trades
+        service.price_provider = None
+
+        closed_trade = {
+            "id": uuid4(),
+            "ticker": "MNQ",
+            "direction": "long",
+            "entry_price": 23000.0,
+            "exit_price": 23050.0,
+            "pnl_points": 50.0,
+            "initial_quantity": 3,
+            "remaining_quantity": 0,
+            "backtest_run_id": None,
+        }
+        mock_repos.trades.get_non_backtest_trades = AsyncMock(return_value=[closed_trade])
+        mock_repos.trades.get_exits_for_trades = AsyncMock(return_value={})
+        mock_repos.trades.count_pending_trades = AsyncMock(return_value=0)
+        service.get_open_trades_filtered = AsyncMock(return_value=[])
+        service._build_ticker_prices = AsyncMock(return_value={})
+
+        fixed_now = datetime(2026, 1, 15, 10, 0, tzinfo=PT_TZ)
+        with patch("services.trading.trade_service.now_pt", return_value=fixed_now):
+            result = await service.get_positions_pnl_update()
+
+        assert result["summary"]["total_points"] == 50.0
+        assert result["closed_count"] == 1

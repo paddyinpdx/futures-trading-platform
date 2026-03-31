@@ -22,7 +22,7 @@ Usage:
 import asyncio
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional, cast
 from uuid import UUID
@@ -82,7 +82,7 @@ from utils.logger import log_debug, log_error, log_info, log_warning
 from services.notification_service import notify
 from services.price_provider import PriceProvider
 from services.trading.trade_logger import TradeLogger
-from utils.time import today_pt, today_start_utc
+from utils.time import now_pt, session_range_utc, today_pt, trading_date_for
 
 # Import private modules (internal use only)
 from ._key_level_tp import compute_remainder_points, distribute_contracts, resolve_key_level_targets
@@ -3252,8 +3252,8 @@ class TradeService:
         Per CLAUDE-decisions.md: REST authoritative, WebSocket incremental.
         """
         try:
-            today_start = today_start_utc()
-            today_date = today_start.date()
+            trading_date = trading_date_for(now_pt())
+            today_start, day_end = session_range_utc(trading_date)
 
             # Fetch open trades (uses backtest filtering)
             open_trades = await self.get_open_trades_filtered()
@@ -3313,7 +3313,6 @@ class TradeService:
                 )
 
             # Get non-backtest closed trades for today (live context)
-            day_end = today_start + timedelta(days=1)
             closed_trades = await self.repos.trades.get_non_backtest_trades(
                 ["closed"], today_start, day_end, date_field="closed_at"
             )
@@ -3338,7 +3337,7 @@ class TradeService:
             )
 
             # Build ticker_prices
-            ticker_prices = await self._build_ticker_prices(today_date)
+            ticker_prices = await self._build_ticker_prices(trading_date)
 
             return {
                 "open_positions": open_pnl_updates,  # Lightweight, for merging
