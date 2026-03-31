@@ -1341,3 +1341,132 @@ class TestBacktestRunIsolation:
             for run_id in run_ids:
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+
+
+class TestBacktestTradeTimestampInvariants:
+    """Verify backtest trades have sane timestamps across day boundaries.
+
+    The Sunday session (Sun 3PM → Mon 3PM) overlaps with Monday's session range.
+    Without the Sunday skip fix, the same alerts get processed twice, producing
+    trades where closed_at < opened_at.
+    """
+
+    @pytest.mark.asyncio
+    async def test_no_trade_closed_before_opened(self, client, db_pool):
+        """All closed backtest trades must have closed_at >= opened_at."""
+        profile_name = f"test_ts_{datetime.now().timestamp()}"
+
+        profile_settings = {
+            "position": {"ticker": "MES", "quantity": 1},
+            "management": {
+                "exit_settings": {
+                    "stop_loss": {"initial": 50.0},
+                    "take_profit": {
+                        "remainder": {"points": 40.0, "enabled": True},
+                    },
+                },
+                "max_open_contracts_rth": 3,
+                "close_trades_at_end_of_rth": True,
+            },
+            "qualification": {
+                "alert_types": {"rev": {"enabled": True}},
+                "gates": {
+                    "level_congestion": {"enabled": False},
+                    "opposing_conviction": {"enabled": False},
+                },
+            },
+        }
+
+        run_id = None
+        seeded_alert_ids: list[str] = []
+        try:
+            # Seed Jan 16 prices (Jan 15 is in seed_data.sql, Jan 16 is not)
+            # Jan 16 session = Jan 15 23:00 UTC → Jan 16 23:00 UTC
+            await db_pool.execute(
+                """
+                INSERT INTO prices (created_at, ticker, price, source) VALUES
+                    ('2025-01-15 23:05:00+00', 'MES', 5970.00, 'DATABENTO'),
+                    ('2025-01-15 23:10:00+00', 'MES', 5972.00, 'DATABENTO'),
+                    ('2025-01-16 00:00:00+00', 'MES', 5975.00, 'DATABENTO'),
+                    ('2025-01-16 01:00:00+00', 'MES', 5968.00, 'DATABENTO'),
+                    ('2025-01-16 02:00:00+00', 'MES', 5965.00, 'DATABENTO'),
+                    ('2025-01-16 06:00:00+00', 'MES', 5960.00, 'DATABENTO'),
+                    ('2025-01-16 10:00:00+00', 'MES', 5955.00, 'DATABENTO'),
+                    ('2025-01-16 14:00:00+00', 'MES', 5950.00, 'DATABENTO'),
+                    ('2025-01-16 18:00:00+00', 'MES', 5945.00, 'DATABENTO'),
+                    ('2025-01-16 20:00:00+00', 'MES', 5940.00, 'DATABENTO'),
+                    ('2025-01-16 21:00:00+00', 'MES', 5942.00, 'DATABENTO'),
+                    ('2025-01-16 22:00:00+00', 'MES', 5938.00, 'DATABENTO'),
+                    ('2025-01-16 22:55:00+00', 'MES', 5935.00, 'DATABENTO')
+                """
+            )
+
+            # Seed a REV alert late in Jan 16 session (RTH, near EOD)
+            alert_id = uuid4()
+            seeded_alert_ids.append(str(alert_id))
+            await db_pool.execute(
+                """
+                INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
+                VALUES ($1, '2025-01-16 20:30:00+00', 'MES', 'REV', 'bullish', 5941.00,
+                        'REV|MES1!|bullish|Engulfment|5941')
+                """,
+                alert_id,
+            )
+
+            resp = await client.post(
+                "trading-profiles",
+                json={"name": profile_name, "settings": profile_settings},
+            )
+            assert resp.status_code in (200, 201)
+
+            resp = await client.post(
+                "backtest",
+                json={
+                    "profile_name": profile_name,
+                    "date_range": {"start": "2025-01-15", "end": "2025-01-16"},
+                },
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            run_id = data.get("id") or data.get("run_id")
+
+            if not run_id:
+                pytest.skip("Backtest produced no run (no price data in test DB)")
+
+            rows = await db_pool.fetch(
+                """
+                SELECT id, opened_at, closed_at, direction, entry_price, status
+                FROM trades
+                WHERE backtest_run_id = $1::uuid AND status = 'closed'
+                """,
+                run_id,
+            )
+
+            violations = [
+                dict(r)
+                for r in rows
+                if r["closed_at"] is not None and r["closed_at"] < r["opened_at"]
+            ]
+            assert violations == [], (
+                f"{len(violations)} trade(s) have closed_at before opened_at: "
+                + ", ".join(
+                    f"{v['id']} ({v['direction']} @ {v['entry_price']}, "
+                    f"opened={v['opened_at']}, closed={v['closed_at']})"
+                    for v in violations
+                )
+            )
+
+        finally:
+            await client.delete(f"trading-profiles/{profile_name}")
+            if run_id:
+                await db_pool.execute(
+                    "DELETE FROM trade_alert_qualifications WHERE backtest_run_id = $1::uuid",
+                    run_id,
+                )
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
+            for aid in seeded_alert_ids:
+                await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1::uuid", aid)
+            await db_pool.execute(
+                "DELETE FROM prices WHERE ticker = 'MES' AND created_at >= '2025-01-15 23:00:00+00' AND created_at < '2025-01-17 00:00:00+00'"
+            )

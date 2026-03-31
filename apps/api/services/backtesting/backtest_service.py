@@ -426,6 +426,10 @@ async def _run_backtest_impl(
         run_config.position.ticker,
         include_extended=include_ext,
     )
+    # Skip Sundays: Monday's session_range_utc (Sun 3PM → Mon 3PM) already
+    # covers the full Sunday ON session. Processing both causes duplicate
+    # alert/price replay and trades closed with timestamps before they opened.
+    dates_to_test = [d for d in dates_to_test if d.weekday() != 6]
 
     # Convert to legacy params format
     # TODO: Refactor _run_single_day_impl to use BacktestRunConfig directly
@@ -1334,12 +1338,15 @@ async def _run_single_day_impl(
                 timer.start("eod_safety_net")
                 still_open = await trading_engine.get_open_trades_by_run_id(run_uuid)
                 is_friday = backtest_date.weekday() == 4
-                if still_open and (close_trades_at_end_of_rth or is_friday):
-                    # friday_flat only when it's the sole reason (EOD close is off).
-                    # With EOD on, trades close at 12:59 — Friday flat at 13:55 is redundant.
+                from utils.time import today_pt
+
+                is_historical_end = is_last_day and (today_pt() - backtest_date).days > 1
+                if still_open and (close_trades_at_end_of_rth or is_friday or is_historical_end):
                     reason = (
                         "friday_flat"
                         if is_friday and not close_trades_at_end_of_rth
+                        else "backtest_end"
+                        if is_historical_end and not close_trades_at_end_of_rth
                         else "eod_close"
                     )
                     log_info(

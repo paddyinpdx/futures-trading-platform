@@ -498,14 +498,21 @@ async def export_backtest(
     from services.backtest_export import generate_backtest_export
 
     try:
-        buffer, filename = await generate_backtest_export(run_id, db)
+        buffer, filename, anomaly_count = await generate_backtest_export(run_id, db)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+    resp_headers: dict[str, str] = {
+        "Content-Disposition": f'attachment; filename="{filename}"',
+    }
+    if anomaly_count > 0:
+        resp_headers["X-Anomaly-Count"] = str(anomaly_count)
+        resp_headers["Access-Control-Expose-Headers"] = "X-Anomaly-Count"
 
     return StreamingResponse(
         buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=resp_headers,
     )
 
 

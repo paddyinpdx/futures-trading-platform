@@ -26,6 +26,7 @@ from domain.types import (
     TradeExitRow,
     TradeRowWithContext,
 )
+from services.backtest_anomaly import AnomalyReport
 from utils.instruments import get_contract_multiplier, get_trade_pnl_dollars
 
 
@@ -38,6 +39,7 @@ _DEFAULT_FONT = Font(size=_SZ)
 _BOLD = Font(bold=True, size=_SZ)
 _GREEN_FILL = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
 _RED_FILL = PatternFill(start_color="FCE4EC", end_color="FCE4EC", fill_type="solid")
+_ANOMALY_FILL = PatternFill(start_color="F4CCCC", end_color="F4CCCC", fill_type="solid")
 _GREEN_FONT = Font(color="2E7D32", size=_SZ)
 _RED_FONT = Font(color="C62828", size=_SZ)
 
@@ -111,7 +113,7 @@ def _write_dt(ws: Worksheet, row: int, col: int, dt_val: object, tz: tzinfo) -> 
 async def generate_backtest_export(
     run_id: UUID,
     db_pool: asyncpg.Pool,
-) -> tuple[BytesIO, str]:
+) -> tuple[BytesIO, str, int]:
     """Generate an Excel workbook from a completed backtest run.
 
     Queries all data from DB (runs after backtest is complete and flushed).
@@ -182,9 +184,21 @@ async def generate_backtest_export(
     ws_qual_charts.sheet_properties.tabColor = _CHART_TAB_COLOR
     _build_qualifications_charts(ws_qual_charts, qualifications)
 
+    # --- Anomaly detection ---
+    from services.backtest_anomaly import detect_anomalies
+
+    raw_snapshot = run.get("config_snapshot")
+    if isinstance(raw_snapshot, str):
+        raw_snapshot = json.loads(raw_snapshot)
+    anomaly_report = detect_anomalies(
+        all_trades, dict(raw_snapshot) if isinstance(raw_snapshot, dict) else None
+    )
+
     # --- Sheet 4: Trades ---
     ws_trades = wb.create_sheet("Trades")
-    _build_trades_sheet(ws_trades, all_trades, exits_by_trade, pt, multiplier, summary)
+    _build_trades_sheet(
+        ws_trades, all_trades, exits_by_trade, pt, multiplier, summary, anomaly_report
+    )
 
     # --- Sheet 4b: Trade Charts ---
     ws_trade_charts = wb.create_sheet("Trade Charts")
@@ -229,7 +243,7 @@ async def generate_backtest_export(
     pnl_str = f"+${total_pnl}" if total_pnl >= 0 else f"-${abs(total_pnl)}"
     filename = f"backtest_{short_id}_{date_start}_{date_end}_{pts_str}pts_{pnl_str}.xlsx"
 
-    return buffer, filename
+    return buffer, filename, anomaly_report.total_count
 
 
 def _get_trade_source(trade: TradeRowWithContext) -> str:
@@ -247,11 +261,13 @@ def _build_trades_sheet(
     pt: tzinfo,
     multiplier: int,
     summary: Mapping[str, JsonValue] | None = None,
+    anomaly_report: AnomalyReport | None = None,
 ) -> None:
     """Build the Trades sheet with one row per trade."""
     bold = _BOLD
 
     headers = [
+        "Trade ID",
         "Opened",
         "Closed",
         "Duration",
@@ -264,6 +280,9 @@ def _build_trades_sheet(
         "PnL ($)",
         "Exit Reason",
         "Quantity",
+        "Max DD (pts)",
+        "Peak P&L (pts)",
+        "Anomalies",
     ]
 
     for col, header in enumerate(headers, 1):
@@ -275,7 +294,6 @@ def _build_trades_sheet(
         closed_at = trade.get("closed_at")
         pnl_dollars = get_trade_pnl_dollars(trade)
 
-        # Get primary exit reason from exits
         trade_id = trade["id"]
         trade_exits = exits_by_trade.get(trade_id, [])
         exit_reason = trade_exits[0].get("exit_reason", "") if trade_exits else ""
@@ -285,44 +303,59 @@ def _build_trades_sheet(
         dir_font = _RED_FONT if is_bearish else _GREEN_FONT
         pnl_pts = round(float(trade.get("pnl_points", 0) or 0), 2)
 
-        # Compute duration
         dur_minutes: float | None = None
         if opened_at and closed_at:
             dur_seconds = (closed_at - opened_at).total_seconds()
             if dur_seconds <= 24 * 3600:
                 dur_minutes = dur_seconds / 60.0
 
-        _write_dt(ws, row_idx, 1, opened_at, pt)
-        _write_dt(ws, row_idx, 2, closed_at, pt)
-        # Duration in minutes (numeric for proper sorting)
+        ws.cell(row=row_idx, column=1, value=str(trade_id)[:8])
+        _write_dt(ws, row_idx, 2, opened_at, pt)
+        _write_dt(ws, row_idx, 3, closed_at, pt)
         if dur_minutes is not None:
-            ws.cell(row=row_idx, column=3, value=round(dur_minutes, 1))
-        ws.cell(row=row_idx, column=4, value=_get_trade_source(trade))
-        dir_cell = ws.cell(row=row_idx, column=5, value=direction)
+            ws.cell(row=row_idx, column=4, value=round(dur_minutes, 1))
+        ws.cell(row=row_idx, column=5, value=_get_trade_source(trade))
+        dir_cell = ws.cell(row=row_idx, column=6, value=direction)
         dir_cell.font = dir_font
-        ws.cell(row=row_idx, column=6, value=trade.get("ticker", ""))
+        ws.cell(row=row_idx, column=7, value=trade.get("ticker", ""))
 
-        entry_cell = ws.cell(row=row_idx, column=7, value=float(trade.get("entry_price", 0)))
+        entry_cell = ws.cell(row=row_idx, column=8, value=float(trade.get("entry_price", 0)))
         entry_cell.number_format = _PRICE_FMT
-        exit_cell = ws.cell(row=row_idx, column=8, value=float(trade.get("exit_price", 0) or 0))
+        exit_cell = ws.cell(row=row_idx, column=9, value=float(trade.get("exit_price", 0) or 0))
         exit_cell.number_format = _PRICE_FMT
 
-        pts_cell = ws.cell(row=row_idx, column=9, value=pnl_pts)
+        pts_cell = ws.cell(row=row_idx, column=10, value=pnl_pts)
         pts_cell.font = _GREEN_FONT if pnl_pts > 0 else _RED_FONT if pnl_pts < 0 else _DEFAULT_FONT
 
-        pnl_cell = ws.cell(row=row_idx, column=10, value=round(pnl_dollars, 2))
+        pnl_cell = ws.cell(row=row_idx, column=11, value=round(pnl_dollars, 2))
         pnl_cell.number_format = _CURRENCY_FMT
         pnl_cell.font = (
             _GREEN_FONT if pnl_dollars > 0 else _RED_FONT if pnl_dollars < 0 else _DEFAULT_FONT
         )
 
-        ws.cell(row=row_idx, column=11, value=exit_reason)
-        ws.cell(row=row_idx, column=12, value=trade.get("initial_quantity", 1))
+        ws.cell(row=row_idx, column=12, value=exit_reason)
+        ws.cell(row=row_idx, column=13, value=trade.get("initial_quantity", 1))
+        ws.cell(
+            row=row_idx, column=14, value=round(float(trade.get("max_drawdown_pts", 0) or 0), 2)
+        )
+        ws.cell(row=row_idx, column=15, value=round(float(trade.get("peak_pnl_pts", 0) or 0), 2))
+
+        # Anomaly flagging
+        if anomaly_report and trade_id in anomaly_report.flagged_trade_ids:
+            anomaly_types = [
+                a.anomaly_type.value for a in anomaly_report.anomalies_by_trade.get(trade_id, [])
+            ]
+            ws.cell(row=row_idx, column=16, value=", ".join(anomaly_types))
+            for col_idx in range(1, len(headers) + 1):
+                ws.cell(row=row_idx, column=col_idx).fill = _ANOMALY_FILL
 
     _auto_column_width(ws, auto_filter=True)
+
+    if anomaly_report and anomaly_report.total_count > 0:
+        ws.sheet_properties.tabColor = "C62828"
     ws.freeze_panes = "A2"
 
-    tbl_col = 14  # column for stats/charts area (right of trade data)
+    tbl_col = 18  # column for stats/charts area (right of trade data + anomaly cols)
 
     # --- Headline Stats (yellow background, above charts) ---
     _ranking_bg = PatternFill(start_color="FFFFCC", end_color="FFFFCC", fill_type="solid")

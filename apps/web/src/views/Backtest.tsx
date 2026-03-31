@@ -345,9 +345,11 @@ export function Backtest() {
   }, [selectedProfile])
 
   // Handle Excel export download
+  const [anomalyCount, setAnomalyCount] = useState(0)
   const handleExport = useCallback(async (runId: string) => {
     try {
-      const { blob, filename } = await api.exportBacktest(runId)
+      const { blob, filename, anomalyCount: count } = await api.exportBacktest(runId)
+      setAnomalyCount(count)
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -1248,6 +1250,7 @@ export function Backtest() {
                   setActiveTab('dashboard')
                 }}
                 onExport={handleExport}
+                anomalyCount={anomalyCount}
               />
             )
           })()}

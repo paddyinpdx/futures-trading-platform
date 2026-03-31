@@ -16,9 +16,10 @@ interface BacktestRunPanelProps {
   onDaySelect: (day: string) => void
   onNavigateToDay: (date: string) => void
   onExport: (runId: string) => void
+  anomalyCount?: number
 }
 
-export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateToDay, onExport }: BacktestRunPanelProps) {
+export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateToDay, onExport, anomalyCount = 0 }: BacktestRunPanelProps) {
   // Sort state for daily results table
   const [daySortField, setDaySortField] = useState<DaySortField>('pnl')
   const [daySortAsc, setDaySortAsc] = useState(true)
@@ -247,6 +248,12 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
             onClick={() => onExport(result.run_id!)}
           >
             <Download className="w-4 h-4 mr-2" /> Download Full Analysis (Excel)
+            {anomalyCount > 0 && (
+              <span className="ml-2 inline-flex items-center">
+                <AlertTriangle className="w-4 h-4 text-red-400" />
+                <span className="text-red-400 text-xs ml-1">{anomalyCount} anomalies</span>
+              </span>
+            )}
           </Button>
         </div>
       )}

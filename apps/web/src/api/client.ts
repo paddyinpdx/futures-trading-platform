@@ -765,7 +765,9 @@ class KeryxAPI {
     return this.request(`/backtest/runs/${runId}/cancel`, { method: 'POST' })
   }
 
-  async exportBacktest(runId: string): Promise<{ blob: Blob; filename: string }> {
+  async exportBacktest(
+    runId: string,
+  ): Promise<{ blob: Blob; filename: string; anomalyCount: number }> {
     const url = `${this.baseURL}/backtest/runs/${runId}/export`
     const headers: Record<string, string> = {}
     const token = await getAccessToken()
@@ -780,7 +782,8 @@ class KeryxAPI {
     const cd = response.headers.get('Content-Disposition') || ''
     const match = cd.match(/filename="?([^"]+)"?/)
     const filename = match?.[1] || `backtest_${runId}.xlsx`
-    return { blob, filename }
+    const anomalyCount = parseInt(response.headers.get('X-Anomaly-Count') || '0', 10)
+    return { blob, filename, anomalyCount }
   }
 
   async getTradeExecutions(tradeId: string): Promise<{
