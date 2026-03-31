@@ -106,6 +106,13 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
 
+              <ToggleRow
+                label='Manual TV alerts'
+                settingKey='tts_manual_alerts'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+
               <SectionHeader title='Trade Lifecycle' />
               <ToggleRow
                 label='Trade opens'

@@ -2,7 +2,8 @@
 Level Cross Subscriber
 
 Detects when a 1-minute candle closes through a key structural level
-and announces via TTS. Each level cross is announced at most once per day.
+and announces via TTS. Each level cross has a 15-minute cooldown before
+re-announcing (price may cross back and forth around a level).
 
 Subscribes to PriceUpdatedEvent (live only, skip_during_backtest=True).
 Uses 60-second bar bucketing (same pattern as zone health tracker's 5-min bars).
@@ -10,14 +11,14 @@ Uses 60-second bar bucketing (same pattern as zone health tracker's 5-min bars).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Callable, Optional
 
 from events import PriceUpdatedEvent
 from services.tts_preferences import tts_enabled
 from services.tts_service import announce
 from utils.logger import log_debug, log_error, log_info
-from utils.time import today_pt
+from utils.time import now_pt, today_pt
 
 if TYPE_CHECKING:
     import asyncpg
@@ -48,6 +49,7 @@ _LEVEL_DISPLAY: dict[str, str] = {
 }
 
 _BAR_INTERVAL = 60  # 1-minute bars
+_CROSS_COOLDOWN_SECONDS = 15 * 60  # 15-minute cooldown between re-announcements
 
 
 class LevelCrossSubscriber:
@@ -60,7 +62,7 @@ class LevelCrossSubscriber:
         self._last_1m_bucket: dict[str, int] = {}
         self._current_bar_price: dict[str, float] = {}
         self._last_bar_close: dict[str, float | None] = {}
-        self._announced_crosses: dict[str, set[str]] = {}
+        self._announced_crosses: dict[str, dict[str, datetime]] = {}
 
     async def _load_levels(self, ticker: str) -> dict[str, float]:
         """Load tracked levels for a ticker, cached per trading day."""
@@ -88,7 +90,7 @@ class LevelCrossSubscriber:
                     result[level_name] = all_levels[level_name]["price"]
 
             self._levels_cache[ticker] = result
-            self._announced_crosses.setdefault(ticker, set())
+            self._announced_crosses.setdefault(ticker, {})
             if result:
                 log_info(
                     f"Level cross tracker loaded {len(result)} levels for {ticker}: "
@@ -137,10 +139,12 @@ class LevelCrossSubscriber:
         if not levels:
             return
 
-        announced = self._announced_crosses.get(ticker, set())
+        announced = self._announced_crosses.get(ticker, {})
+        now = now_pt()
 
         for level_name, level_price in levels.items():
-            if level_name in announced:
+            last_announced = announced.get(level_name)
+            if last_announced and (now - last_announced).total_seconds() < _CROSS_COOLDOWN_SECONDS:
                 continue
 
             # Detect cross: prev close on one side, this close on the other
@@ -160,7 +164,7 @@ class LevelCrossSubscriber:
                 f"Price closed {direction} {display} at {int(bar_close)}",
                 icons="📊",
             )
-            announced.add(level_name)
+            announced[level_name] = now
             log_debug(
                 f"Level cross: {ticker} closed {direction} {level_name} "
                 f"({level_price:.2f}) at {bar_close:.2f}"

@@ -41,7 +41,8 @@ from services.alerts import (
 from utils.logger import log_debug, log_error, log_info, log_warning
 from services.rollover_service import adjust_alert_price, get_active_adjustment
 from utils.ticker import normalize_ticker
-from services.tts_service import select_icons
+from services.tts_preferences import tts_enabled
+from services.tts_service import announce, select_icons
 
 
 def _adjust_context_prices(parsed: dict[str, object], ticker: str) -> None:
@@ -250,9 +251,11 @@ async def handle_trade_alert(
     try:
         # Route based on alert source
         if not source:
-            # No source - skip storage (likely manual TV alert)
-            log_debug(f"Skipping alert with unknown source: {message}")
-            result = {"action": "skipped", "reason": "unknown source"}
+            # Manual TV alert (user-set price alert, no indicator source)
+            log_info(f"Manual TV alert received: {message}")
+            if await tts_enabled("tts_manual_alerts"):
+                announce(message, icons="📌")
+            result = {"action": "announced", "reason": "manual TV alert"}
 
         elif source.upper() in ("REV", "REVM", "MAC", "FVGREV"):
             direction = parsed.get("direction")

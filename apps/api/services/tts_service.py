@@ -393,6 +393,8 @@ async def process_and_broadcast_alert(
         log_debug(f"TTS suppressed: {alert_text}")
         return
 
+    log_info(f"TTS: {alert_text}", "🔊")
+
     # Normalize for TTS pronunciation
     phrase_to_synthesize = normalize_for_speech(alert_text)
 
