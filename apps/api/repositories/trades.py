@@ -1983,19 +1983,23 @@ class TradeRepository(BaseRepository):
             "price_profit_target": "{take_profit,static_price}",
         }
 
+        exit_settings_updates: list[tuple[str, object]] = []
+
         for field, value in updates.items():
             if field in direct_fields:
                 set_clauses.append(f"{direct_fields[field]} = ${param_idx}")
                 params.append(value)
                 param_idx += 1
             elif field in exit_settings_paths:
-                # Update nested JSONB path
-                path = exit_settings_paths[field]
-                set_clauses.append(
-                    f"exit_settings = jsonb_set(COALESCE(exit_settings, '{{}}'), '{path}', to_jsonb(${param_idx}::numeric))"
-                )
+                exit_settings_updates.append((exit_settings_paths[field], value))
+
+        if exit_settings_updates:
+            expr = "COALESCE(exit_settings, '{}')"
+            for path, value in exit_settings_updates:
+                expr = f"jsonb_set({expr}, '{path}', to_jsonb(${param_idx}::numeric))"
                 params.append(value)
                 param_idx += 1
+            set_clauses.append(f"exit_settings = {expr}")
 
         if not set_clauses:
             return None

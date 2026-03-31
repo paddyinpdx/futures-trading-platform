@@ -1059,23 +1059,18 @@ async def update_pending_trade(
     trade_uuid = parse_uuid(trade_id, "trade_id")
     await get_trade_or_error(repos, trade_uuid, required_status="pending")
 
-    updates = PendingTradeUpdateInput(
-        direction=body.direction,
-        limit_price=body.limit_price,
-        entry_price=body.limit_price,  # Also update entry_price for pending orders
-        price_stop_loss=body.price_stop_loss,
-        price_profit_target=body.price_profit_target,
-    )
+    updates = PendingTradeUpdateInput()
+    if body.direction is not None:
+        updates["direction"] = body.direction
+    if body.limit_price is not None:
+        updates["limit_price"] = body.limit_price
+        updates["entry_price"] = body.limit_price
+    if body.price_stop_loss is not None:
+        updates["price_stop_loss"] = body.price_stop_loss
+    if body.price_profit_target is not None:
+        updates["price_profit_target"] = body.price_profit_target
 
-    has_updates = any(
-        [
-            body.direction is not None,
-            body.limit_price is not None,
-            body.price_stop_loss is not None,
-            body.price_profit_target is not None,
-        ]
-    )
-    if not has_updates:
+    if not updates:
         raise ValidationError("No updates provided", code="NO_UPDATES")
 
     updated_trade = await repos.trades.update_pending_trade_fields(trade_uuid, updates)

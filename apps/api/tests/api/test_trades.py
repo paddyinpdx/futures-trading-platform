@@ -394,3 +394,176 @@ class TestCloseAllBacktestTrades:
         if response.status_code == 200:
             data = response.json()
             assert data["count"] == 2, f"Expected 2 backtest trades closed, got {data['count']}"
+
+
+class TestUpdatePendingTrade:
+    """Tests for PATCH /{trade_id}/pending endpoint.
+
+    Regression tests for the 'multiple assignments to same column exit_settings'
+    bug where sending None values for exit_settings fields generated duplicate
+    SET exit_settings = ... clauses in the UPDATE query.
+    """
+
+    PENDING_ID = "c3d4e5f6-a7b8-9012-cdef-123456789012"
+
+    INSERT_PENDING = """
+        INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
+            trading_account, price_source, manual, approval_required,
+            quantity, initial_quantity, remaining_quantity, limit_price, exit_settings)
+        VALUES
+            ($1, NOW(), 'MNQ', 'long', 23000.00, 'pending', 'TestAccount', 'simulated',
+             FALSE, FALSE, 1, 1, 1, 23000.00,
+             '{"stop_loss": {"price": 22950.00, "initial": 50.0}, "take_profit": {"remainder": {"enabled": true, "points": 100.0}}}')
+    """
+
+    CLEANUP = "DELETE FROM trades WHERE id = $1"
+
+    @pytest.mark.asyncio
+    async def test_update_limit_price_only(self, client, db_pool):
+        """PATCH trades/{id}/pending - updating only limit_price should not error.
+
+        Regression: when only limit_price was sent, the None values for
+        price_stop_loss and price_profit_target generated duplicate
+        exit_settings assignments in SQL.
+        """
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={"limit_price": 23034.00},
+            )
+            assert response.status_code == 200, (
+                f"Expected 200, got {response.status_code}: {response.text}"
+            )
+
+            trade = await db_pool.fetchrow(
+                "SELECT limit_price, entry_price FROM trades WHERE id = $1",
+                self.PENDING_ID,
+            )
+            assert float(trade["limit_price"]) == 23034.00
+            assert float(trade["entry_price"]) == 23034.00
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_stop_loss_only(self, client, db_pool):
+        """PATCH trades/{id}/pending - updating only stop loss."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={"price_stop_loss": 22900.00},
+            )
+            assert response.status_code == 200, (
+                f"Expected 200, got {response.status_code}: {response.text}"
+            )
+
+            trade = await db_pool.fetchrow(
+                "SELECT exit_settings FROM trades WHERE id = $1",
+                self.PENDING_ID,
+            )
+            import json
+
+            es = (
+                json.loads(trade["exit_settings"])
+                if isinstance(trade["exit_settings"], str)
+                else trade["exit_settings"]
+            )
+            assert float(es["stop_loss"]["price"]) == 22900.00
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_stop_loss_and_profit_target(self, client, db_pool):
+        """PATCH trades/{id}/pending - updating both exit_settings fields at once.
+
+        Regression: two exit_settings JSONB fields generated duplicate column
+        assignments. Now they're nested into a single jsonb_set expression.
+        """
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={
+                    "price_stop_loss": 22900.00,
+                    "price_profit_target": 23200.00,
+                },
+            )
+            assert response.status_code == 200, (
+                f"Expected 200, got {response.status_code}: {response.text}"
+            )
+
+            trade = await db_pool.fetchrow(
+                "SELECT exit_settings FROM trades WHERE id = $1",
+                self.PENDING_ID,
+            )
+            import json
+
+            es = (
+                json.loads(trade["exit_settings"])
+                if isinstance(trade["exit_settings"], str)
+                else trade["exit_settings"]
+            )
+            assert float(es["stop_loss"]["price"]) == 22900.00
+            assert float(es["take_profit"]["static_price"]) == 23200.00
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_all_fields(self, client, db_pool):
+        """PATCH trades/{id}/pending - updating limit_price + both exit_settings fields."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={
+                    "limit_price": 23050.00,
+                    "price_stop_loss": 22980.00,
+                    "price_profit_target": 23150.00,
+                },
+            )
+            assert response.status_code == 200, (
+                f"Expected 200, got {response.status_code}: {response.text}"
+            )
+
+            trade = await db_pool.fetchrow(
+                "SELECT limit_price, entry_price, exit_settings FROM trades WHERE id = $1",
+                self.PENDING_ID,
+            )
+            assert float(trade["limit_price"]) == 23050.00
+            assert float(trade["entry_price"]) == 23050.00
+
+            import json
+
+            es = (
+                json.loads(trade["exit_settings"])
+                if isinstance(trade["exit_settings"], str)
+                else trade["exit_settings"]
+            )
+            assert float(es["stop_loss"]["price"]) == 22980.00
+            assert float(es["take_profit"]["static_price"]) == 23150.00
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_no_fields_returns_error(self, client, db_pool):
+        """PATCH trades/{id}/pending - empty body returns validation error."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID)
+        try:
+            response = await client.patch(
+                f"trades/{self.PENDING_ID}/pending",
+                json={},
+            )
+            assert response.status_code == 400
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID)
+
+    @pytest.mark.asyncio
+    async def test_update_nonexistent_pending_trade(self, client):
+        """PATCH trades/{id}/pending - nonexistent trade returns 404."""
+        fake_id = str(uuid4())
+        response = await client.patch(
+            f"trades/{fake_id}/pending",
+            json={"limit_price": 23000.00},
+        )
+        assert response.status_code == 404
