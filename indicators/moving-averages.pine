@@ -296,26 +296,30 @@ csv_log_ma = use_csv_logging
 is_new_day_5m = timeframe.change('D') and barstate.isconfirmed and is_5m_timeframe
 is_new_day = (timeframe.change('D') and barstate.isconfirmed) or (timeframe.isdaily and barstate.isconfirmed)
 
-if is_new_day and not na(ema_daily_8)
-    maMsg = "MA|" + syminfo.ticker + "|D8EMA|" + str.tostring(ema_daily_8)
+// Use [1] to get the COMPLETED previous day's MA value.
+// Without [1], on real-time bars the alert captures the developing new day's
+// EMA (computed with only the first 5m bar's close as the daily close),
+// which can be hundreds of points off from the actual previous-day value.
+if is_new_day and not na(ema_daily_8[1])
+    maMsg = "MA|" + syminfo.ticker + "|D8EMA|" + str.tostring(ema_daily_8[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
 
-if is_new_day and not na(ema_daily_21)
-    maMsg = "MA|" + syminfo.ticker + "|D21EMA|" + str.tostring(ema_daily_21)
+if is_new_day and not na(ema_daily_21[1])
+    maMsg = "MA|" + syminfo.ticker + "|D21EMA|" + str.tostring(ema_daily_21[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
 
-if is_new_day and not na(sma_daily_50)
-    maMsg = "MA|" + syminfo.ticker + "|D50SMA|" + str.tostring(sma_daily_50)
+if is_new_day and not na(sma_daily_50[1])
+    maMsg = "MA|" + syminfo.ticker + "|D50SMA|" + str.tostring(sma_daily_50[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
 
-if is_new_day and not na(sma_daily_200)
-    maMsg = "MA|" + syminfo.ticker + "|D200SMA|" + str.tostring(sma_daily_200)
+if is_new_day and not na(sma_daily_200[1])
+    maMsg = "MA|" + syminfo.ticker + "|D200SMA|" + str.tostring(sma_daily_200[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
     utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)

@@ -326,6 +326,31 @@ export function Levels() {
     ? new Date(Math.max(...mnq1DynamicLevels.map(l => new Date(l.timestamp).getTime())))
     : null
 
+  const formatLevelTimestamp = (timestamp: string) => {
+    const ts = new Date(timestamp)
+    const now = new Date()
+    const today = new Date(
+      now.toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' }),
+    )
+    const levelDay = new Date(
+      ts.toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' }),
+    )
+    return {
+      isStale: levelDay < today,
+      label: levelDay < today
+        ? ts.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          timeZone: 'America/Los_Angeles',
+        })
+        : ts.toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZone: 'America/Los_Angeles',
+        }),
+    }
+  }
+
   const renderLevelRow = (level: Level, showTimestamp: boolean, prevPrice?: number) => {
     const style = getLevelStyle(level)
     const textColor = getLevelTextColor(level)
@@ -360,15 +385,19 @@ export function Levels() {
           {level.display_name || VPL_DISPLAY_NAMES[level.name] || level.name}
         </span>
 
-        {level.source === 'KDL' && level.timestamp && (
-          <span className='px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground/60 bg-muted/30'>
-            {new Date(level.timestamp).toLocaleDateString('en-US', {
-              month: '2-digit',
-              day: '2-digit',
-              timeZone: 'America/Los_Angeles',
-            })}
-          </span>
-        )}
+        {level.timestamp && (() => {
+          const { isStale, label } = formatLevelTimestamp(level.timestamp)
+          return (
+            <span
+              className={cn(
+                'px-1.5 py-0.5 rounded text-[10px] font-mono bg-muted/30',
+                isStale ? 'text-yellow-500/80' : 'text-muted-foreground/60',
+              )}
+            >
+              {label}
+            </span>
+          )
+        })()}
 
         {prevPrice !== undefined && (
           <span

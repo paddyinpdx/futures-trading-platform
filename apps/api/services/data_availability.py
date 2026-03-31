@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 
 # Staleness thresholds (minutes) during market hours
 STALE_THRESHOLD_DYNAMIC_LEVELS = 5  # EMAs should update frequently
+STALE_THRESHOLD_PRIOR_DAY_LEVELS = 30 * 60  # 30 hours — prior-day levels arrive at 15:05 PT
 
 # Default zone proximity threshold for data availability checks.
 # Matches ZONE_HEALTH_MAX_DISTANCE constant in _qualification.py (50.0).
@@ -277,27 +278,46 @@ async def check_latest(
         )
         present, missing = _check_levels_presence(all_levels, expected_levels)
 
-        # Check staleness for MA (dynamic) levels only, during market hours
-        stale = []
-        max_stale_minutes = None
+        stale: list[str] = []
+        max_stale_minutes: int | None = None
+
+        def _check_staleness(
+            names: list[str], threshold_minutes: float
+        ) -> tuple[list[str], int | None]:
+            found_stale: list[str] = []
+            max_age: int | None = None
+            for n in names:
+                level_data = all_levels[n]
+                created_at = level_data.get("created_at") if isinstance(level_data, dict) else None
+                if not isinstance(created_at, datetime):
+                    continue
+                age_minutes = (now - created_at.astimezone(now.tzinfo)).total_seconds() / 60
+                if age_minutes > threshold_minutes:
+                    found_stale.append(n)
+                    if max_age is None or age_minutes > max_age:
+                        max_age = int(age_minutes)
+            return found_stale, max_age
+
         if should_check_staleness and source in DYNAMIC_SOURCES:
-            for name in present:
-                level_data = all_levels[name]
-                if isinstance(level_data, dict) and "created_at" in level_data:
-                    created_at = level_data["created_at"]
-                    if isinstance(created_at, datetime):
-                        age_minutes = (now - created_at.astimezone(now.tzinfo)).total_seconds() / 60
-                        if age_minutes > STALE_THRESHOLD_DYNAMIC_LEVELS:
-                            stale.append(name)
-                            if max_stale_minutes is None or age_minutes > max_stale_minutes:
-                                max_stale_minutes = int(age_minutes)
+            s, m = _check_staleness(present, STALE_THRESHOLD_DYNAMIC_LEVELS)
+            stale.extend(s)
+            if m is not None and (max_stale_minutes is None or m > max_stale_minutes):
+                max_stale_minutes = m
+
+        # Prior-day levels arrive at 15:05 PT daily — flag if older than 30 hours
+        prior_day_present = [n for n in present if n in PRIOR_DAY_LEVELS]
+        if prior_day_present:
+            s, m = _check_staleness(prior_day_present, STALE_THRESHOLD_PRIOR_DAY_LEVELS)
+            stale.extend(s)
+            if m is not None and (max_stale_minutes is None or m > max_stale_minutes):
+                max_stale_minutes = m
 
         # For KDL RTH session levels, enforce they were reported after 14:55 PT
         # (from the 15:00 PT ON-session alert, not stale data from RTH open at 06:35)
         RTH_LEVEL_MIN_TIME = time(14, 55)
         if source == "KDL":
             for name in present:
-                if name in PRIOR_DAY_LEVELS:
+                if name in PRIOR_DAY_LEVELS and name not in stale:
                     level_data = all_levels[name]
                     created_at = (
                         level_data.get("created_at") if isinstance(level_data, dict) else None

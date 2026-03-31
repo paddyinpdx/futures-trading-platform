@@ -913,6 +913,32 @@ class AlertRepository(BaseRepository):
         else:
             zone_name = zone_type
 
+        # TV may re-send the same zone with shifted boundaries
+        if tvid:
+            existing_tvid = await self.fetchrow(
+                """
+                SELECT id FROM zones
+                WHERE ticker = $1 AND tvid = $2
+                  AND invalidated_at IS NULL
+                  AND replaced_by_backfill_id IS NULL
+            """,
+                ticker,
+                tvid,
+            )
+            if existing_tvid:
+                await self.execute(
+                    """
+                    UPDATE zones SET top_price = $2, bottom_price = $3, tv_alert_message = $4
+                    WHERE id = $1
+                """,
+                    existing_tvid["id"],
+                    Decimal(str(top)),
+                    Decimal(str(bottom)),
+                    tv_alert_message,
+                )
+                return int(existing_tvid["id"])
+
+        # Zones without tvid fall back to price proximity
         existing = await self.fetchrow(
             """
             SELECT id FROM zones
