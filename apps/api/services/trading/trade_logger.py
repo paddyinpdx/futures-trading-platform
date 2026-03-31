@@ -389,12 +389,14 @@ class TradeLogger:
         action: str,
         quantity: int,
         order_id: int,
+        limit_price: Optional[float] = None,
         context_time: Optional[datetime] = None,
     ) -> Optional[UUID]:
-        """Log successful entry market order placement."""
+        """Log successful entry order placement (market or limit)."""
+        price_str = f"limit ${limit_price:.2f}" if limit_price else "market"
         return await self.log(
             trade_id,
-            f"BROKER ENTRY: {action} {quantity} @ market (orderId={order_id})",
+            f"BROKER ENTRY: {action} {quantity} @ {price_str} (orderId={order_id})",
             context_time,
         )
 

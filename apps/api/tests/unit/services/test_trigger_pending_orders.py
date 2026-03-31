@@ -334,6 +334,59 @@ class TestPendingOrderEdgeCases:
         service._create_trade.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_passes_limit_price_to_create_trade(self, db):
+        """Triggered pending order passes limit_price as entry_limit_price to _create_trade."""
+        service = TradeService(db, _CONFIG)
+
+        await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6950.0,
+            limit_price=6945.0,
+            status="pending",
+            exit_settings="{}",
+        )
+
+        service._create_trade = AsyncMock(return_value={"id": "new"})
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
+            mock_bus.return_value = AsyncMock()
+            await service.trigger_pending_orders(
+                ticker="MES", current_price=6945.0, time_context=None
+            )
+
+        service._create_trade.assert_called_once()
+        call_kwargs = service._create_trade.call_args[1]
+        assert call_kwargs["entry_limit_price"] == 6945.0
+
+    @pytest.mark.asyncio
+    async def test_no_limit_price_passes_none(self, db):
+        """Pending order without limit_price passes entry_limit_price=None."""
+        service = TradeService(db, _CONFIG)
+
+        await insert_test_trade(
+            db,
+            direction="long",
+            entry_price=6945.0,
+            status="pending",
+            exit_settings="{}",
+        )
+
+        service._create_trade = AsyncMock(return_value={"id": "new"})
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_bus:
+            mock_bus.return_value = AsyncMock()
+            await service.trigger_pending_orders(
+                ticker="MES", current_price=6945.0, time_context=None
+            )
+
+        service._create_trade.assert_called_once()
+        call_kwargs = service._create_trade.call_args[1]
+        # No limit_price column → falls back to entry_price for trigger,
+        # but entry_limit_price should be None (no limit order for broker)
+        assert call_kwargs["entry_limit_price"] is None
+
+    @pytest.mark.asyncio
     async def test_fallback_to_entry_price_when_no_limit(self, db):
         """Should fallback to entry_price when limit_price is NULL."""
         service = TradeService(db, _CONFIG)

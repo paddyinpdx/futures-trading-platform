@@ -232,6 +232,46 @@ class TestPlaceBrokerOrdersForTrade:
         assert entry_oid is None
         assert stop_oid is None
 
+    @pytest.mark.asyncio
+    async def test_limit_entry_when_entry_limit_price_set(self, service, mock_ibkr):
+        """entry_limit_price set → places limit order instead of market."""
+        trade = make_trade(direction="long", entry_price=6050.0)
+        entry_oid, stop_oid, _tp_oids = await service._place_broker_orders_for_trade(
+            trade, 6040.0, entry_limit_price=6045.0
+        )
+
+        assert entry_oid == 102
+        assert stop_oid == 101
+        mock_ibkr.place_market_order.assert_not_called()
+        mock_ibkr.place_limit_order.assert_any_call("MES", "BUY", 1, 6045.0)
+
+    @pytest.mark.asyncio
+    async def test_market_entry_when_no_limit_price(self, service, mock_ibkr):
+        """No entry_limit_price → places market order (default behavior)."""
+        trade = make_trade(direction="long", entry_price=6050.0)
+        entry_oid, _stop_oid, _tp_oids = await service._place_broker_orders_for_trade(trade, 6040.0)
+
+        assert entry_oid == 100
+        mock_ibkr.place_market_order.assert_called_once_with("MES", "BUY", 1)
+
+    @pytest.mark.asyncio
+    async def test_limit_entry_failure_returns_none(self, mock_db_pool, mock_repos, mock_ibkr):
+        """Limit entry order fails → returns (None, None), no stop placed."""
+        mock_ibkr.place_limit_order = AsyncMock(return_value=None)
+        svc = TradeService(mock_db_pool, _CONFIG, ibkr_client=mock_ibkr, ibkr_mode="live")
+        svc.repos = mock_repos
+        svc.trade_repo = mock_repos.trades
+
+        trade = make_trade(direction="long")
+        entry_oid, stop_oid, _tp_oids = await svc._place_broker_orders_for_trade(
+            trade, 6040.0, entry_limit_price=6045.0
+        )
+
+        assert entry_oid is None
+        assert stop_oid is None
+        mock_ibkr.place_market_order.assert_not_called()
+        mock_ibkr.place_stop_order.assert_not_called()
+
 
 # =============================================================================
 # _cancel_broker_orders_for_trade() Tests

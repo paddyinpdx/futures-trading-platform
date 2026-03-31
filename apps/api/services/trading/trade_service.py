@@ -1630,6 +1630,9 @@ class TradeService:
             # correctly filter open trades during direction-change logic
             pending_run_id = pending_data.get("backtest_run_id")
             pending_run_id_str = str(pending_run_id) if pending_run_id else None
+            # Limit price for IBKR order (not the trigger price)
+            limit_val = pending_data.get("limit_price")
+            pending_limit = float(limit_val) if limit_val else None
             trade = await self._create_trade(
                 decision.alert_id,
                 {
@@ -1644,6 +1647,7 @@ class TradeService:
                 exit_settings_config=exit_config,
                 time_context=time_context,
                 backtest_run_id=pending_run_id_str,
+                entry_limit_price=pending_limit,
             )
 
             # Publish trade event for TTS announcement
@@ -2103,6 +2107,7 @@ class TradeService:
         exit_settings_config: Optional[ExitSettings | ExitSettingsDict] = None,
         quantity_override: Optional[int] = None,
         extra_exit_settings: Optional[dict[str, object]] = None,
+        entry_limit_price: Optional[float] = None,
     ) -> TradeRow:
         """
         Create and open a new trade (simulated or live).
@@ -2517,7 +2522,7 @@ class TradeService:
                 sl_for_broker.get("price") if isinstance(sl_for_broker, dict) else None
             )
             entry_oid, stop_oid, _tp_oids = await self._place_broker_orders_for_trade(
-                trade, stop_price_for_broker
+                trade, stop_price_for_broker, entry_limit_price=entry_limit_price
             )
             if entry_oid is None:
                 # Entry order failed — cancel the DB trade to avoid orphaned state
@@ -2675,9 +2680,14 @@ class TradeService:
         self,
         trade: TradeRow,
         stop_price: Optional[float],
+        entry_limit_price: Optional[float] = None,
     ) -> tuple[Optional[int], Optional[int], dict[str, object]]:
         """
-        Place entry market order + stop order + TP limit orders for a live trade.
+        Place entry order + stop order + TP limit orders for a live trade.
+
+        When entry_limit_price is set, the entry is placed as a limit order
+        (used for triggered pending/manual limit orders). Otherwise, a market
+        order is used.
 
         Called from _create_trade() and trigger_pending_orders() when
         IBKR is connected.
@@ -2703,16 +2713,24 @@ class TradeService:
         logger = self._trade_logger
         trade_id = trade["id"]
 
-        # Place entry market order
-        entry_order_id = await self._ibkr.place_market_order(ticker, entry_action, quantity)
+        # Place entry order (limit if price specified, otherwise market)
+        order_type = "limit" if entry_limit_price is not None else "market"
+        if entry_limit_price is not None:
+            entry_order_id = await self._ibkr.place_limit_order(
+                ticker, entry_action, quantity, entry_limit_price
+            )
+        else:
+            entry_order_id = await self._ibkr.place_market_order(ticker, entry_action, quantity)
         if entry_order_id is None:
-            log_error(f"IBKR entry order failed for trade {trade_id}")
+            log_error(f"IBKR entry {order_type} order failed for trade {trade_id}")
             await logger.log_broker_error(
-                trade_id, "entry order", "place_market_order returned None"
+                trade_id, "entry order", f"place_{order_type}_order returned None"
             )
             return None, None, {}
 
-        await logger.log_broker_entry_order(trade_id, entry_action, quantity, entry_order_id)
+        await logger.log_broker_entry_order(
+            trade_id, entry_action, quantity, entry_order_id, entry_limit_price
+        )
 
         # Place stop order (if stop loss configured)
         stop_order_id: Optional[int] = None
