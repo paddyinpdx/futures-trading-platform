@@ -65,7 +65,10 @@ class LevelCrossSubscriber:
         self._announced_crosses: dict[str, dict[str, datetime]] = {}
 
     async def _load_levels(self, ticker: str) -> dict[str, float]:
-        """Load tracked levels for a ticker, cached per trading day."""
+        """Load tracked levels for a ticker, cached per trading day.
+
+        Date-scoped: today's levels + prior-day levels from previous trading day.
+        """
         current_date = today_pt()
         if self._cache_date != current_date:
             self._levels_cache.clear()
@@ -83,11 +86,11 @@ class LevelCrossSubscriber:
             from repositories.levels import LevelRepository
 
             repo = LevelRepository(pool)
-            all_levels = await repo.get_levels_as_dict(ticker)
+            rows = await repo.get_current_levels(ticker, target_date=current_date)
             result: dict[str, float] = {}
-            for level_name in LEVEL_TTS_MAP:
-                if level_name in all_levels:
-                    result[level_name] = all_levels[level_name]["price"]
+            for row in rows:
+                if row["name"] in LEVEL_TTS_MAP:
+                    result[row["name"]] = float(row["price"])
 
             self._levels_cache[ticker] = result
             self._announced_crosses.setdefault(ticker, {})
