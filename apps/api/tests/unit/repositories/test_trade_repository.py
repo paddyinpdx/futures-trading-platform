@@ -159,6 +159,7 @@ class TestGetOpenTrades:
         repo = TradeRepository(db_with_trades)
 
         trades = await repo.get_non_backtest_trades(OPEN_STATUSES)
+        assert len(trades) > 0, "Expected fixture to have at least one open trade"
 
         for trade in trades:
             assert trade["status"] == "open"
@@ -1513,6 +1514,7 @@ class TestGetOpenTradesByTicker:
         repo = TradeRepository(db_with_trades)
 
         trades = await repo.get_open_trades_by_ticker(ticker="MES")
+        assert len(trades) > 0, "Expected fixture to have at least one MES trade"
 
         for trade in trades:
             assert trade["ticker"] == "MES"

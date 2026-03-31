@@ -107,12 +107,14 @@ class TestComputeMaLevelsForDate:
         await _insert_prices(db, with_volume=False)
 
         results = await compute_ma_levels_for_date(db, "MES", TEST_DATE)
+        assert len(results) > 0, "Expected at least one level from compute_ma_levels_for_date"
 
-        for level in results:
-            if level["name"].endswith("EMA") or level["name"].endswith("SMA"):
-                assert level["source"] == "MA", (
-                    f"{level['name']} has source {level['source']}, expected 'MA'"
-                )
+        ma_levels = [l for l in results if l["name"].endswith("EMA") or l["name"].endswith("SMA")]
+        assert len(ma_levels) > 0, "Expected at least one MA level (EMA/SMA) in results"
+        for level in ma_levels:
+            assert level["source"] == "MA", (
+                f"{level['name']} has source {level['source']}, expected 'MA'"
+            )
 
     @pytest.mark.asyncio
     async def test_all_levels_have_required_fields(self, db):

@@ -129,93 +129,117 @@ class TestManualTradeAPI:
 
 
 class TestPendingTradesDataTypes:
-    """Tests for pending trades data type serialization."""
+    """Tests for pending trades data type serialization.
+
+    Creates pending trades with opened_at=NOW() so they pass the endpoint's
+    today-session filter.
+    """
+
+    PENDING_ID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+    CANCELLED_ID = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
+
+    INSERT_PENDING = """
+        INSERT INTO trades (id, opened_at, ticker, direction, entry_price, status,
+            trading_account, price_source, manual, approval_required,
+            quantity, initial_quantity, remaining_quantity, limit_price, exit_settings)
+        VALUES
+            ($1, NOW(), 'MES', 'long', 6000.00, 'pending', 'TestAccount', 'simulated',
+             FALSE, FALSE, 2, 2, 2, 6000.00,
+             '{"stop_loss": {"price": 5990.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}'),
+            ($2, NOW(), 'MES', 'short', 6050.00, 'cancelled', 'TestAccount', 'simulated',
+             FALSE, FALSE, 1, 1, 1, 6050.00,
+             '{"stop_loss": {"price": 6060.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}')
+    """
+
+    CLEANUP = "DELETE FROM trades WHERE id IN ($1, $2)"
 
     @pytest.mark.asyncio
-    async def test_get_pending_trades_returns_float_limit_price(self, client):
-        """GET trades/pending - limit_price should be float, not string.
+    async def test_get_pending_trades_returns_float_limit_price(self, client, db_pool):
+        """GET trades/pending - limit_price should be float, not string."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID)
+        try:
+            response = await client.get("trades/pending")
+            assert response.status_code == 200
+            data = response.json()
 
-        This tests the fix for the Decimal serialization bug where
-        limit_price was returned as "6940.00" (string) instead of 6940.0 (float).
-        """
-        response = await client.get("trades/pending")
-
-        assert response.status_code == 200
-        data = response.json()
-
-        # If there are pending trades, verify limit_price is a number
-        for trade in data.get("pending_trades", []):
-            if trade.get("limit_price") is not None:
-                assert isinstance(trade["limit_price"], (int, float)), (
-                    f"limit_price should be numeric, got {type(trade['limit_price'])}"
-                )
-            if trade.get("entry_price") is not None:
-                assert isinstance(trade["entry_price"], (int, float)), (
-                    f"entry_price should be numeric, got {type(trade['entry_price'])}"
-                )
-            if trade.get("price_profit_target") is not None:
-                assert isinstance(trade["price_profit_target"], (int, float)), (
-                    f"price_profit_target should be numeric, got {type(trade['price_profit_target'])}"
-                )
-            if trade.get("stop") is not None:
-                assert isinstance(trade["stop"]["price"], (int, float, type(None))), (
-                    f"stop.price should be numeric or null, got {type(trade['stop']['price'])}"
-                )
+            pending_trades = data.get("pending_trades", [])
+            assert len(pending_trades) > 0, "Expected pending trades created by test fixture"
+            for trade in pending_trades:
+                if trade.get("limit_price") is not None:
+                    assert isinstance(trade["limit_price"], (int, float)), (
+                        f"limit_price should be numeric, got {type(trade['limit_price'])}"
+                    )
+                if trade.get("entry_price") is not None:
+                    assert isinstance(trade["entry_price"], (int, float)), (
+                        f"entry_price should be numeric, got {type(trade['entry_price'])}"
+                    )
+                if trade.get("price_profit_target") is not None:
+                    assert isinstance(trade["price_profit_target"], (int, float)), (
+                        f"price_profit_target should be numeric, got {type(trade['price_profit_target'])}"
+                    )
+                if trade.get("stop") is not None:
+                    assert isinstance(trade["stop"]["price"], (int, float, type(None))), (
+                        f"stop.price should be numeric or null, got {type(trade['stop']['price'])}"
+                    )
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID, self.CANCELLED_ID)
 
     @pytest.mark.asyncio
-    async def test_get_pending_trades_response_structure(self, client):
+    async def test_get_pending_trades_response_structure(self, client, db_pool):
         """GET trades/pending - verify response structure matches transformer output."""
-        response = await client.get("trades/pending")
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID)
+        try:
+            response = await client.get("trades/pending")
+            assert response.status_code == 200
+            data = response.json()
 
-        assert response.status_code == 200
-        data = response.json()
+            expected_fields = [
+                "id",
+                "ticker",
+                "direction",
+                "status",
+                "quantity",
+                "limit_price",
+                "price_profit_target",
+                "stop",
+                "opened_at",
+                "exit_reason",
+            ]
 
-        # Expected fields match PendingTradeItem schema in schemas/responses.py
-        expected_fields = [
-            "id",
-            "ticker",
-            "direction",
-            "status",
-            "quantity",
-            "limit_price",
-            "price_profit_target",
-            "stop",
-            "opened_at",
-            "exit_reason",  # Added for cancelled pending orders
-        ]
-
-        for trade in data.get("pending_trades", []):
-            for field in expected_fields:
-                assert field in trade, f"Missing field '{field}' in pending trade response"
+            pending_trades = data.get("pending_trades", [])
+            assert len(pending_trades) > 0, "Expected pending trades created by test fixture"
+            for trade in pending_trades:
+                for field in expected_fields:
+                    assert field in trade, f"Missing field '{field}' in pending trade response"
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID, self.CANCELLED_ID)
 
     @pytest.mark.asyncio
-    async def test_get_pending_trades_exit_reason_for_cancelled(self, client):
-        """GET trades/pending - cancelled pending orders should have exit_reason derived from status.
+    async def test_get_pending_trades_exit_reason_for_cancelled(self, client, db_pool):
+        """GET trades/pending - cancelled pending orders should have exit_reason derived from status."""
+        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID)
+        try:
+            response = await client.get("trades/pending")
+            assert response.status_code == 200
+            data = response.json()
 
-        This test verifies that:
-        - Active pending orders have exit_reason=null
-        - Cancelled pending orders have exit_reason matching their cancellation status
-        """
-        response = await client.get("trades/pending")
+            cancellation_statuses = {"cancelled", "expired", "invalidated"}
 
-        assert response.status_code == 200
-        data = response.json()
+            pending_trades = data.get("pending_trades", [])
+            assert len(pending_trades) > 0, "Expected pending trades created by test fixture"
+            for trade in pending_trades:
+                exit_reason = trade.get("exit_reason")
+                status = trade.get("status")
 
-        cancellation_statuses = {"cancelled", "expired", "invalidated"}
+                if status == "pending":
+                    assert exit_reason is None, "Active pending order should have exit_reason=null"
 
-        for trade in data.get("pending_trades", []):
-            exit_reason = trade.get("exit_reason")
-            status = trade.get("status")
-
-            # If status is 'pending', exit_reason should be None
-            if status == "pending":
-                assert exit_reason is None, "Active pending order should have exit_reason=null"
-
-            # If status is a cancellation status, exit_reason should match
-            if status in cancellation_statuses:
-                assert exit_reason == status, (
-                    f"exit_reason should match status '{status}', got '{exit_reason}'"
-                )
+                if status in cancellation_statuses:
+                    assert exit_reason == status, (
+                        f"exit_reason should match status '{status}', got '{exit_reason}'"
+                    )
+        finally:
+            await db_pool.execute(self.CLEANUP, self.PENDING_ID, self.CANCELLED_ID)
 
 
 class TestManualTradeLimitOrders:

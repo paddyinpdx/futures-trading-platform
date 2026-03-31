@@ -164,9 +164,9 @@ class TestBacktestCheckAvailability:
             },
         )
 
-        # 200 if profile exists, 404 if not - both are valid API behavior
-        if response.status_code == 404:
-            pytest.skip("DEFAULT profile not found in test database")
+        assert response.status_code != 404, (
+            "DEFAULT profile not found in test database — check seed_data.sql"
+        )
 
         assert response.status_code == 200
         data = response.json()
@@ -233,9 +233,9 @@ class TestBacktestCheckAvailability:
             },
         )
 
-        # 200 if profile exists, 404 if not
-        if response.status_code == 404:
-            pytest.skip("DEFAULT profile not found in test database")
+        assert response.status_code != 404, (
+            "DEFAULT profile not found in test database — check seed_data.sql"
+        )
 
         assert response.status_code == 200
         data = response.json()
@@ -256,13 +256,15 @@ class TestBacktestCheckAvailability:
             },
         )
 
-        if response.status_code == 404:
-            pytest.skip("DEFAULT profile not found in test database")
+        assert response.status_code != 404, (
+            "DEFAULT profile not found in test database — check seed_data.sql"
+        )
 
         assert response.status_code == 200
         data = response.json()
 
         # Check requirements structure
+        assert len(data["requirements"]) > 0, "Expected non-empty requirements list"
         for req in data["requirements"]:
             assert "data_type" in req
             assert "ticker" in req
@@ -516,9 +518,8 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
-                # Also delete trades created by this backtest
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
     async def test_mes1_backtest_no_spx_trades_created(self, client, db_pool):
@@ -590,8 +591,8 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
     async def test_futures_backtest_pnl_calculation(self, client, db_pool):
@@ -651,6 +652,9 @@ class TestBacktestFuturesInstrumentType:
 
             # Verify P&L calculation for closed trades
             closed_trades = [t for t in trades if t["exit_price"] is not None]
+            assert len(closed_trades) > 0, (
+                "Expected at least one closed trade to verify P&L — check seed data"
+            )
 
             for trade in closed_trades:
                 entry = float(trade["entry_price"])
@@ -679,8 +683,8 @@ class TestBacktestFuturesInstrumentType:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
 class TestBacktestBearishDirection:
@@ -795,8 +799,8 @@ class TestBacktestBearishDirection:
                 )
                 await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1", bearish_alert_id)
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
     async def test_short_trade_pnl_calculation(self, client, db_pool):
@@ -853,6 +857,9 @@ class TestBacktestBearishDirection:
 
             # Verify P&L calculation for SHORT trades specifically
             short_trades = [t for t in trades if t["direction"] == "short"]
+            assert len(short_trades) > 0, (
+                "Expected at least one short trade — check seed data produces shorts"
+            )
 
             for trade in short_trades:
                 entry = float(trade["entry_price"])
@@ -889,8 +896,8 @@ class TestBacktestBearishDirection:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
     async def test_mixed_long_short_backtest(self, client, db_pool):
@@ -988,8 +995,8 @@ class TestBacktestBearishDirection:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
 class TestBacktestRunTradesLinkage:
@@ -1050,8 +1057,8 @@ class TestBacktestRunTradesLinkage:
 
         finally:
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
 class TestBacktestFieldNameConsistency:
@@ -1089,49 +1096,68 @@ class TestBacktestFieldNameConsistency:
     @pytest.mark.asyncio
     async def test_stored_run_uses_canonical_field_names(self, client, db_pool):
         """GET /backtest/runs/{id} - stored results use same field names as fresh response"""
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         run_id = None
+        profile_name = f"test_canonical_{datetime.now().timestamp()}"
 
         try:
-            # Create a saved run
+            create_response = await client.post(
+                "trading-profiles",
+                json={
+                    "name": profile_name,
+                    "settings": {
+                        "position": {"ticker": "MES", "quantity": 1},
+                        "qualification": {},
+                        "management": {
+                            "max_open_contracts_rth": 3,
+                            "exit_settings": {"stop_loss": {"initial": 10.0}},
+                        },
+                    },
+                },
+            )
+            assert create_response.status_code == 201
+
             response = await client.post(
                 "backtest",
-                json={"date": yesterday},
+                json={
+                    "date": "2025-01-15",
+                    "profile_name": profile_name,
+                    "skip_data_check": True,
+                },
             )
 
             assert response.status_code == 200
             data = response.json()
             run_id = data.get("run_id")
 
-            if not run_id:
-                pytest.skip("No run_id returned - backtest may have failed due to missing data")
+            assert run_id, "Backtest must return a run_id — check seed data for 2025-01-15"
 
             # Retrieve the stored run
             run_response = await client.get(f"backtest/runs/{run_id}")
             assert run_response.status_code == 200
             run_data = run_response.json()
 
-            # Check results field has canonical names
-            results = run_data.get("results") or {}
-            if results:
-                assert "total_trades" in results, (
-                    "Stored results missing 'total_trades' - field name mismatch between "
-                    "fresh response and stored retrieval"
-                )
-                assert "alerts_processed" in results, (
-                    "Stored results missing 'alerts_processed' - field name mismatch between "
-                    "fresh response and stored retrieval"
-                )
-                # Should NOT have old field names
-                assert "trades" not in results or isinstance(results.get("trades"), list), (
-                    "Stored results has deprecated 'trades' as int"
-                )
-                assert "alerts_found" not in results, "Stored results has deprecated 'alerts_found'"
+            # Check summary field has canonical names
+            summary = run_data.get("summary") or {}
+            assert summary, "Stored run should have non-empty summary"
+            assert "total_trades" in summary, (
+                "Stored summary missing 'total_trades' - field name mismatch between "
+                "fresh response and stored retrieval"
+            )
+            # Should NOT have old field names
+            assert "trades" not in summary or isinstance(summary.get("trades"), list), (
+                "Stored summary has deprecated 'trades' as int"
+            )
+            assert "alerts_found" not in summary, "Stored summary has deprecated 'alerts_found'"
 
         finally:
+            await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute(
+                    "DELETE FROM trade_alert_qualifications WHERE backtest_run_id = $1::uuid",
+                    run_id,
+                )
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
 class TestBacktestRunIsolation:
@@ -1197,11 +1223,11 @@ class TestBacktestRunIsolation:
                 )
                 assert response.status_code == 200
                 data = response.json()
-                if data.get("run_id"):
-                    run_ids.append(data["run_id"])
+                run_id = data.get("run_id")
+                assert run_id, f"Backtest run {_ + 1} must produce a run_id — check seed data"
+                run_ids.append(run_id)
 
-            if len(run_ids) < 2:
-                pytest.skip("Need 2 runs to test isolation")
+            assert len(run_ids) == 2, f"Expected 2 runs, got {len(run_ids)}"
 
             # CRITICAL: Verify each run's trades in database
             for run_id in run_ids:
@@ -1212,7 +1238,7 @@ class TestBacktestRunIsolation:
                 )
 
                 # This assertion ensures trades are properly tagged
-                assert correct_count >= 0, (
+                assert correct_count > 0, (
                     f"Run {run_id} should have trades with correct backtest_run_id"
                 )
 
@@ -1247,8 +1273,8 @@ class TestBacktestRunIsolation:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             for run_id in run_ids:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
     @pytest.mark.asyncio
     async def test_deleting_run_removes_only_its_trades(self, client, db_pool):
@@ -1296,11 +1322,11 @@ class TestBacktestRunIsolation:
                 )
                 assert response.status_code == 200
                 data = response.json()
-                if data.get("run_id"):
-                    run_ids.append(data["run_id"])
+                run_id = data.get("run_id")
+                assert run_id, f"Backtest run {_ + 1} must produce a run_id — check seed data"
+                run_ids.append(run_id)
 
-            if len(run_ids) < 2:
-                pytest.skip("Need 2 runs to test deletion isolation")
+            assert len(run_ids) == 2, f"Expected 2 runs, got {len(run_ids)}"
 
             run_id_to_delete = run_ids[0]
             run_id_to_keep = run_ids[1]
@@ -1339,8 +1365,8 @@ class TestBacktestRunIsolation:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             for run_id in run_ids:
-                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
+                await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
 
 
 class TestBacktestTradeTimestampInvariants:
@@ -1359,60 +1385,14 @@ class TestBacktestTradeTimestampInvariants:
         profile_settings = {
             "position": {"ticker": "MES", "quantity": 1},
             "management": {
-                "exit_settings": {
-                    "stop_loss": {"initial": 50.0},
-                    "take_profit": {
-                        "remainder": {"points": 40.0, "enabled": True},
-                    },
-                },
+                "exit_settings": {"stop_loss": {"initial": 10.0}},
                 "max_open_contracts_rth": 3,
-                "close_trades_at_end_of_rth": True,
             },
-            "qualification": {
-                "alert_types": {"rev": {"enabled": True}},
-                "gates": {
-                    "level_congestion": {"enabled": False},
-                    "opposing_conviction": {"enabled": False},
-                },
-            },
+            "qualification": {},
         }
 
         run_id = None
-        seeded_alert_ids: list[str] = []
         try:
-            # Seed Jan 16 prices (Jan 15 is in seed_data.sql, Jan 16 is not)
-            # Jan 16 session = Jan 15 23:00 UTC → Jan 16 23:00 UTC
-            await db_pool.execute(
-                """
-                INSERT INTO prices (created_at, ticker, price, source) VALUES
-                    ('2025-01-15 23:05:00+00', 'MES', 5970.00, 'DATABENTO'),
-                    ('2025-01-15 23:10:00+00', 'MES', 5972.00, 'DATABENTO'),
-                    ('2025-01-16 00:00:00+00', 'MES', 5975.00, 'DATABENTO'),
-                    ('2025-01-16 01:00:00+00', 'MES', 5968.00, 'DATABENTO'),
-                    ('2025-01-16 02:00:00+00', 'MES', 5965.00, 'DATABENTO'),
-                    ('2025-01-16 06:00:00+00', 'MES', 5960.00, 'DATABENTO'),
-                    ('2025-01-16 10:00:00+00', 'MES', 5955.00, 'DATABENTO'),
-                    ('2025-01-16 14:00:00+00', 'MES', 5950.00, 'DATABENTO'),
-                    ('2025-01-16 18:00:00+00', 'MES', 5945.00, 'DATABENTO'),
-                    ('2025-01-16 20:00:00+00', 'MES', 5940.00, 'DATABENTO'),
-                    ('2025-01-16 21:00:00+00', 'MES', 5942.00, 'DATABENTO'),
-                    ('2025-01-16 22:00:00+00', 'MES', 5938.00, 'DATABENTO'),
-                    ('2025-01-16 22:55:00+00', 'MES', 5935.00, 'DATABENTO')
-                """
-            )
-
-            # Seed a REV alert late in Jan 16 session (RTH, near EOD)
-            alert_id = uuid4()
-            seeded_alert_ids.append(str(alert_id))
-            await db_pool.execute(
-                """
-                INSERT INTO trade_alerts (id, created_at, ticker, source, direction, price, tv_alert_message)
-                VALUES ($1, '2025-01-16 20:30:00+00', 'MES', 'REV', 'bullish', 5941.00,
-                        'REV|MES1!|bullish|Engulfment|5941')
-                """,
-                alert_id,
-            )
-
             resp = await client.post(
                 "trading-profiles",
                 json={"name": profile_name, "settings": profile_settings},
@@ -1422,24 +1402,36 @@ class TestBacktestTradeTimestampInvariants:
             resp = await client.post(
                 "backtest",
                 json={
+                    "date": "2025-01-15",
                     "profile_name": profile_name,
-                    "date_range": {"start": "2025-01-15", "end": "2025-01-16"},
+                    "skip_data_check": True,
                 },
             )
             assert resp.status_code == 200
             data = resp.json()
+            assert not data.get("error"), f"Backtest failed: {data.get('error')}"
             run_id = data.get("id") or data.get("run_id")
 
-            if not run_id:
-                pytest.skip("Backtest produced no run (no price data in test DB)")
+            assert run_id, "Backtest must produce a run_id — verify seed data covers 2025-01-15"
 
-            rows = await db_pool.fetch(
+            all_trades = await db_pool.fetch(
                 """
                 SELECT id, opened_at, closed_at, direction, entry_price, status
                 FROM trades
-                WHERE backtest_run_id = $1::uuid AND status = 'closed'
+                WHERE backtest_run_id = $1::uuid
                 """,
                 run_id,
+            )
+            assert len(all_trades) > 0, (
+                "Expected at least one trade for 2025-01-15 — "
+                "check seed data has prices and REV alerts"
+            )
+
+            rows = [r for r in all_trades if r["status"] == "closed"]
+            assert len(rows) > 0, (
+                f"Expected at least one closed trade. "
+                f"Got {len(all_trades)} total trades with statuses: "
+                f"{[r['status'] for r in all_trades]}"
             )
 
             violations = [
@@ -1459,14 +1451,9 @@ class TestBacktestTradeTimestampInvariants:
         finally:
             await client.delete(f"trading-profiles/{profile_name}")
             if run_id:
+                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
                 await db_pool.execute(
                     "DELETE FROM trade_alert_qualifications WHERE backtest_run_id = $1::uuid",
                     run_id,
                 )
-                await db_pool.execute("DELETE FROM trades WHERE backtest_run_id = $1::uuid", run_id)
                 await db_pool.execute("DELETE FROM backtest_runs WHERE id = $1::uuid", run_id)
-            for aid in seeded_alert_ids:
-                await db_pool.execute("DELETE FROM trade_alerts WHERE id = $1::uuid", aid)
-            await db_pool.execute(
-                "DELETE FROM prices WHERE ticker = 'MES' AND created_at >= '2025-01-15 23:00:00+00' AND created_at < '2025-01-17 00:00:00+00'"
-            )
