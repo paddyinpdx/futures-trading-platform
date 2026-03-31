@@ -82,6 +82,7 @@ class TradeEvaluation:
     exit: Optional[TradeExitDecision] = None
     partial_closes: list[PartialCloseDecision] = field(default_factory=list)
     tighter_stop: Optional[tuple[UUID, float]] = None
+    tighter_stop_skip: Optional[tuple[UUID]] = None
     peak_pnl_update: Optional[tuple[UUID, Decimal]] = None
     max_drawdown_update: Optional[tuple[UUID, Decimal]] = None
 
@@ -324,6 +325,14 @@ def evaluate_trade(
                     new_stop_price = (
                         entry_price - ts.stop_points if is_long else entry_price + ts.stop_points
                     )
-                    result.tighter_stop = (trade["id"], new_stop_price)
+                    # A manual edit may have already set a tighter stop (e.g., breakeven)
+                    already_tighter = stop_price is not None and (
+                        (is_long and stop_price >= new_stop_price)
+                        or (not is_long and stop_price <= new_stop_price)
+                    )
+                    if already_tighter:
+                        result.tighter_stop_skip = (trade["id"],)
+                    else:
+                        result.tighter_stop = (trade["id"], new_stop_price)
 
     return result

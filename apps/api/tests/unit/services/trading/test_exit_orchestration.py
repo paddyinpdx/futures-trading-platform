@@ -507,6 +507,86 @@ class TestTighterStop:
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
         assert ev.tighter_stop is None
 
+    def test_long_skipped_when_existing_stop_already_tighter(self):
+        """Manual stop above tighter-stop level → don't worsen the stop."""
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings={
+                "stop_loss": {
+                    "price": 6002.0,  # Manual breakeven+ (above entry)
+                    "tighter": {
+                        "enabled": True,
+                        "trigger_points": 20.0,
+                        "stop_points": 5.0,  # Would set stop to 5995
+                    },
+                }
+            },
+        )
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+        assert ev.tighter_stop is None
+        assert ev.tighter_stop_skip is not None
+        assert ev.tighter_stop_skip[0] == trade["id"]
+
+    def test_short_skipped_when_existing_stop_already_tighter(self):
+        """Short: manual stop below tighter-stop level → don't worsen."""
+        trade = _trade(
+            direction="short",
+            entry_price=6000.0,
+            exit_settings={
+                "stop_loss": {
+                    "price": 5998.0,  # Manual breakeven+ (below entry for short)
+                    "tighter": {
+                        "enabled": True,
+                        "trigger_points": 20.0,
+                        "stop_points": 5.0,  # Would set stop to 6005
+                    },
+                }
+            },
+        )
+        ev = evaluate_trade(trade, 5975.0, NOW, False, None)
+        assert ev.tighter_stop is None
+        assert ev.tighter_stop_skip is not None
+
+    def test_long_applied_when_existing_stop_is_worse(self):
+        """Normal case: existing stop is further away → tighter stop applies."""
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings={
+                "stop_loss": {
+                    "price": 5950.0,  # 50 pts away
+                    "tighter": {
+                        "enabled": True,
+                        "trigger_points": 20.0,
+                        "stop_points": 5.0,  # Would set 5995 — better than 5950
+                    },
+                }
+            },
+        )
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+        assert ev.tighter_stop is not None
+        _, new_stop = ev.tighter_stop
+        assert new_stop == 5995.0
+        assert ev.tighter_stop_skip is None
+
+    def test_long_exact_equal_stop_not_applied(self):
+        """Stop already at exact tighter-stop level → no-op (skip)."""
+        trade = _trade(
+            entry_price=6000.0,
+            exit_settings={
+                "stop_loss": {
+                    "price": 5995.0,  # Exactly where tighter would set it
+                    "tighter": {
+                        "enabled": True,
+                        "trigger_points": 20.0,
+                        "stop_points": 5.0,
+                    },
+                }
+            },
+        )
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+        assert ev.tighter_stop is None
+        assert ev.tighter_stop_skip is not None
+
 
 # =============================================================================
 # Priority Chain

@@ -1563,6 +1563,24 @@ class TradeRepository(BaseRepository):
             stop_price,
         )
 
+    async def mark_tighter_stop_triggered(self, trade_id: UUID) -> None:
+        """
+        Mark tighter_stop_triggered = TRUE without changing the stop price.
+
+        Used when the profit threshold is reached but the existing stop is already
+        tighter than what the auto-tighter would set (e.g., manual breakeven edit).
+        """
+        if _bt_cache is not None:
+            cached = _bt_cache.get(str(trade_id))
+            if cached:
+                cached["tighter_stop_triggered"] = True
+            return
+
+        await self.execute(
+            "UPDATE trades SET tighter_stop_triggered = TRUE WHERE id = $1",
+            trade_id,
+        )
+
     async def delete_pending_trade(self, trade_id: UUID) -> None:
         """
         Delete a pending trade (when limit order is cancelled or expired).

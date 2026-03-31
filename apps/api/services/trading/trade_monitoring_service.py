@@ -264,6 +264,11 @@ class TradeMonitoringService:
             if evaluation.tighter_stop:
                 result.tighter_stop_triggers.append(evaluation.tighter_stop)
                 await self._log_tighter_stop(evaluation, trade, current_timestamp)
+            elif evaluation.tighter_stop_skip:
+                # Profit threshold reached but existing stop is already tighter —
+                # mark as triggered so we don't re-evaluate, but don't move the stop
+                (skip_trade_id,) = evaluation.tighter_stop_skip
+                await self.repos.trades.mark_tighter_stop_triggered(skip_trade_id)
 
             # Trade has no exit_settings and not EOD time - will exit at EOD
             if not trade.get("exit_settings") and not is_eod_close_time:
