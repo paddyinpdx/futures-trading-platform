@@ -451,6 +451,8 @@ export function PositionCard({
                     {(position.targets && position.targets.length > 0)
                         || position.price_profit_target
                       ? 'Pending'
+                      : isMacTrade
+                      ? 'N/A: SMA exit (full close)'
                       : 'N/A: No target set'}
                   </div>
                 )}
@@ -600,9 +602,10 @@ export function PositionCard({
           {/* Target/Stop section — only for open trades */}
           {!isClosed && (
             <div className='grid grid-cols-2 gap-2 pb-[5px] text-sm'>
-              {position.targets
+              {(position.targets
                   && position.targets.filter(t => t.quantity > 0 && t.status !== 'filled').length
-                    > 0
+                    > 0)
+                  || isMacTrade
                 ? (
                   // Scale-out: tiered targets in col 1, stop in col 2
                   <>
@@ -625,17 +628,18 @@ export function PositionCard({
                       <div className='space-y-0.5'>
                         {isMacTrade
                           ? (
-                            <>
-                              <div className='flex items-center gap-1 text-xs'>
-                                <span className='text-muted-foreground'>
-                                  {position.remaining_quantity ?? position.quantity}×
-                                </span>
-                                <span className='text-muted-foreground'>TBD</span>
-                              </div>
-                              <div className='text-xs text-green-600'>Loss of 1m 200 SMA</div>
-                            </>
+                            <div className='flex items-center gap-1 text-xs'>
+                              <span className='text-muted-foreground'>
+                                {position.remaining_quantity ?? position.quantity}×
+                              </span>
+                              <span className='text-green-600'>
+                                Loss of 1m 200 SMA
+                              </span>
+                            </div>
                           )
-                          : position.targets.filter(t => t.quantity > 0 && t.status !== 'filled')
+                          : (position.targets ?? []).filter(t =>
+                            t.quantity > 0 && t.status !== 'filled'
+                          )
                             .map((
                               target: Target,
                               idx: number,
@@ -718,6 +722,13 @@ export function PositionCard({
                             ? `$${position.stop.price.toFixed(2)}`
                             : 'None'}
                         </span>
+                        {position.stop?.price != null && position.entry_price != null && (
+                          <span className='text-red-500'>
+                            {direction === 'long'
+                              ? `-${(position.entry_price - position.stop.price).toFixed(1)}`
+                              : `-${(position.stop.price - position.entry_price).toFixed(1)}`} pts
+                          </span>
+                        )}
                         {position.tighter_stop_triggered && (
                           <span className='px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
                             TS
@@ -829,6 +840,13 @@ export function PositionCard({
                             ? `$${formatPrice(position.stop.price)}`
                             : 'None'}
                         </span>
+                        {position.stop?.price != null && position.entry_price != null && (
+                          <span className='text-red-500 text-xs'>
+                            {direction === 'long'
+                              ? `-${(position.entry_price - position.stop.price).toFixed(1)}`
+                              : `-${(position.stop.price - position.entry_price).toFixed(1)}`} pts
+                          </span>
+                        )}
                         {position.tighter_stop_triggered && (
                           <span className='text-xs px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
                             TS
