@@ -6,6 +6,7 @@ Pure functions — no DB, no async, trivially testable.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -13,7 +14,7 @@ from enum import Enum
 from typing import Optional
 from uuid import UUID
 
-from domain.types import TradeRowWithContext
+from domain.types import TradeExitRow, TradeRowWithContext
 
 _ANOMALY_THRESHOLD = 1.25
 _MAX_DURATION_HOURS = 24.0
@@ -45,8 +46,6 @@ class AnomalyReport:
 
 def _parse_exit_settings(trade: TradeRowWithContext) -> dict:  # type: ignore[type-arg]
     """Parse exit_settings JSONB from a trade row."""
-    import json
-
     es = trade.get("exit_settings")
     if isinstance(es, str):
         es = json.loads(es)
@@ -69,13 +68,20 @@ def _stop_distance_pts(trade: TradeRowWithContext) -> Optional[float]:
 
 
 def _max_tp_distance_pts(trade: TradeRowWithContext) -> Optional[float]:
-    """Compute largest TP target distance in points from exit_settings."""
+    """Compute largest TP target distance in points from exit_settings.
+
+    Only considers targets with quantity > 0 — remainder targets (quantity=0)
+    don't close contracts, so price running past them isn't anomalous.
+    """
     es = _parse_exit_settings(trade)
     targets = es.get("targets")
     if not isinstance(targets, list) or not targets:
         return None
     max_pts = 0.0
     for t in targets:
+        qty = t.get("quantity", 0)
+        if not isinstance(qty, (int, float)) or qty <= 0:
+            continue
         pts = t.get("points")
         if isinstance(pts, (int, float)) and pts > max_pts:
             max_pts = pts
@@ -125,9 +131,23 @@ def check_drawdown(trade: TradeRowWithContext) -> Optional[TradeAnomaly]:
     return None
 
 
+def _all_targets_filled(trade: TradeRowWithContext) -> bool:
+    es = _parse_exit_settings(trade)
+    targets = es.get("targets")
+    if not isinstance(targets, list):
+        return False
+    real_targets = [t for t in targets if isinstance(t, dict) and t.get("quantity", 0) > 0]
+    if not real_targets:
+        return False
+    return all(t.get("status") == "filled" for t in real_targets)
+
+
 def check_peak(trade: TradeRowWithContext) -> Optional[TradeAnomaly]:
     peak = float(trade.get("peak_pnl_pts", 0) or 0)
     if peak == 0:
+        return None
+    # If all TP targets filled, price running past is expected
+    if _all_targets_filled(trade):
         return None
     max_tp = _max_tp_distance_pts(trade)
     if max_tp is None or max_tp == 0:
@@ -168,25 +188,36 @@ def check_duplicates(trades: list[TradeRowWithContext]) -> list[TradeAnomaly]:
     return anomalies
 
 
-def check_pnl_mismatch(trade: TradeRowWithContext) -> Optional[TradeAnomaly]:
-    entry = float(trade.get("entry_price", 0) or 0)
-    exit_price = float(trade.get("exit_price", 0) or 0)
+def check_pnl_mismatch(
+    trade: TradeRowWithContext,
+    exits: list[TradeExitRow] | None = None,
+) -> Optional[TradeAnomaly]:
     pnl = float(trade.get("pnl_points", 0) or 0)
-    if entry == 0 or exit_price == 0:
-        return None
-    # Skip trades with partial closes — P&L is blended
     initial_qty = int(trade.get("initial_quantity", 1) or 1)
-    remaining = int(trade.get("remaining_quantity", 0) or 0)
-    if remaining != 0 and remaining != initial_qty:
+    if initial_qty == 0:
         return None
 
-    direction = trade.get("direction", "")
-    if direction in ("long", "bullish"):
-        expected = exit_price - entry
-    elif direction in ("short", "bearish"):
-        expected = entry - exit_price
+    # Compute expected P&L from trade_exits (actual fill data)
+    if exits:
+        total_pnl = 0.0
+        for ex in exits:
+            ex_pnl = float(ex.get("pnl_points", 0) or 0)
+            ex_qty = int(ex.get("quantity", 0) or 0)
+            total_pnl += ex_pnl * ex_qty
+        expected = total_pnl / initial_qty
     else:
-        return None
+        # No exits — use simple entry/exit calc
+        entry = float(trade.get("entry_price", 0) or 0)
+        exit_price = float(trade.get("exit_price", 0) or 0)
+        if entry == 0 or exit_price == 0:
+            return None
+        direction = trade.get("direction", "")
+        if direction in ("long", "bullish"):
+            expected = exit_price - entry
+        elif direction in ("short", "bearish"):
+            expected = entry - exit_price
+        else:
+            return None
 
     if abs(expected - pnl) > _PNL_MISMATCH_TOLERANCE:
         return TradeAnomaly(
@@ -199,7 +230,7 @@ def check_pnl_mismatch(trade: TradeRowWithContext) -> Optional[TradeAnomaly]:
 
 def detect_anomalies(
     trades: list[TradeRowWithContext],
-    config_snapshot: dict | None = None,  # type: ignore[type-arg]
+    exits_by_trade: dict[UUID, list[TradeExitRow]] | None = None,
 ) -> AnomalyReport:
     """Run all anomaly checks on a list of trades."""
     report = AnomalyReport()
@@ -209,26 +240,28 @@ def detect_anomalies(
         check_duration,
         check_drawdown,
         check_peak,
-        check_pnl_mismatch,
     ]
 
-    for trade in trades:
-        for check_fn in per_trade_checks:
-            anomaly = check_fn(trade)
-            if anomaly:
-                tid = trade["id"]
-                if tid not in report.anomalies_by_trade:
-                    report.anomalies_by_trade[tid] = []
-                report.anomalies_by_trade[tid].append(anomaly)
-                report.flagged_trade_ids.add(tid)
-                report.total_count += 1
-
-    for anomaly in check_duplicates(trades):
+    def _record(anomaly: TradeAnomaly) -> None:
         tid = anomaly.trade_id
         if tid not in report.anomalies_by_trade:
             report.anomalies_by_trade[tid] = []
         report.anomalies_by_trade[tid].append(anomaly)
         report.flagged_trade_ids.add(tid)
         report.total_count += 1
+
+    for trade in trades:
+        for check_fn in per_trade_checks:
+            anomaly = check_fn(trade)
+            if anomaly:
+                _record(anomaly)
+
+        trade_exits = (exits_by_trade or {}).get(trade["id"])
+        pnl_anomaly = check_pnl_mismatch(trade, trade_exits)
+        if pnl_anomaly:
+            _record(pnl_anomaly)
+
+    for anomaly in check_duplicates(trades):
+        _record(anomaly)
 
     return report

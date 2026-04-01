@@ -18,6 +18,24 @@ from services.backtest_anomaly import (
 )
 
 
+def _exit(**overrides):
+    """Build a minimal TradeExitRow dict for testing."""
+    now = datetime.now(pytz.UTC)
+    base = {
+        "id": uuid4(),
+        "trade_id": uuid4(),
+        "exit_sequence": 1,
+        "quantity": 1,
+        "exit_price": Decimal("5010.00"),
+        "exit_reason": "tp:fallback",
+        "pnl_points": Decimal("10.0"),
+        "closed_at": now,
+        "created_at": now,
+    }
+    base.update(overrides)
+    return base
+
+
 def _trade(**overrides):
     """Build a minimal TradeRowWithContext dict for testing."""
     now = datetime.now(pytz.UTC)
@@ -113,6 +131,49 @@ class TestCheckPeak:
         t = _trade(exit_settings={"stop_loss": {"price": 4990.0}, "targets": []})
         assert check_peak(t) is None
 
+    def test_ignores_remainder_targets(self):
+        # Remainder target (qty=0) at 240pts should not count.
+        # Only real target at 100pts (pending). Peak of 150 = 1.5x > 1.25x → flags.
+        t = _trade(
+            peak_pnl_pts=Decimal("150.0"),
+            exit_settings={
+                "stop_loss": {"price": 4990.0},
+                "targets": [
+                    {"points": 100.0, "quantity": 2, "level": "fallback", "status": "pending"},
+                    {"points": 240.0, "quantity": 0, "level": "remainder"},
+                ],
+            },
+        )
+        result = check_peak(t)
+        assert result is not None
+        assert result.anomaly_type == AnomalyType.PEAK
+
+    def test_remainder_only_no_flag(self):
+        # If only remainder targets exist (qty=0), no TP baseline → no flag
+        t = _trade(
+            peak_pnl_pts=Decimal("300.0"),
+            exit_settings={
+                "stop_loss": {"price": 4990.0},
+                "targets": [{"points": 240.0, "quantity": 0, "level": "remainder"}],
+            },
+        )
+        assert check_peak(t) is None
+
+    def test_all_targets_filled_no_flag(self):
+        # All TP targets filled — price running past is expected, not anomalous
+        t = _trade(
+            peak_pnl_pts=Decimal("200.0"),
+            exit_settings={
+                "stop_loss": {"price": 4990.0},
+                "targets": [
+                    {"points": 60.0, "quantity": 2, "level": "val", "status": "filled"},
+                    {"points": 100.0, "quantity": 1, "level": "fallback", "status": "filled"},
+                    {"points": 200.0, "quantity": 0, "level": "remainder"},
+                ],
+            },
+        )
+        assert check_peak(t) is None
+
 
 class TestCheckDuplicates:
     def test_finds_duplicates(self):
@@ -136,40 +197,61 @@ class TestCheckDuplicates:
 
 
 class TestCheckPnlMismatch:
-    def test_mismatch_long(self):
+    def test_mismatch_no_exits(self):
         # Long: entry 5000, exit 5010, expected PnL = +10. Actual = -5
         t = _trade(pnl_points=Decimal("-5.0"))
-        result = check_pnl_mismatch(t)
+        result = check_pnl_mismatch(t, exits=None)
         assert result is not None
         assert result.anomaly_type == AnomalyType.PNL_MISMATCH
 
-    def test_mismatch_short(self):
-        # Short: entry 5010, exit 5000, expected PnL = +10. Actual = -5
+    def test_mismatch_short_no_exits(self):
         t = _trade(
             direction="short",
             entry_price=Decimal("5010.00"),
             exit_price=Decimal("5000.00"),
             pnl_points=Decimal("-5.0"),
         )
-        result = check_pnl_mismatch(t)
+        result = check_pnl_mismatch(t, exits=None)
         assert result is not None
 
-    def test_valid_long(self):
-        assert check_pnl_mismatch(_trade()) is None
+    def test_valid_no_exits(self):
+        t = _trade()
+        assert check_pnl_mismatch(t, exits=None) is None
 
-    def test_valid_short(self):
+    def test_blended_from_exits_correct(self):
+        # 2 contracts at 65.75pts + 1 contract at 137.75pts
+        # Blended = (65.75*2 + 137.75*1) / 3 = 89.75
+        t = _trade(initial_quantity=3, pnl_points=Decimal("89.75"))
+        exits = [
+            _exit(trade_id=t["id"], pnl_points=Decimal("65.75"), quantity=2),
+            _exit(trade_id=t["id"], pnl_points=Decimal("137.75"), quantity=1),
+        ]
+        assert check_pnl_mismatch(t, exits=exits) is None
+
+    def test_blended_from_exits_mismatch(self):
+        # Same exits but recorded P&L is way off
+        t = _trade(initial_quantity=3, pnl_points=Decimal("50.0"))
+        exits = [
+            _exit(trade_id=t["id"], pnl_points=Decimal("65.75"), quantity=2),
+            _exit(trade_id=t["id"], pnl_points=Decimal("137.75"), quantity=1),
+        ]
+        result = check_pnl_mismatch(t, exits=exits)
+        assert result is not None
+        assert result.anomaly_type == AnomalyType.PNL_MISMATCH
+
+    def test_single_exit_matches(self):
+        # All 3 contracts closed at once (stop loss)
         t = _trade(
+            initial_quantity=3,
             direction="short",
             entry_price=Decimal("5010.00"),
             exit_price=Decimal("5000.00"),
             pnl_points=Decimal("10.0"),
         )
-        assert check_pnl_mismatch(t) is None
-
-    def test_skips_partial_close(self):
-        # remaining_quantity != 0 and != initial_quantity = partial close
-        t = _trade(initial_quantity=3, remaining_quantity=1, pnl_points=Decimal("-50.0"))
-        assert check_pnl_mismatch(t) is None
+        exits = [
+            _exit(trade_id=t["id"], pnl_points=Decimal("10.0"), quantity=3),
+        ]
+        assert check_pnl_mismatch(t, exits=exits) is None
 
 
 class TestDetectAnomalies:

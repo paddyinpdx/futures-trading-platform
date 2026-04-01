@@ -187,12 +187,7 @@ async def generate_backtest_export(
     # --- Anomaly detection ---
     from services.backtest_anomaly import detect_anomalies
 
-    raw_snapshot = run.get("config_snapshot")
-    if isinstance(raw_snapshot, str):
-        raw_snapshot = json.loads(raw_snapshot)
-    anomaly_report = detect_anomalies(
-        all_trades, dict(raw_snapshot) if isinstance(raw_snapshot, dict) else None
-    )
+    anomaly_report = detect_anomalies(all_trades, exits_by_trade)
 
     # --- Sheet 4: Trades ---
     ws_trades = wb.create_sheet("Trades")
@@ -306,8 +301,7 @@ def _build_trades_sheet(
         dur_minutes: float | None = None
         if opened_at and closed_at:
             dur_seconds = (closed_at - opened_at).total_seconds()
-            if dur_seconds <= 24 * 3600:
-                dur_minutes = dur_seconds / 60.0
+            dur_minutes = dur_seconds / 60.0
 
         ws.cell(row=row_idx, column=1, value=str(trade_id)[:8])
         _write_dt(ws, row_idx, 2, opened_at, pt)
