@@ -36,8 +36,6 @@ const MAC_DEFAULT_CONFIG = {
   exit_settings: MAC_DEFAULT_EXIT_SETTINGS,
 }
 
-const BBREV_SOURCES = ['BBREV', 'BBREV_F', 'BBREV_C60', 'BBREV_F_C60']
-
 const ALLOWED_TICKERS = ['MES', 'MNQ']
 
 export function TradingProfiles() {
@@ -1103,23 +1101,11 @@ export function TradingProfiles() {
                           className='h-4 w-4'
                         />
                         <Label path='qualification.alert_types.bbrev' className='text-sm'>
-                          BB %B Crossover (BBREV)
+                          BB %B Crossover (BBREV_C60)
                         </Label>
                       </div>
                       {getAlertTypeEnabled('bbrev') && (
                         <div className='flex flex-col gap-2 pl-7'>
-                          <div className='flex items-center gap-2 text-sm'>
-                            <Label path='qualification.alert_types.bbrev.source'>
-                              Variant:
-                            </Label>
-                            <select
-                              value={getBbrevConfig()?.source ?? 'BBREV_C60'}
-                              onChange={(e) => updateBbrevConfig({ source: e.target.value })}
-                              className='px-2 py-1 border rounded bg-background text-sm'
-                            >
-                              {BBREV_SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
-                            </select>
-                          </div>
                           <div className='flex items-center gap-2 text-sm'>
                             <Label path='qualification.alert_types.bbrev.stop_initial'>
                               Stop:

@@ -102,6 +102,9 @@ export function formatFvgLevelName(name: string): string {
 
 /** Format a level key to its display name, using LEVEL_DISPLAY_NAMES lookup, FVG parsing, or title case fallback. */
 export function formatLevelDisplayName(level: string): string {
+  if (level.startsWith('xt:')) {
+    return formatLevelDisplayName(level.slice(3)) + ' (MES)'
+  }
   if (LEVEL_DISPLAY_NAMES[level]) return LEVEL_DISPLAY_NAMES[level]
   if (level.startsWith('fvg_')) return formatFvgLevelName(level)
   return toTitleCase(level)

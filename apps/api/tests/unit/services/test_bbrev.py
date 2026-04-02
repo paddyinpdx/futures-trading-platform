@@ -43,7 +43,7 @@ class TestBBREVAlertTypeConfig:
 
         cfg = BBREVAlertTypeConfig(
             enabled=True,
-            source="BBREV_FC60",
+            source="BBREV_C60",
             stop_initial=30.0,
             tighter_trigger=50.0,
             tp_points=100.0,
@@ -53,7 +53,7 @@ class TestBBREVAlertTypeConfig:
             cooldown_minutes=120,
         )
         assert cfg.enabled is True
-        assert cfg.source == "BBREV_FC60"
+        assert cfg.source == "BBREV_C60"
         assert cfg.stop_initial == 30.0
         assert cfg.tighter_trigger == 50.0
         assert cfg.sma_exit_enabled is True
@@ -145,7 +145,7 @@ class TestConvertBoolToConfig:
         original = AlertTypesSettings(
             bbrev=BBREVAlertTypeConfig(
                 enabled=True,
-                source="BBREV_F",
+                source="BBREV_C60",
                 stop_initial=30.0,
                 tighter_trigger=50.0,
                 sma_exit_enabled=True,
@@ -153,7 +153,7 @@ class TestConvertBoolToConfig:
         )
         data = original.model_dump()
         restored = AlertTypesSettings(**data)
-        assert restored.bbrev.source == "BBREV_F"
+        assert restored.bbrev.source == "BBREV_C60"
         assert restored.bbrev.stop_initial == 30.0
         assert restored.bbrev.tighter_trigger == 50.0
         assert restored.bbrev.sma_exit_enabled is True
@@ -189,16 +189,12 @@ class TestBackwardCompatibility:
 
 
 class TestIsBBREVSource:
-    """is_bbrev_source() matches all BBREV variants."""
+    """is_bbrev_source() matches BBREV_C60 only."""
 
-    def test_all_variants(self):
+    def test_bbrev_c60(self):
         from constants.market import is_bbrev_source
 
-        assert is_bbrev_source("BBREV") is True
-        assert is_bbrev_source("BBREV_F") is True
         assert is_bbrev_source("BBREV_C60") is True
-        assert is_bbrev_source("BBREV_FC60") is True
-        assert is_bbrev_source("BBREV_F_C60") is True
 
     def test_non_bbrev_sources(self):
         from constants.market import is_bbrev_source
@@ -208,26 +204,27 @@ class TestIsBBREVSource:
         assert is_bbrev_source("MAC") is False
         assert is_bbrev_source(None) is False
         assert is_bbrev_source("") is False
+        assert is_bbrev_source("BBREV") is False
+        assert is_bbrev_source("BBREV_F") is False
 
 
 class TestSameSourceFamily:
-    """same_source_family groups BBREV variants together."""
+    """same_source_family groups BBREV_C60 with itself."""
 
-    def test_bbrev_variants_are_same_family(self):
+    def test_bbrev_c60_same_family(self):
         from constants.market import same_source_family
 
-        assert same_source_family("BBREV", "BBREV_C60") is True
-        assert same_source_family("BBREV_F", "BBREV_FC60") is True
+        assert same_source_family("BBREV_C60", "BBREV_C60") is True
 
     def test_bbrev_not_rev_family(self):
         from constants.market import same_source_family
 
-        assert same_source_family("BBREV", "REV") is False
+        assert same_source_family("BBREV_C60", "REV") is False
         assert same_source_family("BBREV_C60", "FVGREV") is False
 
 
 class TestGetAlertTypeKey:
-    """_get_alert_type_key maps BBREV variants to 'bbrev'."""
+    """_get_alert_type_key maps BBREV_C60 to 'bbrev'."""
 
     def test_standard_sources(self):
         from subscribers.alert_subscriber import _get_alert_type_key
@@ -236,14 +233,11 @@ class TestGetAlertTypeKey:
         assert _get_alert_type_key("REVM") == "rev"
         assert _get_alert_type_key("MAC") == "mac"
         assert _get_alert_type_key("FVGREV") == "fvgrev"
-        assert _get_alert_type_key("BBREV") == "bbrev"
 
-    def test_bbrev_variants(self):
+    def test_bbrev_c60(self):
         from subscribers.alert_subscriber import _get_alert_type_key
 
-        assert _get_alert_type_key("BBREV_F") == "bbrev"
         assert _get_alert_type_key("BBREV_C60") == "bbrev"
-        assert _get_alert_type_key("BBREV_FC60") == "bbrev"
 
     def test_unknown_source(self):
         from subscribers.alert_subscriber import _get_alert_type_key
@@ -679,11 +673,9 @@ class TestREVExitDoesNotCloseBBREV:
             bbrev_trade,
         ]
 
-        # BBREV uses same_source_family which groups all BBREV variants
         from constants.market import same_source_family
 
-        # Verify the family logic
-        assert same_source_family("BBREV_C60", "BBREV") is True
+        assert same_source_family("BBREV_C60", "BBREV_C60") is True
         assert same_source_family("BBREV_C60", "REV") is False
         assert same_source_family("BBREV_C60", "FVGREV") is False
 

@@ -170,7 +170,7 @@ class BBREVAlertTypeConfig(AlertTypeConfig):
     """Configuration for BBREV (BB %B crossover) alert type.
 
     Extends AlertTypeConfig with BBREV-specific entry filters:
-    - source: which pre-generated alert variant to use (BBREV, BBREV_F, BBREV_C60, etc.)
+    - source: which pre-generated alert variant to use (settled on BBREV_C60)
     - min_overextension: how far past the boundary %B must go before a crossover counts
     - min_penetration: how far through the boundary the crossover must penetrate
     - cooldown_minutes: minimum time between same-direction alerts
@@ -178,8 +178,7 @@ class BBREVAlertTypeConfig(AlertTypeConfig):
 
     source: str = Field(
         "BBREV_C60",
-        description="Alert source variant to replay. Must match a pre-generated set "
-        "(e.g. BBREV, BBREV_F, BBREV_C60, BBREV_F_C60).",
+        description="Alert source variant to replay.",
     )
     min_overextension: float = Field(
         0.05,

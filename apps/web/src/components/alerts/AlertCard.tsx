@@ -161,6 +161,16 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
   if (reason.startsWith('alert_type_disabled')) {
     return { text: 'Alert Type Disabled', color: 'text-slate-400' }
   }
+  if (reason.startsWith('bbrev_source_mismatch')) {
+    const match = reason.match(/profile uses (\S+)/)
+    return { text: match ? `Not ${match[1]}` : 'Source Mismatch', color: 'text-slate-400' }
+  }
+  if (reason.startsWith('unknown_alert_source')) {
+    return { text: 'Unknown Source', color: 'text-slate-400' }
+  }
+  if (reason.startsWith('exceeds_overnight_margin')) {
+    return { text: 'Overnight Margin Limit', color: 'text-amber-400' }
+  }
   if (reason === 'no_price_available') {
     return { text: 'No Price Available', color: 'text-zinc-400' }
   }
