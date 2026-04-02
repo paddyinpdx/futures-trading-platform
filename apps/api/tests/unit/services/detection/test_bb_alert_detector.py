@@ -152,10 +152,9 @@ class TestCrossoverDetection:
     async def test_bearish_crossover_generates_alert(self):
         """When prev %B > 1.0 and curr %B < 1.0, a bearish alert fires."""
         settings = _make_bbrev_settings()
-        detector, db_pool, pcs = _make_detector(profile_settings=settings)
+        detector, _, _ = _make_detector(profile_settings=settings)
 
         detector._candle_5m_closes["MNQ"] = deque([25000.0] * 20, maxlen=_MAX_5M_CANDLES)
-        # Seed prev %B from a prior candle
         detector._prev_pctb["MNQ"] = 1.2
 
         with patch.object(detector, "_compute_pctb", return_value=0.8):
@@ -177,7 +176,7 @@ class TestCrossoverDetection:
     async def test_bullish_crossover_generates_alert(self):
         """When prev %B < 0.0 and curr %B > 0.0, a bullish alert fires."""
         settings = _make_bbrev_settings()
-        detector, db_pool, pcs = _make_detector(profile_settings=settings)
+        detector, _, _ = _make_detector(profile_settings=settings)
 
         detector._candle_5m_closes["MNQ"] = deque([25000.0] * 20, maxlen=_MAX_5M_CANDLES)
         detector._prev_pctb["MNQ"] = -0.2
