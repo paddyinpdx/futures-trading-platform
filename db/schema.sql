@@ -2,15 +2,14 @@
 -- PostgreSQL database dump
 --
 
-\restrict Lqm4YjH37cbUxTQpjWJJ2csiJnGfmacdQzAPEyn0bETVN0x9Zp8btPRZ46Xs2dT
+\restrict 1BcoG9SoSzn08e9iaMjyFai4vHn7sIk5rWEHPe0qqcDfGAR0mN8PbF8mWDQRwBW
 
 -- Dumped from database version 16.13
--- Dumped by pg_dump version 17.6 (Homebrew)
+-- Dumped by pg_dump version 16.13
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -1808,5 +1807,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Lqm4YjH37cbUxTQpjWJJ2csiJnGfmacdQzAPEyn0bETVN0x9Zp8btPRZ46Xs2dT
+\unrestrict 1BcoG9SoSzn08e9iaMjyFai4vHn7sIk5rWEHPe0qqcDfGAR0mN8PbF8mWDQRwBW
 
