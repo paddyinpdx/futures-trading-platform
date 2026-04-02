@@ -17,8 +17,8 @@ from typing import TYPE_CHECKING, Callable, Optional
 from events import PriceUpdatedEvent
 from services.tts_preferences import tts_enabled
 from services.tts_service import announce
-from utils.logger import log_debug, log_error, log_info
-from utils.time import now_pt, today_pt
+from utils.logger import log_debug, log_error
+from utils.time import now_pt, trading_date_for
 
 if TYPE_CHECKING:
     import asyncpg
@@ -57,27 +57,25 @@ class LevelCrossSubscriber:
 
     def __init__(self, get_db_pool: Callable[[], Optional["asyncpg.Pool"]]) -> None:
         self._get_db_pool = get_db_pool
-        self._levels_cache: dict[str, dict[str, float]] = {}
-        self._cache_date: date | None = None
         self._last_1m_bucket: dict[str, int] = {}
         self._current_bar_price: dict[str, float] = {}
         self._last_bar_close: dict[str, float | None] = {}
         self._announced_crosses: dict[str, dict[str, datetime]] = {}
+        self._announced_date: date | None = None
+
+    def _check_session_reset(self) -> None:
+        """Reset cross cooldowns when the trading session changes."""
+        trading_date = trading_date_for(now_pt())
+        if self._announced_date != trading_date:
+            self._announced_crosses.clear()
+            self._announced_date = trading_date
 
     async def _load_levels(self, ticker: str) -> dict[str, float]:
-        """Load tracked levels for a ticker, cached per trading day.
+        """Load tracked levels for a ticker from the current trading session.
 
-        Date-scoped: today's levels + prior-day levels from previous trading day.
+        Queries fresh each bar close (~once/min) so new levels from KDL/VPL
+        alerts are picked up immediately.
         """
-        current_date = today_pt()
-        if self._cache_date != current_date:
-            self._levels_cache.clear()
-            self._announced_crosses.clear()
-            self._cache_date = current_date
-
-        if ticker in self._levels_cache:
-            return self._levels_cache[ticker]
-
         pool = self._get_db_pool()
         if not pool:
             return {}
@@ -86,19 +84,13 @@ class LevelCrossSubscriber:
             from repositories.levels import LevelRepository
 
             repo = LevelRepository(pool)
-            rows = await repo.get_current_levels(ticker, target_date=current_date)
+            rows = await repo.get_current_levels(ticker, target_date=self._announced_date)
             result: dict[str, float] = {}
             for row in rows:
                 if row["name"] in LEVEL_TTS_MAP:
                     result[row["name"]] = float(row["price"])
 
-            self._levels_cache[ticker] = result
             self._announced_crosses.setdefault(ticker, {})
-            if result:
-                log_info(
-                    f"Level cross tracker loaded {len(result)} levels for {ticker}: "
-                    f"{', '.join(f'{k}={v:.2f}' for k, v in result.items())}"
-                )
             return result
         except Exception as e:  # noqa: BLE001
             log_error(f"Failed to load levels for cross detection: {e}")
@@ -138,6 +130,7 @@ class LevelCrossSubscriber:
         if prev_close is None:
             return
 
+        self._check_session_reset()
         levels = await self._load_levels(ticker)
         if not levels:
             return
