@@ -300,15 +300,23 @@ class AlertQualifierSubscriber:
         # REV-family alerts that fail source/ticker or window checks still
         # flow through as exit_only so they can close opposing trades.
         rev_exit_only_reason: str | None = None
-        from constants.market import REV_FAMILY
+        from constants.market import REV_FAMILY, is_bbrev_source
 
         if alert_pair not in usable_pairs:
             # Distinguish "alert type disabled" from "actual ticker mismatch"
             known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
-            if event.source not in known_sources:
+            if event.source not in known_sources and not is_bbrev_source(event.source):
                 reason = f"unknown_alert_source: {event.source}"
             elif event.ticker != position_ticker:
                 reason = f"alert_ticker_mismatch: {event.ticker} (expected {position_ticker})"
+            elif is_bbrev_source(event.source):
+                bbrev_cfg = settings.qualification.alert_types.bbrev
+                if not bbrev_cfg.enabled:
+                    reason = f"alert_type_disabled: {event.source}"
+                else:
+                    reason = (
+                        f"bbrev_source_mismatch: {event.source} (profile uses {bbrev_cfg.source})"
+                    )
             else:
                 reason = f"alert_type_disabled: {event.source}"
 
