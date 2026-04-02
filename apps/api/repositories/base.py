@@ -4,15 +4,14 @@ Base Repository
 Provides common functionality for all repositories.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, List, Optional, Tuple, Union
-
-from constants.market import TIMEZONE_PT
 
 if TYPE_CHECKING:
     import asyncpg
 
 from utils.ticker import normalize_ticker as _normalize_ticker
+from utils.time import session_range_utc
 
 # Type alias for database connection (pool or single connection)
 DbConnection = Union["asyncpg.Pool[asyncpg.Record]", "asyncpg.Connection[asyncpg.Record]"]
@@ -78,17 +77,17 @@ class BaseRepository:
         start_date: Optional[date],
         end_date: Optional[date],
         param_idx: int = 1,
-        timezone: str = TIMEZONE_PT,
-    ) -> Tuple[List[str], List[date], int]:
+    ) -> Tuple[List[str], List[datetime], int]:
         """
-        Build WHERE conditions for date range filtering.
+        Build WHERE conditions for date range filtering using session boundaries.
+
+        Uses session_range_utc (3 PM PT to 3 PM PT) instead of calendar-day midnight boundaries.
 
         Args:
             column: Column name to filter on (e.g., 'created_at' or 'a.created_at')
-            start_date: Optional start date (inclusive)
-            end_date: Optional end date (inclusive)
+            start_date: Optional start date (inclusive, session start)
+            end_date: Optional end date (inclusive, session end)
             param_idx: Starting parameter index for query placeholders
-            timezone: Timezone for date conversion (default: PT)
 
         Returns:
             Tuple of (conditions list, params list, next param index)
@@ -100,17 +99,19 @@ class BaseRepository:
             where_conditions.extend(conditions)
             query_params.extend(params)
         """
-        conditions = []
-        params = []
+        conditions: list[str] = []
+        params: list[datetime] = []
 
         if start_date:
-            conditions.append(f"DATE({column} AT TIME ZONE '{timezone}') >= ${param_idx}")
-            params.append(start_date)
+            session_start, _ = session_range_utc(start_date)
+            conditions.append(f"{column} >= ${param_idx}")
+            params.append(session_start)
             param_idx += 1
 
         if end_date:
-            conditions.append(f"DATE({column} AT TIME ZONE '{timezone}') <= ${param_idx}")
-            params.append(end_date)
+            _, session_end = session_range_utc(end_date)
+            conditions.append(f"{column} < ${param_idx}")
+            params.append(session_end)
             param_idx += 1
 
         return conditions, params, param_idx

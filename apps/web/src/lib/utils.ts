@@ -25,8 +25,24 @@ export function formatPrice(value: number | null | undefined): string {
 }
 
 /** Convert snake_case to Title Case (e.g. "max_contracts_reached" → "Max Contracts Reached") */
+const ACRONYMS = new Set([
+  'rth',
+  'ema',
+  'vwap',
+  'fvg',
+  'fvgrev',
+  'hls',
+  'ma',
+  'mac',
+  'poc',
+  'tp',
+  'sma',
+])
+
 export function toTitleCase(s: string): string {
-  return s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+  return s.replace(/_/g, ' ').split(' ').map((w) => {
+    return ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)
+  }).join(' ')
 }
 
 export const LEVEL_DISPLAY_NAMES: Record<string, string> = {

@@ -9,6 +9,8 @@ from decimal import Decimal
 from typing import Any, List, Optional, Union, cast
 
 from domain.types import ZoneAtTimeRow, ZoneSummaryRow
+from utils.time import session_range_utc
+
 from .base import BaseRepository
 
 
@@ -39,7 +41,7 @@ class ZoneRepository(BaseRepository):
         where_conditions = ["ticker = $1", "replaced_by_backfill_id IS NULL"]
         if not include_invalidated:
             where_conditions.append("invalidated_at IS NULL")
-        params: list[Union[str, date]] = [ticker]
+        params: list[Union[str, date, datetime]] = [ticker]
         date_conditions, date_params, _ = self.build_date_range_conditions(
             "created_at", start_date, end_date, param_idx=2
         )
@@ -181,19 +183,21 @@ class ZoneRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
         count = await self.fetchval(
             """
             SELECT COUNT(*)
             FROM zones
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
+              AND created_at >= $2
+              AND created_at < $3
               AND invalidated_at IS NULL
               AND replaced_by_backfill_id IS NULL
             """,
             ticker,
-            start_date,
-            end_date,
+            session_start,
+            session_end,
         )
         return count or 0
 
@@ -216,6 +220,8 @@ class ZoneRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
         rows = await self.fetch(
             """
             SELECT
@@ -227,15 +233,14 @@ class ZoneRepository(BaseRepository):
                 'zones' as source
             FROM zones
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
-              AND (invalidated_at IS NULL
-                   OR DATE(invalidated_at AT TIME ZONE 'America/Los_Angeles') >= $3)
+              AND created_at < $2
+              AND (invalidated_at IS NULL OR invalidated_at >= $3)
               AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             """,
             ticker,
-            end_date,
-            start_date,
+            session_end,
+            session_start,
         )
         return cast(List[ZoneSummaryRow], rows)
 
@@ -393,6 +398,7 @@ class ZoneRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        _, session_end = session_range_utc(check_date)
         rows = await self.fetch(
             """
             SELECT
@@ -404,13 +410,12 @@ class ZoneRepository(BaseRepository):
                 'zones' as source
             FROM zones
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
-              AND (invalidated_at IS NULL
-                   OR DATE(invalidated_at AT TIME ZONE 'America/Los_Angeles') > $2)
+              AND created_at < $2
+              AND (invalidated_at IS NULL OR invalidated_at >= $2)
               AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             """,
             ticker,
-            check_date,
+            session_end,
         )
         return cast(List[ZoneSummaryRow], rows)

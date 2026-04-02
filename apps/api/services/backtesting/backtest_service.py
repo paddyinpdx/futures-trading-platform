@@ -631,8 +631,25 @@ async def _run_backtest_impl(
                         day_key = trading_date_for(opened_at).isoformat()
                         trades_by_date[day_key].append(t)
 
-                # Collect all day keys (union of trade days and disqual days)
-                all_day_keys = sorted(set(trades_by_date.keys()) | set(disqual_per_day.keys()))
+                # Carryover trades: closed in a session they weren't opened in.
+                # The CB counts these in realized P&L, so the daily summary must too.
+
+                carryover_by_date: dict[str, list[TradeRowWithContext]] = defaultdict(list)
+                for t in all_trades:
+                    opened_at = t.get("opened_at")
+                    closed_at = t.get("closed_at")
+                    if opened_at and closed_at:
+                        open_day = trading_date_for(opened_at).isoformat()
+                        close_day = trading_date_for(closed_at).isoformat()
+                        if close_day != open_day:
+                            carryover_by_date[close_day].append(t)
+
+                # Collect all day keys (union of trade days, carryover days, disqual days)
+                all_day_keys = sorted(
+                    set(trades_by_date.keys())
+                    | set(carryover_by_date.keys())
+                    | set(disqual_per_day.keys())
+                )
 
                 daily_results_list: list[dict[str, JsonValue]] = []
                 for day_str in all_day_keys:
@@ -689,6 +706,13 @@ async def _run_backtest_impl(
                             "daily_pnl_at_trigger": round(cb_pnl, 2),
                         }
 
+                    # Carryover: trades opened on a prior day that closed in this session
+                    carryover_trades = carryover_by_date.get(day_str, [])
+                    carryover_pnl = sum(_get_trade_pnl_dollars(t) for t in carryover_trades)
+                    carryover_points = sum(
+                        float(t.get("pnl_points") or 0) for t in carryover_trades
+                    )
+
                     day_result_dict = cast(
                         dict[str, JsonValue],
                         {
@@ -701,6 +725,10 @@ async def _run_backtest_impl(
                             "max_drawdown_points": day_dd.get("max_drawdown_points"),
                         },
                     )
+                    if carryover_trades:
+                        day_result_dict["carryover_count"] = len(carryover_trades)
+                        day_result_dict["carryover_pnl_dollars"] = round(carryover_pnl, 2)
+                        day_result_dict["carryover_pnl_points"] = round(carryover_points, 2)
                     if day_cb:
                         day_result_dict["circuit_breaker"] = cast(JsonValue, day_cb)
 

@@ -40,7 +40,7 @@ def source_icon(source: str | None) -> str:
     return ALERT_SOURCE_ICONS.get(source.upper(), "")
 
 
-_ACRONYMS = {"rth", "ema", "vwap", "fvg", "hls", "ma", "poc"}
+_ACRONYMS = {"rth", "ema", "vwap", "fvg", "fvgrev", "hls", "ma", "mac", "poc", "tp"}
 
 
 def _title_with_acronyms(text: str) -> str:
@@ -76,7 +76,7 @@ def exit_label(reason: str) -> str:
         if level == "remainder":
             return "Remainder TP"
         return f"TP: {_format_kl_tp_level(level)}"
-    return reason.replace("_", " ").title()
+    return _title_with_acronyms(reason)
 
 
 def pnl_icon(profitable: bool) -> str:

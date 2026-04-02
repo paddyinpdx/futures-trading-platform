@@ -343,13 +343,14 @@ def _build_trades_sheet(
             for col_idx in range(1, len(headers) + 1):
                 ws.cell(row=row_idx, column=col_idx).fill = _ANOMALY_FILL
 
-    _auto_column_width(ws, auto_filter=True)
+    _auto_column_width(ws, auto_filter=True, filter_columns=len(headers))
 
     if anomaly_report and anomaly_report.total_count > 0:
         ws.sheet_properties.tabColor = "C62828"
     ws.freeze_panes = "A2"
 
     tbl_col = 18  # column for stats/charts area (right of trade data + anomaly cols)
+    side_panel_start = 1
 
     # --- Headline Stats (yellow background, above charts) ---
     _ranking_bg = PatternFill(start_color="FFFFCC", end_color="FFFFCC", fill_type="solid")
@@ -369,7 +370,7 @@ def _build_trades_sheet(
             ("Profit Factor", _num(summary.get("profit_factor", 0)), None),
         ]
         for i, (label, value, fmt) in enumerate(stats_rows):
-            r = 1 + i
+            r = side_panel_start + i
             lbl_cell = ws.cell(row=r, column=stats_col, value=label)
             lbl_cell.font = bold
             lbl_cell.fill = _ranking_bg
@@ -389,7 +390,7 @@ def _build_trades_sheet(
                 val_cell.font = _DEFAULT_FONT
 
         # --- Trade Duration Breakdown (5m buckets, below stats) ---
-        dur_start_row = len(stats_rows) + 3
+        dur_start_row = side_panel_start + len(stats_rows) + 2
         dur_col = stats_col
 
         # Compute durations in minutes
@@ -448,6 +449,9 @@ def _build_trades_sheet(
         # --- Heatmap: P&L by Trade Open Hour × Source ---
         from collections import defaultdict
 
+        heat_col = stats_col
+        heat_sources: list[str] = []
+        heat_hours: list[str] = []
         hour_source_pnl: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
         for trade in trades:
             opened_at = trade.get("opened_at")
@@ -467,22 +471,27 @@ def _build_trades_sheet(
             if max_abs == 0:
                 max_abs = 1
 
-            heat_row = (dur_start_row + len(buckets) + 3) if durations else (len(stats_rows) + 4)
+            # Place heatmap to the right of duration table
+            heat_col = dur_col + len(dur_headers) + 1 if durations else stats_col
+            heat_row = dur_start_row
             title_cell = ws.cell(
-                row=heat_row, column=stats_col, value="P&L ($) by Trade Open Hour x Source"
+                row=heat_row, column=heat_col, value="P&L ($) by Trade Open Hour x Source"
             )
             title_cell.font = Font(size=_SZ, bold=True)
+            merge_end_col = get_column_letter(heat_col + min(len(heat_sources), 3))
+            ws.merge_cells(f"{get_column_letter(heat_col)}{heat_row}:{merge_end_col}{heat_row}")
             heat_row += 1
 
-            ws.cell(row=heat_row, column=stats_col, value="Hour").font = bold
+            ws.column_dimensions[get_column_letter(heat_col)].width = 10
+            ws.cell(row=heat_row, column=heat_col, value="Hour").font = bold
             for j, src in enumerate(heat_sources):
-                ws.cell(row=heat_row, column=stats_col + 1 + j, value=src).font = bold
+                ws.cell(row=heat_row, column=heat_col + 1 + j, value=src).font = bold
 
             for i, hour in enumerate(heat_hours):
-                ws.cell(row=heat_row + 1 + i, column=stats_col, value=hour).font = _DEFAULT_FONT
+                ws.cell(row=heat_row + 1 + i, column=heat_col, value=hour).font = _DEFAULT_FONT
                 for j, src in enumerate(heat_sources):
                     val = round(hour_source_pnl[hour].get(src, 0), 2)
-                    cell = ws.cell(row=heat_row + 1 + i, column=stats_col + 1 + j)
+                    cell = ws.cell(row=heat_row + 1 + i, column=heat_col + 1 + j)
                     if val == 0:
                         cell.value = "—"
                         cell.font = _DEFAULT_FONT
@@ -508,12 +517,22 @@ def _build_trades_sheet(
                             else Font(size=_SZ, color="C62828")
                         )
 
-        # Auto-width all stats + duration columns
-        max_rows = dur_start_row + len(buckets) + 1 if durations else len(stats_rows) + 1
-        for ci in range(stats_col, dur_col + len(dur_headers) if durations else stats_col + 2):
+        # Auto-width all stats + duration + heatmap columns
+        max_heat_col = (heat_col + 1 + len(heat_sources)) if hour_source_pnl else stats_col
+        max_side_col = max(
+            dur_col + len(dur_headers) if durations else stats_col + 2,
+            max_heat_col,
+        )
+        max_rows = dur_start_row + max(
+            len(buckets) + 1 if durations else 0,
+            len(heat_hours) + 2 if hour_source_pnl else 0,
+        )
+        for ci in range(stats_col, max_side_col):
+            if ci == heat_col:
+                continue
             cl = get_column_letter(ci)
             mx = 0
-            for r in range(1, max_rows + 1):
+            for r in range(side_panel_start, max_rows + 1):
                 cv = ws.cell(row=r, column=ci).value
                 if cv is not None:
                     mx = max(mx, len(str(cv)))
@@ -932,7 +951,7 @@ def _build_daily_sheet(
     # Run metadata at top-right (yellow background)
     if run:
         _ranking_bg = PatternFill(start_color="FFFFCC", end_color="FFFFCC", fill_type="solid")
-        meta_col = 17
+        meta_col = 19
         meta_rows: list[tuple[str, object]] = [
             ("Profile", run.get("profile_name", "")),
             ("Ticker", run.get("ticker", "")),
@@ -965,6 +984,8 @@ def _build_daily_sheet(
         "Win Rate",
         "Points",
         "P&L ($)",
+        "Carryover",
+        "Session P&L ($)",
         "Max DD (pts)",
         "Max DD ($)",
         "CB",
@@ -999,13 +1020,35 @@ def _build_daily_sheet(
         pnl_cell.number_format = _CURRENCY_FMT
         pnl_cell.font = _GREEN_FONT if pnl_val > 0 else _RED_FONT if pnl_val < 0 else _DEFAULT_FONT
 
+        # Carryover P&L (trades opened prior session, closed in this one)
+        carryover_pnl = round(_num(day.get("carryover_pnl_dollars", 0)), 2)
+        if carryover_pnl != 0:
+            co_cell = ws.cell(row=row_idx, column=10, value=carryover_pnl)
+            co_cell.number_format = _CURRENCY_FMT
+            co_cell.font = (
+                _GREEN_FONT
+                if carryover_pnl > 0
+                else _RED_FONT
+                if carryover_pnl < 0
+                else _DEFAULT_FONT
+            )
+
+        # Session P&L = trades opened this day + carryover
+        session_pnl = round(pnl_val + carryover_pnl, 2)
+        if carryover_pnl != 0:
+            sp_cell = ws.cell(row=row_idx, column=11, value=session_pnl)
+            sp_cell.number_format = _CURRENCY_FMT
+            sp_cell.font = (
+                _GREEN_FONT if session_pnl > 0 else _RED_FONT if session_pnl < 0 else _DEFAULT_FONT
+            )
+
         # Max drawdown
         dd_pts = day.get("max_drawdown_points")
         dd_dol = day.get("max_drawdown")
         dd_pts_val = round(_num(dd_pts), 1) if dd_pts is not None else None
         dd_pts_cell = ws.cell(
             row=row_idx,
-            column=10,
+            column=12,
             value=dd_pts_val if dd_pts_val is not None else "",
         )
         if dd_pts_val is not None and dd_pts_val < 0:
@@ -1014,7 +1057,7 @@ def _build_daily_sheet(
         dd_dol_val = round(_num(dd_dol), 2) if dd_dol is not None else None
         dd_cell = ws.cell(
             row=row_idx,
-            column=11,
+            column=13,
             value=dd_dol_val if dd_dol_val is not None else "",
         )
         if dd_dol_val is not None:
@@ -1027,7 +1070,7 @@ def _build_daily_sheet(
         if isinstance(cb, str):
             cb = json.loads(cb)
         if isinstance(cb, dict) and cb.get("triggered"):
-            ws.cell(row=row_idx, column=12, value="Yes")
+            ws.cell(row=row_idx, column=14, value="Yes")
             cb_time = cb.get("triggered_at", "")
             if cb_time:
                 from datetime import datetime as dt
@@ -1037,16 +1080,16 @@ def _build_daily_sheet(
                     cb_time = cb_dt.astimezone(pytz.timezone(TIMEZONE_PT)).strftime("%H:%M:%S")
                 except (ValueError, TypeError):
                     pass
-            ws.cell(row=row_idx, column=13, value=cb_time)
-            ws.cell(row=row_idx, column=14, value=cb.get("trades_closed", 0))
-            cb_pnl_cell = ws.cell(
-                row=row_idx,
-                column=15,
-                value=round(_num(cb.get("daily_pnl_at_trigger", 0)), 2),
-            )
+            ws.cell(row=row_idx, column=15, value=cb_time)
+            ws.cell(row=row_idx, column=16, value=cb.get("trades_closed", 0))
+            cb_pnl_val = round(_num(cb.get("daily_pnl_at_trigger", 0)), 2)
+            cb_pnl_cell = ws.cell(row=row_idx, column=17, value=cb_pnl_val)
             cb_pnl_cell.number_format = _CURRENCY_FMT
+            cb_pnl_cell.font = (
+                _GREEN_FONT if cb_pnl_val > 0 else _RED_FONT if cb_pnl_val < 0 else _DEFAULT_FONT
+            )
 
-    _auto_column_width(ws, auto_filter=True)
+    _auto_column_width(ws, auto_filter=True, filter_columns=len(headers))
     ws.freeze_panes = "A2"
 
     # --- Sorted ranking tables: P&L, Points, Win Rate — side by side ---
@@ -1069,7 +1112,7 @@ def _build_daily_sheet(
     if not days_data:
         return
 
-    base_col = 17  # first table starts here, each table is 2 cols + 1 gap
+    base_col = 22  # first table starts here, each table is 2 cols + 1 gap
 
     # --- Table 1: P&L ($) sorted best to worst ---
     col = base_col
@@ -1509,8 +1552,17 @@ def _build_data_availability_sheet(
     ws.freeze_panes = "A2"
 
 
-def _auto_column_width(ws: Worksheet, auto_filter: bool = False) -> None:
+def _auto_column_width(
+    ws: Worksheet, auto_filter: bool = False, filter_columns: int | None = None
+) -> None:
     """Auto-size columns based on content width, optionally add auto-filter.
+
+    Args:
+        ws: Worksheet to process.
+        auto_filter: Whether to add auto-filter.
+        filter_columns: Number of data table columns to restrict autofilter to.
+            When set, autofilter covers only columns A through this count,
+            preventing side-panel data from being hidden by filters.
 
     Also ensures all cells without an explicit font get the default size.
     """
@@ -1533,4 +1585,8 @@ def _auto_column_width(ws: Worksheet, auto_filter: bool = False) -> None:
                 )
         ws.column_dimensions[col_letter].width = min(int((max_length + 2) * 1.3), 52)
     if auto_filter and ws.dimensions:
-        ws.auto_filter.ref = ws.dimensions
+        if filter_columns:
+            last_col = get_column_letter(filter_columns)
+            ws.auto_filter.ref = f"A1:{last_col}{ws.max_row}"
+        else:
+            ws.auto_filter.ref = ws.dimensions

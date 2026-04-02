@@ -155,6 +155,7 @@ class AlertTypesSettings(BaseModel):
     - rev (REV, REVM): TradingView reversal alerts
     - mac (MAC): Moving Average Cross alerts (ON session trend-following)
     - fvgrev (FVGREV): FVG zone reversal alerts
+    - bbrev (BBREV): BB %B crossover reversal alerts (computed server-side)
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -167,6 +168,10 @@ class AlertTypesSettings(BaseModel):
     fvgrev: AlertTypeConfig = Field(
         default_factory=lambda: AlertTypeConfig(enabled=False),
         description="FVG zone reversal alerts (FVGREV)",
+    )
+    bbrev: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=False),
+        description="BB %B crossover reversal alerts (BBREV)",
     )
 
     @model_validator(mode="before")

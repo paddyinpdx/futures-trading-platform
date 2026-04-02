@@ -441,6 +441,39 @@ def compute_ema(
     return result
 
 
+def compute_bb_pctb(
+    closes: list[float], period: int = 20, num_std: float = 2.0
+) -> list[float | None]:
+    """
+    Compute Bollinger Band %B from close prices.
+
+    %B = (price - lower band) / (upper band - lower band)
+    Where bands = SMA +/- num_std * stddev over the period.
+
+    Returns:
+        List of same length as closes. First (period-1) values are None.
+    """
+    import math
+
+    if not closes or period <= 0 or len(closes) < period:
+        return [None] * len(closes) if closes else []
+
+    result: list[float | None] = [None] * len(closes)
+
+    for i in range(period - 1, len(closes)):
+        window = closes[i - period + 1 : i + 1]
+        sma = sum(window) / period
+        variance = sum((x - sma) ** 2 for x in window) / (period - 1)
+        std = math.sqrt(variance)
+        band_width = 2 * num_std * std
+        if band_width > 0:
+            result[i] = (closes[i] - (sma - num_std * std)) / band_width
+        else:
+            result[i] = 0.5
+
+    return result
+
+
 def compute_sma(closes: list[float], period: int) -> list[float | None]:
     """
     Compute Simple Moving Average from a list of close prices.

@@ -544,7 +544,10 @@ class AlertQualifierSubscriber:
                             all_tps_hit = False
                             if isinstance(exit_settings, dict):
                                 targets = exit_settings.get("targets", [])
-                                if targets and isinstance(targets, list):
+                                if not targets:
+                                    # No TPs (e.g., MAC SMA-only) — treat as all hit
+                                    all_tps_hit = True
+                                elif isinstance(targets, list):
                                     all_tps_hit = all(
                                         t.get("status") == "filled"
                                         for t in targets
@@ -1062,6 +1065,7 @@ class AlertQualifierSubscriber:
                     "top": float(z["top"]),
                     "bottom": float(z["bottom"]),
                     "created_at": z.get("timestamp"),
+                    "tvid": z.get("tvid"),
                 }
                 for z in zones
             ]
@@ -1483,8 +1487,13 @@ class TradeOpeningSubscriber:
                         if mac_es and mac_es.stop_loss and mac_es.stop_loss.initial
                         else _MAC_DEFAULT_STOP
                     )
+                    stop_tighter = (
+                        mac_es.stop_loss.tighter
+                        if mac_es and mac_es.stop_loss and mac_es.stop_loss.tighter
+                        else None
+                    )
                     effective_exit_settings = ExitSettings(
-                        stop_loss=StopLossSettings(initial=stop_initial),
+                        stop_loss=StopLossSettings(initial=stop_initial, tighter=stop_tighter),
                     )
 
                     sma_cfg = (
@@ -1524,8 +1533,18 @@ class TradeOpeningSubscriber:
                                     minutes=_MAC_RETRACE_EXPIRY_BARS * 5
                                 )
 
+                                from domain.types import (
+                                    StopLossSettingsDict,
+                                    TighterStopSettingsDict,
+                                )
+
+                                mac_sl: StopLossSettingsDict = {"initial": stop_initial}
+                                if stop_tighter:
+                                    mac_sl["tighter"] = cast(
+                                        TighterStopSettingsDict, stop_tighter.model_dump()
+                                    )
                                 mac_exit_dict: ExitSettingsDict = {
-                                    "stop_loss": {"initial": stop_initial},
+                                    "stop_loss": mac_sl,
                                     "targets": [],
                                     "sma_exit": sma_cfg.model_dump(),
                                 }
@@ -1560,6 +1579,18 @@ class TradeOpeningSubscriber:
                                     reason="mac_entry_retrace",
                                     trade=pending,
                                 )
+
+            # BBREV trades: stop loss only, no TPs. Exit via BB %B opposite boundary.
+            if event.source == "BBREV":
+                from schemas.trading_profiles import StopLossSettings
+
+                _BBREV_DEFAULT_STOP = 60.0
+                effective_exit_settings = ExitSettings(
+                    stop_loss=StopLossSettings(initial=_BBREV_DEFAULT_STOP),
+                )
+                mac_exit_override = {
+                    "targets": [],
+                }
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,

@@ -676,6 +676,7 @@ ALERT_TYPE_TO_SOURCES = {
     "rev": ["REV", "REVM"],  # REVM = manually submitted REV
     "mac": ["MAC"],
     "fvgrev": ["FVGREV"],
+    "bbrev": ["BBREV"],
 }
 
 # Progress callback type: (message: str, percent_complete: int) -> None

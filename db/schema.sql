@@ -2,14 +2,15 @@
 -- PostgreSQL database dump
 --
 
-\restrict hx7G9PMVqRu01ZMciMgPyNLq5f8b7zVy7a64xFfHqEvO2kmyywl9R4smu9zGtXr
+\restrict Lqm4YjH37cbUxTQpjWJJ2csiJnGfmacdQzAPEyn0bETVN0x9Zp8btPRZ46Xs2dT
 
 -- Dumped from database version 16.13
--- Dumped by pg_dump version 16.13
+-- Dumped by pg_dump version 17.6 (Homebrew)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -295,6 +296,34 @@ CREATE TABLE public.gaps (
 
 
 ALTER TABLE public.gaps OWNER TO keryx;
+
+--
+-- Name: indicator_values; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.indicator_values (
+    ticker text NOT NULL,
+    indicator text NOT NULL,
+    ts timestamp with time zone NOT NULL,
+    value numeric(10,4) NOT NULL
+);
+
+
+ALTER TABLE public.indicator_values OWNER TO keryx;
+
+--
+-- Name: TABLE indicator_values; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.indicator_values IS 'Precomputed indicator values (BB %B, SMA, etc.) for fast backtest lookups';
+
+
+--
+-- Name: COLUMN indicator_values.indicator; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.indicator_values.indicator IS 'Indicator key encoding config, e.g. bb_pctb_5m_20_2 = BB %B on 5m candles, period 20, 2 stddev';
+
 
 --
 -- Name: level_alerts; Type: TABLE; Schema: public; Owner: keryx
@@ -1162,6 +1191,14 @@ ALTER TABLE ONLY public.gaps
 
 
 --
+-- Name: indicator_values indicator_values_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.indicator_values
+    ADD CONSTRAINT indicator_values_pkey PRIMARY KEY (ticker, indicator, ts);
+
+
+--
 -- Name: level_alerts level_alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1333,6 +1370,13 @@ CREATE INDEX idx_gaps_replaced ON public.gaps USING btree (replaced_by_backfill_
 --
 
 CREATE INDEX idx_gaps_ticker_time ON public.gaps USING btree (ticker, created_at DESC);
+
+
+--
+-- Name: idx_indicator_values_lookup; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_indicator_values_lookup ON public.indicator_values USING btree (ticker, indicator, ts DESC);
 
 
 --
@@ -1764,5 +1808,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict hx7G9PMVqRu01ZMciMgPyNLq5f8b7zVy7a64xFfHqEvO2kmyywl9R4smu9zGtXr
+\unrestrict Lqm4YjH37cbUxTQpjWJJ2csiJnGfmacdQzAPEyn0bETVN0x9Zp8btPRZ46Xs2dT
 

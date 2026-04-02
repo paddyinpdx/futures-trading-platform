@@ -17,6 +17,7 @@ from domain.types import (
     LevelSummaryRow,
 )
 from utils.instruments import get_most_recent_trading_day
+from utils.time import session_range_utc
 
 from .base import BaseRepository
 
@@ -104,7 +105,16 @@ class LevelRepository(BaseRepository):
                 ticker, target_date - timedelta(days=1), include_extended=True
             )
             prior_day_level_names = list(PRIOR_DAY_LEVELS)
-            params: list[object] = [ticker, target_date, prev_trading_day, prior_day_level_names]
+            session_start, session_end = session_range_utc(target_date)
+            prev_session_start, prev_session_end = session_range_utc(prev_trading_day)
+            params: list[object] = [
+                ticker,
+                session_start,
+                session_end,
+                prev_session_start,
+                prev_session_end,
+                prior_day_level_names,
+            ]
             if before:
                 params.append(before)
                 before_clause = f"AND created_at < ${len(params)}"
@@ -121,8 +131,8 @@ class LevelRepository(BaseRepository):
                 WHERE ticker = $1
                   AND replaced_by_backfill_id IS NULL
                   AND (
-                    DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
-                    OR (DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $3 AND name = ANY($4))
+                    (created_at >= $2 AND created_at < $3)
+                    OR (created_at >= $4 AND created_at < $5 AND name = ANY($6))
                   )
                   {before_clause}
                 ORDER BY name, created_at DESC
@@ -436,20 +446,22 @@ class LevelRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
         count = await self.fetchval(
             """
             SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
             FROM levels
             WHERE ticker = $1
               AND name = $2
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+              AND created_at >= $3
+              AND created_at < $4
               AND replaced_by_backfill_id IS NULL
             """,
             ticker,
             level_name,
-            start_date,
-            end_date,
+            session_start,
+            session_end,
         )
         return count or 0
 
@@ -475,32 +487,35 @@ class LevelRepository(BaseRepository):
 
         ticker = self.normalize_ticker(ticker)
 
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
         rows = await self.fetch(
             """
             SELECT name, COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles')) as day_count
             FROM levels
             WHERE ticker = $1
               AND name = ANY($2)
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+              AND created_at >= $3
+              AND created_at < $4
               AND replaced_by_backfill_id IS NULL
             GROUP BY name
             """,
             ticker,
             level_names,
-            start_date,
-            end_date,
+            session_start,
+            session_end,
         )
         return {row["name"]: row["day_count"] for row in rows}
 
     async def get_level_time_series(
         self, ticker: str, names: list[str], target_date: date
     ) -> list[dict[str, object]]:
-        """Get all data points for specific level names on a date (PT timezone)."""
+        """Get all data points for specific level names on a date (session boundaries)."""
         if not names:
             return []
         ticker = self.normalize_ticker(ticker)
-        placeholders = ", ".join(f"${i + 3}" for i in range(len(names)))
+        session_start, session_end = session_range_utc(target_date)
+        placeholders = ", ".join(f"${i + 4}" for i in range(len(names)))
         query = f"""
             SELECT
                 name,
@@ -508,12 +523,12 @@ class LevelRepository(BaseRepository):
                 created_at AT TIME ZONE 'America/Los_Angeles' as time
             FROM levels
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND created_at >= $2 AND created_at < $3
               AND name IN ({placeholders})
               AND replaced_by_backfill_id IS NULL
             ORDER BY name, created_at
         """
-        return await self.fetch(query, ticker, target_date, *names)
+        return await self.fetch(query, ticker, session_start, session_end, *names)
 
     async def get_levels_for_date(
         self, ticker: str, check_date: date
@@ -538,6 +553,8 @@ class LevelRepository(BaseRepository):
             ticker, check_date - timedelta(days=1), include_extended=True
         )
         prior_day_level_names = list(PRIOR_DAY_LEVELS)
+        session_start, session_end = session_range_utc(check_date)
+        prev_session_start, prev_session_end = session_range_utc(prev_trading_day)
 
         rows = await self.fetch(
             """
@@ -546,17 +563,19 @@ class LevelRepository(BaseRepository):
             WHERE ticker = $1
               AND replaced_by_backfill_id IS NULL
               AND (
-                DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+                (created_at >= $2 AND created_at < $3)
                 OR (
-                  DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $3
-                  AND name = ANY($4)
+                  created_at >= $4 AND created_at < $5
+                  AND name = ANY($6)
                 )
               )
             ORDER BY name, created_at DESC
             """,
             ticker,
-            check_date,
-            prev_trading_day,
+            session_start,
+            session_end,
+            prev_session_start,
+            prev_session_end,
             prior_day_level_names,
         )
 
@@ -577,15 +596,17 @@ class LevelRepository(BaseRepository):
 
         Returns (on_high, on_low) or (None, None) if not available.
         """
+        session_start, session_end = session_range_utc(trading_date)
         rows = await self.fetch(
             """
             SELECT name, price FROM levels
             WHERE ticker = $1 AND name IN ('on_high', 'on_low')
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') = $2
+              AND created_at >= $2 AND created_at < $3
               AND replaced_by_backfill_id IS NULL
             """,
             ticker,
-            trading_date,
+            session_start,
+            session_end,
         )
         high = low = None
         for r in rows:

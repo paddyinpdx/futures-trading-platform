@@ -111,10 +111,10 @@ class TestGetTodayGap:
         """Should return None when no gap created today."""
         repo = GapRepository(db)
 
-        # Insert gap from yesterday
+        # Insert gap from 2 days ago (outside current session boundary)
         await db.execute("""
             INSERT INTO gaps (ticker, distance, direction, fill_price, created_at)
-            VALUES ('SPX', 5.0, 'up', 6000.00, NOW() - INTERVAL '1 day')
+            VALUES ('SPX', 5.0, 'up', 6000.00, NOW() - INTERVAL '2 days')
         """)
 
         gap = await repo.get_today_gap("SPX")

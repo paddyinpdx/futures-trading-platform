@@ -170,6 +170,9 @@ class TimeContext:
     price_volumes: list[Optional[int]] = field(default_factory=list)
     warmup_price_volumes: list[Optional[int]] = field(default_factory=list)
 
+    # Precomputed indicator series from indicator_values table
+    bb_pctb: list[tuple[datetime, float]] = field(default_factory=list)
+
     # Lazily computed indicator cache: key = "5m8EMA" or "1m50SMA", value = [(bar_time, value)]
     _computed_emas: dict[str, list[tuple[datetime, float]]] = field(
         default_factory=dict, repr=False
@@ -458,6 +461,8 @@ class TimeContext:
                 )
                 if zone.get("tv_alert_message"):
                     azd["tv_alert_message"] = zone["tv_alert_message"]
+                if zone.get("tvid"):
+                    azd["tvid"] = zone["tvid"]
                 active.append(azd)
         return active
 
@@ -493,6 +498,8 @@ class TimeContext:
                 )
                 if zone.get("tv_alert_message"):
                     azd["tv_alert_message"] = zone["tv_alert_message"]
+                if zone.get("tvid"):
+                    azd["tvid"] = zone["tvid"]
                 active.append(azd)
         return active
 
@@ -1240,7 +1247,8 @@ async def load_time_context(
             bottom_price as bottom,
             created_at,
             invalidated_at,
-            tv_alert_message
+            tv_alert_message,
+            tvid
         FROM zones
         WHERE ticker = $1
           AND created_at < $2
@@ -1261,8 +1269,27 @@ async def load_time_context(
             created_at=row["created_at"],
             invalidated_at=row["invalidated_at"],
             tv_alert_message=row["tv_alert_message"],
+            tvid=row["tvid"],
         )
         for row in zones_raw
+    ]
+
+    # Load precomputed BB %B from indicator_values (with warmup from prior day)
+    bb_pctb_start, bb_pctb_end = date_to_utc_range(backtest_date, tz)
+    bb_pctb_warmup = bb_pctb_start - timedelta(hours=24)
+    bb_pctb_rows = await db_pool.fetch(
+        """
+        SELECT ts, value FROM indicator_values
+        WHERE ticker = $1 AND indicator = 'bb_pctb_5m_20_2'
+          AND ts >= $2 AND ts < $3
+        ORDER BY ts
+        """,
+        ticker,
+        bb_pctb_warmup,
+        bb_pctb_end,
+    )
+    bb_pctb: list[tuple[datetime, float]] = [
+        (row["ts"], float(row["value"])) for row in bb_pctb_rows
     ]
 
     context = TimeContext(
@@ -1275,6 +1302,7 @@ async def load_time_context(
         daily_closes=daily_closes,
         price_volumes=price_volumes,
         warmup_price_volumes=warmup_price_volumes,
+        bb_pctb=bb_pctb,
     )
 
     # Cache for future use

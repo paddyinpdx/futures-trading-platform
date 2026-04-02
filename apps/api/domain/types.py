@@ -1412,6 +1412,7 @@ class FVGZoneDict(TypedDict, total=False):
     filled: bool
     timestamp: datetime  # Alternative to created_at
     created_at: datetime
+    tvid: Optional[str]
 
 
 class GapMetadataDict(TypedDict, total=False):
@@ -1713,6 +1714,7 @@ class TimeContextZoneDict(TypedDict):
     created_at: datetime
     invalidated_at: Optional[datetime]
     tv_alert_message: Optional[str]
+    tvid: NotRequired[Optional[str]]
 
 
 class ActiveZoneDict(TypedDict):
@@ -1723,6 +1725,7 @@ class ActiveZoneDict(TypedDict):
     bottom: float
     created_at: datetime
     tv_alert_message: NotRequired[Optional[str]]
+    tvid: NotRequired[Optional[str]]
 
 
 class ZoneLikeDict(TypedDict, total=False):

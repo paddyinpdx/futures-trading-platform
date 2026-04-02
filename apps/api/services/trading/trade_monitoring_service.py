@@ -72,7 +72,7 @@ class TradeMonitoringService:
         self.repos = Repositories(db_pool)
         self._trade_logger = TradeLogger(self.repos)
 
-        self._ema_cache: dict[object, tuple[float, datetime]] = {}
+        self._ema_cache: dict[object, tuple[float | list[float], datetime]] = {}
 
         self.market_close = self._parse_time(system_config.market_close)
         close_parts = system_config.market_close.split(":")
@@ -261,6 +261,14 @@ class TradeMonitoringService:
                     result.exits.append(sma_exit)
                     continue
 
+            if trade.get("alert_source") == "BBREV":
+                bb_exit = await self._check_bb_pctb_exit(
+                    trade, current_price, current_timestamp, time_context
+                )
+                if bb_exit:
+                    result.exits.append(bb_exit)
+                    continue
+
             if evaluation.tighter_stop:
                 result.tighter_stop_triggers.append(evaluation.tighter_stop)
                 await self._log_tighter_stop(evaluation, trade, current_timestamp)
@@ -434,35 +442,80 @@ class TradeMonitoringService:
 
         return None
 
-    async def _get_sma_level(
+    async def _check_bb_pctb_exit(
+        self,
+        trade: "TradeRow",
+        current_price: float,
+        current_time: datetime,
+        time_context: Optional[TimeContext] = None,
+    ) -> Optional[TradeExitDecision]:
+        """Check if an FVGREV trade should exit based on BB %B crossover.
+
+        Computes 5m BB(20,2) %B. Exits when:
+        - Long trade: %B crosses down through 1.0 (overextension reversal against trade)
+        - Short trade: %B crosses up through 0.0 (overextension reversal against trade)
+        """
+        ticker = trade.get("ticker", "")
+        pctb_values = await self._get_bb_pctb(ticker, time_context)
+        if pctb_values is None or len(pctb_values) < 2:
+            return None
+
+        current_pctb = pctb_values[-1]
+        prev_pctb = pctb_values[-2]
+        if current_pctb is None or prev_pctb is None:
+            return None
+
+        direction = trade.get("direction", "long")
+        triggered = False
+        # Exit long: %B was >= 1.05 (overextended against trade), now <= 0.98
+        if direction == "long" and prev_pctb >= 1.05 and current_pctb <= 0.98:
+            triggered = True
+        # Exit short: %B was <= -0.05 (overextended against trade), now >= 0.02
+        elif direction == "short" and prev_pctb <= -0.05 and current_pctb >= 0.02:
+            triggered = True
+
+        if not triggered:
+            return None
+
+        log_info(
+            f"BB %B exit: {direction} FVGREV, %B crossed "
+            f"{'down through 1.0' if direction == 'long' else 'up through 0.0'} "
+            f"(prev={prev_pctb:.3f}, curr={current_pctb:.3f})"
+        )
+        return TradeExitDecision(
+            trade_id=trade["id"],
+            trade=trade,
+            reason="tp:bb_pctb_exit",
+            exit_underlying=Decimal(str(current_price)),
+        )
+
+    async def _get_candle_closes(
         self,
         ticker: str,
         timeframe: str,
-        period: int,
+        min_candles: int,
         time_context: Optional[TimeContext] = None,
-    ) -> Optional[float]:
-        """Compute SMA from price data (1m candles).
+        warmup_days: int = 7,
+    ) -> Optional[list[float]]:
+        """Get close prices from candles, with caching. Shared by all indicator methods.
 
-        Computes SMA from price data using cached candle infrastructure.
+        Returns:
+            List of close prices (chronological), or None if insufficient data.
         """
         from datetime import timedelta
 
-        from utils.indicators import build_candles_from_ticks, compute_sma, parse_timeframe_minutes
+        from utils.indicators import build_candles_from_ticks, parse_timeframe_minutes
 
         interval_minutes = parse_timeframe_minutes(timeframe)
-        cache_key = (ticker, timeframe, period, "sma")
+        cache_key = (ticker, timeframe, min_candles, "closes")
 
-        # Backtest mode: compute from prices up to current_time only
         if time_context and time_context.prices and time_context.current_time:
-            # Cache on candle boundary — SMA only changes when a new candle closes
             candle_boundary = time_context.current_time.replace(second=0, microsecond=0)
             bt_cache_key = (*cache_key, candle_boundary)
             if bt_cache_key in self._ema_cache:
-                return self._ema_cache[bt_cache_key][0]
+                cached = self._ema_cache[bt_cache_key][0]
+                return cached if isinstance(cached, list) else None
 
-            # Use conviction_prices (yesterday+today raw ticks) for 1m SMA —
-            # time_context.prices only has today, which is insufficient for
-            # 200-period SMA on multi-day trades (day 2+ would return None).
             cutoff = time_context.current_time
             source_prices = (
                 time_context.conviction_prices
@@ -471,31 +524,27 @@ class TradeMonitoringService:
             )
             prices = [(ts, p) for ts, p in source_prices if ts <= cutoff]
             candles = build_candles_from_ticks(prices, interval_minutes)
-            if len(candles) < period:
+            if len(candles) < min_candles:
                 return None
-            closes = [c[1] for c in candles]  # (time, close)
-            sma_values = compute_sma(closes, period)
-            for val in reversed(sma_values):
-                if val is not None:
-                    self._ema_cache[bt_cache_key] = (val, datetime.now(self.tz))
-                    return val
-            return None
+            closes = [c[1] for c in candles]
+            self._ema_cache[bt_cache_key] = (closes, datetime.now(self.tz))
+            return closes
 
-        # Live mode: check cache first
+        # Live mode: check cache
         if cache_key in self._ema_cache:
             cached_val, cached_time = self._ema_cache[cache_key]
-            cache_ttl = timedelta(seconds=interval_minutes * 60)
             now = datetime.now(self.tz)
-            if now - cached_time < cache_ttl:
-                return cached_val
+            if now - cached_time < timedelta(minutes=interval_minutes):
+                return cached_val if isinstance(cached_val, list) else None
 
-        # Live mode: compute from continuous-frame prices (offset-adjusted)
         from services.price_fetch_service import get_price_fetch_service
 
         pfs = get_price_fetch_service()
         today = datetime.now(self.tz).date()
         if pfs:
-            all_ticks = await pfs.get_continuous_prices(ticker, today, str(self.tz), warmup_days=7)
+            all_ticks = await pfs.get_continuous_prices(
+                ticker, today, str(self.tz), warmup_days=warmup_days
+            )
         else:
             all_ticks = []
 
@@ -503,18 +552,61 @@ class TradeMonitoringService:
             return None
 
         candles = build_candles_from_ticks(all_ticks, interval_minutes)
-        if len(candles) < period:
+        if len(candles) < min_candles:
             return None
 
         closes = [c for _, c in candles]
+        self._ema_cache[cache_key] = (closes, datetime.now(self.tz))
+        return closes
+
+    async def _get_sma_level(
+        self,
+        ticker: str,
+        timeframe: str,
+        period: int,
+        time_context: Optional[TimeContext] = None,
+    ) -> Optional[float]:
+        """Compute SMA from price data."""
+        from utils.indicators import compute_sma
+
+        closes = await self._get_candle_closes(
+            ticker, timeframe, period, time_context, warmup_days=7
+        )
+        if not closes:
+            return None
+
         sma_values = compute_sma(closes, period)
         for val in reversed(sma_values):
             if val is not None:
-                ttl = timedelta(minutes=interval_minutes)
-                self._ema_cache[cache_key] = (val, datetime.now(self.tz) + ttl)
                 return val
-
         return None
+
+    async def _get_bb_pctb(
+        self,
+        ticker: str,
+        time_context: Optional[TimeContext] = None,
+        period: int = 20,
+    ) -> Optional[list[float | None]]:
+        """Get BB %B values. Uses preloaded TimeContext data or computes from prices."""
+        # Backtest mode: read from preloaded indicator series on TimeContext
+        if time_context and time_context.current_time:
+            bb_series = getattr(time_context, "bb_pctb", None)
+            if bb_series:
+                from bisect import bisect_right
+
+                cutoff_idx = bisect_right([ts for ts, _ in bb_series], time_context.current_time)
+                if cutoff_idx >= 2:
+                    return [v for _, v in bb_series[:cutoff_idx]]
+                return None
+
+        # Live mode: compute from price data
+        from utils.indicators import compute_bb_pctb
+
+        closes = await self._get_candle_closes(ticker, "5m", period, time_context, warmup_days=2)
+        if not closes:
+            return None
+
+        return compute_bb_pctb(closes, period)
 
     def _parse_time(self, time_str: str) -> time:
         """Parse time string (HH:MM) to time object."""

@@ -4,11 +4,12 @@ Gap Repository
 Handles all database operations for gaps (Opening Gap tracking).
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Optional, cast
 from uuid import UUID
 
 from domain.types import GapRow
+from utils.time import session_range_utc, today_pt
 
 from .base import BaseRepository
 
@@ -57,6 +58,7 @@ class GapRepository(BaseRepository):
         """
         ticker = self.normalize_ticker(ticker)
 
+        session_start, session_end = session_range_utc(today_pt())
         query = """
             SELECT
                 id,
@@ -68,13 +70,14 @@ class GapRepository(BaseRepository):
                 filled_at
             FROM gaps
             WHERE ticker = $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') =
-                  DATE(NOW() AT TIME ZONE 'America/Los_Angeles')
+              AND created_at >= $2 AND created_at < $3
               AND replaced_by_backfill_id IS NULL
             ORDER BY created_at DESC
             LIMIT 1
         """
-        return cast(Optional[GapRow], await self.fetchrow(query, ticker))
+        return cast(
+            Optional[GapRow], await self.fetchrow(query, ticker, session_start, session_end)
+        )
 
     async def get_history(
         self,
@@ -99,7 +102,7 @@ class GapRepository(BaseRepository):
         ticker = self.normalize_ticker(ticker)
 
         where_conditions = ["ticker = $1", "replaced_by_backfill_id IS NULL"]
-        params: list[str | date] = [ticker]
+        params: list[str | date | datetime] = [ticker]
         date_conditions, date_params, _ = self.build_date_range_conditions(
             "created_at", start_date, end_date, param_idx=2
         )

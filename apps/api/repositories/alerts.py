@@ -30,6 +30,7 @@ from domain.types import (
     TradeAlertWithQualification,
 )
 from utils.logger import log_debug, log_info
+from utils.time import session_range_utc
 
 from .base import BaseRepository
 
@@ -113,7 +114,7 @@ class AlertRepository(BaseRepository):
         Returns:
             List of trade alert dicts with confidence info
         """
-        params: list[date | int | list[str] | UUID] = []
+        params: list[date | datetime | int | list[str] | UUID] = []
         param_idx = 1
 
         # Reserve $1 for backtest_run_id if provided
@@ -302,7 +303,7 @@ class AlertRepository(BaseRepository):
         date_conditions, date_params, param_idx = self.build_date_range_conditions(
             "a.created_at", start_date, end_date, param_idx=1
         )
-        params: list[date | int] = list(date_params)
+        params: list[datetime | int] = list(date_params)
         where_clause = f"WHERE {' AND '.join(date_conditions)}" if date_conditions else ""
 
         query = f"""
@@ -1508,19 +1509,22 @@ class AlertRepository(BaseRepository):
             for source, ticker in ticker_source_pairs
         )
 
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
+
         query = f"""
             SELECT
                 DATE(created_at AT TIME ZONE 'America/Los_Angeles') as alert_date,
                 MIN(created_at AT TIME ZONE 'America/Los_Angeles') as first_alert_time
             FROM trade_alerts
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+            WHERE created_at >= $1
+              AND created_at < $2
               AND replaced_by_backfill_id IS NULL
               AND ({pair_conditions})
             GROUP BY DATE(created_at AT TIME ZONE 'America/Los_Angeles')
         """
 
-        rows = await self.fetch(query, start_date, end_date)
+        rows = await self.fetch(query, session_start, session_end)
 
         result: dict[date, time] = {}
         for row in rows:
@@ -1550,6 +1554,8 @@ class AlertRepository(BaseRepository):
         Returns:
             Number of distinct days with alerts
         """
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
         if source:
             count = await self.fetchval(
                 """
@@ -1557,15 +1563,15 @@ class AlertRepository(BaseRepository):
                 FROM trade_alerts
                 WHERE ticker = $1
                   AND source = $2
-                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $3
-                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $4
+                  AND created_at >= $3
+                  AND created_at < $4
                   AND direction IS NOT NULL
                   AND replaced_by_backfill_id IS NULL
                 """,
                 ticker,
                 source,
-                start_date,
-                end_date,
+                session_start,
+                session_end,
             )
         else:
             count = await self.fetchval(
@@ -1573,14 +1579,14 @@ class AlertRepository(BaseRepository):
                 SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
                 FROM trade_alerts
                 WHERE ticker = $1
-                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $2
-                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $3
+                  AND created_at >= $2
+                  AND created_at < $3
                   AND direction IS NOT NULL
                   AND replaced_by_backfill_id IS NULL
                 """,
                 ticker,
-                start_date,
-                end_date,
+                session_start,
+                session_end,
             )
         return count or 0
 
@@ -1599,21 +1605,23 @@ class AlertRepository(BaseRepository):
         Returns:
             List of dicts with ticker, source, count
         """
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
         return cast(
             list[TradeAlertGroupedRow],
             await self.fetch(
                 """
                 SELECT ticker, source, COUNT(*) as count
                 FROM trade_alerts
-                WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
-                  AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+                WHERE created_at >= $1
+                  AND created_at < $2
                   AND direction IS NOT NULL
                   AND replaced_by_backfill_id IS NULL
                 GROUP BY ticker, source
                 ORDER BY ticker, source
                 """,
-                start_date,
-                end_date,
+                session_start,
+                session_end,
             ),
         )
 
@@ -1641,17 +1649,19 @@ class AlertRepository(BaseRepository):
             f"(source = '{src}' AND ticker = '{tkr}')" for src, tkr in usable_pairs
         )
 
+        session_start, _ = session_range_utc(start_date)
+        _, session_end = session_range_utc(end_date)
         count = await self.fetchval(
             f"""
             SELECT COUNT(DISTINCT DATE(created_at AT TIME ZONE 'America/Los_Angeles'))
             FROM trade_alerts
-            WHERE DATE(created_at AT TIME ZONE 'America/Los_Angeles') >= $1
-              AND DATE(created_at AT TIME ZONE 'America/Los_Angeles') <= $2
+            WHERE created_at >= $1
+              AND created_at < $2
               AND direction IS NOT NULL
               AND replaced_by_backfill_id IS NULL
               AND ({pair_conditions})
             """,
-            start_date,
-            end_date,
+            session_start,
+            session_end,
         )
         return count or 0

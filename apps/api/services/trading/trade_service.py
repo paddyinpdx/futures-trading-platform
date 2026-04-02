@@ -2200,13 +2200,21 @@ class TradeService:
         # Close opposite direction trades before opening new one.
         alert_source = alert.get("source", "")
         # Source-aware: only close trades from the same "family" as the new trade.
-        # MAC trades only close other MAC trades; REV/REVM/FVGREV only close each other.
-        from constants.market import REVERSAL_SOURCES
+        # MAC trades only close other MAC trades; REV/REVM close REVERSAL_SOURCES;
+        # FVGREV only closes REV-family (not other FVGREV).
+        from constants.market import REV_FAMILY, REVERSAL_SOURCES
 
         _MAC_SOURCES = frozenset({"MAC"})
+        _BBREV_SOURCES = frozenset({"BBREV"})
         if alert_source == "MAC":
             create_source_filter: frozenset[str] | None = _MAC_SOURCES
             create_reason = "mac_direction_change"
+        elif alert_source == "BBREV":
+            create_source_filter = _BBREV_SOURCES
+            create_reason = "bbrev_direction_change"
+        elif alert_source == "FVGREV":
+            create_source_filter = REV_FAMILY
+            create_reason = "fvgrev_direction_change"
         elif alert_source in REVERSAL_SOURCES:
             create_source_filter = REVERSAL_SOURCES
             create_reason = "rev_direction_change"
@@ -2276,6 +2284,8 @@ class TradeService:
         unified_targets: list[TargetDict] = []
         tp_settings = exit_settings_resolved.get("take_profit") if exit_settings_resolved else None
         kl_targets: list[ResolvedTargetDict] = []
+        kl_distribution: list[int] = [100]
+        kl_max_targets: int = 1
         if isinstance(tp_settings, dict):
             kl_config = tp_settings.get("key_level")
             if kl_config and isinstance(kl_config, dict) and kl_config.get("enabled"):
