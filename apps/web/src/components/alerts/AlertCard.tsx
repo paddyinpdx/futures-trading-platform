@@ -2,7 +2,7 @@ import type { Alert } from '@/api/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, formatLevelDisplayName, toTitleCase } from '@/lib/utils'
-import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
+import { getAlertTypeBadgeClasses, isBBREVSource } from '@/utils/alertTypes'
 import { FileText } from 'lucide-react'
 import { useState } from 'react'
 import { QualificationTable } from './QualificationTable'
@@ -244,6 +244,7 @@ export function AlertCard({ alert }: AlertCardProps) {
 
   // For trade alerts, use the shared alert type map
   const isTradeAlert = TRADE_ALERT_SOURCES.has(alert.source?.toUpperCase?.() ?? '')
+    || isBBREVSource(alert.source)
 
   // Determine alert style based on source (trade alerts) or message content (other alerts)
   const getAlertStyle = (): AlertStyle => {

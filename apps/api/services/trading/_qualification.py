@@ -217,6 +217,7 @@ class TradeGatingContext:
     last_entry_time_during_rth: Optional[str]  # "HH:MM" from profile, None = skip check
     system_timezone: str  # For market hours check
     opposing_contracts: int = 0  # Contracts in opposite direction to alert
+    is_overnight: bool = False  # True when outside RTH — margin limit applies to total contracts
     allow_opening_trades_during_extended_hours: bool = False  # From profile management settings
     allowed_windows: list[tuple[int, int]] = field(
         default_factory=list
@@ -808,6 +809,22 @@ class TradeAlertQualifier:
         trace.add_step("Allowed Windows", "Checked by subscriber")
 
         # === Stage 9: Max open contracts ===
+        # Overnight: margin limit applies to total contracts regardless of direction
+        if ctx.is_overnight:
+            total_after = ctx.open_contracts + ctx.position_quantity
+            if total_after > ctx.max_open_contracts:
+                reason = "exceeds_overnight_margin_reqts"
+                trace.add_blocker(
+                    "Overnight Margin",
+                    f"{ctx.open_contracts}+{ctx.position_quantity}>{ctx.max_open_contracts}"
+                    f" total contracts",
+                )
+                return _make_result("skip", reason, "disqualified"), None
+            trace.add_step(
+                "Overnight Margin",
+                f"Pass: {total_after}/{ctx.max_open_contracts} total contracts",
+            )
+
         # Use same-direction contracts: opposing contracts will be freed by direction_change
         # logic before the new trade opens, so they don't count against the limit.
         same_dir_contracts = ctx.open_contracts - ctx.opposing_contracts

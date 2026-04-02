@@ -14,9 +14,15 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   REVM: { textColor: 'text-fuchsia-500', icon: '🔃', label: 'REVM' },
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
   MAC: { textColor: 'text-blue-500', icon: '📊', label: 'MAC' },
+  BBREV: { textColor: 'text-amber-500', icon: '🪃', label: '' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }
+
+/** Check if a source is a BBREV variant (BBREV, BBREV_F, BBREV_C60, etc.) */
+export function isBBREVSource(source: string | null | undefined): boolean {
+  return source?.toUpperCase().startsWith('BBREV') ?? false
+}
 
 interface AlertTypeBadgeClasses {
   bgColor: string
@@ -30,7 +36,10 @@ export function getAlertTypeBadgeClasses(
   source: string | null | undefined,
   direction: string | null | undefined,
 ): AlertTypeBadgeClasses {
-  const info = (source ? ALERT_TYPE_MAP[source.toUpperCase()] : null) ?? FALLBACK
+  const upperSource = source?.toUpperCase() ?? ''
+  const info = (upperSource ? ALERT_TYPE_MAP[upperSource] : null)
+    ?? (isBBREVSource(source) ? ALERT_TYPE_MAP.BBREV : null)
+    ?? FALLBACK
   const isLong = direction === 'long' || direction === 'bullish'
 
   // MAC uses direction-specific icons: golden cross (long) vs death cross (short)
@@ -48,6 +57,7 @@ export function getAlertTypeBadgeClasses(
 }
 
 export function getAlertTypeColor(source: string | null | undefined): string {
-  const info = source ? ALERT_TYPE_MAP[source.toUpperCase()] : null
+  const info = (source ? ALERT_TYPE_MAP[source.toUpperCase()] : null)
+    ?? (isBBREVSource(source) ? ALERT_TYPE_MAP.BBREV : null)
   return info?.textColor ?? FALLBACK.textColor
 }

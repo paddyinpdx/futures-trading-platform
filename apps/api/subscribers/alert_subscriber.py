@@ -715,6 +715,37 @@ class AlertQualifierSubscriber:
                             "trade_alert_qualification_id": str(qual_id),
                         }
 
+                # Overnight: margin limit applies to total contracts (all directions)
+                if gating_context.is_overnight:
+                    total_after = gating_context.open_contracts + gating_context.position_quantity
+                    if total_after > gating_context.max_open_contracts:
+                        reason = (
+                            f"exceeds_overnight_margin_reqts: "
+                            f"{gating_context.open_contracts}+{gating_context.position_quantity}"
+                            f">{gating_context.max_open_contracts}"
+                        )
+                        alert_id = (
+                            UUID(event.alert_id)
+                            if isinstance(event.alert_id, str)
+                            else event.alert_id
+                        )
+                        backtest_run_uuid = (
+                            UUID(effective_backtest_run_id)
+                            if isinstance(effective_backtest_run_id, str)
+                            else effective_backtest_run_id
+                        )
+                        qual_id = await alert_repo.store_early_disqualification(
+                            alert_id, reason, backtest_run_uuid
+                        )
+                        await self._publish_disqualified(event, reason, None)
+                        _record_outcome("skip", reason)
+                        return {
+                            "action": "disqualified",
+                            "reason": reason,
+                            "qualification_tags": [],
+                            "trade_alert_qualification_id": str(qual_id),
+                        }
+
                 same_dir_contracts = (
                     gating_context.open_contracts - gating_context.opposing_contracts
                 )
@@ -1247,10 +1278,12 @@ class AlertQualifierSubscriber:
 
         # During extended hours, use overnight limit if set (margin constraint)
         max_open_contracts = settings.management.max_open_contracts_rth
+        is_overnight = False
         if settings.management.allow_opening_trades_during_extended_hours:
             in_rth = is_market_open(ticker, current_time, allow_extended_hours=False)
             if not in_rth and settings.management.max_open_contracts_overnight is not None:
                 max_open_contracts = settings.management.max_open_contracts_overnight
+                is_overnight = True
 
         return TradeGatingContext(
             current_time=current_time,
@@ -1260,6 +1293,7 @@ class AlertQualifierSubscriber:
             last_entry_time_during_rth=last_entry_time_during_rth,
             system_timezone=timezone,
             opposing_contracts=opposing_contracts,
+            is_overnight=is_overnight,
             allow_opening_trades_during_extended_hours=settings.management.allow_opening_trades_during_extended_hours,
             allowed_windows=allowed_windows_minutes,
         )
