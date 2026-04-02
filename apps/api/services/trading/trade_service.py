@@ -2257,7 +2257,7 @@ class TradeService:
                 today_start, _ = session_range_utc(trading_date_for(current_time))
 
                 realized_pnl = await self.repos.trades.get_daily_realized_pnl(
-                    today_start, backtest_run_uuid, opened_after=today_start
+                    today_start, backtest_run_uuid
                 )
 
                 remaining_open = await self.repos.trades.get_open_trades_by_ticker(
