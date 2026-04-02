@@ -146,6 +146,90 @@ class MACAlertTypeConfig(AlertTypeConfig):
     )
 
 
+class FVGREVAlertTypeConfig(AlertTypeConfig):
+    """Configuration for FVGREV (FVG zone reversal) alert type.
+
+    Extends AlertTypeConfig with FVGREV-specific exit controls:
+    - bb_exit_enabled: use BB %B crossover as an exit signal
+    - rev_dc_exit_enabled: allow REV direction_change to close FVGREV trades
+    """
+
+    bb_exit_enabled: bool = Field(
+        False,
+        description="Exit FVGREV trades on BB %B crossover through opposite boundary. "
+        "When enabled, monitors 5m BB(20,2) %B for overextension reversal.",
+    )
+    rev_dc_exit_enabled: bool = Field(
+        True,
+        description="Allow REV direction_change alerts to close opposing FVGREV trades. "
+        "When disabled, REV exits only close REV-family trades, not FVGREV.",
+    )
+
+
+class BBREVAlertTypeConfig(AlertTypeConfig):
+    """Configuration for BBREV (BB %B crossover) alert type.
+
+    Extends AlertTypeConfig with BBREV-specific entry filters:
+    - source: which pre-generated alert variant to use (BBREV, BBREV_F, BBREV_C60, etc.)
+    - min_overextension: how far past the boundary %B must go before a crossover counts
+    - min_penetration: how far through the boundary the crossover must penetrate
+    - cooldown_minutes: minimum time between same-direction alerts
+    """
+
+    source: str = Field(
+        "BBREV_C60",
+        description="Alert source variant to replay. Must match a pre-generated set "
+        "(e.g. BBREV, BBREV_F, BBREV_C60, BBREV_F_C60).",
+    )
+    min_overextension: float = Field(
+        0.05,
+        ge=0,
+        le=0.5,
+        description="Minimum %B depth past boundary before crossover counts. "
+        "0.05 means %B must reach >= 1.05 (short) or <= -0.05 (long). "
+        "0 = no overextension filter (accept all crossovers).",
+    )
+    min_penetration: float = Field(
+        0.02,
+        ge=0,
+        le=0.5,
+        description="Minimum penetration through boundary on crossover. "
+        "0.02 means %B must reach <= 0.98 (short) or >= 0.02 (long). "
+        "0 = no penetration filter.",
+    )
+    cooldown_minutes: Optional[int] = Field(
+        None,
+        ge=1,
+        le=240,
+        description="Minimum minutes between same-direction BBREV alerts. "
+        "Reduces clustering noise. None = disabled.",
+    )
+    stop_initial: float = Field(
+        60.0,
+        ge=5,
+        le=200,
+        description="Initial stop loss in points against trade.",
+    )
+    tighter_trigger: Optional[float] = Field(
+        None,
+        ge=5,
+        le=200,
+        description="Move stop to breakeven when profit reaches this many points. None = disabled.",
+    )
+    tp_points: Optional[float] = Field(
+        None,
+        ge=10,
+        le=500,
+        description="Partial close at this many points from entry (1 contract). "
+        "Remainder rides to BB %B exit. None = no fixed TP (full exit via BB %B).",
+    )
+    sma_exit_enabled: bool = Field(
+        False,
+        description="Exit when price loses the 1m 200 SMA (same logic as MAC SMA exit). "
+        "On trend days, this rides the move longer than BB %B boundary exit.",
+    )
+
+
 class AlertTypesSettings(BaseModel):
     """Which alert types are enabled for trading and their watch tickers.
 
@@ -165,12 +249,12 @@ class AlertTypesSettings(BaseModel):
         default_factory=lambda: MACAlertTypeConfig(enabled=False),
         description="Moving Average Cross alerts (MAC)",
     )
-    fvgrev: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False),
+    fvgrev: FVGREVAlertTypeConfig = Field(
+        default_factory=lambda: FVGREVAlertTypeConfig(enabled=False),
         description="FVG zone reversal alerts (FVGREV)",
     )
-    bbrev: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False),
+    bbrev: BBREVAlertTypeConfig = Field(
+        default_factory=lambda: BBREVAlertTypeConfig(enabled=False),
         description="BB %B crossover reversal alerts (BBREV)",
     )
 
@@ -187,15 +271,22 @@ class AlertTypesSettings(BaseModel):
         "rev",
         "mac",
         "fvgrev",
+        "bbrev",
         mode="before",
     )
     @classmethod
     def convert_bool_to_config(
         cls, v: bool | AlertTypeConfig | dict[str, bool | str | None]
     ) -> AlertTypeConfig | dict[str, bool | str | None]:
-        """Backward compatibility: convert bool to AlertTypeConfig."""
+        """Backward compatibility: convert bool or base AlertTypeConfig to dict.
+
+        Pydantic needs a dict to validate into the correct subclass
+        (FVGREVAlertTypeConfig, BBREVAlertTypeConfig, etc.).
+        """
         if isinstance(v, bool):
-            return AlertTypeConfig(enabled=v)
+            return {"enabled": v}
+        if isinstance(v, AlertTypeConfig) and type(v) is AlertTypeConfig:
+            return v.model_dump()
         return v
 
     @model_validator(mode="after")
@@ -206,6 +297,7 @@ class AlertTypesSettings(BaseModel):
                 self.rev.enabled,
                 self.mac.enabled,
                 self.fvgrev.enabled,
+                self.bbrev.enabled,
             ]
         )
         if enabled_count == 0:

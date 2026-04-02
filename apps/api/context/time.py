@@ -172,6 +172,7 @@ class TimeContext:
 
     # Precomputed indicator series from indicator_values table
     bb_pctb: list[tuple[datetime, float]] = field(default_factory=list)
+    sma_1m_200: list[tuple[datetime, float]] = field(default_factory=list)
 
     # Lazily computed indicator cache: key = "5m8EMA" or "1m50SMA", value = [(bar_time, value)]
     _computed_emas: dict[str, list[tuple[datetime, float]]] = field(
@@ -183,6 +184,8 @@ class TimeContext:
     # =========================================================================
     # Timestamps extracted from prices for bisect
     _price_timestamps: list[datetime] = field(default_factory=list, init=False, repr=False)
+    # Pre-extracted SMA timestamps for bisect
+    _sma_1m_200_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
     # Levels grouped by name: {name: [(timestamp, price, display_name), ...]}
     _levels_by_name: dict[str, list[tuple[datetime, float, str]]] = field(
         default_factory=dict, init=False, repr=False
@@ -209,6 +212,8 @@ class TimeContext:
         """Build bisect indexes from pre-loaded data."""
         # Price timestamps (prices are already sorted chronologically)
         self._price_timestamps = [ts for ts, _ in self.prices]
+        # SMA timestamps for bisect
+        self._sma_1m_200_ts = [ts for ts, _ in self.sma_1m_200]
 
         # Level index: group by name, preserving chronological order
         self._levels_by_name = {}
@@ -1292,6 +1297,22 @@ async def load_time_context(
         (row["ts"], float(row["value"])) for row in bb_pctb_rows
     ]
 
+    # Load precomputed 1m 200 SMA from indicator_values
+    sma_rows = await db_pool.fetch(
+        """
+        SELECT ts, value FROM indicator_values
+        WHERE ticker = $1 AND indicator = 'sma_1m_200'
+          AND ts >= $2 AND ts < $3
+        ORDER BY ts
+        """,
+        ticker,
+        bb_pctb_warmup,
+        bb_pctb_end,
+    )
+    sma_1m_200: list[tuple[datetime, float]] = [
+        (row["ts"], float(row["value"])) for row in sma_rows
+    ]
+
     context = TimeContext(
         ticker=ticker,
         prices=prices,
@@ -1303,6 +1324,7 @@ async def load_time_context(
         price_volumes=price_volumes,
         warmup_price_volumes=warmup_price_volumes,
         bb_pctb=bb_pctb,
+        sma_1m_200=sma_1m_200,
     )
 
     # Cache for future use

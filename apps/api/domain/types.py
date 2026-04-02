@@ -165,6 +165,7 @@ class TradeRowWithContext(TradeRow):
     qualification_details: Optional[JsonValue]
     qualification_trace: Optional[JsonValue]
     alert_source: Optional[str]
+    tv_alert_message: Optional[str]
 
 
 class TradePnlRow(TypedDict):
@@ -1251,6 +1252,9 @@ class ExitSettingsDict(TypedDict, total=False):
 
     # MAC SMA exit config
     sma_exit: NotRequired[dict[str, object]]
+
+    # BB %B exit flag (FVGREV trades with bb_exit_enabled)
+    bb_exit: NotRequired[bool]
 
 
 # =============================================================================

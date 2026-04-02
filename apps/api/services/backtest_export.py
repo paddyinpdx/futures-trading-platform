@@ -249,6 +249,18 @@ def _get_trade_source(trade: TradeRowWithContext) -> str:
     return str(src)
 
 
+def _get_rev_pattern(trade: TradeRowWithContext) -> str:
+    """Extract REV pattern type from tv_alert_message (field index 4, pipe-delimited)."""
+    source = trade.get("alert_source", "")
+    if source not in ("REV", "REVM"):
+        return ""
+    msg = trade.get("tv_alert_message", "") or ""
+    parts = msg.split("|")
+    if len(parts) > 4:
+        return parts[4]
+    return ""
+
+
 def _build_trades_sheet(
     ws: Worksheet,
     trades: list[TradeRowWithContext],
@@ -267,6 +279,7 @@ def _build_trades_sheet(
         "Closed",
         "Duration",
         "Source",
+        "Pattern",
         "Direction",
         "Ticker",
         "Entry Price",
@@ -309,37 +322,38 @@ def _build_trades_sheet(
         if dur_minutes is not None:
             ws.cell(row=row_idx, column=4, value=round(dur_minutes, 1))
         ws.cell(row=row_idx, column=5, value=_get_trade_source(trade))
-        dir_cell = ws.cell(row=row_idx, column=6, value=direction)
+        ws.cell(row=row_idx, column=6, value=_get_rev_pattern(trade))
+        dir_cell = ws.cell(row=row_idx, column=7, value=direction)
         dir_cell.font = dir_font
-        ws.cell(row=row_idx, column=7, value=trade.get("ticker", ""))
+        ws.cell(row=row_idx, column=8, value=trade.get("ticker", ""))
 
-        entry_cell = ws.cell(row=row_idx, column=8, value=float(trade.get("entry_price", 0)))
+        entry_cell = ws.cell(row=row_idx, column=9, value=float(trade.get("entry_price", 0)))
         entry_cell.number_format = _PRICE_FMT
-        exit_cell = ws.cell(row=row_idx, column=9, value=float(trade.get("exit_price", 0) or 0))
+        exit_cell = ws.cell(row=row_idx, column=10, value=float(trade.get("exit_price", 0) or 0))
         exit_cell.number_format = _PRICE_FMT
 
-        pts_cell = ws.cell(row=row_idx, column=10, value=pnl_pts)
+        pts_cell = ws.cell(row=row_idx, column=11, value=pnl_pts)
         pts_cell.font = _GREEN_FONT if pnl_pts > 0 else _RED_FONT if pnl_pts < 0 else _DEFAULT_FONT
 
-        pnl_cell = ws.cell(row=row_idx, column=11, value=round(pnl_dollars, 2))
+        pnl_cell = ws.cell(row=row_idx, column=12, value=round(pnl_dollars, 2))
         pnl_cell.number_format = _CURRENCY_FMT
         pnl_cell.font = (
             _GREEN_FONT if pnl_dollars > 0 else _RED_FONT if pnl_dollars < 0 else _DEFAULT_FONT
         )
 
-        ws.cell(row=row_idx, column=12, value=exit_reason)
-        ws.cell(row=row_idx, column=13, value=trade.get("initial_quantity", 1))
+        ws.cell(row=row_idx, column=13, value=exit_reason)
+        ws.cell(row=row_idx, column=14, value=trade.get("initial_quantity", 1))
         ws.cell(
-            row=row_idx, column=14, value=round(float(trade.get("max_drawdown_pts", 0) or 0), 2)
+            row=row_idx, column=15, value=round(float(trade.get("max_drawdown_pts", 0) or 0), 2)
         )
-        ws.cell(row=row_idx, column=15, value=round(float(trade.get("peak_pnl_pts", 0) or 0), 2))
+        ws.cell(row=row_idx, column=16, value=round(float(trade.get("peak_pnl_pts", 0) or 0), 2))
 
         # Anomaly flagging
         if anomaly_report and trade_id in anomaly_report.flagged_trade_ids:
             anomaly_types = [
                 a.anomaly_type.value for a in anomaly_report.anomalies_by_trade.get(trade_id, [])
             ]
-            ws.cell(row=row_idx, column=16, value=", ".join(anomaly_types))
+            ws.cell(row=row_idx, column=17, value=", ".join(anomaly_types))
             for col_idx in range(1, len(headers) + 1):
                 ws.cell(row=row_idx, column=col_idx).fill = _ANOMALY_FILL
 
@@ -349,7 +363,7 @@ def _build_trades_sheet(
         ws.sheet_properties.tabColor = "C62828"
     ws.freeze_panes = "A2"
 
-    tbl_col = 18  # column for stats/charts area (right of trade data + anomaly cols)
+    tbl_col = 19  # column for stats/charts area (right of trade data + anomaly cols)
     side_panel_start = 1
 
     # --- Headline Stats (yellow background, above charts) ---

@@ -81,13 +81,28 @@ export interface MACAlertTypeConfig extends AlertTypeConfig {
   exit_settings?: MACExitSettings
 }
 
+// FVGREV alert type config
+export interface FVGREVAlertTypeConfig extends AlertTypeConfig {
+  bb_exit_enabled?: boolean
+  rev_dc_exit_enabled?: boolean
+}
+
+// BBREV alert type config
+export interface BBREVAlertTypeConfig extends AlertTypeConfig {
+  source?: string
+  stop_initial?: number
+  tighter_trigger?: number | null
+  sma_exit_enabled?: boolean
+}
+
 export interface TradingProfileSettings {
   position?: PositionSettings
   qualification: {
     alert_types?: {
       rev?: AlertTypeConfig | boolean // REV + REVM reversal alerts
-      fvgrev?: AlertTypeConfig | boolean // FVG zone reversal alerts
+      fvgrev?: FVGREVAlertTypeConfig | boolean // FVG zone reversal alerts
       mac?: MACAlertTypeConfig | boolean // Overnight EMA cross alerts
+      bbrev?: BBREVAlertTypeConfig | boolean // BB %B crossover alerts
     }
     gates?: {
       ranging_market?: { enabled: boolean; mode?: 'block_all' | 'block_opposing_momentum_only' }

@@ -42,6 +42,8 @@ services:
       - IBKR_GATEWAY_HOST=ib-gateway
       - IBKR_GATEWAY_PORT=${IBKR_GATEWAY_PORT:-4002}
       - IBKR_TRADING_MODE=${IBKR_TRADING_MODE:-paper}
+      - PUSHOVER_APP_TOKEN=${PUSHOVER_APP_TOKEN}
+      - PUSHOVER_USER_KEY=${PUSHOVER_USER_KEY}
     volumes:
       - ./apps/api:/app
       - ./data/csv_imports:/app/csv_imports # For TradingView CSV file imports

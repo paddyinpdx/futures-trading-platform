@@ -31,7 +31,7 @@ from routers.trading_profiles import router as trading_profiles_router
 from routers.zones import router as zones_router
 from schedulers import announcement_scheduler
 from services.price_service import get_ibkr_ingest_service
-from schemas.webhook import TTSAnnounceRequest
+from schemas.webhook import PushNotificationRequest, TTSAnnounceRequest
 from services.broadcaster import add_websocket, remove_websocket
 from config.loader import load_system_config
 from middleware.auth import require_auth, validate_ws_token
@@ -383,6 +383,15 @@ async def announce(body: TTSAnnounceRequest):
     tts_announce(body.message, voice=body.voice, icons=body.icon)
 
     return {"status": "ok", "action": "announced"}
+
+
+@app.post("/push", tags=["Push"])
+async def push_notification(body: PushNotificationRequest):
+    """Send an ad-hoc push notification via Pushover."""
+    from services.pushover_service import send_push
+
+    await send_push(title=body.title, message=body.message)
+    return {"status": "ok"}
 
 
 app.include_router(settings_router)

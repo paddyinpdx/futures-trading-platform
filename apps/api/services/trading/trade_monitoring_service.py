@@ -234,6 +234,8 @@ class TradeMonitoringService:
         if is_eod_close_time:
             log_debug(f"EOD close time reached ({check_time_of_day}), will close all open trades")
 
+        from constants.market import is_bbrev_source
+
         for trade in open_trades:
             # Pure evaluation — all decision logic, no side effects
             evaluation = evaluate_trade(
@@ -253,7 +255,16 @@ class TradeMonitoringService:
                 await self._log_exit(evaluation, trade, current_price, current_timestamp)
                 continue
 
-            if trade.get("alert_source") == "MAC":
+            alert_source = trade.get("alert_source")
+            exit_settings_dict = parse_exit_settings_json(trade) or {}
+
+            # SMA exit: MAC trades always, BBREV trades when sma_exit is in exit_settings
+            sma_cfg = exit_settings_dict.get("sma_exit")
+            if alert_source == "MAC" or (
+                is_bbrev_source(alert_source)
+                and isinstance(sma_cfg, dict)
+                and sma_cfg.get("enabled")
+            ):
                 sma_exit = await self._check_mac_sma_exit(
                     trade, current_price, current_timestamp, time_context
                 )
@@ -261,7 +272,10 @@ class TradeMonitoringService:
                     result.exits.append(sma_exit)
                     continue
 
-            if trade.get("alert_source") == "BBREV":
+            # BB %B exit: always for BBREV trades, opt-in for FVGREV (bb_exit flag)
+            if is_bbrev_source(alert_source) or (
+                alert_source == "FVGREV" and exit_settings_dict.get("bb_exit")
+            ):
                 bb_exit = await self._check_bb_pctb_exit(
                     trade, current_price, current_timestamp, time_context
                 )
@@ -566,7 +580,22 @@ class TradeMonitoringService:
         period: int,
         time_context: Optional[TimeContext] = None,
     ) -> Optional[float]:
-        """Compute SMA from price data."""
+        """Get SMA value. Uses preloaded TimeContext data or computes from prices."""
+        # Backtest mode: read from preloaded indicator series on TimeContext
+        if (
+            time_context
+            and time_context.current_time
+            and timeframe == "1m"
+            and period == 200
+            and time_context.sma_1m_200
+        ):
+            from bisect import bisect_right
+
+            idx = bisect_right(time_context._sma_1m_200_ts, time_context.current_time) - 1
+            if idx >= 0:
+                return time_context.sma_1m_200[idx][1]
+            return None
+
         from utils.indicators import compute_sma
 
         closes = await self._get_candle_closes(

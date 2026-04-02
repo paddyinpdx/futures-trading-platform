@@ -82,6 +82,17 @@ _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
     for source in sources
 }
 
+
+def _get_alert_type_key(source: str) -> str | None:
+    """Map a source code to its alert type config key, handling BBREV variants."""
+    from constants.market import is_bbrev_source
+
+    result = _SOURCE_TO_ALERT_TYPE.get(source)
+    if result is None and is_bbrev_source(source):
+        return "bbrev"
+    return result
+
+
 # Minimum body ratio for REV direction_change exits (Phase 15B).
 # Full-bodied candles (≥70%) have 32.7% WR / +49 avg P&L vs losses below 70%.
 # Pinbars exempt — their signal is the rejection tail, not body.
@@ -102,6 +113,8 @@ def _rev_candle_passes_body_gate(message: str) -> bool:
     pattern = parts[4] if len(parts) > 4 else ""
     if "Pinbar" in pattern:
         return True  # Pinbars exempt — small body is the pattern
+    if "Multi-Candle Reversal" in pattern:
+        return False  # Worst-performing pattern (-531 pts), block DC exits
 
     try:
         candle_open = float(parts[6])
@@ -340,7 +353,7 @@ class AlertQualifierSubscriber:
         # REV-family alerts outside windows route as exit_only.
         # =======================================================================
         if not rev_exit_only_reason:
-            alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
+            alert_type_key = _get_alert_type_key(event.source)
             if alert_type_key:
                 alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
                 if alert_type_cfg and alert_type_cfg.allowed_windows:
@@ -1216,7 +1229,7 @@ class AlertQualifierSubscriber:
         last_entry_time_during_rth: Optional[str] = settings.management.last_entry_time_during_rth
 
         allowed_windows_minutes: list[tuple[int, int]] = []
-        alert_type_key = _SOURCE_TO_ALERT_TYPE.get(event.source)
+        alert_type_key = _get_alert_type_key(event.source)
         if alert_type_key:
             alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
             if alert_type_cfg and alert_type_cfg.allowed_windows:
@@ -1323,12 +1336,28 @@ class TradeOpeningSubscriber:
 
         if event.source in REV_FAMILY:
             if _rev_candle_passes_body_gate(event.message):
+                # Check if FVGREV trades should be excluded from REV DC exits
+                rev_dc_includes_fvgrev = True
+                profile_config_svc = self.get_profile_config_service()
+                if profile_config_svc:
+                    try:
+                        rev_exit_settings = await profile_config_svc.get_profile_settings()
+                        if rev_exit_settings:
+                            from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+                            fvgrev_cfg = rev_exit_settings.qualification.alert_types.fvgrev
+                            if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig):
+                                rev_dc_includes_fvgrev = fvgrev_cfg.rev_dc_exit_enabled
+                    except Exception:  # noqa: BLE001
+                        log_warning("Failed to load FVGREV config for REV DC exit")
+
                 closed_count = await trading_engine.close_opposing_for_rev_exit(
                     ticker=ticker,
                     direction=event.direction,
                     source=event.source,
                     time_context=effective_time_context,
                     backtest_run_id=effective_backtest_run_id,
+                    include_fvgrev=rev_dc_includes_fvgrev,
                 )
                 if closed_count > 0:
                     log_info(
@@ -1580,17 +1609,67 @@ class TradeOpeningSubscriber:
                                     trade=pending,
                                 )
 
-            # BBREV trades: stop loss only, no TPs. Exit via BB %B opposite boundary.
-            if event.source == "BBREV":
-                from schemas.trading_profiles import StopLossSettings
+            # FVGREV trades: optionally add BB %B exit
+            if event.source == "FVGREV" and settings:
+                from schemas.trading_profiles import FVGREVAlertTypeConfig
 
-                _BBREV_DEFAULT_STOP = 60.0
+                fvgrev_cfg = settings.qualification.alert_types.fvgrev
+                if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig) and fvgrev_cfg.bb_exit_enabled:
+                    if mac_exit_override is None:
+                        mac_exit_override = {}
+                    mac_exit_override["bb_exit"] = True
+
+            # BBREV trades: stop loss + optional tighter stop, no TPs. Exit via BB %B.
+            from constants.market import is_bbrev_source
+
+            if is_bbrev_source(event.source):
+                from schemas.trading_profiles import (
+                    BBREVAlertTypeConfig,
+                    StopLossSettings,
+                    TighterStopSettings,
+                )
+
+                bbrev_stop = 60.0
+                bbrev_tighter = None
+                bbrev_targets: list[dict[str, object]] = []
+                bbrev_sma: dict[str, object] | None = None
+
+                if settings:
+                    bbrev_cfg = settings.qualification.alert_types.bbrev
+                    if isinstance(bbrev_cfg, BBREVAlertTypeConfig):
+                        bbrev_stop = bbrev_cfg.stop_initial
+                        if bbrev_cfg.tighter_trigger:
+                            bbrev_tighter = TighterStopSettings(
+                                enabled=True,
+                                stop_points=0,
+                                trigger_points=bbrev_cfg.tighter_trigger,
+                            )
+                        if bbrev_cfg.tp_points:
+                            bbrev_targets.append(
+                                {
+                                    "points": bbrev_cfg.tp_points,
+                                    "quantity": 1,
+                                    "level": "bbrev_tp",
+                                    "origin": "auto",
+                                    "status": "pending",
+                                }
+                            )
+                        if bbrev_cfg.sma_exit_enabled:
+                            bbrev_sma = {
+                                "enabled": True,
+                                "period": 200,
+                                "threshold_points": 5.0,
+                                "grace_minutes": 15,
+                            }
+
                 effective_exit_settings = ExitSettings(
-                    stop_loss=StopLossSettings(initial=_BBREV_DEFAULT_STOP),
+                    stop_loss=StopLossSettings(initial=bbrev_stop, tighter=bbrev_tighter),
                 )
                 mac_exit_override = {
-                    "targets": [],
+                    "targets": bbrev_targets,
                 }
+                if bbrev_sma:
+                    mac_exit_override["sma_exit"] = bbrev_sma
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,

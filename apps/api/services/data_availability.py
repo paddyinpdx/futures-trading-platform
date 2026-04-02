@@ -1293,14 +1293,20 @@ def _build_usable_alert_pairs(
     Returns:
         Set of (source, ticker) tuples representing usable alert combinations
     """
+    from schemas.trading_profiles import BBREVAlertTypeConfig
+
     usable_pairs: set[tuple[str, str]] = set()
 
     alert_types = profile_settings.qualification.alert_types
     for alert_type_name, source_codes in ALERT_TYPE_TO_SOURCES.items():
         config = getattr(alert_types, alert_type_name, None)
         if config is not None and config.enabled:
-            for source_code in source_codes:
-                usable_pairs.add((source_code, position_ticker))
+            # BBREV: use the specific source variant from config
+            if alert_type_name == "bbrev" and isinstance(config, BBREVAlertTypeConfig):
+                usable_pairs.add((config.source, position_ticker))
+            else:
+                for source_code in source_codes:
+                    usable_pairs.add((source_code, position_ticker))
 
     return usable_pairs
 

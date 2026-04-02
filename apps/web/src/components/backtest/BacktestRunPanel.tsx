@@ -35,6 +35,7 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         wins: result.wins,
         losses: result.losses,
         winRate: result.win_rate,
+        profitFactor: result.profit_factor ?? null,
         points: result.total_points,
         pnl: result.total_pnl_dollars,
         maxDrawdown: result.max_drawdown ?? null,
@@ -232,6 +233,7 @@ export function BacktestRunPanel({ result, selectedDay, onDaySelect, onNavigateT
         totalPoints={displayedStats.points}
         totalPnl={displayedStats.pnl}
         winRate={displayedStats.winRate}
+        profitFactor={displayedStats.profitFactor}
         maxDrawdown={displayedStats.maxDrawdown}
         maxDrawdownPoints={displayedStats.maxDrawdownPoints}
         openCount={displayedStats.openCount}

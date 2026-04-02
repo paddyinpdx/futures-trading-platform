@@ -50,9 +50,16 @@ REV_FAMILY: frozenset[str] = frozenset({"REV", "REVM"})
 REVERSAL_SOURCES: frozenset[str] = REV_FAMILY | frozenset({"FVGREV"})
 
 
+def is_bbrev_source(source: str | None) -> bool:
+    """Check if a source is any BBREV variant (BBREV, BBREV_F, BBREV_C60, etc.)."""
+    return source is not None and source.startswith("BBREV")
+
+
 def same_source_family(s1: str | None, s2: str | None) -> bool:
     """Check if two alert sources belong to the same source family."""
     if s1 in REV_FAMILY and s2 in REV_FAMILY:
+        return True
+    if is_bbrev_source(s1) and is_bbrev_source(s2):
         return True
     return s1 == s2
 

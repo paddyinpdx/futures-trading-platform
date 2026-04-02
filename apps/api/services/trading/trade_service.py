@@ -1857,6 +1857,7 @@ class TradeService:
         source: Optional[str],
         time_context: Optional[TimeContext] = None,
         backtest_run_id: Optional[str] = None,
+        include_fvgrev: bool = True,
     ) -> int:
         """
         Close opposing trades for REV-as-exit (close-only mode).
@@ -1864,17 +1865,22 @@ class TradeService:
         Closes opposing-direction trades from FVGREV and REV family sources.
         Does NOT close MAC trades or open a new trade.
 
+        Args:
+            include_fvgrev: If False, only close REV-family trades (not FVGREV).
+                Controlled by fvgrev.rev_dc_exit_enabled profile config.
+
         Returns:
             Number of trades closed.
         """
-        from constants.market import REVERSAL_SOURCES
+        from constants.market import REV_FAMILY, REVERSAL_SOURCES
 
+        source_filter = REVERSAL_SOURCES if include_fvgrev else REV_FAMILY
         return await self._close_opposing_trades(
             ticker,
             direction,
             time_context,
             backtest_run_id,
-            source_filter=REVERSAL_SOURCES,
+            source_filter=source_filter,
             reason="rev_direction_change",
         )
 
@@ -2202,15 +2208,14 @@ class TradeService:
         # Source-aware: only close trades from the same "family" as the new trade.
         # MAC trades only close other MAC trades; REV/REVM close REVERSAL_SOURCES;
         # FVGREV only closes REV-family (not other FVGREV).
-        from constants.market import REV_FAMILY, REVERSAL_SOURCES
+        from constants.market import REV_FAMILY, REVERSAL_SOURCES, is_bbrev_source
 
         _MAC_SOURCES = frozenset({"MAC"})
-        _BBREV_SOURCES = frozenset({"BBREV"})
         if alert_source == "MAC":
             create_source_filter: frozenset[str] | None = _MAC_SOURCES
             create_reason = "mac_direction_change"
-        elif alert_source == "BBREV":
-            create_source_filter = _BBREV_SOURCES
+        elif alert_source and is_bbrev_source(alert_source):
+            create_source_filter = frozenset({alert_source})
             create_reason = "bbrev_direction_change"
         elif alert_source == "FVGREV":
             create_source_filter = REV_FAMILY
@@ -2468,6 +2473,8 @@ class TradeService:
                 exit_settings_resolved["sma_exit"] = cast(
                     dict[str, object], extra_exit_settings["sma_exit"]
                 )
+            if "bb_exit" in extra_exit_settings:
+                exit_settings_resolved["bb_exit"] = bool(extra_exit_settings["bb_exit"])
 
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 

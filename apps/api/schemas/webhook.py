@@ -31,3 +31,10 @@ class TTSAnnounceRequest(BaseModel):
     message: str
     voice: Optional[str] = None
     icon: Optional[str] = None
+
+
+class PushNotificationRequest(BaseModel):
+    """Request for ad-hoc push notification via Pushover."""
+
+    title: str = Field(..., max_length=250)
+    message: str = Field(..., max_length=1024)

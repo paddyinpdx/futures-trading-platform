@@ -36,6 +36,8 @@ const MAC_DEFAULT_CONFIG = {
   exit_settings: MAC_DEFAULT_EXIT_SETTINGS,
 }
 
+const BBREV_SOURCES = ['BBREV', 'BBREV_F', 'BBREV_C60', 'BBREV_F_C60']
+
 const ALLOWED_TICKERS = ['MES', 'MNQ']
 
 export function TradingProfiles() {
@@ -361,6 +363,52 @@ export function TradingProfiles() {
           ...MAC_DEFAULT_CONFIG,
           exit_settings: { ...currentExit, ...updates },
         },
+      },
+    })
+  }
+
+  // FVGREV helpers
+  const getFvgrevConfig = () => {
+    const config = editedSettings.qualification.alert_types?.fvgrev
+    if (!config || typeof config === 'boolean') return null
+    return config
+  }
+
+  const updateFvgrevConfig = (updates: Record<string, unknown>) => {
+    const existing = editedSettings.qualification.alert_types?.fvgrev
+    const base = typeof existing === 'object' && existing !== null
+      ? existing
+      : { enabled: false }
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        fvgrev: { ...base, ...updates },
+      },
+    })
+  }
+
+  // BBREV helpers
+  const getBbrevConfig = () => {
+    const config = editedSettings.qualification.alert_types?.bbrev
+    if (!config || typeof config === 'boolean') return null
+    return config
+  }
+
+  const updateBbrevConfig = (updates: Record<string, unknown>) => {
+    const existing = editedSettings.qualification.alert_types?.bbrev
+    const base = typeof existing === 'object' && existing !== null
+      ? existing
+      : {
+        enabled: false,
+        source: 'BBREV_C60',
+        stop_initial: 30,
+        tighter_trigger: 50,
+        sma_exit_enabled: true,
+      }
+    updateQualification({
+      alert_types: {
+        ...editedSettings.qualification.alert_types,
+        bbrev: { ...base, ...updates },
       },
     })
   }
@@ -929,27 +977,25 @@ export function TradingProfiles() {
                 <div className='space-y-4'>
                   {/* Alert type checkboxes with inline window editors */}
                   <div className='space-y-[21px]'>
-                    {([
-                      ['rev', 'Reversals (REV)'],
-                      ['fvgrev', 'FVG Reversal (FVGREV)'],
-                    ] as const).map(([key, label]) => {
-                      const windows = getWindows(key)
+                    {/* REV - Reversals */}
+                    {(() => {
+                      const windows = getWindows('rev')
                       return (
-                        <div key={key} className='space-y-2'>
+                        <div className='space-y-2'>
                           <div className='flex items-center gap-3 text-sm'>
                             <input
                               type='checkbox'
-                              checked={getAlertTypeEnabled(key)}
-                              onChange={(e) => updateAlertType(key, e.target.checked)}
+                              checked={getAlertTypeEnabled('rev')}
+                              onChange={(e) => updateAlertType('rev', e.target.checked)}
                               className='h-4 w-4'
                             />
-                            <Label path={`qualification.alert_types.${key}`} className='text-sm'>
-                              {label}
+                            <Label path='qualification.alert_types.rev' className='text-sm'>
+                              Reversals (REV)
                             </Label>
                             {windows.length < 6 && (
                               <button
                                 type='button'
-                                onClick={() => addWindow(key)}
+                                onClick={() => addWindow('rev')}
                                 className='text-xs text-blue-400 hover:text-blue-300 flex items-center gap-0.5'
                               >
                                 <Plus size={12} />
@@ -963,7 +1009,7 @@ export function TradingProfiles() {
                                 type='checkbox'
                                 checked={w.enabled ?? true}
                                 onChange={(e) =>
-                                  updateWindow(key, i, { enabled: e.target.checked })}
+                                  updateWindow('rev', i, { enabled: e.target.checked })}
                                 className='h-4 w-4'
                                 title='Enable/disable this window'
                               />
@@ -971,14 +1017,15 @@ export function TradingProfiles() {
                                 type='time'
                                 value={w.start}
                                 onChange={(e) =>
-                                  updateWindow(key, i, { start: e.target.value })}
+                                  updateWindow('rev', i, { start: e.target.value })}
                                 className='px-2 py-1 border rounded bg-background text-sm w-[90px]'
                               />
                               <span className='text-muted-foreground'>to</span>
                               <input
                                 type='time'
                                 value={w.end}
-                                onChange={(e) => updateWindow(key, i, { end: e.target.value })}
+                                onChange={(e) =>
+                                  updateWindow('rev', i, { end: e.target.value })}
                                 className='px-2 py-1 border rounded bg-background text-sm w-[90px]'
                               />
                               <span className='text-muted-foreground'>PT</span>
@@ -986,13 +1033,13 @@ export function TradingProfiles() {
                                 type='text'
                                 value={w.label ?? ''}
                                 onChange={(e) =>
-                                  updateWindow(key, i, { label: e.target.value || undefined })}
+                                  updateWindow('rev', i, { label: e.target.value || undefined })}
                                 placeholder='Label'
                                 className='px-2 py-1 border rounded bg-background text-sm flex-1'
                               />
                               <button
                                 type='button'
-                                onClick={() => removeWindow(key, i)}
+                                onClick={() => removeWindow('rev', i)}
                                 className='text-red-500 hover:text-red-400'
                               >
                                 <X size={14} />
@@ -1001,9 +1048,128 @@ export function TradingProfiles() {
                           ))}
                         </div>
                       )
-                    })}
+                    })()}
 
-                    {/* MAC - Overnight EMA Crosses (separate from the map loop) */}
+                    {/* FVGREV - FVG Zone Reversals */}
+                    <div className='space-y-2'>
+                      <div className='flex items-center gap-3 text-sm'>
+                        <input
+                          type='checkbox'
+                          checked={getAlertTypeEnabled('fvgrev')}
+                          onChange={(e) => updateFvgrevConfig({ enabled: e.target.checked })}
+                          className='h-4 w-4'
+                        />
+                        <Label path='qualification.alert_types.fvgrev' className='text-sm'>
+                          FVG Reversal (FVGREV)
+                        </Label>
+                      </div>
+                      {getAlertTypeEnabled('fvgrev') && (
+                        <div className='flex flex-col gap-2 pl-7'>
+                          <div className='flex items-center gap-2 text-sm'>
+                            <input
+                              type='checkbox'
+                              checked={getFvgrevConfig()?.bb_exit_enabled ?? false}
+                              onChange={(e) =>
+                                updateFvgrevConfig({ bb_exit_enabled: e.target.checked })}
+                              className='h-4 w-4'
+                            />
+                            <Label path='qualification.alert_types.fvgrev.bb_exit_enabled'>
+                              BB Overextension Exit
+                            </Label>
+                          </div>
+                          <div className='flex items-center gap-2 text-sm'>
+                            <input
+                              type='checkbox'
+                              checked={getFvgrevConfig()?.rev_dc_exit_enabled ?? true}
+                              onChange={(e) =>
+                                updateFvgrevConfig({ rev_dc_exit_enabled: e.target.checked })}
+                              className='h-4 w-4'
+                            />
+                            <Label path='qualification.alert_types.fvgrev.rev_dc_exit_enabled'>
+                              REV direction change closes FVGREV
+                            </Label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* BBREV - BB %B Crossover */}
+                    <div className='space-y-2'>
+                      <div className='flex items-center gap-3 text-sm'>
+                        <input
+                          type='checkbox'
+                          checked={getAlertTypeEnabled('bbrev')}
+                          onChange={(e) => updateBbrevConfig({ enabled: e.target.checked })}
+                          className='h-4 w-4'
+                        />
+                        <Label path='qualification.alert_types.bbrev' className='text-sm'>
+                          BB %B Crossover (BBREV)
+                        </Label>
+                      </div>
+                      {getAlertTypeEnabled('bbrev') && (
+                        <div className='flex flex-col gap-2 pl-7'>
+                          <div className='flex items-center gap-2 text-sm'>
+                            <Label path='qualification.alert_types.bbrev.source'>
+                              Variant:
+                            </Label>
+                            <select
+                              value={getBbrevConfig()?.source ?? 'BBREV_C60'}
+                              onChange={(e) => updateBbrevConfig({ source: e.target.value })}
+                              className='px-2 py-1 border rounded bg-background text-sm'
+                            >
+                              {BBREV_SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
+                            </select>
+                          </div>
+                          <div className='flex items-center gap-2 text-sm'>
+                            <Label path='qualification.alert_types.bbrev.stop_initial'>
+                              Stop:
+                            </Label>
+                            <input
+                              type='number'
+                              value={getBbrevConfig()?.stop_initial ?? 30}
+                              onChange={(e) =>
+                                updateBbrevConfig({
+                                  stop_initial: parseFloat(e.target.value) || 30,
+                                })}
+                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                              min={5}
+                              step={5}
+                            />
+                            <span className='text-muted-foreground'>pts</span>
+                            <Label path='qualification.alert_types.bbrev.tighter_trigger'>
+                              BE at:
+                            </Label>
+                            <input
+                              type='number'
+                              value={getBbrevConfig()?.tighter_trigger ?? 50}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value)
+                                updateBbrevConfig({ tighter_trigger: val || null })
+                              }}
+                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
+                              min={5}
+                              step={5}
+                              placeholder='Off'
+                            />
+                            <span className='text-muted-foreground'>pts</span>
+                          </div>
+                          <div className='flex items-center gap-2 text-sm'>
+                            <input
+                              type='checkbox'
+                              checked={getBbrevConfig()?.sma_exit_enabled ?? false}
+                              onChange={(e) =>
+                                updateBbrevConfig({ sma_exit_enabled: e.target.checked })}
+                              className='h-4 w-4'
+                            />
+                            <Label path='qualification.alert_types.bbrev.sma_exit_enabled'>
+                              1m 200 SMA exit
+                            </Label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* MAC - Overnight EMA Crosses */}
                     <div className='space-y-2'>
                       <div className='flex items-center gap-3 text-sm'>
                         <input

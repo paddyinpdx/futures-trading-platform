@@ -19,6 +19,7 @@ interface StatsGridProps {
   totalPoints: number
   totalPnl: number
   winRate: number
+  profitFactor?: number | null
   maxDrawdown?: number | null
   maxDrawdownPoints?: number | null
   openCount?: number
@@ -36,6 +37,7 @@ export function StatsGrid({
   totalPoints,
   totalPnl,
   winRate,
+  profitFactor,
   maxDrawdown,
   maxDrawdownPoints,
   openCount,
@@ -105,6 +107,9 @@ export function StatsGrid({
               <span className='text-red-500'>{losses}</span>
             </span>
             <span className='text-sm font-medium'>{winRate.toFixed(0)}%</span>
+            {profitFactor != null && profitFactor > 0 && (
+              <span className='text-sm text-muted-foreground'>PF {profitFactor.toFixed(2)}</span>
+            )}
           </div>
         </CardContent>
       </Card>
