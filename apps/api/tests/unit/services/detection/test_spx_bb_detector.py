@@ -104,7 +104,7 @@ class TestSPXBBDetectorCrossover:
         """Pre-populate 20 candles for BB warmup."""
         from collections import deque
 
-        closes = deque(maxlen=25)
+        closes: deque[float] = deque(maxlen=25)
         for i in range(20):
             closes.append(base_price + (i % 3) * 2)
         detector._candle_closes = closes
