@@ -12,6 +12,7 @@ _SOURCE_NAMES: dict[str, str] = {
     "REV": "reversal",
     "REVM": "manual reversal",
     "FVGREV": "FVG reversal",
+    "BBREV_SPX": "SPX options signal",
 }
 
 # Full colon-separated reasons are checked first, then base reason as fallback

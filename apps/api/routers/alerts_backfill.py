@@ -201,8 +201,8 @@ SOURCE_TO_TYPE: dict[str, DataType] = {
     "MAC": "trade_alerts",
     "ORB": "trade_alerts",
     "FVGREV": "trade_alerts",
-    "FVGMO": "trade_alerts",
-    "HLS": "trade_alerts",
+    "BBREV_CROSS": "trade_alerts",
+    "BBREV_DIV": "trade_alerts",
     # Levels
     "MA": "levels",
     "KDL": "levels",

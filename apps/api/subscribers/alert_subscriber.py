@@ -82,6 +82,9 @@ _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
     for source in sources
 }
 
+# SPX 0DTE alert sources — qualify as "trade" but skip auto-execution
+_SPX_0DTE_SOURCES = frozenset({"BBREV_CROSS", "BBREV_DIV"})
+
 
 def _get_alert_type_key(source: str) -> str | None:
     """Map a source code to its alert type config key, handling BBREV variants."""
@@ -282,6 +285,32 @@ class AlertQualifierSubscriber:
             }
 
         alert_repo = AlertRepository(db_pool)
+
+        # =======================================================================
+        # SPX 0DTE ALERTS (BBREV_CROSS / BBREV_DIV)
+        # First-class trade alerts for manual SPX options execution.
+        # Qualify with action="trade" (shows "Trade" badge) but TradeOpeningSubscriber
+        # skips auto-execution for these sources.
+        # =======================================================================
+        if event.source in _SPX_0DTE_SOURCES:
+            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+            from services.trading._qualification import TradeAlertQualificationResult
+
+            spx_result = TradeAlertQualificationResult(
+                action="trade",
+                tags=["spx_0dte_manual"],
+            )
+            qual_id = await alert_repo.store_qualification(
+                alert_id, spx_result, backtest_run_id=effective_backtest_run_id
+            )
+            await self._publish_qualified(event, ["spx_0dte_manual"], spx_result, qual_id)
+            _record_outcome("trade")
+            log_info(f"SPX 0DTE alert qualified: {event.source} {event.direction} at {event.price}")
+            return {
+                "action": "qualified",
+                "qualification_tags": ["spx_0dte_manual"],
+                "trade_alert_qualification_id": str(qual_id) if qual_id else None,
+            }
 
         # =======================================================================
         # (SOURCE, TICKER) VALIDATION
@@ -850,6 +879,7 @@ class AlertQualifierSubscriber:
                 sibling_levels=qdata.sibling_levels,
                 sibling_price=qdata.sibling_price,
                 sibling_ticker=qdata.sibling_ticker,
+                bb_pctb_series=qdata.bb_pctb_series,
             )
 
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -1055,6 +1085,9 @@ class AlertQualifierSubscriber:
             )
             price_series = event.time_context.prices
             alert_time_val = event.time_context.current_time
+            bb_pctb_series: Optional[list[tuple[datetime, float]]] = (
+                event.time_context.bb_pctb or None
+            )
 
             # Fetch sibling levels for cross-ticker LC gate (backtest path)
             if sibling_ticker and alert_time_val:
@@ -1172,6 +1205,18 @@ class AlertQualifierSubscriber:
                             cf_detail, oc_threshold, oc_mode
                         )
 
+            # BB %B for trend gate (live path)
+            bb_pctb_series = None
+            if alert_time_val:
+                from repositories.indicators import IndicatorRepository
+
+                indicator_repo = IndicatorRepository(db_pool)
+                bb_rows = await indicator_repo.get_recent(
+                    context_ticker, "bb_pctb_5m_20_2", alert_time_val, 30
+                )
+                if bb_rows:
+                    bb_pctb_series = list(reversed(bb_rows))
+
         return QualificationData(
             levels=levels,
             fvg_zones=fvg_zones,
@@ -1181,6 +1226,7 @@ class AlertQualifierSubscriber:
             sibling_levels=sibling_levels,
             sibling_price=sibling_price,
             sibling_ticker=sibling_ticker,
+            bb_pctb_series=bb_pctb_series,
         )
 
     @staticmethod
@@ -1354,6 +1400,10 @@ class TradeOpeningSubscriber:
         """
         ticker = event.ticker
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+
+        # SPX 0DTE alerts: qualified but no auto-trade (manual execution)
+        if event.source in _SPX_0DTE_SOURCES:
+            return {"action": "spx_0dte_manual", "trade": None}
 
         effective_backtest_run_id = event.backtest_run_id or backtest_run_id
         effective_time_context = event.time_context or time_context

@@ -553,15 +553,15 @@ class TestBackfillAllSourcePrefixes:
 
     @pytest.mark.asyncio
     async def test_all_trade_alert_sources(self, client, db_pool):
-        """Test all sources that should route to trade_alerts: REV, REVM, MAC, FVGMO."""
+        """Test all sources that should route to trade_alerts."""
         base_time = datetime.now() - timedelta(days=120)
 
-        # Test each trade alert source
         sources = [
             ("REV", "REV,TESTALL1,bullish,6000.00,75,Pin Bar"),
             ("REVM", "REVM,TESTALL1,bearish,5990.00,80,Manual Reversal"),
             ("MAC", "MAC,TESTALL1,bullish,6010.00,0,Golden Cross"),
-            ("FVGMO", "FVGMO,TESTALL1,bullish,6050.25,6055.00,6045.00"),
+            ("BBREV_CROSS", "BBREV_CROSS|TESTALL1|bullish|BB %B crossover|6500"),
+            ("BBREV_DIV", "BBREV_DIV|TESTALL1|bearish|Bearish divergence|6480"),
         ]
 
         for i, (source, message) in enumerate(sources):

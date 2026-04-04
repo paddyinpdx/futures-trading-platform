@@ -24,6 +24,7 @@ from ib_async import (
     ExecutionFilter,
     Fill,
     IB,
+    Index,
     LimitOrder,
     MarketOrder,
     StopOrder,
@@ -44,6 +45,7 @@ class FillCallback(Protocol):
 _CONTRACT_MAP: dict[str, Contract] = {
     "MES": ContFuture("MES", exchange="CME"),
     "MNQ": ContFuture("MNQ", exchange="CME"),
+    "SPX": Index("SPX", exchange="CBOE"),
 }
 
 

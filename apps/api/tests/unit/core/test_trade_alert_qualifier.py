@@ -213,6 +213,172 @@ class TestQualificationGates:
 
         assert result.action == "trade"
 
+    # --- BB %B Trend Gate (FVGREV only) ---
+
+    def _make_bb_series(self, values: list[float], alert_time: datetime | None = None):
+        """Build a BB %B time series from a list of values (5-min intervals)."""
+        base = alert_time or self._make_alert_time()
+        from datetime import timedelta
+
+        return [
+            (base - timedelta(minutes=5 * (len(values) - i - 1)), v) for i, v in enumerate(values)
+        ]
+
+    def test_bb_pctb_trend_blocks_bearish_fvgrev_uptrend(self):
+        """Bearish FVGREV blocked when avg %B > 0.80 (strong uptrend)."""
+        config = {"gates": {"bb_pctb_trend": {"enabled": True, "lookback_bars": 8}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        bb_series = self._make_bb_series([0.85, 0.88, 0.82, 0.90, 0.87, 0.83, 0.86, 0.89])
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=bb_series,
+        )
+
+        assert result.action == "skip"
+        assert "bb_pctb_trend" in result.skip_reason
+
+    def test_bb_pctb_trend_blocks_bullish_fvgrev_downtrend(self):
+        """Bullish FVGREV blocked when avg %B < 0.20 (strong downtrend)."""
+        config = {"gates": {"bb_pctb_trend": {"enabled": True, "lookback_bars": 8}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bullish", "source": "FVGREV"}
+        bb_series = self._make_bb_series([0.12, 0.15, 0.10, 0.08, 0.14, 0.11, 0.13, 0.09])
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=bb_series,
+        )
+
+        assert result.action == "skip"
+        assert "bb_pctb_trend" in result.skip_reason
+
+    def test_bb_pctb_trend_passes_mean_reversion_regime(self):
+        """FVGREV passes when avg %B is in mean-reversion range."""
+        config = {"gates": {"bb_pctb_trend": {"enabled": True, "lookback_bars": 8}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        bb_series = self._make_bb_series([0.55, 0.48, 0.52, 0.60, 0.45, 0.50, 0.53, 0.47])
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=bb_series,
+        )
+
+        assert result.action == "trade"
+
+    def test_bb_pctb_trend_passes_non_fvgrev_source(self):
+        """Gate skips for non-FVGREV sources even with extreme %B."""
+        config = {"gates": {"bb_pctb_trend": {"enabled": True, "lookback_bars": 8}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "REV"}
+        bb_series = self._make_bb_series([0.90] * 8)
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=bb_series,
+        )
+
+        assert result.action == "trade"
+
+    def test_bb_pctb_trend_passes_when_disabled(self):
+        """Gate passes when disabled even with extreme %B."""
+        config: dict = {}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        bb_series = self._make_bb_series([0.90] * 8)
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=bb_series,
+        )
+
+        assert result.action == "trade"
+
+    def test_bb_pctb_trend_passes_insufficient_data(self):
+        """Gate passes when fewer than lookback_bars available."""
+        config = {"gates": {"bb_pctb_trend": {"enabled": True, "lookback_bars": 8}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        bb_series = self._make_bb_series([0.90] * 5)
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=bb_series,
+        )
+
+        assert result.action == "trade"
+
+    def test_bb_pctb_trend_passes_no_data(self):
+        """Gate passes when bb_pctb_series is None."""
+        config = {"gates": {"bb_pctb_trend": {"enabled": True, "lookback_bars": 8}}}
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=None,
+        )
+
+        assert result.action == "trade"
+
+    def test_bb_pctb_trend_custom_threshold(self):
+        """Custom threshold (0.70) changes the blocking boundary."""
+        config = {
+            "gates": {
+                "bb_pctb_trend": {
+                    "enabled": True,
+                    "lookback_bars": 8,
+                    "extreme_threshold": 0.70,
+                }
+            }
+        }
+        qualifier = self._make_qualifier(config)
+        alert = {"direction": "bearish", "source": "FVGREV"}
+        # avg %B = 0.75, would pass at 0.80 threshold but blocks at 0.70
+        bb_series = self._make_bb_series([0.73, 0.76, 0.74, 0.77, 0.75, 0.74, 0.76, 0.75])
+
+        result = qualifier.process(
+            alert,
+            {},
+            6000.0,
+            level_ticker="MNQ",
+            alert_time=self._make_alert_time(),
+            bb_pctb_series=bb_series,
+        )
+
+        assert result.action == "skip"
+        assert "bb_pctb_trend" in result.skip_reason
+
 
 class TestBasicQualification:
     """Basic process() tests without gates."""

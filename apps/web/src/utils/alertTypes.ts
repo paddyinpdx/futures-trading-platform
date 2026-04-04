@@ -15,13 +15,16 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
   MAC: { textColor: 'text-blue-500', icon: '📊', label: 'MAC' },
   BBREV_C60: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_C60' },
+  BBREV_CROSS: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS' },
+  BBREV_DIV: { textColor: 'text-teal-500', icon: '↗️', label: 'BBREV_DIV' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }
 
-/** Check if a source is BBREV_C60. */
+/** Check if a source is any BBREV variant. */
 export function isBBREVSource(source: string | null | undefined): boolean {
-  return source?.toUpperCase() === 'BBREV_C60'
+  const upper = source?.toUpperCase() ?? ''
+  return upper === 'BBREV_C60' || upper === 'BBREV_CROSS' || upper === 'BBREV_DIV'
 }
 
 interface AlertTypeBadgeClasses {

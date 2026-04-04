@@ -385,6 +385,20 @@ class OpposingConvictionGateSettings(BaseModel):
     )
 
 
+class BBPctbTrendGateSettings(BaseModel):
+    """BB %B trend gate - blocks FVGREV when %B average is extreme (trending regime)."""
+
+    enabled: bool = Field(False, description="Enable BB %B trend gate (FVGREV only)")
+    lookback_bars: int = Field(8, ge=2, le=30, description="5-min BB %B bars to average")
+    extreme_threshold: float = Field(
+        0.80,
+        gt=0.5,
+        le=1.0,
+        description="Symmetric threshold. Blocks bearish when avg > threshold, "
+        "bullish when avg < (1 - threshold).",
+    )
+
+
 class TradeGatesSettings(BaseModel):
     """Collection of toggleable trade gates. All disabled by default.
 
@@ -400,6 +414,9 @@ class TradeGatesSettings(BaseModel):
     )
     opposing_conviction: OpposingConvictionGateSettings = Field(
         default_factory=lambda: OpposingConvictionGateSettings(enabled=False)
+    )
+    bb_pctb_trend: BBPctbTrendGateSettings = Field(
+        default_factory=lambda: BBPctbTrendGateSettings(enabled=False)
     )
 
 

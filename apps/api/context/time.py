@@ -200,6 +200,8 @@ class TimeContext:
     _computed_emas_ts: dict[str, list[datetime]] = field(
         default_factory=dict, init=False, repr=False
     )
+    # Pre-extracted BB %B timestamps for bisect
+    _bb_pctb_ts: list[datetime] = field(default_factory=list, init=False, repr=False)
     # Pre-built 5-min OHLC candles from warmup + day prices (computed once in __post_init__)
     # Format: (bar_close_time, open, high, low, close)
     _candles_5m: list[tuple[datetime, float, float, float, float]] = field(
@@ -214,6 +216,8 @@ class TimeContext:
         self._price_timestamps = [ts for ts, _ in self.prices]
         # SMA timestamps for bisect
         self._sma_1m_200_ts = [ts for ts, _ in self.sma_1m_200]
+        # BB %B timestamps for bisect
+        self._bb_pctb_ts = [ts for ts, _ in self.bb_pctb]
 
         # Level index: group by name, preserving chronological order
         self._levels_by_name = {}

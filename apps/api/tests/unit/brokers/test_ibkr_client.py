@@ -136,12 +136,12 @@ class TestIBKRClientConnect:
 
         await client.connect()
 
-        # Should have qualified contracts for MES and MNQ
-        assert mock_ib.qualifyContractsAsync.call_count == 2
-        assert mock_ib.reqMktData.call_count == 2
-        # Both tickers should be subscribed
+        # Should have qualified contracts for MES, MNQ, and SPX
+        assert mock_ib.qualifyContractsAsync.call_count == 3
+        assert mock_ib.reqMktData.call_count == 3
         assert "MES" in client._tickers
         assert "MNQ" in client._tickers
+        assert "SPX" in client._tickers
 
     @pytest.mark.asyncio
     async def test_connect_handles_qualification_failure(self, client, mock_ib):
@@ -162,8 +162,8 @@ class TestIBKRClientConnect:
 
         # Client should still be connected
         assert client._connected is True
-        # Only one ticker should be subscribed (the one that qualified)
-        assert len(client._tickers) == 1
+        # One contract fails, the rest succeed
+        assert len(client._tickers) == 2
 
     @pytest.mark.asyncio
     async def test_connect_raises_on_gateway_unreachable(self, client, mock_ib):

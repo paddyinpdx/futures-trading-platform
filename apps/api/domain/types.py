@@ -1105,12 +1105,21 @@ class RevCounterFvgrevGateConfigDict(TypedDict, total=False):
     max_distance: float  # Default: 20.0
 
 
+class BBPctbTrendGateConfigDict(TypedDict, total=False):
+    """BB %B trend gate configuration."""
+
+    enabled: bool  # Default: False
+    lookback_bars: int  # Default: 8
+    extreme_threshold: float  # Default: 0.80
+
+
 class TradeGatesConfigDict(TypedDict, total=False):
     """Collection of all trade gate configurations."""
 
     level_congestion: LevelCongestionGateConfigDict
     opposing_conviction: OpposingConvictionGateConfigDict
     rev_counter_fvgrev: RevCounterFvgrevGateConfigDict
+    bb_pctb_trend: BBPctbTrendGateConfigDict
 
 
 class QualificationConfigDict(TypedDict, total=False):
@@ -1805,3 +1814,4 @@ class QualificationData:
     sibling_levels: Optional[Mapping[str, LevelValue]]
     sibling_price: Optional[float]
     sibling_ticker: Optional[str]
+    bb_pctb_series: Optional[list[tuple[datetime, float]]]

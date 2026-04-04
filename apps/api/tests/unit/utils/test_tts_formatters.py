@@ -55,6 +55,18 @@ class TestFormatTradeAlertForTts:
         )
         assert msg == "MES bullish NEWTYPE at 7000"
 
+    def test_bbrev_spx_bullish(self):
+        msg = format_trade_alert_for_tts(
+            "BBREV_SPX", "SPX", "bullish", 6500.0, "BBREV_SPX|SPX|bullish|6500"
+        )
+        assert msg == "SPX bullish SPX options signal at 6500"
+
+    def test_bbrev_spx_bearish(self):
+        msg = format_trade_alert_for_tts(
+            "BBREV_SPX", "SPX", "bearish", 6480.0, "BBREV_SPX|SPX|bearish|6480"
+        )
+        assert msg == "SPX bearish SPX options signal at 6480"
+
 
 class TestFormatQualificationResultForTts:
     """Tests for qualification result TTS formatting."""

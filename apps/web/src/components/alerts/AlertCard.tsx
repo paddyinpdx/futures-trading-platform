@@ -480,6 +480,12 @@ export function AlertCard({ alert }: AlertCardProps) {
         if (isFvgrev && bodyParts.length > 0 && /^\d{6}$/.test(bodyParts[bodyParts.length - 1])) {
           bodyParts.pop()
         }
+        // For BBREV_CROSS/BBREV_DIV: strip direction (already shown as badge), show alert+price
+        const isSPX0DTE = alert.source?.toUpperCase() === 'BBREV_CROSS'
+          || alert.source?.toUpperCase() === 'BBREV_DIV'
+        if (isSPX0DTE && bodyParts.length >= 2) {
+          bodyParts.shift()
+        }
 
         // Alert TVID (second segment, present when hasTvid)
         const alertTid = hasTvid ? parts[1] : null

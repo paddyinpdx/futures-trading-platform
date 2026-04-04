@@ -207,6 +207,10 @@ async def _resolve_source_filter(
     return None, None
 
 
+# SPX 0DTE alerts always included regardless of profile ticker
+_SPX_0DTE_PAIRS = {("BBREV_CROSS", "SPX"), ("BBREV_DIV", "SPX")}
+
+
 @router.get("", response_model=AlertsResponse, summary="List Alerts")
 async def get_alerts(
     limit: int = Query(
@@ -255,6 +259,9 @@ async def get_alerts(
         pairs, source_filter = await _resolve_source_filter(
             repos, parsed_start, parsed_end, profile_name=profile_name
         )
+        # SPX 0DTE alerts always shown regardless of profile
+        if pairs is not None:
+            pairs = pairs | _SPX_0DTE_PAIRS
 
         # Resolve backtest_run_id for explicit filtering
         resolved_run_id = None

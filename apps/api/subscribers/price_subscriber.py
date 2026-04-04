@@ -878,6 +878,16 @@ class TradeAlertTTSSubscriber:
             )
             announce(msg, icons="💥")
 
+            # Push notification for BBREV SPX alerts (manual trading signals)
+            if event.source in ("BBREV_CROSS", "BBREV_DIV"):
+                option_type = "Call" if event.direction == "bullish" else "Put"
+                atm = round(event.price / 5) * 5 if event.price else 0
+                signal_type = "Crossover" if event.source == "BBREV_CROSS" else "Divergence"
+                title = f"BBREV {signal_type}: {option_type}"
+                dir_str = event.direction.upper() if event.direction else "UNKNOWN"
+                body = f"{dir_str} at {event.price:.0f}\nStrike: {atm}{'C' if event.direction == 'bullish' else 'P'}"
+                await send_push(title, body)
+
         except Exception as e:  # noqa: BLE001 - event handler boundary
             log_error(f"Error in TradeAlertTTSSubscriber: {e}")
 
@@ -1077,6 +1087,13 @@ def register_subscribers(
             get_profile_config_service=get_profile_config_service,
         )
         event_bus.subscribe("PriceUpdatedEvent", bb_detector.handle, skip_during_backtest=True)
+
+    # SPX 0DTE BB %B detection — signals for manual options trading
+    if get_db_pool:
+        from services.detection.spx_bb_detector import SPXBBDetector
+
+        spx_bb_detector = SPXBBDetector(get_db_pool=get_db_pool)
+        event_bus.subscribe("PriceUpdatedEvent", spx_bb_detector.handle, skip_during_backtest=True)
 
     trade_updated = TradeSettingsChangedSubscriber()
     event_bus.subscribe(

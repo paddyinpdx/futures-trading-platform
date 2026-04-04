@@ -215,6 +215,7 @@ def _get_executor() -> ProcessPoolExecutor:
         _executor = ProcessPoolExecutor(
             max_workers=MAX_BACKTEST_WORKERS,
             mp_context=mp.get_context("spawn"),
+            max_tasks_per_child=1,
         )
     return _executor
 
@@ -537,6 +538,10 @@ async def _run_backtest_impl(
 
             # Modify params in place - it's created fresh from _config_to_params
             params["date"] = test_date.isoformat()
+
+            # Clear per-day caches to prevent unbounded growth across days
+            if hasattr(trading_engine, "_monitoring"):
+                trading_engine._monitoring.clear_backtest_caches()
 
             result = await _run_single_day_impl(
                 params,

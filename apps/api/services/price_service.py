@@ -37,7 +37,7 @@ PRICE_DB_FLUSH_INTERVAL_SECONDS = 60
 PRICE_DB_STORAGE_INTERVAL_SECONDS = 5
 
 # Tickers to poll for prices (IBKR supports MES/MNQ)
-PRICE_POLLING_TICKERS = ["MES", "MNQ"]
+PRICE_POLLING_TICKERS = ["MES", "MNQ", "SPX"]
 
 # Market data recovery: resubscribe after this many consecutive null readings.
 # At 1s polling interval, 30 = 30 seconds of no data before recovery attempt.

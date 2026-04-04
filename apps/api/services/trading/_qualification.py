@@ -7,6 +7,7 @@ Processes trade alerts through toggleable binary gates, then operational gates.
 No scoring pipeline — just: did the indicator see a pattern? Are any gates blocking?
 """
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import datetime, time, tzinfo
 from typing import Callable, Optional, cast
@@ -263,6 +264,7 @@ class TradeAlertQualifier:
         sibling_levels: Optional[LevelsDict] = None,
         sibling_price: Optional[float] = None,
         sibling_ticker: Optional[str] = None,
+        bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> TradeAlertQualificationResult:
         """
         Process a trade alert through the qualification pipeline.
@@ -325,6 +327,7 @@ class TradeAlertQualifier:
             sibling_levels=sibling_levels,
             sibling_price=sibling_price,
             sibling_ticker=sibling_ticker,
+            bb_pctb_series=bb_pctb_series,
         )
         if gate_result is not None:
             gate_result.qualification_logs = qual_logs or None
@@ -421,6 +424,7 @@ class TradeAlertQualifier:
         sibling_levels: Optional[LevelsDict] = None,
         sibling_price: Optional[float] = None,
         sibling_ticker: Optional[str] = None,
+        bb_pctb_series: Optional[list[tuple[datetime, float]]] = None,
     ) -> Optional[TradeAlertQualificationResult]:
         """
         Apply qualification gates (toggleable binary checks).
@@ -698,6 +702,70 @@ class TradeAlertQualifier:
                 "Pass (no price data available)",
                 against=f"{level_ticker}:1h_candles",
             )
+
+        # --- Stage 4: BB %B Trend Gate (FVGREV only) ---
+        bb_trend_cfg = gates_config.get("bb_pctb_trend") or {}
+        if bb_trend_cfg.get("enabled", False):
+            if alert_source == "FVGREV":
+                if bb_pctb_series and alert_time:
+                    lookback = bb_trend_cfg.get("lookback_bars", 8)
+                    threshold = bb_trend_cfg.get("extreme_threshold", 0.80)
+
+                    timestamps = [ts for ts, _ in bb_pctb_series]
+                    cutoff = bisect_right(timestamps, alert_time)
+                    recent = bb_pctb_series[max(0, cutoff - lookback) : cutoff]
+
+                    if len(recent) >= lookback:
+                        avg_pctb = sum(v for _, v in recent) / len(recent)
+                        bb_blocked = False
+                        bb_reason = ""
+
+                        if direction == "bearish" and avg_pctb > threshold:
+                            bb_reason = (
+                                f"avg %B {avg_pctb:.3f} > {threshold}"
+                                f" ({lookback}-bar), uptrend blocks bearish FVGREV"
+                            )
+                            bb_blocked = True
+                        elif direction == "bullish" and avg_pctb < (1 - threshold):
+                            bb_reason = (
+                                f"avg %B {avg_pctb:.3f} < {1 - threshold:.2f}"
+                                f" ({lookback}-bar), downtrend blocks bullish FVGREV"
+                            )
+                            bb_blocked = True
+
+                        if bb_blocked:
+                            tags.append("gate:bb_pctb_trend:blocked")
+                            trace.add_blocker(
+                                "BB %B Trend Gate",
+                                bb_reason,
+                                against=f"{level_ticker}:bb_pctb",
+                            )
+                            if qual_logs is not None:
+                                qual_logs.append(f"BB %B trend gate: BLOCKED — {bb_reason}")
+                            return _make_blocked(f"bb_pctb_trend:{bb_reason}")
+
+                        trace.add_step(
+                            "BB %B Trend Gate",
+                            f"Pass (avg %B={avg_pctb:.3f})",
+                            against=f"{level_ticker}:bb_pctb",
+                        )
+                    else:
+                        trace.add_step(
+                            "BB %B Trend Gate",
+                            f"Pass (insufficient data: {len(recent)}/{lookback})",
+                            against=f"{level_ticker}:bb_pctb",
+                        )
+                else:
+                    trace.add_step(
+                        "BB %B Trend Gate",
+                        "Pass (no BB %B data)",
+                        against=f"{level_ticker}:bb_pctb",
+                    )
+            else:
+                if qual_logs is not None:
+                    qual_logs.append(
+                        f"BB %B trend gate: skipped (source={alert_source}, FVGREV only)"
+                    )
 
         # All qualification gates passed
         return None

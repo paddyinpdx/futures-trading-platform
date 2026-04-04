@@ -623,7 +623,7 @@ class TradeMonitoringService:
             if bb_series:
                 from bisect import bisect_right
 
-                cutoff_idx = bisect_right([ts for ts, _ in bb_series], time_context.current_time)
+                cutoff_idx = bisect_right(time_context._bb_pctb_ts, time_context.current_time)
                 if cutoff_idx >= 2:
                     return [v for _, v in bb_series[:cutoff_idx]]
                 return None
@@ -636,6 +636,10 @@ class TradeMonitoringService:
             return None
 
         return compute_bb_pctb(closes, period)
+
+    def clear_backtest_caches(self) -> None:
+        """Clear caches between backtest days to prevent unbounded growth."""
+        self._ema_cache.clear()
 
     def _parse_time(self, time_str: str) -> time:
         """Parse time string (HH:MM) to time object."""
