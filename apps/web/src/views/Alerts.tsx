@@ -11,7 +11,7 @@ import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
 import { ALERT_TYPE_MAP, getAlertTypeColor } from '@/utils/alertTypes'
 import { Send, Upload, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 export function Alerts() {
@@ -26,6 +26,8 @@ export function Alerts() {
     setSelectedProfile,
     hoursFilter,
     setHoursFilter,
+    showDisabledTypes,
+    setShowDisabledTypes,
   } = useAlertsFiltersStore()
 
   const [profiles, setProfiles] = useState<TradingProfile[]>([])
@@ -131,7 +133,35 @@ export function Alerts() {
 
   const tradeableAlerts = alerts.filter((alert) => alert.alert_type === 'trade')
 
+  // Determine disabled alert sources from the effective profile
+  const disabledSources = useMemo(() => {
+    const profileName = selectedProfile || profiles.find((p) => p.is_active)?.name
+    const profile = profiles.find((p) => p.name === profileName)
+    if (!profile) return new Set<string>()
+
+    const SOURCE_TO_CONFIG_KEY: Record<string, string> = {
+      REV: 'rev',
+      REVM: 'rev',
+      FVGREV: 'fvgrev',
+      MAC: 'mac',
+      BBREV_C60: 'bbrev',
+    }
+
+    const disabled = new Set<string>()
+    const alertTypes = profile.settings.qualification?.alert_types
+    if (!alertTypes) return disabled
+
+    for (const [source, configKey] of Object.entries(SOURCE_TO_CONFIG_KEY)) {
+      const config = alertTypes[configKey as keyof typeof alertTypes]
+      const isEnabled = typeof config === 'boolean' ? config : config?.enabled
+      if (!isEnabled) disabled.add(source)
+    }
+    return disabled
+  }, [profiles, selectedProfile])
+
   const filteredTradeableAlerts = tradeableAlerts.filter((alert) => {
+    if (!showDisabledTypes && disabledSources.has(alert.source ?? '')) return false
+
     if (tradeableSearchText) {
       const searchLower = tradeableSearchText.toLowerCase()
       const matchesSearch = alert.message?.toLowerCase().includes(searchLower)
@@ -259,10 +289,10 @@ export function Alerts() {
         {/* Filter Row for Trade Alerts */}
         <div className='flex items-center gap-4 flex-wrap'>
           {/* Text Filter */}
-          <div className='relative w-64'>
+          <div className='relative w-44'>
             <input
               type='text'
-              placeholder='Filter by text (e.g., REV)...'
+              placeholder='Filter by text...'
               value={tradeableSearchText}
               onChange={(e) => setTradeableSearchText(e.target.value)}
               className='px-3 py-2 pr-8 bg-card border border-border rounded-md text-sm w-full'
@@ -290,6 +320,18 @@ export function Alerts() {
               {profiles.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
             </select>
           </div>
+
+          <label className='flex items-center gap-1.5 cursor-pointer'>
+            <input
+              type='checkbox'
+              checked={showDisabledTypes}
+              onChange={(e) => setShowDisabledTypes(e.target.checked)}
+              className='w-3.5 h-3.5 rounded'
+            />
+            <span className='text-sm text-muted-foreground whitespace-nowrap'>
+              Show Disabled Alert Types
+            </span>
+          </label>
 
           {/* Hours Filter */}
           <div className='flex items-center gap-1 rounded-md overflow-hidden border border-border'>

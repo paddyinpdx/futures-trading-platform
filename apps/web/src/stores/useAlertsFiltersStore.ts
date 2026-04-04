@@ -23,6 +23,9 @@ interface AlertsFiltersStore {
 
   hoursFilter: HoursFilter
   setHoursFilter: (filter: HoursFilter) => void
+
+  showDisabledTypes: boolean
+  setShowDisabledTypes: (show: boolean) => void
 }
 
 export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
@@ -57,6 +60,9 @@ export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
 
       hoursFilter: 'all',
       setHoursFilter: (filter) => set({ hoursFilter: filter }),
+
+      showDisabledTypes: false,
+      setShowDisabledTypes: (show) => set({ showDisabledTypes: show }),
     }),
     {
       name: 'keryx-alerts-filters',
@@ -68,6 +74,7 @@ export const useAlertsFiltersStore = create<AlertsFiltersStore>()(
         minConfidence: state.minConfidence,
         selectedDirections: state.selectedDirections,
         hoursFilter: state.hoursFilter,
+        showDisabledTypes: state.showDisabledTypes,
       }),
     },
   ),

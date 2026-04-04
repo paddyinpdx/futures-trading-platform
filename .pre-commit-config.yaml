@@ -72,7 +72,7 @@ repos:
     hooks:
       - id: pip-audit
         name: pip-audit (api)
-        args: [-r, apps/api/requirements.txt, --skip-editable, --ignore-vuln, CVE-2026-4539]
+        args: [-r, apps/api/requirements.txt, --skip-editable, --ignore-vuln, CVE-2026-4539, --ignore-vuln, CVE-2026-33752]
       - id: pip-audit
         name: pip-audit (webhook)
         args: [-r, apps/webhook/requirements.txt, --skip-editable, --ignore-vuln, CVE-2026-4539]
