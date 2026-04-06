@@ -2473,9 +2473,6 @@ class TradeService:
                 exit_settings_resolved["sma_exit"] = cast(
                     dict[str, object], extra_exit_settings["sma_exit"]
                 )
-            if "bb_exit" in extra_exit_settings:
-                exit_settings_resolved["bb_exit"] = bool(extra_exit_settings["bb_exit"])
-
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)

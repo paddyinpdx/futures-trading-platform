@@ -144,7 +144,7 @@ export function Alerts() {
       REVM: 'rev',
       FVGREV: 'fvgrev',
       MAC: 'mac',
-      BBREV_C60: 'bbrev',
+      BBREV_CROSS: 'bbrev',
     }
 
     const disabled = new Set<string>()

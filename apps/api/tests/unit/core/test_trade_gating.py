@@ -699,7 +699,7 @@ class TestOvernightMarginLimit:
         """6 contracts open + 3 new > 6 limit → blocked."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))  # 9 PM PT (ON session)
-        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_C60"}
+        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
         ctx = _make_gating_context(
             current_time=alert_time,
             open_contracts=6,
@@ -721,7 +721,7 @@ class TestOvernightMarginLimit:
         """3 contracts open + 3 new = 6 limit → passes."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
-        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_C60"}
+        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
         ctx = _make_gating_context(
             current_time=alert_time,
             open_contracts=3,
@@ -742,7 +742,7 @@ class TestOvernightMarginLimit:
         """Opposing contracts still count toward total overnight — margin doesn't care about direction."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
-        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_C60"}
+        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
         # 4 contracts open (all opposing), +3 new = 7 > 6
         ctx = _make_gating_context(
             current_time=alert_time,

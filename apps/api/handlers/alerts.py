@@ -257,7 +257,15 @@ async def handle_trade_alert(
                 announce(message, icons="📌")
             result = {"action": "announced", "reason": "manual TV alert"}
 
-        elif source.upper() in ("REV", "REVM", "MAC", "FVGREV", "BBREV_CROSS", "BBREV_DIV"):
+        elif source.upper() in (
+            "REV",
+            "REVM",
+            "MAC",
+            "FVGREV",
+            "BBREV_CROSS",
+            "BBREV_CROSS_SPX",
+            "BBREV_DIV_SPX",
+        ):
             direction = parsed.get("direction")
             price = parsed.get("price")
             if direction and direction in ("bullish", "bearish") and price is not None:

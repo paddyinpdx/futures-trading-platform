@@ -150,15 +150,9 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
     """Configuration for FVGREV (FVG zone reversal) alert type.
 
     Extends AlertTypeConfig with FVGREV-specific exit controls:
-    - bb_exit_enabled: use BB %B crossover as an exit signal
     - rev_dc_exit_enabled: allow REV direction_change to close FVGREV trades
     """
 
-    bb_exit_enabled: bool = Field(
-        False,
-        description="Exit FVGREV trades on BB %B crossover through opposite boundary. "
-        "When enabled, monitors 5m BB(20,2) %B for overextension reversal.",
-    )
     rev_dc_exit_enabled: bool = Field(
         True,
         description="Allow REV direction_change alerts to close opposing FVGREV trades. "
@@ -170,15 +164,15 @@ class BBREVAlertTypeConfig(AlertTypeConfig):
     """Configuration for BBREV (BB %B crossover) alert type.
 
     Extends AlertTypeConfig with BBREV-specific entry filters:
-    - source: which pre-generated alert variant to use (settled on BBREV_C60)
+    - source: alert source name (BBREV)
     - min_overextension: how far past the boundary %B must go before a crossover counts
     - min_penetration: how far through the boundary the crossover must penetrate
     - cooldown_minutes: minimum time between same-direction alerts
     """
 
     source: str = Field(
-        "BBREV_C60",
-        description="Alert source variant to replay.",
+        "BBREV_CROSS",
+        description="Alert source name.",
     )
     min_overextension: float = Field(
         0.05,

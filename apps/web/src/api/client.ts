@@ -965,13 +965,13 @@ class KeryxAPI {
     return response.json()
   }
   // TTS Preferences
-  async getTTSPreferences(): Promise<{ toggles: Record<string, boolean>; ticker: string }> {
+  async getTTSPreferences(): Promise<{ toggles: Record<string, boolean> }> {
     return this.request('/settings/tts')
   }
 
   async updateTTSPreferences(
-    updates: { toggles?: Record<string, boolean>; ticker?: string },
-  ): Promise<{ toggles: Record<string, boolean>; ticker: string }> {
+    updates: { toggles?: Record<string, boolean> },
+  ): Promise<{ toggles: Record<string, boolean> }> {
     return this.request('/settings/tts', {
       method: 'PUT',
       body: JSON.stringify(updates),

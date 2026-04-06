@@ -51,8 +51,8 @@ REVERSAL_SOURCES: frozenset[str] = REV_FAMILY | frozenset({"FVGREV"})
 
 
 def is_bbrev_source(source: str | None) -> bool:
-    """Check if a source is BBREV_C60 (the settled-on variant)."""
-    return source is not None and source == "BBREV_C60"
+    """Check if a source is BBREV_CROSS."""
+    return source is not None and source == "BBREV_CROSS"
 
 
 def same_source_family(s1: str | None, s2: str | None) -> bool:

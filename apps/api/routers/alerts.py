@@ -208,7 +208,7 @@ async def _resolve_source_filter(
 
 
 # SPX 0DTE alerts always included regardless of profile ticker
-_SPX_0DTE_PAIRS = {("BBREV_CROSS", "SPX"), ("BBREV_DIV", "SPX")}
+_SPX_0DTE_PAIRS = {("BBREV_CROSS_SPX", "SPX"), ("BBREV_DIV_SPX", "SPX")}
 
 
 @router.get("", response_model=AlertsResponse, summary="List Alerts")

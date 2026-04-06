@@ -398,7 +398,7 @@ export function TradingProfiles() {
       ? existing
       : {
         enabled: false,
-        source: 'BBREV_C60',
+        source: 'BBREV_CROSS',
         stop_initial: 30,
         tighter_trigger: 50,
         sma_exit_enabled: true,
@@ -1066,18 +1066,6 @@ export function TradingProfiles() {
                           <div className='flex items-center gap-2 text-sm'>
                             <input
                               type='checkbox'
-                              checked={getFvgrevConfig()?.bb_exit_enabled ?? false}
-                              onChange={(e) =>
-                                updateFvgrevConfig({ bb_exit_enabled: e.target.checked })}
-                              className='h-4 w-4'
-                            />
-                            <Label path='qualification.alert_types.fvgrev.bb_exit_enabled'>
-                              BB Overextension Exit
-                            </Label>
-                          </div>
-                          <div className='flex items-center gap-2 text-sm'>
-                            <input
-                              type='checkbox'
                               checked={getFvgrevConfig()?.rev_dc_exit_enabled ?? true}
                               onChange={(e) =>
                                 updateFvgrevConfig({ rev_dc_exit_enabled: e.target.checked })}
@@ -1101,7 +1089,7 @@ export function TradingProfiles() {
                           className='h-4 w-4'
                         />
                         <Label path='qualification.alert_types.bbrev' className='text-sm'>
-                          BB %B Crossover (BBREV_C60)
+                          BB %B Crossover (BBREV_CROSS)
                         </Label>
                       </div>
                       {getAlertTypeEnabled('bbrev') && (

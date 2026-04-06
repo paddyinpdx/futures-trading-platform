@@ -83,7 +83,6 @@ export interface MACAlertTypeConfig extends AlertTypeConfig {
 
 // FVGREV alert type config
 export interface FVGREVAlertTypeConfig extends AlertTypeConfig {
-  bb_exit_enabled?: boolean
   rev_dc_exit_enabled?: boolean
 }
 

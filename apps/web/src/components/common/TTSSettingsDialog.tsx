@@ -47,36 +47,8 @@ function SectionHeader({ title }: { title: string }) {
   )
 }
 
-const TICKER_OPTIONS = ['all', 'MNQ', 'MES'] as const
-
-function TickerChip({
-  label,
-  value,
-  selected,
-  onSelect,
-}: {
-  label: string
-  value: string
-  selected: boolean
-  onSelect: (value: string) => void
-}) {
-  return (
-    <button
-      onClick={() => onSelect(value)}
-      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-        selected
-          ? 'bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-500/40'
-          : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
-      }`}
-    >
-      {label}
-    </button>
-  )
-}
-
 export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps) {
   const [prefs, setPrefs] = useState<Record<string, boolean> | null>(null)
-  const [ticker, setTicker] = useState<string>('all')
 
   useEffect(() => {
     if (!open) return
@@ -86,7 +58,6 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
       .then(data => {
         if (!cancelled) {
           setPrefs(data.toggles)
-          setTicker(data.ticker ?? 'all')
         }
       })
       .catch(() => {
@@ -106,15 +77,6 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
     })
   }
 
-  const handleTickerChange = (value: string) => {
-    const prev = ticker
-    setTicker(value)
-    api.updateTTSPreferences({ ticker: value }).catch(() => {
-      setTicker(prev)
-      toast.error('Failed to update ticker filter')
-    })
-  }
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-w-sm'>
@@ -126,19 +88,6 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
           ? <div className='text-sm text-muted-foreground py-4 text-center'>Loading...</div>
           : (
             <div className='max-h-[60vh] overflow-y-auto -mx-1 px-1'>
-              <SectionHeader title='Ticker Filter' />
-              <div className='flex gap-2 py-1.5'>
-                {TICKER_OPTIONS.map(opt => (
-                  <TickerChip
-                    key={opt}
-                    label={opt === 'all' ? 'All' : opt}
-                    value={opt}
-                    selected={ticker === opt}
-                    onSelect={handleTickerChange}
-                  />
-                ))}
-              </div>
-
               <SectionHeader title='Trade Alerts' />
               <ToggleRow
                 label='REV alerts'
@@ -155,6 +104,18 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
               <ToggleRow
                 label='FVGREV alerts'
                 settingKey='tts_trade_alerts_fvgrev'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
+                label='BBREV alerts'
+                settingKey='tts_trade_alerts_bbrev_cross'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
+                label='BBREV SPX alerts'
+                settingKey='tts_trade_alerts_bbrev_cross_spx'
                 prefs={prefs}
                 onToggle={handleToggle}
               />

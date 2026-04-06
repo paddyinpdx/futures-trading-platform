@@ -272,17 +272,6 @@ class TradeMonitoringService:
                     result.exits.append(sma_exit)
                     continue
 
-            # BB %B exit: always for BBREV trades, opt-in for FVGREV (bb_exit flag)
-            if is_bbrev_source(alert_source) or (
-                alert_source == "FVGREV" and exit_settings_dict.get("bb_exit")
-            ):
-                bb_exit = await self._check_bb_pctb_exit(
-                    trade, current_price, current_timestamp, time_context
-                )
-                if bb_exit:
-                    result.exits.append(bb_exit)
-                    continue
-
             if evaluation.tighter_stop:
                 result.tighter_stop_triggers.append(evaluation.tighter_stop)
                 await self._log_tighter_stop(evaluation, trade, current_timestamp)
@@ -456,53 +445,6 @@ class TradeMonitoringService:
 
         return None
 
-    async def _check_bb_pctb_exit(
-        self,
-        trade: "TradeRow",
-        current_price: float,
-        current_time: datetime,
-        time_context: Optional[TimeContext] = None,
-    ) -> Optional[TradeExitDecision]:
-        """Check if an FVGREV trade should exit based on BB %B crossover.
-
-        Computes 5m BB(20,2) %B. Exits when:
-        - Long trade: %B crosses down through 1.0 (overextension reversal against trade)
-        - Short trade: %B crosses up through 0.0 (overextension reversal against trade)
-        """
-        ticker = trade.get("ticker", "")
-        pctb_values = await self._get_bb_pctb(ticker, time_context)
-        if pctb_values is None or len(pctb_values) < 2:
-            return None
-
-        current_pctb = pctb_values[-1]
-        prev_pctb = pctb_values[-2]
-        if current_pctb is None or prev_pctb is None:
-            return None
-
-        direction = trade.get("direction", "long")
-        triggered = False
-        # Exit long: %B was >= 1.05 (overextended against trade), now <= 0.98
-        if direction == "long" and prev_pctb >= 1.05 and current_pctb <= 0.98:
-            triggered = True
-        # Exit short: %B was <= -0.05 (overextended against trade), now >= 0.02
-        elif direction == "short" and prev_pctb <= -0.05 and current_pctb >= 0.02:
-            triggered = True
-
-        if not triggered:
-            return None
-
-        log_info(
-            f"BB %B exit: {direction} FVGREV, %B crossed "
-            f"{'down through 1.0' if direction == 'long' else 'up through 0.0'} "
-            f"(prev={prev_pctb:.3f}, curr={current_pctb:.3f})"
-        )
-        return TradeExitDecision(
-            trade_id=trade["id"],
-            trade=trade,
-            reason="tp:bb_pctb_exit",
-            exit_underlying=Decimal(str(current_price)),
-        )
-
     async def _get_candle_closes(
         self,
         ticker: str,
@@ -609,33 +551,6 @@ class TradeMonitoringService:
             if val is not None:
                 return val
         return None
-
-    async def _get_bb_pctb(
-        self,
-        ticker: str,
-        time_context: Optional[TimeContext] = None,
-        period: int = 20,
-    ) -> Optional[list[float | None]]:
-        """Get BB %B values. Uses preloaded TimeContext data or computes from prices."""
-        # Backtest mode: read from preloaded indicator series on TimeContext
-        if time_context and time_context.current_time:
-            bb_series = getattr(time_context, "bb_pctb", None)
-            if bb_series:
-                from bisect import bisect_right
-
-                cutoff_idx = bisect_right(time_context._bb_pctb_ts, time_context.current_time)
-                if cutoff_idx >= 2:
-                    return [v for _, v in bb_series[:cutoff_idx]]
-                return None
-
-        # Live mode: compute from price data
-        from utils.indicators import compute_bb_pctb
-
-        closes = await self._get_candle_closes(ticker, "5m", period, time_context, warmup_days=2)
-        if not closes:
-            return None
-
-        return compute_bb_pctb(closes, period)
 
     def clear_backtest_caches(self) -> None:
         """Clear caches between backtest days to prevent unbounded growth."""

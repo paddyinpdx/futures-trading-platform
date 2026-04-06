@@ -29,7 +29,7 @@ class TestBBREVAlertTypeConfig:
 
         cfg = BBREVAlertTypeConfig()
         assert cfg.enabled is True  # Base AlertTypeConfig defaults enabled=True
-        assert cfg.source == "BBREV_C60"
+        assert cfg.source == "BBREV_CROSS"
         assert cfg.stop_initial == 60.0
         assert cfg.tighter_trigger is None
         assert cfg.tp_points is None
@@ -43,7 +43,7 @@ class TestBBREVAlertTypeConfig:
 
         cfg = BBREVAlertTypeConfig(
             enabled=True,
-            source="BBREV_C60",
+            source="BBREV_CROSS",
             stop_initial=30.0,
             tighter_trigger=50.0,
             tp_points=100.0,
@@ -53,7 +53,7 @@ class TestBBREVAlertTypeConfig:
             cooldown_minutes=120,
         )
         assert cfg.enabled is True
-        assert cfg.source == "BBREV_C60"
+        assert cfg.source == "BBREV_CROSS"
         assert cfg.stop_initial == 30.0
         assert cfg.tighter_trigger == 50.0
         assert cfg.sma_exit_enabled is True
@@ -93,20 +93,18 @@ class TestBBREVAlertTypeConfig:
 
 
 class TestFVGREVAlertTypeConfig:
-    """FVGREVAlertTypeConfig: bb_exit_enabled and rev_dc_exit_enabled toggles."""
+    """FVGREVAlertTypeConfig: rev_dc_exit_enabled toggle."""
 
     def test_defaults(self):
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
         cfg = FVGREVAlertTypeConfig()
-        assert cfg.bb_exit_enabled is False
         assert cfg.rev_dc_exit_enabled is True
 
     def test_custom_toggles(self):
         from schemas.trading_profiles import FVGREVAlertTypeConfig
 
-        cfg = FVGREVAlertTypeConfig(bb_exit_enabled=True, rev_dc_exit_enabled=False)
-        assert cfg.bb_exit_enabled is True
+        cfg = FVGREVAlertTypeConfig(rev_dc_exit_enabled=False)
         assert cfg.rev_dc_exit_enabled is False
 
 
@@ -132,10 +130,9 @@ class TestConvertBoolToConfig:
             fvgrev={"enabled": True},  # No FVGREV-specific fields
         )
         assert settings.bbrev.enabled is True
-        assert settings.bbrev.source == "BBREV_C60"  # Default preserved
+        assert settings.bbrev.source == "BBREV_CROSS"  # Default preserved
         assert settings.bbrev.sma_exit_enabled is False
         assert settings.fvgrev.enabled is True
-        assert settings.fvgrev.bb_exit_enabled is False
         assert settings.fvgrev.rev_dc_exit_enabled is True
 
     def test_subclass_fields_roundtrip(self):
@@ -145,7 +142,7 @@ class TestConvertBoolToConfig:
         original = AlertTypesSettings(
             bbrev=BBREVAlertTypeConfig(
                 enabled=True,
-                source="BBREV_C60",
+                source="BBREV_CROSS",
                 stop_initial=30.0,
                 tighter_trigger=50.0,
                 sma_exit_enabled=True,
@@ -153,7 +150,7 @@ class TestConvertBoolToConfig:
         )
         data = original.model_dump()
         restored = AlertTypesSettings(**data)
-        assert restored.bbrev.source == "BBREV_C60"
+        assert restored.bbrev.source == "BBREV_CROSS"
         assert restored.bbrev.stop_initial == 30.0
         assert restored.bbrev.tighter_trigger == 50.0
         assert restored.bbrev.sma_exit_enabled is True
@@ -168,7 +165,7 @@ class TestBackwardCompatibility:
 
         settings = AlertTypesSettings(rev={"enabled": True})
         assert settings.bbrev.enabled is False
-        assert settings.bbrev.source == "BBREV_C60"
+        assert settings.bbrev.source == "BBREV_CROSS"
 
     def test_old_profile_with_removed_alert_types(self):
         """Removed alert type keys (orb, hls, etc.) are silently dropped."""
@@ -189,12 +186,12 @@ class TestBackwardCompatibility:
 
 
 class TestIsBBREVSource:
-    """is_bbrev_source() matches BBREV_C60 only."""
+    """is_bbrev_source() matches BBREV_CROSS only."""
 
     def test_bbrev_c60(self):
         from constants.market import is_bbrev_source
 
-        assert is_bbrev_source("BBREV_C60") is True
+        assert is_bbrev_source("BBREV_CROSS") is True
 
     def test_non_bbrev_sources(self):
         from constants.market import is_bbrev_source
@@ -209,22 +206,22 @@ class TestIsBBREVSource:
 
 
 class TestSameSourceFamily:
-    """same_source_family groups BBREV_C60 with itself."""
+    """same_source_family groups BBREV_CROSS with itself."""
 
     def test_bbrev_c60_same_family(self):
         from constants.market import same_source_family
 
-        assert same_source_family("BBREV_C60", "BBREV_C60") is True
+        assert same_source_family("BBREV_CROSS", "BBREV_CROSS") is True
 
     def test_bbrev_not_rev_family(self):
         from constants.market import same_source_family
 
-        assert same_source_family("BBREV_C60", "REV") is False
-        assert same_source_family("BBREV_C60", "FVGREV") is False
+        assert same_source_family("BBREV_CROSS", "REV") is False
+        assert same_source_family("BBREV_CROSS", "FVGREV") is False
 
 
 class TestGetAlertTypeKey:
-    """_get_alert_type_key maps BBREV_C60 to 'bbrev'."""
+    """_get_alert_type_key maps BBREV_CROSS to 'bbrev'."""
 
     def test_standard_sources(self):
         from subscribers.alert_subscriber import _get_alert_type_key
@@ -237,7 +234,7 @@ class TestGetAlertTypeKey:
     def test_bbrev_c60(self):
         from subscribers.alert_subscriber import _get_alert_type_key
 
-        assert _get_alert_type_key("BBREV_C60") == "bbrev"
+        assert _get_alert_type_key("BBREV_CROSS") == "bbrev"
 
     def test_unknown_source(self):
         from subscribers.alert_subscriber import _get_alert_type_key
@@ -265,7 +262,7 @@ class TestBuildUsableAlertPairs:
             position=PositionSettings(ticker="MNQ", quantity=1),
             qualification=QualificationSettings(
                 alert_types=AlertTypesSettings(
-                    bbrev=BBREVAlertTypeConfig(enabled=True, source="BBREV_C60"),
+                    bbrev=BBREVAlertTypeConfig(enabled=True, source="BBREV_CROSS"),
                 ),
             ),
             management=ManagementSettings(
@@ -274,7 +271,7 @@ class TestBuildUsableAlertPairs:
             ),
         )
         pairs = _build_usable_alert_pairs(settings, "MNQ")
-        assert ("BBREV_C60", "MNQ") in pairs
+        assert ("BBREV_CROSS", "MNQ") in pairs
         # Raw "BBREV" should NOT be in pairs — only the configured variant
         assert ("BBREV", "MNQ") not in pairs
 
@@ -295,7 +292,7 @@ class TestBuildUsableAlertPairs:
             position=PositionSettings(ticker="MNQ", quantity=1),
             qualification=QualificationSettings(
                 alert_types=AlertTypesSettings(
-                    bbrev=BBREVAlertTypeConfig(enabled=False, source="BBREV_C60"),
+                    bbrev=BBREVAlertTypeConfig(enabled=False, source="BBREV_CROSS"),
                 ),
             ),
             management=ManagementSettings(
@@ -304,7 +301,7 @@ class TestBuildUsableAlertPairs:
             ),
         )
         pairs = _build_usable_alert_pairs(settings, "MNQ")
-        assert ("BBREV_C60", "MNQ") not in pairs
+        assert ("BBREV_CROSS", "MNQ") not in pairs
 
     def test_rev_still_uses_all_source_codes(self):
         """REV alert type should include both REV and REVM."""
@@ -344,7 +341,7 @@ class TestBuildUsableAlertPairs:
 
 def _make_trade(
     direction: str = "long",
-    alert_source: str = "BBREV_C60",
+    alert_source: str = "BBREV_CROSS",
     entry_price: float = 24000.0,
     exit_settings: dict | None = None,
     opened_at: datetime | None = None,
@@ -390,7 +387,7 @@ class TestSMAExitForBBREV:
 
         trade = _make_trade(
             direction="long",
-            alert_source="BBREV_C60",
+            alert_source="BBREV_CROSS",
             entry_price=24000.0,
             exit_settings={
                 "sma_exit": {
@@ -420,7 +417,7 @@ class TestSMAExitForBBREV:
 
         trade = _make_trade(
             direction="long",
-            alert_source="BBREV_C60",
+            alert_source="BBREV_CROSS",
             exit_settings={
                 "stop_loss": {"initial": 30, "price": 23970.0},
             },
@@ -436,7 +433,7 @@ class TestSMAExitForBBREV:
         opened_at = datetime(2026, 3, 1, 14, 0, tzinfo=timezone.utc)
         trade = _make_trade(
             direction="long",
-            alert_source="BBREV_C60",
+            alert_source="BBREV_CROSS",
             exit_settings={
                 "sma_exit": {
                     "enabled": True,
@@ -463,7 +460,7 @@ class TestSMAExitForBBREV:
 
         trade = _make_trade(
             direction="short",
-            alert_source="BBREV_C60",
+            alert_source="BBREV_CROSS",
             entry_price=24100.0,
             exit_settings={
                 "sma_exit": {
@@ -493,92 +490,6 @@ class TestSMAExitForBBREV:
 # =============================================================================
 # Monitoring Tests — BB %B Exit
 # =============================================================================
-
-
-class TestBBPctBExit:
-    """BB %B exit fires for BBREV and optionally for FVGREV."""
-
-    @pytest.mark.asyncio
-    async def test_bb_exit_fires_for_long_bbrev(self):
-        """Long BBREV trade: %B crosses down through 1.0 → exit."""
-        service = _make_monitoring_service()
-
-        trade = _make_trade(direction="long", alert_source="BBREV_C60")
-
-        # prev %B >= 1.05 (overextended against long), curr <= 0.98
-        pctb_values = [0.5, 0.8, 1.10, 0.95]
-        with patch.object(
-            service, "_get_bb_pctb", new_callable=AsyncMock, return_value=pctb_values
-        ):
-            result = await service._check_bb_pctb_exit(trade, 24000.0, datetime.now(timezone.utc))
-
-        assert result is not None
-        assert result.reason == "tp:bb_pctb_exit"
-
-    @pytest.mark.asyncio
-    async def test_bb_exit_fires_for_short_bbrev(self):
-        """Short BBREV trade: %B crosses up through 0.0 → exit."""
-        service = _make_monitoring_service()
-
-        trade = _make_trade(direction="short", alert_source="BBREV_C60")
-
-        # prev %B <= -0.05 (overextended against short), curr >= 0.02
-        pctb_values = [0.5, 0.2, -0.10, 0.05]
-        with patch.object(
-            service, "_get_bb_pctb", new_callable=AsyncMock, return_value=pctb_values
-        ):
-            result = await service._check_bb_pctb_exit(trade, 24000.0, datetime.now(timezone.utc))
-
-        assert result is not None
-        assert result.reason == "tp:bb_pctb_exit"
-
-    @pytest.mark.asyncio
-    async def test_bb_exit_does_not_fire_without_overextension(self):
-        """If prev %B wasn't past the overextension threshold, no exit."""
-        service = _make_monitoring_service()
-
-        trade = _make_trade(direction="long", alert_source="BBREV_C60")
-
-        # prev %B = 1.03 (below 1.05 threshold), no exit
-        pctb_values = [0.5, 0.8, 1.03, 0.95]
-        with patch.object(
-            service, "_get_bb_pctb", new_callable=AsyncMock, return_value=pctb_values
-        ):
-            result = await service._check_bb_pctb_exit(trade, 24000.0, datetime.now(timezone.utc))
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_bb_exit_insufficient_data(self):
-        """With fewer than 2 %B values, no exit decision possible."""
-        service = _make_monitoring_service()
-
-        trade = _make_trade(direction="long", alert_source="BBREV_C60")
-
-        with patch.object(service, "_get_bb_pctb", new_callable=AsyncMock, return_value=[0.5]):
-            result = await service._check_bb_pctb_exit(trade, 24000.0, datetime.now(timezone.utc))
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_bb_exit_for_fvgrev_with_flag(self):
-        """FVGREV trade with bb_exit flag in exit_settings should check BB %B."""
-        service = _make_monitoring_service()
-
-        trade = _make_trade(
-            direction="long",
-            alert_source="FVGREV",
-            exit_settings={"bb_exit": True, "stop_loss": {"initial": 30}},
-        )
-
-        pctb_values = [0.5, 0.8, 1.10, 0.95]
-        with patch.object(
-            service, "_get_bb_pctb", new_callable=AsyncMock, return_value=pctb_values
-        ):
-            result = await service._check_bb_pctb_exit(trade, 24000.0, datetime.now(timezone.utc))
-
-        assert result is not None
-        assert result.reason == "tp:bb_pctb_exit"
 
 
 # =============================================================================
@@ -611,7 +522,7 @@ class TestREVExitDoesNotCloseBBREV:
         bbrev_trade = {
             "id": uuid4(),
             "direction": "short",
-            "alert_source": "BBREV_C60",
+            "alert_source": "BBREV_CROSS",
             "ticker": "MNQ",
             "entry_price": 24000.0,
             "status": "open",
@@ -662,7 +573,7 @@ class TestREVExitDoesNotCloseBBREV:
         bbrev_trade = {
             "id": uuid4(),
             "direction": "short",
-            "alert_source": "BBREV_C60",
+            "alert_source": "BBREV_CROSS",
             "ticker": "MNQ",
             "entry_price": 24000.0,
             "status": "open",
@@ -675,9 +586,9 @@ class TestREVExitDoesNotCloseBBREV:
 
         from constants.market import same_source_family
 
-        assert same_source_family("BBREV_C60", "BBREV_C60") is True
-        assert same_source_family("BBREV_C60", "REV") is False
-        assert same_source_family("BBREV_C60", "FVGREV") is False
+        assert same_source_family("BBREV_CROSS", "BBREV_CROSS") is True
+        assert same_source_family("BBREV_CROSS", "REV") is False
+        assert same_source_family("BBREV_CROSS", "FVGREV") is False
 
 
 # =============================================================================
@@ -708,3 +619,125 @@ class TestMultiCandleReversalDCBlock:
         # Pinbar with tiny body ratio — still allowed (exempt)
         msg = "REV|MNQ|bearish|24000|Pinbar|90|24010|24020|23990|24009|x"
         assert _rev_candle_passes_body_gate(msg) is True
+
+
+# =============================================================================
+# Webhook & Parser Tests for BBREV_CROSS (Pine indicator source)
+# =============================================================================
+
+
+class TestBBREVCrossParser:
+    """BBREV_CROSS alerts from the Pine indicator parse correctly via webhook."""
+
+    def test_bullish_crossover_parses(self):
+        from services.alerts._parser import parse_trade_alert
+
+        msg = "BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200"
+        parsed = parse_trade_alert(msg)
+
+        assert parsed["source"] == "BBREV_CROSS"
+        assert parsed["ticker"] == "MNQ"
+        assert parsed["direction"] == "bullish"
+        assert parsed["price"] == 24200.0
+
+    def test_bearish_crossover_parses(self):
+        from services.alerts._parser import parse_trade_alert
+
+        msg = "BBREV_CROSS|MNQ1!|bearish|BB %B crossover|24150"
+        parsed = parse_trade_alert(msg)
+
+        assert parsed["source"] == "BBREV_CROSS"
+        assert parsed["ticker"] == "MNQ"
+        assert parsed["direction"] == "bearish"
+        assert parsed["price"] == 24150.0
+
+
+class TestBBREVCrossWebhookRouting:
+    """BBREV_CROSS is in the webhook trade alert routing list."""
+
+    def test_bbrev_cross_in_handler_routing(self):
+        from pathlib import Path
+
+        handler_path = Path(__file__).parent.parent.parent.parent / "handlers" / "alerts.py"
+        handler_source = handler_path.read_text()
+        assert "BBREV_CROSS" in handler_source
+
+    def test_bbrev_cross_in_backfill_routing(self):
+        from routers.alerts_backfill import SOURCE_TO_TYPE
+
+        assert SOURCE_TO_TYPE["BBREV_CROSS"] == "trade_alerts"
+
+    def test_bbrev_cross_spx_in_backfill_routing(self):
+        from routers.alerts_backfill import SOURCE_TO_TYPE
+
+        assert SOURCE_TO_TYPE["BBREV_CROSS_SPX"] == "trade_alerts"
+        assert SOURCE_TO_TYPE["BBREV_DIV_SPX"] == "trade_alerts"
+
+
+class TestBBREVCrossCSVBackfill:
+    """CSV backfill format from Pine indicator parses correctly."""
+
+    def test_csv_bullish_crossover(self):
+        from services.alerts._parser import parse_trade_alert
+
+        csv_msg = "2026-04-05T17:15:00,BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200"
+        _, alert_msg = csv_msg.split(",", 1)
+        parsed = parse_trade_alert(alert_msg)
+
+        assert parsed["source"] == "BBREV_CROSS"
+        assert parsed["ticker"] == "MNQ"
+        assert parsed["direction"] == "bullish"
+        assert parsed["price"] == 24200.0
+
+    def test_csv_bearish_crossover(self):
+        from services.alerts._parser import parse_trade_alert
+
+        csv_msg = "2026-04-05T19:30:00,BBREV_CROSS|MNQ1!|bearish|BB %B crossover|24050"
+        _, alert_msg = csv_msg.split(",", 1)
+        parsed = parse_trade_alert(alert_msg)
+
+        assert parsed["source"] == "BBREV_CROSS"
+        assert parsed["direction"] == "bearish"
+        assert parsed["price"] == 24050.0
+
+
+class TestBBREVCrossTTS:
+    """TTS formatting works for BBREV_CROSS alerts."""
+
+    def test_bullish_tts(self):
+        from utils.tts_formatters import format_trade_alert_for_tts
+
+        msg = format_trade_alert_for_tts(
+            "BBREV_CROSS", "MNQ", "bullish", 24200.0, "BBREV_CROSS|MNQ|bullish|24200"
+        )
+        assert "B B reversal" in msg
+        assert "bullish" in msg
+
+    def test_bearish_tts(self):
+        from utils.tts_formatters import format_trade_alert_for_tts
+
+        msg = format_trade_alert_for_tts(
+            "BBREV_CROSS", "MNQ", "bearish", 24050.0, "BBREV_CROSS|MNQ|bearish|24050"
+        )
+        assert "B B reversal" in msg
+        assert "bearish" in msg
+
+
+class TestSPXSourceRenames:
+    """SPX 0DTE sources correctly renamed to BBREV_CROSS_SPX / BBREV_DIV_SPX."""
+
+    def test_spx_0dte_sources_set(self):
+        from subscribers.alert_subscriber import _SPX_0DTE_SOURCES
+
+        assert "BBREV_CROSS_SPX" in _SPX_0DTE_SOURCES
+        assert "BBREV_DIV_SPX" in _SPX_0DTE_SOURCES
+        assert "BBREV_CROSS" not in _SPX_0DTE_SOURCES
+        assert "BBREV_DIV" not in _SPX_0DTE_SOURCES
+
+    def test_spx_tts_formatters(self):
+        from utils.tts_formatters import format_trade_alert_for_tts
+
+        msg = format_trade_alert_for_tts(
+            "BBREV_CROSS_SPX", "SPX", "bullish", 6500.0, "BBREV_CROSS_SPX|SPX|bullish|6500"
+        )
+        assert "SPX options crossover" in msg

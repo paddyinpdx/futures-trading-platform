@@ -560,8 +560,8 @@ class TestBackfillAllSourcePrefixes:
             ("REV", "REV,TESTALL1,bullish,6000.00,75,Pin Bar"),
             ("REVM", "REVM,TESTALL1,bearish,5990.00,80,Manual Reversal"),
             ("MAC", "MAC,TESTALL1,bullish,6010.00,0,Golden Cross"),
-            ("BBREV_CROSS", "BBREV_CROSS|TESTALL1|bullish|BB %B crossover|6500"),
-            ("BBREV_DIV", "BBREV_DIV|TESTALL1|bearish|Bearish divergence|6480"),
+            ("BBREV_CROSS_SPX", "BBREV_CROSS_SPX|TESTALL1|bullish|BB %B crossover|6500"),
+            ("BBREV_DIV_SPX", "BBREV_DIV_SPX|TESTALL1|bearish|Bearish divergence|6480"),
         ]
 
         for i, (source, message) in enumerate(sources):

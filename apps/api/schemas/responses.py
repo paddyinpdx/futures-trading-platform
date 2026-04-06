@@ -232,17 +232,15 @@ class ErrorResponse(BaseModel):
 
 
 class TTSSettingsResponse(BaseModel):
-    """Combined TTS settings: boolean toggles + ticker filter."""
+    """TTS settings: boolean toggles per announcement category."""
 
     toggles: dict[str, bool]
-    ticker: str
 
 
 class TTSUpdateRequest(BaseModel):
     """Update request for TTS preferences."""
 
     toggles: Optional[dict[str, bool]] = None
-    ticker: Optional[str] = None
 
 
 # --- Trade Responses ---

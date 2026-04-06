@@ -18,7 +18,7 @@ BACKFILL_REQUIRED_SOURCES = ["KDL", "VPL", "RVW", "2DVW", "MA"]
 # Zone sources tracked separately (from 1H chart, deeper history)
 ZONE_SOURCES = ["FVGNEW"]
 # Trade alert sources
-TRADE_ALERT_SOURCES = ["REV", "MAC", "FVGREV", "BBREV_C60"]
+TRADE_ALERT_SOURCES = ["REV", "MAC", "FVGREV", "BBREV_CROSS"]
 
 
 async def validate_backfill_for_backtest(

@@ -83,7 +83,7 @@ _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
 }
 
 # SPX 0DTE alert sources — qualify as "trade" but skip auto-execution
-_SPX_0DTE_SOURCES = frozenset({"BBREV_CROSS", "BBREV_DIV"})
+_SPX_0DTE_SOURCES = frozenset({"BBREV_CROSS_SPX", "BBREV_DIV_SPX"})
 
 
 def _get_alert_type_key(source: str) -> str | None:
@@ -1702,16 +1702,7 @@ class TradeOpeningSubscriber:
                                 )
 
             # FVGREV trades: optionally add BB %B exit
-            if event.source == "FVGREV" and settings:
-                from schemas.trading_profiles import FVGREVAlertTypeConfig
-
-                fvgrev_cfg = settings.qualification.alert_types.fvgrev
-                if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig) and fvgrev_cfg.bb_exit_enabled:
-                    if mac_exit_override is None:
-                        mac_exit_override = {}
-                    mac_exit_override["bb_exit"] = True
-
-            # BBREV trades: stop loss + optional tighter stop, no TPs. Exit via BB %B.
+            # BBREV trades: stop loss + optional tighter stop, no TPs. Exit via opposing BBREV_CROSS.
             from constants.market import is_bbrev_source
 
             if is_bbrev_source(event.source):

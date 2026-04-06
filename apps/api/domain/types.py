@@ -1262,9 +1262,6 @@ class ExitSettingsDict(TypedDict, total=False):
     # MAC SMA exit config
     sma_exit: NotRequired[dict[str, object]]
 
-    # BB %B exit flag (FVGREV trades with bb_exit_enabled)
-    bb_exit: NotRequired[bool]
-
 
 # =============================================================================
 # Qualification Result Types

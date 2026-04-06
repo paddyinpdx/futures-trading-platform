@@ -66,7 +66,7 @@ def _make_bbrev_settings():
             alert_types=AlertTypesSettings(
                 bbrev=BBREVAlertTypeConfig(
                     enabled=True,
-                    source="BBREV_C60",
+                    source="BBREV_CROSS",
                     min_overextension=0.0,
                     min_penetration=0.0,
                     cooldown_minutes=None,
@@ -169,7 +169,7 @@ class TestCrossoverDetection:
                     mock_alert.assert_called_once()
                     call_kwargs = mock_alert.call_args[1]
                     assert call_kwargs["direction"] == "bearish"
-                    assert call_kwargs["source"] == "BBREV_C60"
+                    assert call_kwargs["source"] == "BBREV_CROSS"
                     assert call_kwargs["ticker"] == "MNQ"
 
     @pytest.mark.asyncio
@@ -299,7 +299,7 @@ class TestCooldown:
                 alert_types=AlertTypesSettings(
                     bbrev=BBREVAlertTypeConfig(
                         enabled=True,
-                        source="BBREV_C60",
+                        source="BBREV_CROSS",
                         min_overextension=0.0,
                         min_penetration=0.0,
                         cooldown_minutes=60,
