@@ -36,7 +36,6 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_report": True,
     # Market conditions
     "tts_gaps": True,
-    "tts_on_compression": True,
     # Manual TV alerts (user-set price alerts, not from indicators)
     "tts_manual_alerts": True,
     # Level crosses (1m candle close through level)

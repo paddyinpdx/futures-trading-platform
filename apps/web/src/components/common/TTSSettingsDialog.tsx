@@ -154,13 +154,6 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 prefs={prefs}
                 onToggle={handleToggle}
               />
-              <ToggleRow
-                label='ON compression'
-                settingKey='tts_on_compression'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-
               <SectionHeader title='Prior RTH Levels' />
               <ToggleRow
                 label='RTH high / low'

@@ -31,7 +31,6 @@ from schemas.responses import (
     ManualTradeOpenedResponse,
     MarketDateCheckResponse,
     MarketStatusResponse,
-    OnCompressionInfo,
     OpenTradesResponse,
     PendingTradeResponse,
     PendingTradesResponse,
@@ -114,43 +113,11 @@ async def check_market_status(
 
     This is the SINGLE SOURCE OF TRUTH for market open/closed status.
     Frontend should use this instead of local isMarketOpen() functions.
-    Includes overnight compression classification when available.
     """
     if date is None:
         # Return current market status
         status = get_market_status(ticker)
-        response = MarketStatusResponse(**status)
-
-        # ON compression: read from subscriber cache first, fall back to DB query
-        try:
-            from subscribers.on_compression_subscriber import get_cached_on_range
-
-            on_range = get_cached_on_range(ticker)
-            if on_range is None:
-                # Cache miss (e.g., first call before subscriber runs) — compute directly
-                from services.detection.on_compression import OnCompressionDetector
-
-                detector = OnCompressionDetector(ticker)
-                from utils.time import today_pt
-
-                on_range = await detector.compute_on_range(db, today_pt())
-                if on_range is not None:
-                    from subscribers.on_compression_subscriber import set_cached_on_range
-
-                    set_cached_on_range(ticker, on_range)
-
-            if on_range is not None:
-                response.on_compression = OnCompressionInfo(
-                    ticker=ticker,
-                    classification=on_range.classification,
-                    depth=round(on_range.depth, 1),
-                    high=round(on_range.high, 2),
-                    low=round(on_range.low, 2),
-                )
-        except Exception as e:
-            log_debug(f"ON compression unavailable for {ticker}: {e}")
-
-        return response
+        return MarketStatusResponse(**status)
 
     # Check specific date
     from datetime import datetime as dt

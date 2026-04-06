@@ -82,10 +82,6 @@ class MarketStatusResponse(BaseModel):
         description="Reason for closure if closed (e.g., 'Weekend (Saturday)', 'Martin Luther King Jr. Day')",
     )
     is_fomc_day: bool = Field(default=False, description="Whether today is an FOMC meeting day")
-    on_compression: Optional["OnCompressionInfo"] = Field(
-        default=None,
-        description="Overnight session compression classification. None if no ON data available.",
-    )
 
     class Config:
         json_schema_extra = {
@@ -96,25 +92,8 @@ class MarketStatusResponse(BaseModel):
                 "market_close": "2026-01-26T21:00:00+00:00",
                 "reason": None,
                 "is_fomc_day": False,
-                "on_compression": {
-                    "ticker": "MNQ",
-                    "classification": "tight",
-                    "depth": 190.0,
-                    "high": 25200.00,
-                    "low": 25010.00,
-                },
             }
         }
-
-
-class OnCompressionInfo(BaseModel):
-    """Overnight session compression classification."""
-
-    ticker: str = Field(description="Ticker this ON range was computed for")
-    classification: str = Field(description="tight, normal, or wide")
-    depth: float = Field(description="ON range in points (high - low)")
-    high: float = Field(description="ON session high")
-    low: float = Field(description="ON session low")
 
 
 class MarketDateCheckResponse(BaseModel):

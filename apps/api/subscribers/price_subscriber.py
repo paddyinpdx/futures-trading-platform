@@ -1064,13 +1064,6 @@ def register_subscribers(
         "PriceUpdatedEvent", trade_ripping.handle_price_update, skip_during_backtest=True
     )
 
-    # ON compression detection — TTS + push notification on tight overnight ranges
-    if get_db_pool:
-        from subscribers.on_compression_subscriber import OnCompressionSubscriber
-
-        on_compression = OnCompressionSubscriber(get_db_pool=get_db_pool)
-        event_bus.subscribe("PriceUpdatedEvent", on_compression.handle, skip_during_backtest=True)
-
     # Level cross detection — TTS when 1m candle closes through structural levels
     if get_db_pool:
         from subscribers.level_cross_subscriber import LevelCrossSubscriber
