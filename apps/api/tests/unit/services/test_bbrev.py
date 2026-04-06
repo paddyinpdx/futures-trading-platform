@@ -653,7 +653,7 @@ class TestBBREVCrossParser:
 
 
 class TestBBREVCrossWebhookRouting:
-    """BBREV_CROSS is in the webhook trade alert routing list."""
+    """BBREV_CROSS is routed as a trade alert at every stage of the pipeline."""
 
     def test_bbrev_cross_in_handler_routing(self):
         from pathlib import Path
@@ -672,6 +672,27 @@ class TestBBREVCrossWebhookRouting:
 
         assert SOURCE_TO_TYPE["BBREV_CROSS_SPX"] == "trade_alerts"
         assert SOURCE_TO_TYPE["BBREV_DIV_SPX"] == "trade_alerts"
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200",
+            "BBREV_CROSS|MNQ1!|bearish|BB %B crossover|24150",
+        ],
+    )
+    def test_realistic_mnq_messages_route_as_trade(self, message):
+        """Realistic Pine indicator messages must route as trade via get_alert_type()."""
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type(message) == "trade", (
+            f"BBREV_CROSS not in TRADE_ALERT_SOURCES — message routed incorrectly: {message}"
+        )
+
+    def test_bbrev_cross_in_trade_alert_sources(self):
+        """BBREV_CROSS must be in the shared TRADE_ALERT_SOURCES constant."""
+        from shared.alert_constants import TRADE_ALERT_SOURCES
+
+        assert "BBREV_CROSS" in TRADE_ALERT_SOURCES
 
 
 class TestBBREVCrossCSVBackfill:

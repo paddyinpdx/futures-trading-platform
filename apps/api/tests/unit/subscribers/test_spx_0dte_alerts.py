@@ -232,6 +232,23 @@ class TestWebhookRouting:
         assert "BBREV_CROSS_SPX" in handler_source
         assert "BBREV_DIV_SPX" in handler_source
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "BBREV_CROSS_SPX|SPX|bullish|BB %B crossover|6590|6590C",
+            "BBREV_CROSS_SPX|SPX|bearish|BB %B crossover|6590|6590P",
+            "BBREV_DIV_SPX|SPX|bullish|Bullish divergence|6500|6500C",
+            "BBREV_DIV_SPX|SPX|bearish|Bearish divergence|6480|6480P",
+        ],
+    )
+    def test_realistic_spx_messages_route_as_trade(self, message):
+        """Realistic Pine indicator messages must route as trade alerts via get_alert_type()."""
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type(message) == "trade", (
+            f"Message routed incorrectly — source likely missing from TRADE_ALERT_SOURCES: {message}"
+        )
+
 
 class TestCSVBackfillFormat:
     """TV Pine Log CSV format matches webhook expectations."""

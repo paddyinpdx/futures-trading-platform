@@ -11,7 +11,15 @@ Alert Categories:
 
 # Trade alert source prefixes - these generate actionable trade alerts
 # Stored in trade_alerts table, may trigger trades
-TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "FVGREV", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"}
+TRADE_ALERT_SOURCES = {
+    "REV",
+    "REVM",
+    "MAC",
+    "FVGREV",
+    "BBREV_CROSS",
+    "BBREV_CROSS_SPX",
+    "BBREV_DIV_SPX",
+}
 
 # Context alert source prefixes - these provide market context data
 # Used by TradeAlertQualifier to adjust confidence scores

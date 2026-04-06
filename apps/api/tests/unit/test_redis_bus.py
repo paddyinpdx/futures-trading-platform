@@ -129,70 +129,74 @@ class TestRedisEventBus:
 
 
 class TestAlertRouting:
-    """Tests for alert routing logic (mirrored from webhook)."""
+    """Tests for alert routing via the real get_alert_type() function.
 
-    # Trade alert sources that go to alerts:trade stream
-    TRADE_ALERT_SOURCES = {
-        "REV",
-        "REVM",
-        "MAC",
-        "ORB",
-        "FVGREV",
-        "FVGMO",
-        "HLS",
-        "BBREV_CROSS_SPX",
-        "BBREV_DIV_SPX",
-    }
+    These tests use the actual shared.alert_constants.get_alert_type to catch
+    routing mismatches (e.g., source missing from TRADE_ALERT_SOURCES).
+    """
 
-    # Context alert sources that go to alerts:level stream
-    # Note: CONTEXT_ALERT_SOURCES is the new name, but stream names unchanged
-    CONTEXT_ALERT_SOURCES = {
-        "KDL",
-        "VPL",
-        "FVG",
-        "FVGNEW",
-        "FVGFILL",
-        "MA",
-        "RVW",
-        "2DVW",
-        "PRICE",
-    }
+    def test_trade_rev(self):
+        from shared.alert_constants import get_alert_type
 
-    def _get_alert_type(self, message: str) -> str:
-        """Determine alert type (mirrored from webhook)."""
-        if "|" not in message:
-            return "trade"
-        parts = message.split("|")
-        if len(parts) < 2:
-            return "unknown"
-        source = parts[0].strip().upper()
-        if source in self.TRADE_ALERT_SOURCES:
-            return "trade"
-        elif source in self.CONTEXT_ALERT_SOURCES:
-            return "context"
-        return "proximity"
+        assert get_alert_type("REV|MES!|Bullish|Pin Bar (75%)|6045.25") == "trade"
 
-    def test_get_alert_type_trade_rev(self):
-        """Test trade alert detection for REV source."""
-        message = "REV|MES!|Bullish|Pin Bar (75%)|6045.25"
-        assert self._get_alert_type(message) == "trade"
+    def test_trade_mac(self):
+        from shared.alert_constants import get_alert_type
 
-    def test_get_alert_type_trade_mac(self):
-        """Test trade alert detection for MAC source."""
-        message = "MAC|SPX|bullish|Golden Cross|6000"
-        assert self._get_alert_type(message) == "trade"
+        assert get_alert_type("MAC|SPX|bullish|Golden Cross|6000") == "trade"
 
-    def test_get_alert_type_context_ma(self):
-        """Test context alert detection for MA source."""
-        message = "MA|MES!|5m8EMA|6048.75"
-        assert self._get_alert_type(message) == "context"
+    def test_trade_fvgrev(self):
+        from shared.alert_constants import get_alert_type
 
-    def test_get_alert_type_context_kdl(self):
-        """Test context alert detection for KDL source."""
-        message = "KDL|SPX|settlement:6050|prior_high:6075"
-        assert self._get_alert_type(message) == "context"
+        assert get_alert_type("FVGREV|MES!|bearish|FVG Reversal|6020") == "trade"
 
-    def test_get_alert_type_natural_language(self):
-        """Test natural language alert defaults to trade."""
-        message = "SPX 5m Bullish reversal at 6045"
-        assert self._get_alert_type(message) == "trade"
+    def test_trade_bbrev_cross_mnq(self):
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type("BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200") == "trade"
+
+    def test_trade_bbrev_cross_spx(self):
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type("BBREV_CROSS_SPX|SPX|bullish|BB %B crossover|6590|6590C") == "trade"
+
+    def test_trade_bbrev_div_spx(self):
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type("BBREV_DIV_SPX|SPX|bearish|Bearish divergence|6480|6480P") == "trade"
+
+    def test_context_ma(self):
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type("MA|MES!|5m8EMA|6048.75") == "context"
+
+    def test_context_kdl(self):
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type("KDL|SPX|settlement:6050|prior_high:6075") == "context"
+
+    def test_natural_language_defaults_to_trade(self):
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type("SPX 5m Bullish reversal at 6045") == "trade"
+
+    def test_unknown_source_routes_as_proximity(self):
+        from shared.alert_constants import get_alert_type
+
+        assert get_alert_type("UNKNOWN|MES!|bullish|foo|6000") == "proximity"
+
+    def test_every_trade_source_routes_as_trade(self):
+        """Every source in TRADE_ALERT_SOURCES must route as 'trade'."""
+        from shared.alert_constants import TRADE_ALERT_SOURCES, get_alert_type
+
+        for source in sorted(TRADE_ALERT_SOURCES):
+            msg = f"{source}|MES!|bullish|test|6000"
+            assert get_alert_type(msg) == "trade", f"{source} did not route as trade"
+
+    def test_every_context_source_routes_as_context(self):
+        """Every source in CONTEXT_ALERT_SOURCES must route as 'context'."""
+        from shared.alert_constants import CONTEXT_ALERT_SOURCES, get_alert_type
+
+        for source in sorted(CONTEXT_ALERT_SOURCES):
+            msg = f"{source}|MES!|data|6000"
+            assert get_alert_type(msg) == "context", f"{source} did not route as context"
