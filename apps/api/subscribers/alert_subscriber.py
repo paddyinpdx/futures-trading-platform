@@ -1731,6 +1731,7 @@ class TradeOpeningSubscriber:
                     if isinstance(bbrev_cfg, BBREVAlertTypeConfig):
                         bbrev_stop = bbrev_cfg.stop_initial
                         if bbrev_cfg.tighter_trigger:
+                            # stop_points=0 is intentional: move stop to breakeven after trigger
                             bbrev_tighter = TighterStopSettings(
                                 enabled=True,
                                 stop_points=0,

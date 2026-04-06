@@ -214,10 +214,15 @@ class TimeContext:
         """Build bisect indexes from pre-loaded data."""
         # Price timestamps (prices are already sorted chronologically)
         self._price_timestamps = [ts for ts, _ in self.prices]
-        # SMA timestamps for bisect
-        self._sma_1m_200_ts = [ts for ts, _ in self.sma_1m_200]
-        # BB %B timestamps for bisect
-        self._bb_pctb_ts = [ts for ts, _ in self.bb_pctb]
+        # SMA timestamps for bisect — offset by 1 minute so the value for
+        # candle T is only accessible at T+1m (after the candle closes).
+        # In live mode the SMA is computed on the first tick of the NEXT minute;
+        # without this offset the backtest can see it mid-candle (look-ahead).
+        offset_1m = timedelta(minutes=1)
+        self._sma_1m_200_ts = [ts + offset_1m for ts, _ in self.sma_1m_200]
+        # BB %B timestamps — same treatment, offset by 5 minutes (candle period)
+        offset_5m = timedelta(minutes=5)
+        self._bb_pctb_ts = [ts + offset_5m for ts, _ in self.bb_pctb]
 
         # Level index: group by name, preserving chronological order
         self._levels_by_name = {}
