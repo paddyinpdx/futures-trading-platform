@@ -132,7 +132,17 @@ class TestAlertRouting:
     """Tests for alert routing logic (mirrored from webhook)."""
 
     # Trade alert sources that go to alerts:trade stream
-    TRADE_ALERT_SOURCES = {"REV", "REVM", "MAC", "ORB", "FVGREV", "FVGMO", "HLS"}
+    TRADE_ALERT_SOURCES = {
+        "REV",
+        "REVM",
+        "MAC",
+        "ORB",
+        "FVGREV",
+        "FVGMO",
+        "HLS",
+        "BBREV_CROSS_SPX",
+        "BBREV_DIV_SPX",
+    }
 
     # Context alert sources that go to alerts:level stream
     # Note: CONTEXT_ALERT_SOURCES is the new name, but stream names unchanged

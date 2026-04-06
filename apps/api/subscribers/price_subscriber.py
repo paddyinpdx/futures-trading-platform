@@ -880,12 +880,12 @@ class TradeAlertTTSSubscriber:
 
             # Push notification for BBREV SPX alerts (manual trading signals)
             if event.source in ("BBREV_CROSS_SPX", "BBREV_DIV_SPX"):
-                option_type = "Call" if event.direction == "bullish" else "Put"
                 atm = round(event.price / 5) * 5 if event.price else 0
-                signal_type = "Crossover" if event.source == "BBREV_CROSS_SPX" else "Divergence"
-                title = f"BBREV SPX {signal_type}: {option_type}"
-                dir_str = event.direction.upper() if event.direction else "UNKNOWN"
-                body = f"{dir_str} at {event.price:.0f}\nStrike: {atm}{'C' if event.direction == 'bullish' else 'P'}"
+                cp = "C" if event.direction == "bullish" else "P"
+                sig = "CROSS" if event.source == "BBREV_CROSS_SPX" else "DIV"
+                direction_label = "Bullish" if event.direction == "bullish" else "Bearish"
+                title = f"SPX BBREV {sig} ({direction_label})"
+                body = f"Buy {atm}{cp}"
                 await send_push(title, body)
 
         except Exception as e:  # noqa: BLE001 - event handler boundary
