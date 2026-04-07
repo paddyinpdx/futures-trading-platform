@@ -383,12 +383,11 @@ class LevelRepository(BaseRepository):
         display_name: str,
         tv_alert_message: str,
     ) -> bool:
-        """Insert a level from CSV backfill, skipping duplicates. Returns True if inserted."""
+        """Insert a level from CSV backfill. Soft-replace clears the range first."""
         result = await self.execute(
             """
             INSERT INTO levels (created_at, ticker, name, price, source, display_name, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT DO NOTHING
             """,
             created_at,
             ticker,

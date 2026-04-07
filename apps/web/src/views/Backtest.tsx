@@ -93,13 +93,20 @@ function buildResultFromSummary(run: BacktestRun, summary: BacktestSummary): Bac
   return results
 }
 
+const ALERT_TYPE_ORDER = ['rev', 'fvgrev', 'bbrev', 'mac']
+
 /** Extract enabled alert type acronyms from a run's config_snapshot. */
 function getEnabledAlertTypes(configSnapshot: Record<string, unknown>): string[] {
   const qual = configSnapshot?.qualification as Record<string, unknown> | undefined
   const alertTypes = qual?.alert_types as Record<string, { enabled?: boolean }> | undefined
   if (!alertTypes) return []
-  const ORDER = ['rev', 'fvgrev']
-  return ORDER.filter(key => alertTypes[key]?.enabled).map(k => k.toUpperCase())
+  return ALERT_TYPE_ORDER.filter(key => alertTypes[key]?.enabled).map(k => {
+    if (k === 'bbrev') {
+      const src = (alertTypes[k] as Record<string, unknown>)?.source
+      return typeof src === 'string' ? src : 'BBREV'
+    }
+    return k.toUpperCase()
+  })
 }
 
 /**

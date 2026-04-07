@@ -491,6 +491,42 @@ class AlertRepository(BaseRepository):
         assert row is not None  # INSERT RETURNING always returns a row
         return UUID(str(row["id"])), True
 
+    async def insert_backfill_trade_alert(
+        self,
+        created_at: datetime,
+        ticker: str,
+        source: str,
+        direction: str,
+        price: Decimal,
+        tv_alert_message: str,
+        icons: str | None = None,
+        metadata: str | None = None,
+        alert_tvid: str | None = None,
+        zone_tvid: str | None = None,
+        fvgrev_invalid_price: float | None = None,
+    ) -> UUID:
+        """Insert a trade alert from CSV backfill. Soft-replace clears the range first."""
+        row = await self.fetchrow(
+            """
+            INSERT INTO trade_alerts (created_at, ticker, source, direction, price, tv_alert_message, icons, metadata, alert_tvid, zone_tvid, fvgrev_invalid_price)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING id
+            """,
+            created_at,
+            ticker,
+            source,
+            direction,
+            price,
+            tv_alert_message,
+            icons,
+            metadata,
+            alert_tvid,
+            zone_tvid,
+            fvgrev_invalid_price,
+        )
+        assert row is not None
+        return UUID(str(row["id"]))
+
     # ── Level alert backfill methods ────────────────────────────────
 
     async def insert_backfill_level_alert(
@@ -1062,13 +1098,11 @@ class AlertRepository(BaseRepository):
         fill_price: Decimal,
         tv_alert_message: str,
     ) -> bool:
-        """Insert a gap record from CSV backfill. Returns True if inserted, False if duplicate."""
+        """Insert a gap record from CSV backfill. Soft-replace clears the range first."""
         result = await self.execute(
             """
             INSERT INTO gaps (ticker, distance, direction, fill_price, created_at, tv_alert_message)
             VALUES ($1, $2, $3, $4, $5, $6)
-            ON CONFLICT (ticker, created_at) WHERE replaced_by_backfill_id IS NULL
-            DO NOTHING
         """,
             ticker,
             distance,

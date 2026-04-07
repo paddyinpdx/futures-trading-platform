@@ -517,21 +517,14 @@ class TestGapsSoftReplace:
 
     @pytest.mark.asyncio
     async def test_insert_backfill_gap(self, db):
-        """insert_backfill_gap should insert and dedup correctly."""
+        """insert_backfill_gap should insert successfully."""
         ts = datetime(2026, 1, 22, 14, 30, tzinfo=timezone.utc)
         repo = AlertRepository(db)
 
-        # First insert succeeds
         inserted = await repo.insert_backfill_gap(
             ts, "MES", Decimal("25.5"), "up", Decimal("5970"), "KDL|MES|gap:25.5"
         )
         assert inserted is True
-
-        # Duplicate insert skipped
-        inserted2 = await repo.insert_backfill_gap(
-            ts, "MES", Decimal("25.5"), "up", Decimal("5970"), "KDL|MES|gap:25.5"
-        )
-        assert inserted2 is False
 
     @pytest.mark.asyncio
     async def test_insert_gap_after_replace(self, db):

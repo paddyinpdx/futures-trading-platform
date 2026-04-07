@@ -272,12 +272,11 @@ class ZoneRepository(BaseRepository):
         tv_alert_message: str,
         tvid: str | None = None,
     ) -> bool:
-        """Insert a zone, skipping duplicates. Returns True if inserted."""
+        """Insert a zone from CSV backfill. Soft-replace clears the range first."""
         result = await self.execute(
             """
             INSERT INTO zones (created_at, ticker, name, top_price, bottom_price, tv_alert_message, tvid)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT DO NOTHING
             """,
             created_at,
             ticker,

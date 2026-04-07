@@ -15,6 +15,7 @@ Endpoints:
 import bisect
 import csv
 import io
+import json
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Literal, Optional, cast
@@ -32,8 +33,6 @@ from domain.types import (
     BackfillZoneRow,
 )
 from repositories import Repositories
-from schemas.alerts import TradeAlertRequest
-from services.alerts import TradeAlertService
 from services.alerts._parser import (
     KDL_DISPLAY_NAMES,
     MA_DISPLAY_NAMES,
@@ -441,8 +440,14 @@ def parse_row_by_type(
 
     # Extract timestamp from first field (ISO format from Pine Script's time_close)
     # Format: YYYY-MM-DDTHH:MM:SS (e.g., 2026-01-22T06:35:00)
+    # Pine exports naive timestamps in PT — localize explicitly so asyncpg
+    # doesn't fall back to the OS timezone (which differs between dev Mac and Linode).
+    from constants.market import PT_TZ
+
     try:
         timestamp = datetime.fromisoformat(parts[0])
+        if timestamp.tzinfo is None:
+            timestamp = PT_TZ.localize(timestamp)
         # Shift parts to skip the timestamp field
         parts = parts[1:]
     except (ValueError, IndexError):
@@ -850,32 +855,30 @@ async def insert_rows_by_type(
     skipped_zero_price = 0
 
     if row_type == "trade_alerts":
-        # Use AlertService - same code path as live alerts (DRY)
-        alert_service = TradeAlertService(db_pool=repos.db)
         for trade_row in cast(list[BackfillTradeAlertRow], rows):
             if trade_row["price"] <= 0:
                 skipped_zero_price += 1
                 continue
 
-            alert_input = TradeAlertRequest(
+            raw_metadata = trade_row.get("metadata")
+            metadata_json = json.dumps(raw_metadata) if raw_metadata else None
+            fvgrev_invalid_price = None
+            if isinstance(raw_metadata, dict):
+                fvgrev_invalid_price = raw_metadata.get("fvgrev_invalid_price")
+
+            await repos.alerts.insert_backfill_trade_alert(
+                created_at=trade_row["created_at"],
                 ticker=trade_row["ticker"],
                 source=trade_row["source"],
                 direction=trade_row["direction"],
-                price=float(trade_row["price"]),
-                message=trade_row["tv_alert_message"],
-                timestamp=trade_row["created_at"],
-                metadata=trade_row.get("metadata"),
+                price=Decimal(str(trade_row["price"])),
+                tv_alert_message=trade_row["tv_alert_message"],
+                metadata=metadata_json,
                 alert_tvid=trade_row.get("alert_tvid"),
                 zone_tvid=trade_row.get("zone_tvid"),
+                fvgrev_invalid_price=fvgrev_invalid_price,
             )
-            _alert_id, is_new = await alert_service.store_trade_alert(
-                alert_input, publish_event=False
-            )
-
-            if is_new:
-                inserted += 1
-            else:
-                skipped_duplicates += 1
+            inserted += 1
 
     elif row_type == "levels":
         for level_row in cast(list[BackfillLevelRow], rows):
