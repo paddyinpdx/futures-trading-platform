@@ -15,6 +15,7 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   FVGREV: { textColor: 'text-rose-500', icon: '🔷', label: 'FVGREV' },
   MAC: { textColor: 'text-blue-500', icon: '📊', label: 'MAC' },
   BBREV_CROSS: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_CROSS' },
+  BBREV_C60: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_CROSS' },
   BBREV_CROSS_SPX: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS_SPX' },
   BBREV_DIV_SPX: { textColor: 'text-teal-500', icon: '↗️', label: 'BBREV_DIV_SPX' },
 }
