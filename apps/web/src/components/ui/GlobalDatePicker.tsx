@@ -1,7 +1,7 @@
 import { api } from '@/api/client'
 import { usePositionsStore } from '@/stores/usePositionsStore'
 import { useSystemStore } from '@/stores/useSystemStore'
-import { RotateCw } from 'lucide-react'
+import { ChevronLeft, ChevronRight, RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from './button'
@@ -97,9 +97,30 @@ export function GlobalDatePicker() {
     returnToLive()
   }
 
+  const shiftDay = (delta: number) => {
+    const d = new Date(globalDate)
+    d.setDate(d.getDate() + delta)
+    const dateStr = d.toISOString().split('T')[0]
+    const todayStr = today.toISOString().split('T')[0]
+    if (dateStr > todayStr) return
+    setPendingDate(dateStr)
+    setGlobalDate(dateStr)
+  }
+
+  const todayStr = today.toISOString().split('T')[0]
+
   return (
     <div className='flex items-center gap-2'>
       <span className='text-sm text-muted-foreground'>Date:</span>
+      <Button
+        onClick={() => shiftDay(-1)}
+        size='sm'
+        variant='ghost'
+        className='px-1'
+        title='Previous day'
+      >
+        <ChevronLeft className='w-4 h-4' />
+      </Button>
       <TradingDatePicker
         value={pendingDate}
         onChange={setPendingDate}
@@ -110,6 +131,16 @@ export function GlobalDatePicker() {
           ? ''
           : 'border-2 border-red-500 text-orange-500 font-medium'}
       />
+      <Button
+        onClick={() => shiftDay(1)}
+        size='sm'
+        variant='ghost'
+        className='px-1'
+        disabled={globalDate >= todayStr}
+        title='Next day'
+      >
+        <ChevronRight className='w-4 h-4' />
+      </Button>
       <Button
         onClick={handleSet}
         size='sm'
