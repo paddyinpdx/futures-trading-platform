@@ -93,7 +93,6 @@ class LevelRepository(BaseRepository):
                          most recent value for each level on that specific date.
                          If None, returns the overall most recent values.
             before: Optional timestamp cutoff — only include levels created before this time.
-                    Used to get RTH-era levels before the 15:05 PT KDL batch.
 
         Returns:
             List of LevelSummaryRow with name, display_name, price, source, timestamp
