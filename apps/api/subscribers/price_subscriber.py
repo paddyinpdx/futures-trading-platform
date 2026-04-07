@@ -1071,16 +1071,6 @@ def register_subscribers(
         level_cross = LevelCrossSubscriber(get_db_pool=get_db_pool)
         event_bus.subscribe("PriceUpdatedEvent", level_cross.handle, skip_during_backtest=True)
 
-    # BBREV detection — live BB %B crossover alerts from price ticks
-    if get_db_pool and get_profile_config_service:
-        from services.detection.bb_alert_detector import BBAlertDetector
-
-        bb_detector = BBAlertDetector(
-            get_db_pool=get_db_pool,
-            get_profile_config_service=get_profile_config_service,
-        )
-        event_bus.subscribe("PriceUpdatedEvent", bb_detector.handle, skip_during_backtest=True)
-
     # SPX 0DTE BB %B detection — signals for manual options trading
     if get_db_pool:
         from services.detection.spx_bb_detector import SPXBBDetector
