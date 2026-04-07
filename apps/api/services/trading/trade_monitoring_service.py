@@ -222,10 +222,14 @@ class TradeMonitoringService:
         check_time_pt = to_pt(current_timestamp)
         check_time_of_day = check_time_pt.time()
 
-        # Track if we're past EOD exit time (1 min before market close)
-        is_eod = check_time_of_day >= self.eod_exit_time
-        # Friday: always go flat before the weekend
-        from constants.market import FRIDAY_FLAT_TIME
+        # Track if we're in the EOD window (between market close and session boundary)
+        # After 15:00 PT we're in the next session — is_eod must be False
+        from constants.market import FRIDAY_FLAT_TIME, MAINTENANCE_END
+
+        session_boundary = time(
+            int(MAINTENANCE_END.split(":")[0]), int(MAINTENANCE_END.split(":")[1])
+        )
+        is_eod = self.eod_exit_time <= check_time_of_day < session_boundary
 
         is_friday_close = check_time_pt.weekday() == 4 and check_time_of_day >= FRIDAY_FLAT_TIME
         result.is_eod = is_eod or is_friday_close
