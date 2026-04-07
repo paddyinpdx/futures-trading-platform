@@ -2271,11 +2271,14 @@ class TradeService:
                     realized_pnl=realized_pnl,
                 )
 
-                if combined_pnl <= -dll:
+                from constants.market import CB_ENTRY_BUFFER_FACTOR
+
+                effective_dll = dll * CB_ENTRY_BUFFER_FACTOR
+                if combined_pnl <= -effective_dll:
                     log_info(
                         f"🚨 Circuit breaker triggered after direction_change: "
                         f"${abs(combined_pnl):.0f} combined loss "
-                        f"(limit: ${dll:.0f}), blocking new trade"
+                        f"(limit: ${dll:.0f}, buffer=10%), blocking new trade"
                     )
                     raise CircuitBreakerBlockedError(combined_pnl, dll)
 

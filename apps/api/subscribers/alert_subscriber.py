@@ -26,7 +26,7 @@ from uuid import UUID
 import asyncpg
 import pytz
 
-from constants.market import TIMEZONE_PT
+from constants.market import CB_ENTRY_BUFFER_FACTOR, TIMEZONE_PT
 from utils.instruments import is_market_open, round_price_for_ticker
 from domain.types import (
     ExitSettingsDict,
@@ -675,9 +675,16 @@ class AlertQualifierSubscriber:
                 realized_pnl=realized_pnl,
             )
 
-            if combined_pnl <= -daily_loss_limit:
+            effective_limit = daily_loss_limit * CB_ENTRY_BUFFER_FACTOR
+            if combined_pnl <= -effective_limit:
                 reason = "daily_loss_limit_reached"
-                log_info(f"TradeAlertDisqualifiedEvent: {reason} | {event.message}", "⏭️")
+                log_info(
+                    f"TradeAlertDisqualifiedEvent: {reason} "
+                    f"(combined=${abs(combined_pnl):.0f}, "
+                    f"limit=${daily_loss_limit:.0f}, "
+                    f"buffer=10%) | {event.message}",
+                    "⏭️",
+                )
                 alert_id = (
                     UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
                 )

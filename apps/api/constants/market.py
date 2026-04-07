@@ -49,6 +49,10 @@ REV_FAMILY: frozenset[str] = frozenset({"REV", "REVM"})
 # Used by close_opposing_for_rev_exit and _create_trade source filtering.
 REVERSAL_SOURCES: frozenset[str] = REV_FAMILY | frozenset({"FVGREV"})
 
+# Prevents opening trades that will be immediately closed by the monitoring
+# CB on the first adverse tick (production incident 2026-04-07)
+CB_ENTRY_BUFFER_FACTOR: float = 0.90
+
 
 def is_bbrev_source(source: str | None) -> bool:
     """Check if a source is BBREV_CROSS."""

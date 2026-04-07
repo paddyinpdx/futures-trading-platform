@@ -731,6 +731,151 @@ class TestCBRecheckIncludesCarryoverTrades:
             await _cleanup(db_pool, trade_ids, bt_run_id)
 
 
+class TestCBBufferBlocksNearLimit:
+    """Tests the 10% headroom buffer on the CB re-check.
+
+    When realized P&L is between 90%-100% of the DLL, the trade should be
+    blocked even though it hasn't technically hit the limit yet. Without
+    this buffer, trades open with almost no headroom and get immediately
+    closed by TradeMonitoringService on the first adverse tick.
+
+    Production incident (2026-04-07): realized=-$1978.50, limit=$2000,
+    headroom=$21.50 (3.58 MNQ pts). Trade opened, first tick pushed
+    combined to -$2049, CB closed it 2.2 seconds later.
+    """
+
+    @pytest.mark.asyncio
+    async def test_blocks_when_realized_in_buffer_zone(self, db_pool, system_config):
+        """Realized at 93% of limit (within 10% buffer) → block.
+
+        DLL=$1500, 90% effective=$1350. Realized=-$1400 → blocked.
+        No open trades, no direction change — exercises the buffer
+        on the re-check path that was previously unprotected.
+        """
+        bt_run_id = uuid4()
+        trade_ids = []
+
+        try:
+            await _insert_backtest_run(db_pool, bt_run_id, PROFILE_WITH_DLL)
+
+            # -$1400 realized: MES multiplier=$5, so -280 pnl_points × $5 = -$1400
+            tid1 = await _insert_trade(
+                db_pool,
+                status="closed",
+                direction="long",
+                entry_price=6000.0,
+                pnl_points=-280.0,
+                closed_at=datetime(2026, 2, 4, 8, 0, tzinfo=PT),
+                backtest_run_id=bt_run_id,
+            )
+            trade_ids.append(tid1)
+
+            # Open short for direction_change so the re-check fires
+            open_short_id = await _insert_trade(
+                db_pool,
+                status="open",
+                direction="short",
+                entry_price=6000.0,
+                backtest_run_id=bt_run_id,
+            )
+            trade_ids.append(open_short_id)
+
+            service = _make_service(db_pool, system_config, entry_price=6000.0)
+            tc = TimeContext(
+                ticker="MES",
+                current_time=datetime(2026, 2, 4, 8, 30, tzinfo=PT),
+            )
+
+            pcs = _make_profile_config_service(PROFILE_WITH_DLL)
+            with patch(
+                "services.trading.trade_service.get_profile_config_service",
+                return_value=pcs,
+            ):
+                with pytest.raises(CircuitBreakerBlockedError):
+                    await service._create_trade(
+                        alert_id=uuid4(),
+                        alert=_make_alert(direction="bullish"),
+                        time_context=tc,
+                        backtest_run_id=str(bt_run_id),
+                        account_name="Backtest",
+                        ticker="MES",
+                        position_config=POSITION_CONFIG,
+                        exit_settings_config=EXIT_SETTINGS_CONFIG,
+                    )
+
+            all_trades = await db_pool.fetch(
+                "SELECT id FROM trades WHERE backtest_run_id = $1", bt_run_id
+            )
+            for t in all_trades:
+                if t["id"] not in trade_ids:
+                    trade_ids.append(t["id"])
+
+        finally:
+            await _cleanup(db_pool, trade_ids, bt_run_id)
+
+    @pytest.mark.asyncio
+    async def test_allows_when_realized_below_buffer(self, db_pool, system_config):
+        """Realized at 80% of limit (below 90% buffer) → allow.
+
+        DLL=$1500, 90% effective=$1350. Realized=-$1200 → allowed.
+        """
+        bt_run_id = uuid4()
+        trade_ids = []
+
+        try:
+            await _insert_backtest_run(db_pool, bt_run_id, PROFILE_WITH_DLL)
+
+            # -$1200 realized: -240 pnl_points × $5 = -$1200
+            tid1 = await _insert_trade(
+                db_pool,
+                status="closed",
+                direction="long",
+                entry_price=6000.0,
+                pnl_points=-240.0,
+                closed_at=datetime(2026, 2, 4, 8, 0, tzinfo=PT),
+                backtest_run_id=bt_run_id,
+            )
+            trade_ids.append(tid1)
+
+            # Open short for direction_change
+            open_short_id = await _insert_trade(
+                db_pool,
+                status="open",
+                direction="short",
+                entry_price=6000.0,
+                backtest_run_id=bt_run_id,
+            )
+            trade_ids.append(open_short_id)
+
+            service = _make_service(db_pool, system_config, entry_price=6000.0)
+            tc = TimeContext(
+                ticker="MES",
+                current_time=datetime(2026, 2, 4, 8, 30, tzinfo=PT),
+            )
+
+            pcs = _make_profile_config_service(PROFILE_WITH_DLL)
+            with patch(
+                "services.trading.trade_service.get_profile_config_service",
+                return_value=pcs,
+            ):
+                trade = await service._create_trade(
+                    alert_id=uuid4(),
+                    alert=_make_alert(direction="bullish"),
+                    time_context=tc,
+                    backtest_run_id=str(bt_run_id),
+                    account_name="Backtest",
+                    ticker="MES",
+                    position_config=POSITION_CONFIG,
+                    exit_settings_config=EXIT_SETTINGS_CONFIG,
+                )
+
+            assert trade is not None
+            trade_ids.append(trade["id"])
+
+        finally:
+            await _cleanup(db_pool, trade_ids, bt_run_id)
+
+
 class TestCBRecheckCallerHandling:
     """Test that open_trade_from_qualified_alert catches CircuitBreakerBlockedError."""
 
