@@ -971,7 +971,7 @@ def _build_daily_sheet(
             ("Ticker", run.get("ticker", "")),
             ("Quantity", run.get("quantity", 1)),
             ("Date Range", f"{run.get('date_range_start')} to {run.get('date_range_end')}"),
-            ("Status", run.get("status", "")),
+            ("Backtest Run", str(run.get("id", ""))[:8]),
         ]
         for i, (label, value) in enumerate(meta_rows):
             r = 1 + i

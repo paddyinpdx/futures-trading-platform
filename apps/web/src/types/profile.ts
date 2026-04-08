@@ -27,6 +27,7 @@ export interface TighterStopSettings {
 export interface StopLossSettings {
   initial?: number // Points against trade (always positive)
   tighter?: TighterStopSettings
+  stop_on_tp_points?: number | null
 }
 
 export interface TakeProfitSettings {

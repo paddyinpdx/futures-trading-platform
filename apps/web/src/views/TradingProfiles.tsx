@@ -1399,6 +1399,73 @@ export function TradingProfiles() {
                         </div>
                       </div>
                     )}
+
+                    {/* Stop on TP — move stop when first TP target fires */}
+                    {editedSettings.management.exit_settings?.stop_loss && (
+                      <div className='ml-7 mt-2'>
+                        <div className='flex items-center gap-2'>
+                          <input
+                            type='checkbox'
+                            checked={editedSettings.management.exit_settings.stop_loss
+                              .stop_on_tp_points != null}
+                            onChange={(e) => {
+                              const sl = editedSettings.management.exit_settings!.stop_loss!
+                              updateManagement({
+                                exit_settings: {
+                                  ...editedSettings.management.exit_settings,
+                                  stop_loss: {
+                                    ...sl,
+                                    stop_on_tp_points: e.target.checked
+                                      ? (sl.stop_on_tp_points ?? 0)
+                                      : undefined,
+                                  },
+                                },
+                              })
+                            }}
+                            className='h-4 w-4'
+                          />
+                          {editedSettings.management.exit_settings.stop_loss.stop_on_tp_points
+                              != null
+                            ? (
+                              <>
+                                <Label path='management.exit_settings.stop_loss.stop_on_tp_points'>
+                                  Move stop to
+                                </Label>
+                                <input
+                                  type='number'
+                                  min='0'
+                                  step='1'
+                                  value={editedSettings.management.exit_settings.stop_loss
+                                    .stop_on_tp_points ?? 0}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, parseFloat(e.target.value) || 0)
+                                    const sl = editedSettings.management.exit_settings!.stop_loss!
+                                    updateManagement({
+                                      exit_settings: {
+                                        ...editedSettings.management.exit_settings,
+                                        stop_loss: {
+                                          ...sl,
+                                          stop_on_tp_points: val,
+                                        },
+                                      },
+                                    })
+                                  }}
+                                  className='w-14 px-2 py-1.5 border rounded bg-background text-sm'
+                                />
+                                <span className='text-sm text-muted-foreground'>pts at TP1</span>
+                              </>
+                            )
+                            : (
+                              <Label
+                                path='management.exit_settings.stop_loss.stop_on_tp_points'
+                                className='text-sm text-muted-foreground/50'
+                              >
+                                Move stop when first take profit target is hit
+                              </Label>
+                            )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Take Profit (unified: key level + remainder + tighter stop) */}

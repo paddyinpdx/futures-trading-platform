@@ -536,7 +536,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
         mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
 
         # Trigger tighter stop — absolute stop price (entry 6050 - 5 pts = 6045)
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 6045.0)]
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 6045.0, "auto_tightened")]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await service.check_and_apply_exits(ticker="MES", current_price=6055.0)
@@ -558,7 +558,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
         mock_repos.trades.get_trade_by_id = AsyncMock(return_value=trade)
 
         # Short: stop = entry + 3 pts = 6053.0
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 6053.0)]
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 6053.0, "auto_tightened")]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await service.check_and_apply_exits(ticker="MES", current_price=6045.0)
@@ -571,7 +571,7 @@ class TestCheckAndApplyExitsBrokerIntegration:
     ):
         """Paper mode → no broker modification."""
         trade_id = uuid4()
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 6045.0)]
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 6045.0, "auto_tightened")]
         paper_service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await paper_service.check_and_apply_exits(ticker="MES", current_price=6055.0)

@@ -1512,7 +1512,9 @@ class TradeRepository(BaseRepository):
             "UPDATE trades SET max_drawdown_pts = $1 WHERE id = $2", max_drawdown_pts, trade_id
         )
 
-    async def activate_tighter_stop(self, trade_id: UUID, stop_price: float) -> None:
+    async def activate_tighter_stop(
+        self, trade_id: UUID, stop_price: float, level: str = "auto_tightened"
+    ) -> None:
         """
         Activate tighter stop — sets tighter_stop_triggered = TRUE and updates
         stop_loss.price to the specified absolute price in exit_settings JSONB.
@@ -1522,6 +1524,7 @@ class TradeRepository(BaseRepository):
         Args:
             trade_id: The trade UUID
             stop_price: Absolute stop price
+            level: Stop level label (e.g., "auto_tightened", "stop_on_tp")
         """
         if _bt_cache is not None:
             cached = _bt_cache.get(str(trade_id))
@@ -1532,11 +1535,11 @@ class TradeRepository(BaseRepository):
                     sl = exit_settings.get("stop_loss")
                     if isinstance(sl, dict):
                         sl["price"] = stop_price
-                        sl["level"] = "auto_tightened"
+                        sl["level"] = level
                     else:
                         exit_settings["stop_loss"] = {
                             "price": stop_price,
-                            "level": "auto_tightened",
+                            "level": level,
                         }
             return
 
@@ -1555,12 +1558,13 @@ class TradeRepository(BaseRepository):
                         to_jsonb($2::numeric)
                     ),
                     '{stop_loss,level}',
-                    '"auto_tightened"'::jsonb
+                    to_jsonb($3::text)
                 )
             WHERE id = $1
             """,
             trade_id,
             stop_price,
+            level,
         )
 
     async def mark_tighter_stop_triggered(self, trade_id: UUID) -> None:

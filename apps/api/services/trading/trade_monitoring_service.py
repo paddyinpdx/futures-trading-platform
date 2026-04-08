@@ -342,7 +342,7 @@ class TradeMonitoringService:
         trade_logger = self._trade_logger
         reason = evaluation.exit.reason
 
-        if reason in ("stop_loss", "tighter_stop"):
+        if reason in ("stop_loss", "tighter_stop", "stop_on_tp"):
             await trade_logger.log_exit_triggered(
                 trade_id=trade["id"],
                 reason=reason,
@@ -358,7 +358,7 @@ class TradeMonitoringService:
     ) -> None:
         """Log tighter stop trigger."""
         assert evaluation.tighter_stop is not None
-        _, new_stop_price = evaluation.tighter_stop
+        _, new_stop_price, _level = evaluation.tighter_stop
         trade_logger = self._trade_logger
 
         es_dict = parse_exit_settings_json(trade)

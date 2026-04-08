@@ -1071,12 +1071,14 @@ class TestCheckAndApplyExits:
         service.trade_repo = mock_repos.trades
 
         trade_id = uuid4()
-        sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0)]
+        sample_exit_result.tighter_stop_triggers = [(trade_id, 5.0, "auto_tightened")]
         service.check_exits = AsyncMock(return_value=sample_exit_result)
 
         await service.check_and_apply_exits(ticker="MES", current_price=6950.0)
 
-        mock_repos.trades.activate_tighter_stop.assert_called_once_with(trade_id, 5.0)
+        mock_repos.trades.activate_tighter_stop.assert_called_once_with(
+            trade_id, 5.0, "auto_tightened"
+        )
 
     @pytest.mark.asyncio
     async def test_executes_partial_close_exits(

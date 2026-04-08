@@ -1262,8 +1262,8 @@ class TradeService:
             await self.trade_repo.update_max_drawdown(trade_id, drawdown)
 
         # Apply tighter stop triggers
-        for trade_id, stop_price in result.tighter_stop_triggers:
-            await self.trade_repo.activate_tighter_stop(trade_id, stop_price)
+        for trade_id, stop_price, level in result.tighter_stop_triggers:
+            await self.trade_repo.activate_tighter_stop(trade_id, stop_price, level)
 
             # Modify broker stop order if IBKR connected
             if self._ibkr:
@@ -3042,6 +3042,8 @@ class TradeService:
                 # Drop atr_scale from stored dict — it's config, not runtime state
                 tighter_dump.pop("atr_scale", None)
                 sl["tighter"] = cast(TighterStopSettingsDict, tighter_dump)
+            if exit_settings.stop_loss.stop_on_tp_points is not None:
+                sl["stop_on_tp_points"] = exit_settings.stop_loss.stop_on_tp_points
             if sl:
                 resolved["stop_loss"] = sl
         if exit_settings.take_profit:

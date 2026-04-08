@@ -504,6 +504,13 @@ class StopLossSettings(BaseModel):
     Trade level: `price` (resolved absolute) + optional `tighter`.
     """
 
+    @model_validator(mode="before")
+    @classmethod
+    def strip_renamed_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data.pop("breakeven_on_tp", None)
+        return data
+
     initial: Optional[float] = Field(
         None,
         ge=0,
@@ -522,6 +529,12 @@ class StopLossSettings(BaseModel):
     )
     tighter: Optional[TighterStopSettings] = Field(
         None, description="Move stop closer when profit threshold reached"
+    )
+    stop_on_tp_points: Optional[float] = Field(
+        0,
+        ge=0,
+        description="Move stop to this many points against entry when first TP target is hit. "
+        "0 = breakeven. None = disabled.",
     )
     atr_scale: Optional[AtrScaleConfig] = Field(
         None, description="ATR-based scaling for initial stop. When set, initial becomes floor."

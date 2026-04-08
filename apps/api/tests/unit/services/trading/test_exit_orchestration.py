@@ -432,8 +432,9 @@ class TestTighterStop:
         )
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
         assert ev.tighter_stop is not None
-        trade_id, new_stop = ev.tighter_stop
+        trade_id, new_stop, level = ev.tighter_stop
         assert new_stop == 5995.0  # entry - stop_points = 6000 - 5
+        assert level == "auto_tightened"
 
     def test_tighter_stop_short(self):
         trade = _trade(
@@ -452,8 +453,9 @@ class TestTighterStop:
         )
         ev = evaluate_trade(trade, 5975.0, NOW, False, None)
         assert ev.tighter_stop is not None
-        _, new_stop = ev.tighter_stop
+        _, new_stop, level = ev.tighter_stop
         assert new_stop == 6005.0  # entry + stop_points = 6000 + 5
+        assert level == "auto_tightened"
 
     def test_tighter_stop_not_triggered_below_threshold(self):
         trade = _trade(
@@ -564,7 +566,7 @@ class TestTighterStop:
         )
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
         assert ev.tighter_stop is not None
-        _, new_stop = ev.tighter_stop
+        _, new_stop, _ = ev.tighter_stop
         assert new_stop == 5995.0
         assert ev.tighter_stop_skip is None
 
@@ -771,7 +773,7 @@ class TestMissingKeyDefaults:
         )
         ev = evaluate_trade(trade, 6025.0, NOW, False, None)
         assert ev.tighter_stop is not None
-        _, new_stop = ev.tighter_stop
+        _, new_stop, _ = ev.tighter_stop
         assert new_stop == 5990.0  # 6000 - 10 = 5990, confirms stop_points=10 is used
 
 
@@ -923,3 +925,158 @@ class TestEvaluateMarginTrim:
 
         result = evaluate_margin_trim(trades, set(), 6020.0, max_open_contracts_overnight=1)
         assert result[0].trade is t
+
+
+# =============================================================================
+# Stop on TP
+# =============================================================================
+
+
+def _tp_trade(
+    *,
+    direction: str = "long",
+    entry_price: float = 6000.0,
+    stop_price: float = 5940.0,
+    stop_on_tp_points: float | None = 0,
+    remaining_quantity: int = 3,
+) -> dict:
+    """Build a trade with a pending TP target and stop_on_tp configured."""
+    stop_loss: dict = {"price": stop_price, "stop_on_tp_points": stop_on_tp_points}
+    return _trade(
+        direction=direction,
+        entry_price=entry_price,
+        remaining_quantity=remaining_quantity,
+        quantity=remaining_quantity,
+        exit_settings={
+            "stop_loss": stop_loss,
+            "targets": [
+                {
+                    "points": 20.0,
+                    "quantity": 2,
+                    "level": "rvw_d",
+                    "origin": "auto",
+                    "status": "pending",
+                }
+            ],
+        },
+    )
+
+
+class TestStopOnTp:
+    """Move stop closer to entry when first TP target fires."""
+
+    def test_long_breakeven(self):
+        """TP fires + stop_on_tp_points=0 → stop moves to entry price."""
+        trade = _tp_trade(entry_price=6000.0, stop_price=5940.0, stop_on_tp_points=0)
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+
+        assert len(ev.partial_closes) == 1
+        assert ev.partial_closes[0].exit_reason == "tp:rvw_d"
+        assert ev.tighter_stop is not None
+        _, new_stop, level = ev.tighter_stop
+        assert new_stop == 6000.0  # entry = breakeven
+        assert level == "stop_on_tp"
+
+    def test_short_breakeven(self):
+        """Short trade: TP fires → stop moves to entry price."""
+        trade = _tp_trade(
+            direction="short", entry_price=6000.0, stop_price=6060.0, stop_on_tp_points=0
+        )
+        ev = evaluate_trade(trade, 5975.0, NOW, False, None)
+
+        assert len(ev.partial_closes) == 1
+        assert ev.tighter_stop is not None
+        _, new_stop, level = ev.tighter_stop
+        assert new_stop == 6000.0
+        assert level == "stop_on_tp"
+
+    def test_long_points_against_entry(self):
+        """stop_on_tp_points=5 → stop moves to 5pts below entry for long."""
+        trade = _tp_trade(entry_price=6000.0, stop_price=5940.0, stop_on_tp_points=5)
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+
+        assert len(ev.partial_closes) == 1
+        assert ev.tighter_stop is not None
+        _, new_stop, level = ev.tighter_stop
+        assert new_stop == 5995.0  # 6000 - 5
+        assert level == "stop_on_tp"
+
+    def test_short_points_against_entry(self):
+        """stop_on_tp_points=5 → stop moves to 5pts above entry for short."""
+        trade = _tp_trade(
+            direction="short", entry_price=6000.0, stop_price=6060.0, stop_on_tp_points=5
+        )
+        ev = evaluate_trade(trade, 5975.0, NOW, False, None)
+
+        assert len(ev.partial_closes) == 1
+        assert ev.tighter_stop is not None
+        _, new_stop, _ = ev.tighter_stop
+        assert new_stop == 6005.0  # 6000 + 5
+
+    def test_disabled_when_none(self):
+        """stop_on_tp_points=None → no stop move even when TP fires."""
+        trade = _tp_trade(entry_price=6000.0, stop_price=5940.0, stop_on_tp_points=None)
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+
+        assert len(ev.partial_closes) == 1
+        assert ev.tighter_stop is None
+
+    def test_no_move_when_stop_already_tighter(self):
+        """Stop already at or better than target → no move."""
+        trade = _tp_trade(
+            entry_price=6000.0,
+            stop_price=6002.0,  # already above entry (long)
+            stop_on_tp_points=0,
+        )
+        ev = evaluate_trade(trade, 6025.0, NOW, False, None)
+
+        assert len(ev.partial_closes) == 1
+        assert ev.tighter_stop is None
+
+    def test_no_move_when_no_partial_close(self):
+        """No TP fired (price below target) → stop_on_tp doesn't trigger."""
+        trade = _tp_trade(entry_price=6000.0, stop_price=5940.0, stop_on_tp_points=0)
+        ev = evaluate_trade(trade, 6015.0, NOW, False, None)  # below 20pt target
+
+        assert len(ev.partial_closes) == 0
+        assert ev.tighter_stop is None
+
+    def test_exit_reason_is_stop_on_tp(self):
+        """When stop fires after stop_on_tp moved it, exit reason is 'stop_on_tp'."""
+        trade = _trade(
+            entry_price=6000.0,
+            tighter_stop_triggered=True,
+            exit_settings={
+                "stop_loss": {
+                    "price": 6000.0,  # at breakeven (stop_on_tp already moved it)
+                    "level": "stop_on_tp",
+                    "stop_on_tp_points": 0,
+                },
+            },
+        )
+        ev = evaluate_trade(trade, 5999.0, NOW, False, None)  # price below stop
+
+        assert ev.exit is not None
+        assert ev.exit.reason == "stop_on_tp"
+
+    def test_exit_reason_tighter_stop_not_stop_on_tp(self):
+        """When stop fires after regular tighter stop, reason is 'tighter_stop' not 'stop_on_tp'."""
+        trade = _trade(
+            entry_price=6000.0,
+            tighter_stop_triggered=True,
+            exit_settings={
+                "stop_loss": {
+                    "price": 5995.0,
+                    "level": "auto_tightened",
+                    "tighter": {
+                        "enabled": True,
+                        "trigger_points": 20.0,
+                        "stop_points": 5.0,
+                    },
+                },
+            },
+        )
+        ev = evaluate_trade(trade, 5994.0, NOW, False, None)
+
+        assert ev.exit is not None
+        assert ev.exit.reason == "tighter_stop"

@@ -65,7 +65,7 @@ class TradeMonitoringResult:
 
     exits: List[TradeExitDecision] = field(default_factory=list)
     partial_close_exits: List[PartialCloseDecision] = field(default_factory=list)
-    tighter_stop_triggers: List[tuple[UUID, float]] = field(default_factory=list)
+    tighter_stop_triggers: List[tuple[UUID, float, str]] = field(default_factory=list)
     peak_pnl_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     max_drawdown_updates: List[tuple[UUID, Decimal]] = field(default_factory=list)
     circuit_breaker_triggered: bool = False
@@ -81,7 +81,7 @@ class TradeEvaluation:
 
     exit: Optional[TradeExitDecision] = None
     partial_closes: list[PartialCloseDecision] = field(default_factory=list)
-    tighter_stop: Optional[tuple[UUID, float]] = None
+    tighter_stop: Optional[tuple[UUID, float, str]] = None  # (id, price, level)
     tighter_stop_skip: Optional[tuple[UUID]] = None
     peak_pnl_update: Optional[tuple[UUID, Decimal]] = None
     max_drawdown_update: Optional[tuple[UUID, Decimal]] = None
@@ -262,6 +262,22 @@ def evaluate_trade(
             log_error(f"Failed to parse exit_settings for trade {trade['id']}: {e}")
             return result
 
+        # =============================================================
+        # STOP ON TP: Move stop closer to entry when a TP target fires
+        # =============================================================
+        if result.partial_closes and exit_settings.stop_loss:
+            stp_cfg = exit_settings.stop_loss.stop_on_tp_points
+            if stp_cfg is not None:
+                is_long = direction in ("long", "bullish")
+                new_stop = entry_price - stp_cfg if is_long else entry_price + stp_cfg
+                stop_price_current = exit_settings.stop_loss.price
+                already_tighter = stop_price_current is not None and (
+                    (is_long and stop_price_current >= new_stop)
+                    or (not is_long and stop_price_current <= new_stop)
+                )
+                if not already_tighter:
+                    result.tighter_stop = (trade["id"], new_stop, "stop_on_tp")
+
         # Check time-based exit (early adverse excursion)
         # Priority: BEFORE stop loss — exits at market price to avoid the full
         # stop loss hit. E.g., exit at -10 pts after 5 min instead of -50 stop.
@@ -299,7 +315,11 @@ def evaluate_trade(
             )
             if stop_result.triggered:
                 stop_exit_price = stop_result.exit_price or current_price
-                exit_reason = "tighter_stop" if tighter_stop_triggered else "stop_loss"
+                if tighter_stop_triggered:
+                    sl_level = exit_settings.stop_loss.level if exit_settings.stop_loss else None
+                    exit_reason = "stop_on_tp" if sl_level == "stop_on_tp" else "tighter_stop"
+                else:
+                    exit_reason = "stop_loss"
                 result.exit = TradeExitDecision(
                     trade_id=trade["id"],
                     trade=trade,
@@ -333,6 +353,6 @@ def evaluate_trade(
                     if already_tighter:
                         result.tighter_stop_skip = (trade["id"],)
                     else:
-                        result.tighter_stop = (trade["id"], new_stop_price)
+                        result.tighter_stop = (trade["id"], new_stop_price, "auto_tightened")
 
     return result

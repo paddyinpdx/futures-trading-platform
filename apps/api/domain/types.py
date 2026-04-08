@@ -1190,6 +1190,7 @@ class StopLossSettingsDict(TypedDict, total=False):
     level_updated_at: NotRequired[str]  # ISO timestamp when VWAP level last updated
     tvid: NotRequired[str]  # 6-digit TVID when stop is at an FVG zone boundary
     tighter: Optional[TighterStopSettingsDict]
+    stop_on_tp_points: NotRequired[float]
 
 
 class TakeProfitSettingsDict(TypedDict, total=False):

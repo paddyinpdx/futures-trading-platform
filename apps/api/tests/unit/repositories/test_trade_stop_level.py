@@ -215,3 +215,26 @@ class TestActivateTighterStopLevel:
             es = json.loads(es)
         assert es["stop_loss"]["price"] == 5995.0
         assert es["stop_loss"]["level"] == "auto_tightened"
+
+    @pytest.mark.asyncio
+    async def test_custom_level_stop_on_tp(self, db):
+        """activate_tighter_stop with level='stop_on_tp' stores that level."""
+        repo = TradeRepository(db)
+        trade_id_str = await insert_test_trade(
+            db,
+            exit_settings=json.dumps({"stop_loss": {"price": 5940.0, "level": "Profile"}}),
+        )
+        trade_id = UUID(trade_id_str)
+
+        await repo.activate_tighter_stop(trade_id, 6000.0, level="stop_on_tp")
+
+        row = await db.fetchrow(
+            "SELECT exit_settings, tighter_stop_triggered FROM trades WHERE id = $1",
+            trade_id,
+        )
+        assert row["tighter_stop_triggered"] is True
+        es = row["exit_settings"]
+        if isinstance(es, str):
+            es = json.loads(es)
+        assert es["stop_loss"]["price"] == 6000.0
+        assert es["stop_loss"]["level"] == "stop_on_tp"
