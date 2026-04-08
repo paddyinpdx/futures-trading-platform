@@ -2500,6 +2500,12 @@ class TradeService:
                 exit_settings_resolved["sma_exit"] = cast(
                     dict[str, object], extra_exit_settings["sma_exit"]
                 )
+            if "stale_trade_be" in extra_exit_settings:
+                if "time_based" not in exit_settings_resolved:
+                    exit_settings_resolved["time_based"] = {"enabled": True}
+                exit_settings_resolved["time_based"]["stale_trade_be"] = cast(
+                    dict[str, object], extra_exit_settings["stale_trade_be"]
+                )
         exit_settings_json = json.dumps(exit_settings_resolved) if exit_settings_resolved else None
 
         # Capture config snapshot for audit trail (exit_settings is the source of truth)

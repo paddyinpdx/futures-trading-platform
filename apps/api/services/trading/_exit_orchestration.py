@@ -303,6 +303,46 @@ def evaluate_trade(
                         )
                         return result
 
+        if (
+            exit_settings.time_based
+            and exit_settings.time_based.enabled
+            and exit_settings.time_based.stale_trade_be
+            and exit_settings.time_based.stale_trade_be.enabled
+        ):
+            stb = exit_settings.time_based.stale_trade_be
+            opened_at = trade.get("opened_at")
+            if opened_at is not None:
+                elapsed_min = (current_time - opened_at).total_seconds() / 60.0
+                if elapsed_min >= stb.minutes and peak_pnl < stb.min_profit_points:
+                    apply_rule = True
+                    if stb.session != "both":
+                        from constants.market import RTH_CLOSE_TIME, RTH_OPEN_TIME
+                        from utils.time import to_pt
+
+                        current_pt = to_pt(current_time)
+                        is_rth = RTH_OPEN_TIME <= current_pt.time() < RTH_CLOSE_TIME
+                        if stb.session == "on" and is_rth:
+                            apply_rule = False
+                        elif stb.session == "rth" and not is_rth:
+                            apply_rule = False
+
+                    if apply_rule:
+                        is_long = direction in ("long", "bullish")
+                        be_price = entry_price
+                        current_stop = (
+                            exit_settings.stop_loss.price if exit_settings.stop_loss else None
+                        )
+                        should_move = current_stop is not None and (
+                            (is_long and current_stop < be_price)
+                            or (not is_long and current_stop > be_price)
+                        )
+                        if should_move:
+                            result.tighter_stop = (
+                                trade["id"],
+                                be_price,
+                                "stale_trade_be",
+                            )
+
         # Check stop_loss — read resolved absolute price
         stop_price: float | None = None
         if exit_settings.stop_loss and exit_settings.stop_loss.price is not None:
@@ -317,7 +357,12 @@ def evaluate_trade(
                 stop_exit_price = stop_result.exit_price or current_price
                 if tighter_stop_triggered:
                     sl_level = exit_settings.stop_loss.level if exit_settings.stop_loss else None
-                    exit_reason = "stop_on_tp" if sl_level == "stop_on_tp" else "tighter_stop"
+                    if sl_level == "stop_on_tp":
+                        exit_reason = "stop_on_tp"
+                    elif sl_level == "stale_trade_be":
+                        exit_reason = "stale_trade_be"
+                    else:
+                        exit_reason = "tighter_stop"
                 else:
                     exit_reason = "stop_loss"
                 result.exit = TradeExitDecision(

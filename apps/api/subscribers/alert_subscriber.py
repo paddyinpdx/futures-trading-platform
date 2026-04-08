@@ -1708,7 +1708,19 @@ class TradeOpeningSubscriber:
                                     trade=pending,
                                 )
 
-            # FVGREV trades: optionally add BB %B exit
+            # FVGREV/BBREV: inject stale_trade_be via extra_exit_settings
+            # Uses the same override pattern as BBREV targets/sma_exit
+            if event.source == "FVGREV" and settings:
+                from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+                fvgrev_cfg = settings.qualification.alert_types.fvgrev
+                if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig) and fvgrev_cfg.stale_trade_be:
+                    stb = fvgrev_cfg.stale_trade_be
+                    if stb.enabled:
+                        if mac_exit_override is None:
+                            mac_exit_override = {}
+                        mac_exit_override["stale_trade_be"] = stb.model_dump()
+
             # BBREV trades: stop loss + optional tighter stop, no TPs. Exit via opposing BBREV_CROSS.
             from constants.market import is_bbrev_source
 
@@ -1761,6 +1773,13 @@ class TradeOpeningSubscriber:
                 }
                 if bbrev_sma:
                     mac_exit_override["sma_exit"] = bbrev_sma
+                if (
+                    settings
+                    and isinstance(bbrev_cfg, BBREVAlertTypeConfig)
+                    and bbrev_cfg.stale_trade_be
+                    and bbrev_cfg.stale_trade_be.enabled
+                ):
+                    mac_exit_override["stale_trade_be"] = bbrev_cfg.stale_trade_be.model_dump()
 
             result = await trading_engine.open_trade_from_qualified_alert(
                 alert_id=alert_id,

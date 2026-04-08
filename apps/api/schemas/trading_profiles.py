@@ -158,6 +158,11 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
         description="Allow REV direction_change alerts to close opposing FVGREV trades. "
         "When disabled, REV exits only close REV-family trades, not FVGREV.",
     )
+    stale_trade_be: Optional["StaleTradeBESettings"] = Field(
+        None,
+        description="Move stop to BE if trade stalls. "
+        "Research: ON 60min/+35pts nets +$4,331 for FVGREV.",
+    )
 
 
 class BBREVAlertTypeConfig(AlertTypeConfig):
@@ -220,6 +225,11 @@ class BBREVAlertTypeConfig(AlertTypeConfig):
         False,
         description="Exit when price loses the 1m 200 SMA (same logic as MAC SMA exit). "
         "On trend days, this rides the move longer than BB %B boundary exit.",
+    )
+    stale_trade_be: Optional["StaleTradeBESettings"] = Field(
+        None,
+        description="Move stop to BE if trade stalls. "
+        "Research: RTH 5min/+30pts nets +$7,952 for BBREV.",
     )
 
 
@@ -560,6 +570,25 @@ class TakeProfitSettings(BaseModel):
     )
 
 
+class StaleTradeBESettings(BaseModel):
+    """Move stop to breakeven if trade hasn't reached profit threshold within time window.
+
+    Research (2026-04-08): FVGREV ON trades not at +35pts within 60min → move to BE
+    nets +$4,331. BBREV RTH trades not at +30pts within 5min → move to BE nets +$7,952.
+    Configured per-source on FVGREVAlertTypeConfig and BBREVAlertTypeConfig.
+    """
+
+    enabled: bool = Field(False, description="Whether stale-trade BE rule is active")
+    minutes: float = Field(60.0, ge=5, description="Minutes after entry before rule activates")
+    min_profit_points: float = Field(
+        35.0, ge=1, description="If peak P&L hasn't reached this by deadline, move to BE"
+    )
+    session: Literal["on", "rth", "both"] = Field(
+        "both",
+        description="Which session to apply: 'on' (overnight only), 'rth' (RTH only), 'both'",
+    )
+
+
 class TimeBasedExitSettings(BaseModel):
     """Time-based early exit — close or tighten based on post-entry behavior.
 
@@ -571,6 +600,11 @@ class TimeBasedExitSettings(BaseModel):
     enabled: bool = Field(False, description="Whether time-based exit rules are enabled")
     early_adverse_exit: Optional["EarlyAdverseExitSettings"] = Field(
         None, description="Close trade if adverse excursion exceeds threshold after N minutes"
+    )
+    stale_trade_be: Optional[StaleTradeBESettings] = Field(
+        None,
+        description="Move stop to BE if trade stalls. "
+        "Configured per-source on alert type configs, stored here on the trade.",
     )
 
 

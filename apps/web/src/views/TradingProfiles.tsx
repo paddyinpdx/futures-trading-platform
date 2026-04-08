@@ -1060,6 +1060,24 @@ export function TradingProfiles() {
                         <Label path='qualification.alert_types.fvgrev' className='text-sm'>
                           FVG Reversal (FVGREV)
                         </Label>
+                        <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                            <TooltipTrigger>
+                              <Info size={14} className='text-muted-foreground' />
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side='right'
+                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                            >
+                              <p className='font-semibold mb-1'>FVGREV Baked-in Exit Rules</p>
+                              <p>
+                                Stale Trade BE (ON only): If a trade hasn't reached +35 pts within
+                                60 minutes during the overnight session, the stop moves to
+                                breakeven. ON trades that stall below +35 pts are likely losers.
+                              </p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
                       </div>
                       {getAlertTypeEnabled('fvgrev') && (
                         <div className='flex flex-col gap-2 pl-7'>
@@ -1091,6 +1109,32 @@ export function TradingProfiles() {
                         <Label path='qualification.alert_types.bbrev' className='text-sm'>
                           BB %B Crossover (BBREV_CROSS)
                         </Label>
+                        <TooltipProvider delayDuration={200}>
+                          <Tooltip>
+                            <TooltipTrigger>
+                              <Info size={14} className='text-muted-foreground' />
+                            </TooltipTrigger>
+                            <TooltipContent
+                              side='right'
+                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
+                            >
+                              <p className='font-semibold mb-1'>BBREV Baked-in Exit Rules</p>
+                              <p className='mb-1'>
+                                Stale Trade BE (RTH only): If a trade hasn't reached +30 pts within
+                                5 minutes during RTH, the stop moves to breakeven. RTH BBREV trades
+                                that stall early are unlikely to develop into runners.
+                              </p>
+                              <p className='mb-1'>
+                                Blocked hours: 4 AM, 3 PM, 5 PM, and 10 PM PT are excluded — these
+                                hours have 14–22% win rates with high stop-loss concentration.
+                              </p>
+                              <p>
+                                Exits: Trades close via opposing BBREV direction change. The
+                                profile-level Stop Loss and Take Profit settings do not apply.
+                              </p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
                       </div>
                       {getAlertTypeEnabled('bbrev') && (
                         <div className='flex flex-col gap-2 pl-7'>
