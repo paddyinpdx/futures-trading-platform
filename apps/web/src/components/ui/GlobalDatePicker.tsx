@@ -85,8 +85,14 @@ export function GlobalDatePicker() {
   const isToday = isGlobalDateToday()
   const hasPendingChanges = pendingDate !== globalDate
 
-  // Get today's date for max constraint
-  const today = new Date()
+  // After 3 PM PT (session boundary), allow selecting the next trading day
+  const now = new Date()
+  const ptTime = new Date(now.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }))
+  const isAfterSessionEnd = ptTime.getHours() >= 15
+  const maxAllowedDate = new Date(now)
+  if (isAfterSessionEnd) {
+    maxAllowedDate.setDate(maxAllowedDate.getDate() + 1)
+  }
 
   const handleSet = () => {
     if (!pendingDate) return
@@ -101,13 +107,13 @@ export function GlobalDatePicker() {
     const d = new Date(globalDate)
     d.setDate(d.getDate() + delta)
     const dateStr = d.toISOString().split('T')[0]
-    const todayStr = today.toISOString().split('T')[0]
-    if (dateStr > todayStr) return
+    const maxStr = maxAllowedDate.toISOString().split('T')[0]
+    if (dateStr > maxStr) return
     setPendingDate(dateStr)
     setGlobalDate(dateStr)
   }
 
-  const todayStr = today.toISOString().split('T')[0]
+  const maxStr = maxAllowedDate.toISOString().split('T')[0]
 
   return (
     <div className='flex items-center gap-2'>
@@ -124,7 +130,7 @@ export function GlobalDatePicker() {
       <TradingDatePicker
         value={pendingDate}
         onChange={setPendingDate}
-        maxDate={today}
+        maxDate={maxAllowedDate}
         className={hasPendingChanges
           ? 'bg-yellow-500/20 border-2 border-yellow-500 text-yellow-400 font-medium'
           : isToday
@@ -136,7 +142,7 @@ export function GlobalDatePicker() {
         size='sm'
         variant='ghost'
         className='px-1'
-        disabled={globalDate >= todayStr}
+        disabled={globalDate >= maxStr}
         title='Next day'
       >
         <ChevronRight className='w-4 h-4' />

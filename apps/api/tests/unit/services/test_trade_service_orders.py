@@ -731,3 +731,241 @@ class TestCheckLiveOrders:
 
         mock_repos.trades.close_trade.assert_not_called()
         assert result == []
+
+    @pytest.mark.asyncio
+    async def test_fill_correction_drops_target_below_min_distance(
+        self, service, mock_repos, mock_ibkr
+    ):
+        """Fill price correction pushes KL TP below min_level_distance_points → target dropped."""
+        exit_settings = {
+            "stop_loss": {"price": 5990.0, "level": "Profile"},
+            "take_profit": {
+                "key_level": {"enabled": True, "max_targets": 2, "distribution": [70, 30]},
+                "min_level_distance_points": 50.0,
+            },
+            "targets": [
+                {
+                    "level": "fvg_supply_top",
+                    "level_price": 6100.0,
+                    "points": 55.0,
+                    "quantity": 2,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+                {
+                    "level": "rvw_y",
+                    "level_price": 6160.0,
+                    "points": 115.0,
+                    "quantity": 1,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+                {
+                    "level": "remainder",
+                    "points": 200.0,
+                    "quantity": 0,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ],
+        }
+        trade = make_trade(
+            entry_order_id="500",
+            entry_price=6045.0,
+            quantity=3,
+            exit_settings=exit_settings,
+        )
+        # Fill at 6070 → fvg_supply_top now only 30 pts away (< 50 min)
+        updated_trade = make_trade(
+            entry_order_id="500",
+            entry_price=6070.0,
+            quantity=3,
+            exit_settings=exit_settings,
+        )
+        mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
+        mock_repos.trades.update_entry_price = AsyncMock(return_value=updated_trade)
+        mock_repos.trades.update_trade_stop_price = AsyncMock()
+        mock_repos.trades.update_trade_targets = AsyncMock()
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Filled", "avgFillPrice": 6070.0}
+        )
+
+        await service.check_live_orders("MES")
+
+        # Targets should have been updated
+        mock_repos.trades.update_trade_targets.assert_called_once()
+        saved_targets = mock_repos.trades.update_trade_targets.call_args[0][1]
+
+        # fvg_supply_top should be dropped (30 pts < 50 min)
+        level_names = [t["level"] for t in saved_targets]
+        assert "fvg_supply_top" not in level_names
+
+        # rvw_y should remain with recalculated points (6160 - 6070 = 90)
+        rvw = next(t for t in saved_targets if t["level"] == "rvw_y")
+        assert rvw["points"] == 90.0
+
+        # remainder should survive (no level_price, not affected)
+        assert "remainder" in level_names
+
+    @pytest.mark.asyncio
+    async def test_fill_correction_redistributes_contracts_after_drop(
+        self, service, mock_repos, mock_ibkr
+    ):
+        """When a target is dropped, remaining KL targets get redistributed contracts."""
+        exit_settings = {
+            "stop_loss": {"price": 5990.0},
+            "take_profit": {
+                "key_level": {"enabled": True, "max_targets": 2, "distribution": [70, 30]},
+                "min_level_distance_points": 50.0,
+            },
+            "targets": [
+                {
+                    "level": "fvg_supply_top",
+                    "level_price": 6100.0,
+                    "points": 55.0,
+                    "quantity": 2,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+                {
+                    "level": "rvw_y",
+                    "level_price": 6200.0,
+                    "points": 155.0,
+                    "quantity": 1,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+                {
+                    "level": "remainder",
+                    "points": 250.0,
+                    "quantity": 0,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ],
+        }
+        trade = make_trade(
+            entry_order_id="500",
+            entry_price=6045.0,
+            quantity=3,
+            exit_settings=exit_settings,
+        )
+        updated_trade = make_trade(
+            entry_order_id="500",
+            entry_price=6070.0,
+            quantity=3,
+            exit_settings=exit_settings,
+        )
+        mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
+        mock_repos.trades.update_entry_price = AsyncMock(return_value=updated_trade)
+        mock_repos.trades.update_trade_stop_price = AsyncMock()
+        mock_repos.trades.update_trade_targets = AsyncMock()
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Filled", "avgFillPrice": 6070.0}
+        )
+
+        await service.check_live_orders("MES")
+
+        saved_targets = mock_repos.trades.update_trade_targets.call_args[0][1]
+        kl_targets = [t for t in saved_targets if t["level"] not in ("remainder",)]
+
+        # Only rvw_y remains — should get all 3 contracts (distribution [70] of 3 = ceil(2.1) = 3)
+        assert len(kl_targets) == 1
+        assert kl_targets[0]["level"] == "rvw_y"
+        assert kl_targets[0]["quantity"] == 3
+
+    @pytest.mark.asyncio
+    async def test_fill_correction_keeps_targets_above_min_distance(
+        self, service, mock_repos, mock_ibkr
+    ):
+        """Fill correction where all targets still above min distance → points updated, none dropped."""
+        exit_settings = {
+            "stop_loss": {"price": 5990.0},
+            "take_profit": {
+                "key_level": {"enabled": True, "max_targets": 1, "distribution": [100]},
+                "min_level_distance_points": 50.0,
+            },
+            "targets": [
+                {
+                    "level": "settlement",
+                    "level_price": 6120.0,
+                    "points": 70.0,
+                    "quantity": 1,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+                {
+                    "level": "remainder",
+                    "points": 170.0,
+                    "quantity": 0,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ],
+        }
+        trade = make_trade(
+            entry_order_id="500",
+            entry_price=6050.0,
+            exit_settings=exit_settings,
+        )
+        # Fill at 6055 → settlement still 65 pts away (> 50 min)
+        updated_trade = make_trade(
+            entry_order_id="500",
+            entry_price=6055.0,
+            exit_settings=exit_settings,
+        )
+        mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
+        mock_repos.trades.update_entry_price = AsyncMock(return_value=updated_trade)
+        mock_repos.trades.update_trade_stop_price = AsyncMock()
+        mock_repos.trades.update_trade_targets = AsyncMock()
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Filled", "avgFillPrice": 6055.0}
+        )
+
+        await service.check_live_orders("MES")
+
+        saved_targets = mock_repos.trades.update_trade_targets.call_args[0][1]
+        settlement = next(t for t in saved_targets if t["level"] == "settlement")
+        assert settlement["points"] == 65.0
+        assert settlement["quantity"] == 1  # Unchanged
+
+    @pytest.mark.asyncio
+    async def test_fill_correction_no_min_distance_config(self, service, mock_repos, mock_ibkr):
+        """No min_level_distance_points in config → targets recalculated but never dropped."""
+        exit_settings = {
+            "stop_loss": {"price": 5990.0},
+            "take_profit": {"key_level": {"enabled": True}},
+            "targets": [
+                {
+                    "level": "fvg_supply_top",
+                    "level_price": 6060.0,
+                    "points": 15.0,
+                    "quantity": 1,
+                    "origin": "auto",
+                    "status": "pending",
+                },
+            ],
+        }
+        trade = make_trade(
+            entry_order_id="500",
+            entry_price=6045.0,
+            exit_settings=exit_settings,
+        )
+        # Fill at 6055 → target only 5 pts away, but no min_dist configured
+        updated_trade = make_trade(
+            entry_order_id="500",
+            entry_price=6055.0,
+            exit_settings=exit_settings,
+        )
+        mock_repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[trade])
+        mock_repos.trades.update_entry_price = AsyncMock(return_value=updated_trade)
+        mock_repos.trades.update_trade_targets = AsyncMock()
+        mock_ibkr.get_order_status = AsyncMock(
+            return_value={"status": "Filled", "avgFillPrice": 6055.0}
+        )
+
+        await service.check_live_orders("MES")
+
+        saved_targets = mock_repos.trades.update_trade_targets.call_args[0][1]
+        assert len(saved_targets) == 1
+        assert saved_targets[0]["points"] == 5.0  # Recalculated but kept

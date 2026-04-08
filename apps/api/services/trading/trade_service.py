@@ -1748,37 +1748,64 @@ class TradeService:
                             if isinstance(targets_list, list) and targets_list:
                                 direction = trade["direction"]
                                 is_long = direction in ("long", "bullish")
+                                tp_cfg = exit_settings.get("take_profit")
+                                tp_dict = tp_cfg if isinstance(tp_cfg, dict) else {}
+                                min_dist = float(tp_dict.get("min_level_distance_points", 0))
+                                kl_cfg = tp_dict.get("key_level")
+                                kl_distribution: list[int] = (
+                                    kl_cfg.get("distribution", [100])
+                                    if isinstance(kl_cfg, dict)
+                                    else [100]
+                                )
                                 changed = False
+                                dropped: list[TargetDict] = []
                                 for t in targets_list:
                                     if not isinstance(t, dict):
                                         continue
                                     level_price = t.get("level_price")
                                     if level_price is not None:
-                                        # Auto-resolved target with known level price
                                         new_pts = (
                                             (float(level_price) - new_price)
                                             if is_long
                                             else (new_price - float(level_price))
                                         )
-                                        if new_pts > 0:
+                                        if new_pts > 0 and new_pts >= min_dist:
                                             t["points"] = round(new_pts, 2)
                                             changed = True
+                                        elif t.get("level") != "remainder":
+                                            dropped.append(t)
+                                            changed = True
                                     # Manual custom targets keep their points (distance from entry)
+                                for d in dropped:
+                                    targets_list.remove(d)
                                 if changed:
-                                    # Re-sort by points
-                                    targets_list.sort(key=lambda x: float(x.get("points", 0)))
-                                    await self.trade_repo.update_trade_targets(
-                                        trade["id"], targets_list
-                                    )
-                                    # Log corrected targets
-                                    level_targets = [
+                                    kl_targets = [
                                         t
                                         for t in targets_list
                                         if isinstance(t, dict)
                                         and t.get("origin") == "auto"
                                         and t.get("level") != "remainder"
                                     ]
-                                    for i, lt in enumerate(level_targets, 1):
+                                    if dropped and kl_targets:
+                                        total_qty = int(trade.get("quantity", 0))
+                                        new_qtys = distribute_contracts(
+                                            total_qty, kl_distribution, len(kl_targets)
+                                        )
+                                        for kt, nq in zip(kl_targets, new_qtys, strict=False):
+                                            kt["quantity"] = nq
+
+                                    targets_list.sort(key=lambda x: float(x.get("points", 0)))
+                                    await self.trade_repo.update_trade_targets(
+                                        trade["id"], targets_list
+                                    )
+                                    for d in dropped:
+                                        await logger.log(
+                                            trade["id"],
+                                            f"TARGET DROPPED: {d.get('level')} @ {d.get('level_price')} "
+                                            f"now only {abs(float(d.get('level_price', 0)) - new_price):.1f} pts "
+                                            f"(min {min_dist:.0f} pts)",
+                                        )
+                                    for i, lt in enumerate(kl_targets, 1):
                                         lp = lt.get("level_price")
                                         price_str = f" (${lp:.2f})" if lp else ""
                                         await logger.log(
