@@ -187,6 +187,66 @@ class TestMACExitOnlyClosesMAC:
 # =============================================================================
 
 
+class TestFvgrevClosesOppositeFvgrev:
+    """FVGREV must close opposing FVGREV trades (not just REV/REVM)."""
+
+    @pytest.mark.asyncio
+    async def test_fvgrev_is_in_reversal_sources(self):
+        """FVGREV must be included in REVERSAL_SOURCES constant."""
+        from constants.market import REVERSAL_SOURCES
+
+        assert "FVGREV" in REVERSAL_SOURCES
+
+    @pytest.mark.asyncio
+    async def test_fvgrev_closes_opposing_fvgrev(self, service):
+        """New bullish FVGREV must close opposing short FVGREV trade."""
+        from constants.market import REVERSAL_SOURCES
+
+        fvgrev_short = _make_trade("short", "FVGREV")
+        service.repos.trades.get_open_trades_by_ticker.return_value = [fvgrev_short]
+
+        closed = await service._close_opposing_trades(
+            ticker="MNQ",
+            direction="bullish",
+            source_filter=REVERSAL_SOURCES,
+        )
+
+        assert closed == 1
+        service.close_trade.assert_called_once_with(
+            fvgrev_short["id"],
+            24300.0,
+            "direction_change",
+            time_context=None,
+        )
+
+    @pytest.mark.asyncio
+    async def test_fvgrev_closes_rev_and_fvgrev_but_not_mac(self, service):
+        """FVGREV using REVERSAL_SOURCES closes REV+FVGREV but not MAC."""
+        from constants.market import REVERSAL_SOURCES
+
+        rev_trade = _make_trade("short", "REV")
+        fvgrev_trade = _make_trade("short", "FVGREV")
+        mac_trade = _make_trade("short", "MAC")
+
+        service.repos.trades.get_open_trades_by_ticker.return_value = [
+            rev_trade,
+            fvgrev_trade,
+            mac_trade,
+        ]
+
+        closed = await service._close_opposing_trades(
+            ticker="MNQ",
+            direction="bullish",
+            source_filter=REVERSAL_SOURCES,
+        )
+
+        assert closed == 2
+        closed_ids = {call.args[0] for call in service.close_trade.call_args_list}
+        assert rev_trade["id"] in closed_ids
+        assert fvgrev_trade["id"] in closed_ids
+        assert mac_trade["id"] not in closed_ids
+
+
 class TestCloseOpposingTradesWithSetFilter:
     """_close_opposing_trades with a set of allowed sources (used by _create_trade)."""
 

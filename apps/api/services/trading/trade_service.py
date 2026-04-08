@@ -2233,9 +2233,9 @@ class TradeService:
         # Close opposite direction trades before opening new one.
         alert_source = alert.get("source", "")
         # Source-aware: only close trades from the same "family" as the new trade.
-        # MAC trades only close other MAC trades; REV/REVM close REVERSAL_SOURCES;
-        # FVGREV only closes REV-family (not other FVGREV).
-        from constants.market import REV_FAMILY, REVERSAL_SOURCES, is_bbrev_source
+        # MAC trades only close other MAC trades; REV/REVM/FVGREV close REVERSAL_SOURCES;
+        # BBREV only closes same BBREV variant.
+        from constants.market import REVERSAL_SOURCES, is_bbrev_source
 
         _MAC_SOURCES = frozenset({"MAC"})
         if alert_source == "MAC":
@@ -2244,9 +2244,6 @@ class TradeService:
         elif alert_source and is_bbrev_source(alert_source):
             create_source_filter = frozenset({alert_source})
             create_reason = "bbrev_direction_change"
-        elif alert_source == "FVGREV":
-            create_source_filter = REV_FAMILY
-            create_reason = "fvgrev_direction_change"
         elif alert_source in REVERSAL_SOURCES:
             create_source_filter = REVERSAL_SOURCES
             create_reason = "rev_direction_change"
