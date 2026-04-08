@@ -1036,7 +1036,14 @@ export function PriceTargetEditor({
                         type='number'
                         step='0.25'
                         value={customPrice}
-                        onChange={(e) => setCustomPrice(e.target.value)}
+                        onChange={(e) => {
+                          setCustomPrice(e.target.value)
+                          const p = parseFloat(e.target.value)
+                          if (!isNaN(p) && p > 0) {
+                            setSelectedValue(p)
+                            setSelectedSource('custom')
+                          }
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             const price = parseFloat(customPrice)
