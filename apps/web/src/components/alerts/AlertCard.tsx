@@ -57,8 +57,9 @@ function CongestionTooltip(
                 {level.created_at
                   && ` — ${
                     new Date(level.created_at).toLocaleTimeString('en-US', {
-                      hour: 'numeric',
+                      hour: '2-digit',
                       minute: '2-digit',
+                      hour12: false,
                     })
                   }`}
               </li>
@@ -165,6 +166,9 @@ function getSkipReasonDisplay(reason: string): { text: string; color: string } {
     const match = reason.match(/profile uses (\S+)/)
     return { text: match ? `Not ${match[1]}` : 'Source Mismatch', color: 'text-slate-400' }
   }
+  if (reason.startsWith('bbr_past_midline')) {
+    return { text: 'BB %B Past Midline', color: 'text-amber-400' }
+  }
   if (reason.startsWith('unknown_alert_source')) {
     return { text: 'Unknown Source', color: 'text-slate-400' }
   }
@@ -238,7 +242,11 @@ export function AlertCard({ alert }: AlertCardProps) {
 
   const date = new Date(alert.timestamp)
   const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-  const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const timeStr = date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
 
   // Handle both normalized (long/short) and legacy (bullish/bearish) direction values
   const isBullish = alert.direction === 'long' || alert.direction === 'bullish'

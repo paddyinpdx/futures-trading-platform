@@ -21,6 +21,7 @@ from events.types import TradeAlertStoredEvent
 from schemas.trading_profiles import (
     AlertTypeConfig,
     AlertTypesSettings,
+    BBREVAlertTypeConfig,
     ExitSettings,
     ManagementSettings,
     PositionSettings,
@@ -292,3 +293,91 @@ class TestRevExitOnlyRouting:
 
         assert result["action"] == "disqualified"
         assert "alert_type_disabled" in result["reason"]
+
+
+def _make_bbrev_settings(
+    *,
+    windows: list[TimeWindow] | None = None,
+) -> ProfileSettings:
+    """Create ProfileSettings with BBREV enabled and allowed windows."""
+    if windows is None:
+        windows = [TimeWindow(start="06:30", end="13:00", enabled=True)]
+    return ProfileSettings(
+        position=PositionSettings(ticker="MNQ", quantity=1),
+        qualification=QualificationSettings(
+            alert_types=AlertTypesSettings(
+                bbrev=BBREVAlertTypeConfig(
+                    enabled=True,
+                    source="BBREV_CROSS",
+                    allowed_windows=windows,
+                ),
+            ),
+        ),
+        management=ManagementSettings(
+            exit_settings=ExitSettings(stop_loss=StopLossSettings(initial=10.0)),
+            max_open_contracts_rth=3,
+        ),
+    )
+
+
+class TestBBREVExitOnlyRouting:
+    """BBREV alerts outside allowed windows route as exit_only, not disqualified."""
+
+    @pytest.mark.asyncio
+    async def test_bbrev_outside_window_routes_as_exit_only(self, db):
+        """BBREV at 16:00 with 06:30-13:00 window → exit_only."""
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        alert_id, _ = await insert_alert_and_qualification(db, source="BBREV_CROSS", ticker="MNQ")
+        current_time = PT.localize(datetime(2026, 3, 12, 16, 0))
+        tc = _make_time_context(current_time)
+
+        settings = _make_bbrev_settings(
+            windows=[TimeWindow(start="06:30", end="13:00", enabled=True)]
+        )
+        pcs = make_profile_config_service(settings)
+
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock()
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: pcs,
+        )
+        event = _make_event(alert_id, source="BBREV_CROSS", ticker="MNQ", time_context=tc)
+
+        with patch(_EVENT_BUS, return_value=mock_bus):
+            result = await subscriber.handle(event)
+
+        assert result["action"] == "qualified"
+        assert "bbrev_exit_only" in result["qualification_tags"]
+
+    @pytest.mark.asyncio
+    async def test_bbrev_inside_window_not_blocked(self, db):
+        """BBREV at 10:00 with 06:30-13:00 window → not blocked by window check."""
+        from subscribers.alert_subscriber import AlertQualifierSubscriber
+
+        alert_id, _ = await insert_alert_and_qualification(db, source="BBREV_CROSS", ticker="MNQ")
+        current_time = PT.localize(datetime(2026, 3, 12, 10, 0))
+        tc = _make_time_context(current_time)
+
+        settings = _make_bbrev_settings(
+            windows=[TimeWindow(start="06:30", end="13:00", enabled=True)]
+        )
+        pcs = make_profile_config_service(settings)
+
+        mock_bus = MagicMock()
+        mock_bus.publish = AsyncMock()
+
+        subscriber = AlertQualifierSubscriber(
+            get_db_pool=lambda: db,
+            get_profile_config_service=lambda: pcs,
+        )
+        event = _make_event(alert_id, source="BBREV_CROSS", ticker="MNQ", time_context=tc)
+
+        with patch(_EVENT_BUS, return_value=mock_bus):
+            result = await subscriber.handle(event)
+
+        # Should not be exit_only — proceeds to normal qualification
+        tags = result.get("qualification_tags", [])
+        assert "bbrev_exit_only" not in tags

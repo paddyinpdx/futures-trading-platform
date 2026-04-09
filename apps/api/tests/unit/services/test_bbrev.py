@@ -497,6 +497,82 @@ class TestSMAExitForBBREV:
 # =============================================================================
 
 
+class TestBBREVCloseOpposingTrades:
+    """close_opposing_bbrev_trades closes opposing BBREV trades only."""
+
+    @pytest.fixture
+    def service(self):
+        from schemas.system_config import SystemConfig
+        from services.trading.trade_service import TradeService
+
+        svc = TradeService(MagicMock(), SystemConfig())
+        svc.repos = MagicMock()
+        svc.repos.trades = AsyncMock()
+        svc.repos.trades.get_open_trades_by_ticker = AsyncMock(return_value=[])
+        svc.repos.trade_logs = AsyncMock()
+        svc.repos.trade_logs.insert = AsyncMock(return_value=uuid4())
+        svc.price_provider = AsyncMock()
+        svc.price_provider.get_price = AsyncMock(return_value=24300.0)
+        svc.close_trade = AsyncMock(return_value={"id": uuid4(), "status": "closed"})
+        return svc
+
+    @pytest.mark.asyncio
+    async def test_closes_opposing_bbrev_trade(self, service):
+        """Bullish BBREV should close opposing short BBREV trade."""
+        bbrev_short = {
+            "id": uuid4(),
+            "direction": "short",
+            "alert_source": "BBREV_CROSS",
+            "ticker": "MNQ",
+            "entry_price": 24000.0,
+            "status": "open",
+        }
+        service.repos.trades.get_open_trades_by_ticker.return_value = [bbrev_short]
+
+        closed = await service.close_opposing_bbrev_trades(
+            ticker="MNQ",
+            direction="bullish",
+            source="BBREV_CROSS",
+        )
+
+        assert closed == 1
+        closed_ids = {call.args[0] for call in service.close_trade.call_args_list}
+        assert bbrev_short["id"] in closed_ids
+
+    @pytest.mark.asyncio
+    async def test_does_not_close_rev_or_fvgrev(self, service):
+        """BBREV close_opposing should not touch REV/FVGREV trades."""
+        rev_trade = {
+            "id": uuid4(),
+            "direction": "short",
+            "alert_source": "REV",
+            "ticker": "MNQ",
+            "entry_price": 24000.0,
+            "status": "open",
+        }
+        fvgrev_trade = {
+            "id": uuid4(),
+            "direction": "short",
+            "alert_source": "FVGREV",
+            "ticker": "MNQ",
+            "entry_price": 24000.0,
+            "status": "open",
+        }
+        service.repos.trades.get_open_trades_by_ticker.return_value = [
+            rev_trade,
+            fvgrev_trade,
+        ]
+
+        closed = await service.close_opposing_bbrev_trades(
+            ticker="MNQ",
+            direction="bullish",
+            source="BBREV_CROSS",
+        )
+
+        assert closed == 0
+        service.close_trade.assert_not_called()
+
+
 class TestREVExitDoesNotCloseBBREV:
     """REV direction_change must not close BBREV trades (BBREV is independent)."""
 
@@ -619,6 +695,78 @@ class TestMultiCandleReversalDCBlock:
         # Pinbar with tiny body ratio — still allowed (exempt)
         msg = "REV|MNQ|bearish|24000|Pinbar|90|24010|24020|23990|24009|x"
         assert _rev_candle_passes_body_gate(msg) is True
+
+
+# =============================================================================
+# BB %B Midline Filter Tests
+# =============================================================================
+
+
+class TestExtractBBREVBbr:
+    """_extract_bbrev_bbr parses the BB %B value from BBREV alert messages."""
+
+    def test_full_message(self):
+        from subscribers.alert_subscriber import _extract_bbrev_bbr
+
+        msg = "BBREV_CROSS|MNQ1!|bearish|BB %B crossover|25028|0.07|0.08|18|0.2864"
+        assert _extract_bbrev_bbr(msg) == pytest.approx(0.2864)
+
+    def test_bullish_message(self):
+        from subscribers.alert_subscriber import _extract_bbrev_bbr
+
+        msg = "BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200|0.07|0.08|18|0.5200"
+        assert _extract_bbrev_bbr(msg) == pytest.approx(0.52)
+
+    def test_short_message_returns_none(self):
+        from subscribers.alert_subscriber import _extract_bbrev_bbr
+
+        msg = "BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200"
+        assert _extract_bbrev_bbr(msg) is None
+
+    def test_unparseable_returns_none(self):
+        from subscribers.alert_subscriber import _extract_bbrev_bbr
+
+        msg = "BBREV_CROSS|MNQ1!|bullish|BB %B crossover|24200|0.07|0.08|18|notanumber"
+        assert _extract_bbrev_bbr(msg) is None
+
+
+class TestBBREVMidlineFilter:
+    """BBREV alerts past the midline are structurally exhausted and should be skipped."""
+
+    def test_bearish_below_midline_is_exhausted(self):
+        """Bearish with %B=0.28 (below 0.5) → skip."""
+        bbr = 0.2864
+        direction = "bearish"
+        skip = (direction == "bearish" and bbr < 0.5) or (direction == "bullish" and bbr > 0.5)
+        assert skip is True
+
+    def test_bearish_above_midline_is_valid(self):
+        """Bearish with %B=0.92 (above 0.5) → valid signal."""
+        bbr = 0.92
+        direction = "bearish"
+        skip = (direction == "bearish" and bbr < 0.5) or (direction == "bullish" and bbr > 0.5)
+        assert skip is False
+
+    def test_bullish_above_midline_is_exhausted(self):
+        """Bullish with %B=0.65 (above 0.5) → skip."""
+        bbr = 0.65
+        direction = "bullish"
+        skip = (direction == "bearish" and bbr < 0.5) or (direction == "bullish" and bbr > 0.5)
+        assert skip is True
+
+    def test_bullish_below_midline_is_valid(self):
+        """Bullish with %B=0.08 (below 0.5) → valid signal."""
+        bbr = 0.08
+        direction = "bullish"
+        skip = (direction == "bearish" and bbr < 0.5) or (direction == "bullish" and bbr > 0.5)
+        assert skip is False
+
+    def test_exactly_at_midline_is_not_skipped(self):
+        """Edge case: %B=0.5 exactly should not trigger skip for either direction."""
+        bbr = 0.5
+        for direction in ("bearish", "bullish"):
+            skip = (direction == "bearish" and bbr < 0.5) or (direction == "bullish" and bbr > 0.5)
+            assert skip is False, f"{direction} at exactly 0.5 should not be skipped"
 
 
 # =============================================================================

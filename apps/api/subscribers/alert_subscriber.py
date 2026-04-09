@@ -135,6 +135,21 @@ def _rev_candle_passes_body_gate(message: str) -> bool:
     return body_ratio >= _REV_EXIT_MIN_BODY_RATIO
 
 
+def _extract_bbrev_bbr(message: str) -> float | None:
+    """Extract the BB %B value from a BBREV alert message.
+
+    Format: BBREV_CROSS|ticker|dir|desc|price|overext|pen|lookback|bbr
+    Returns the bbr float (field index 8) or None if unparseable.
+    """
+    parts = message.split("|")
+    if len(parts) < 9:
+        return None
+    try:
+        return float(parts[8])
+    except (ValueError, IndexError):
+        return None
+
+
 # =============================================================================
 # Qualification batch mode — wrappers around repositories.alerts batch functions.
 # The backtester uses these to avoid importing repositories directly.
@@ -326,9 +341,9 @@ class AlertQualifierSubscriber:
             f"Source/ticker validation: alert={alert_pair}, usable={usable_pairs}, "
             f"alert_types={settings.qualification.alert_types}"
         )
-        # REV-family alerts that fail source/ticker or window checks still
-        # flow through as exit_only so they can close opposing trades.
-        rev_exit_only_reason: str | None = None
+        # REV-family and BBREV alerts that fail source/ticker or window checks
+        # still flow through as exit_only so they can close opposing trades.
+        exit_only_reason: str | None = None
         from constants.market import REV_FAMILY, is_bbrev_source
 
         if alert_pair not in usable_pairs:
@@ -352,7 +367,7 @@ class AlertQualifierSubscriber:
             # REV-family with disabled alert type: route as exit_only instead of disqualifying
             if event.source in REV_FAMILY and reason.startswith("alert_type_disabled"):
                 log_debug(f"REV alert type disabled, routing as exit_only: {event.source}")
-                rev_exit_only_reason = reason
+                exit_only_reason = reason
             else:
                 log_debug(
                     f"Skipping alert {event.alert_id}: {alert_pair} "
@@ -389,7 +404,7 @@ class AlertQualifierSubscriber:
         # "outside_allowed_window" instead of a misleading gate rejection).
         # REV-family alerts outside windows route as exit_only.
         # =======================================================================
-        if not rev_exit_only_reason:
+        if not exit_only_reason:
             alert_type_key = _get_alert_type_key(event.source)
             if alert_type_key:
                 alert_type_cfg = getattr(settings.qualification.alert_types, alert_type_key, None)
@@ -456,22 +471,28 @@ class AlertQualifierSubscriber:
                                                 f">= threshold={bypass_threshold}, "
                                                 f"allowing outside window at {hh:02d}:{mm:02d}"
                                             )
-                                            # Don't set rev_exit_only_reason — let it
+                                            # Don't set exit_only_reason — let it
                                             # proceed to normal qualification
                                         else:
                                             log_debug(
                                                 f"REV outside window, quality={quality.score} "
                                                 f"< threshold={bypass_threshold}, exit_only"
                                             )
-                                            rev_exit_only_reason = reason
+                                            exit_only_reason = reason
                                     else:
-                                        rev_exit_only_reason = reason
+                                        exit_only_reason = reason
                                 else:
                                     log_debug(
                                         f"REV outside window, routing as exit_only: "
                                         f"{event.source} at {hh:02d}:{mm:02d}"
                                     )
-                                    rev_exit_only_reason = reason
+                                    exit_only_reason = reason
+                            elif is_bbrev_source(event.source):
+                                log_debug(
+                                    f"BBREV outside window, routing as exit_only: "
+                                    f"{event.source} at {hh:02d}:{mm:02d}"
+                                )
+                                exit_only_reason = reason
                             else:
                                 log_debug(
                                     f"Skipping alert {event.alert_id}: {event.source} "
@@ -504,18 +525,19 @@ class AlertQualifierSubscriber:
                                 }
 
         # =======================================================================
-        # REV EXIT-ONLY FAST PATH
-        # REV-family alerts that failed source/ticker or window checks are
-        # routed as exit_only — they can still close opposing trades but won't
-        # open a new one. Published as qualified with action="exit_only".
+        # EXIT-ONLY FAST PATH
+        # REV-family and BBREV alerts that failed source/ticker or window
+        # checks are routed as exit_only — they can still close opposing
+        # trades but won't open a new one.
         # =======================================================================
-        if rev_exit_only_reason:
+        if exit_only_reason:
             from services.trading._qualification import TradeAlertQualificationResult
 
+            tag = "bbrev_exit_only" if is_bbrev_source(event.source) else "rev_exit_only"
             exit_only_result = TradeAlertQualificationResult(
                 action="exit_only",
-                tags=["rev_exit_only"],
-                skip_reason=rev_exit_only_reason,
+                tags=[tag],
+                skip_reason=exit_only_reason,
             )
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
             qual_id = await alert_repo.store_qualification(
@@ -525,23 +547,62 @@ class AlertQualifierSubscriber:
             )
             await self._publish_qualified(
                 event,
-                ["rev_exit_only"],
+                [tag],
                 exit_only_result,
                 qual_id,
             )
-            _record_outcome("exit_only", rev_exit_only_reason)
+            _record_outcome("exit_only", exit_only_reason)
             return {
                 "action": "qualified",
-                "qualification_tags": ["rev_exit_only"],
+                "qualification_tags": [tag],
                 "trade_alert_qualification_id": str(qual_id) if qual_id else None,
             }
+
+        # =======================================================================
+        # BBREV MIDLINE FILTER
+        # Skip BBREV alerts where BB %B has already crossed the midline (0.5).
+        # A bearish signal with %B < 0.5 or bullish with %B > 0.5 means the
+        # reversal has played out — the signal is structurally exhausted.
+        # =======================================================================
+        if is_bbrev_source(event.source):
+            bbr = _extract_bbrev_bbr(event.message)
+            if bbr is not None:
+                skip = (event.direction == "bearish" and bbr < 0.5) or (
+                    event.direction == "bullish" and bbr > 0.5
+                )
+                if skip:
+                    reason = f"bbr_past_midline:{bbr:.4f}"
+                    log_debug(f"Skipping BBREV {event.direction}: BB %B={bbr:.4f} past midline")
+                    alert_id = (
+                        UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+                    )
+                    backtest_run_uuid = (
+                        UUID(effective_backtest_run_id)
+                        if isinstance(effective_backtest_run_id, str)
+                        else effective_backtest_run_id
+                    )
+                    qual_id = await alert_repo.store_early_disqualification(
+                        alert_id, reason, backtest_run_uuid
+                    )
+                    await self._publish_disqualified(
+                        event,
+                        reason=reason,
+                        result=None,
+                    )
+                    _record_outcome("skip", reason)
+                    return {
+                        "action": "disqualified",
+                        "reason": reason,
+                        "qualification_tags": [],
+                        "trade_alert_qualification_id": str(qual_id),
+                    }
 
         # =======================================================================
         # MAC SAME-DIRECTION GATING
         # MAC trades have a same-direction policy that controls when re-entry
         # in the same direction is allowed within an ON session.
         # =======================================================================
-        if event.source == "MAC" and not rev_exit_only_reason:
+        if event.source == "MAC" and not exit_only_reason:
             from schemas.trading_profiles import MACAlertTypeConfig
 
             mac_cfg = settings.qualification.alert_types.mac
@@ -1431,7 +1492,7 @@ class TradeOpeningSubscriber:
         # REV-family alerts always attempt to close opposing trades. Whether
         # they also open a trade depends on qualification action below.
         # =======================================================================
-        from constants.market import REV_FAMILY
+        from constants.market import REV_FAMILY, is_bbrev_source
 
         if event.source in REV_FAMILY:
             if _rev_candle_passes_body_gate(event.message):
@@ -1494,6 +1555,37 @@ class TradeOpeningSubscriber:
                 log_info(
                     f"MAC exit: closed {closed_count} opposing MAC trade(s) for {event.direction}"
                 )
+
+        # =======================================================================
+        # BBREV EXIT: close opposing BBREV trades
+        # BBREV alerts always attempt to close opposing BBREV trades, even when
+        # the alert is outside allowed windows (exit_only). Whether they also
+        # open a trade depends on qualification action below.
+        # =======================================================================
+        if is_bbrev_source(event.source):
+            closed_count = await trading_engine.close_opposing_bbrev_trades(
+                ticker=ticker,
+                direction=event.direction,
+                source=event.source,
+                time_context=effective_time_context,
+                backtest_run_id=effective_backtest_run_id,
+                closed_by_ref=f"alert:{alert_id}",
+            )
+            if closed_count > 0:
+                log_info(
+                    f"BBREV exit: closed {closed_count} opposing BBREV trade(s) "
+                    f"for {event.source} {event.direction}"
+                )
+
+            qd = event.qualification_details or {}
+            if qd.get("action", "trade") == "exit_only":
+                skip_reason = str(qd.get("skip_reason", "bbrev_exit_only"))
+                await self._set_skip_reason(alert_id, skip_reason, effective_backtest_run_id)
+                return {
+                    "action": "close_only",
+                    "reason": skip_reason,
+                    "trade": None,
+                }
 
         # =======================================================================
         # MAC SUBORDINATION: defer to FVGREV

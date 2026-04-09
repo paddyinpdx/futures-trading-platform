@@ -344,8 +344,9 @@ export function Levels() {
           timeZone: 'America/Los_Angeles',
         })
         : ts.toLocaleTimeString('en-US', {
-          hour: 'numeric',
+          hour: '2-digit',
           minute: '2-digit',
+          hour12: false,
           timeZone: 'America/Los_Angeles',
         }),
     }
@@ -355,7 +356,11 @@ export function Levels() {
     const style = getLevelStyle(level)
     const textColor = getLevelTextColor(level)
     const date = new Date(level.timestamp)
-    const timeStr = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    const timeStr = date.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
 
     return (
       <div
@@ -628,8 +633,9 @@ export function Levels() {
                       {latestMes1DynamicTimestamp && (
                         <span className='text-sm font-normal text-muted-foreground/70'>
                           (as of {latestMes1DynamicTimestamp.toLocaleTimeString('en-US', {
-                            hour: 'numeric',
+                            hour: '2-digit',
                             minute: '2-digit',
+                            hour12: false,
                           })})
                         </span>
                       )}
@@ -661,8 +667,9 @@ export function Levels() {
                       {latestMnq1DynamicTimestamp && (
                         <span className='text-sm font-normal text-muted-foreground/70'>
                           (as of {latestMnq1DynamicTimestamp.toLocaleTimeString('en-US', {
-                            hour: 'numeric',
+                            hour: '2-digit',
                             minute: '2-digit',
+                            hour12: false,
                           })})
                         </span>
                       )}
