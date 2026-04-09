@@ -1945,32 +1945,6 @@ class TradeService:
         )
         return len(closed_ids)
 
-    async def close_opposing_bbrev_trades(
-        self,
-        ticker: str,
-        direction: Optional[str],
-        source: str,
-        time_context: Optional[TimeContext] = None,
-        backtest_run_id: Optional[str] = None,
-        closed_by_ref: Optional[str] = None,
-    ) -> int:
-        """Close opposing BBREV trades on opposite-direction BBREV alert.
-
-        Only closes trades from the same BBREV source variant. Called
-        unconditionally for BBREV alerts (including exit_only) so that
-        window-blocked alerts still close opposing trades.
-        """
-        closed_ids = await self._close_opposing_trades(
-            ticker,
-            direction,
-            time_context,
-            backtest_run_id,
-            source_filter=frozenset({source}),
-            reason="bbrev_direction_change",
-            closed_by_ref=closed_by_ref,
-        )
-        return len(closed_ids)
-
     async def _close_opposing_trades(
         self,
         ticker: str,

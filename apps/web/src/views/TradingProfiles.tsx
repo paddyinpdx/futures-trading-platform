@@ -1125,10 +1125,8 @@ export function TradingProfiles() {
                                 that stall early are unlikely to develop into runners.
                               </p>
                               <p className='mb-1'>
-                                Blocked hours for opening new trades: 4 AM, 3 PM, 5 PM, and 10 PM PT
-                                are excluded — these hours have 14–22% win rates with high stop-loss
-                                concentration. A blocked alert will still close an open BBREV trade
-                                in the opposing direction.
+                                Blocked hours: 4 AM, 3 PM, 5 PM, and 10 PM PT are excluded — these
+                                hours have 14–22% win rates with high stop-loss concentration.
                               </p>
                               <p className='mb-1'>
                                 Alerts where BB %B has already crossed the midline (0.5) are

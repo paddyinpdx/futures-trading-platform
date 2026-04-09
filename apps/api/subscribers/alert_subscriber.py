@@ -341,8 +341,8 @@ class AlertQualifierSubscriber:
             f"Source/ticker validation: alert={alert_pair}, usable={usable_pairs}, "
             f"alert_types={settings.qualification.alert_types}"
         )
-        # REV-family and BBREV alerts that fail source/ticker or window checks
-        # still flow through as exit_only so they can close opposing trades.
+        # REV-family alerts that fail source/ticker or window checks still
+        # flow through as exit_only so they can close opposing trades.
         exit_only_reason: str | None = None
         from constants.market import REV_FAMILY, is_bbrev_source
 
@@ -487,12 +487,6 @@ class AlertQualifierSubscriber:
                                         f"{event.source} at {hh:02d}:{mm:02d}"
                                     )
                                     exit_only_reason = reason
-                            elif is_bbrev_source(event.source):
-                                log_debug(
-                                    f"BBREV outside window, routing as exit_only: "
-                                    f"{event.source} at {hh:02d}:{mm:02d}"
-                                )
-                                exit_only_reason = reason
                             else:
                                 log_debug(
                                     f"Skipping alert {event.alert_id}: {event.source} "
@@ -525,18 +519,17 @@ class AlertQualifierSubscriber:
                                 }
 
         # =======================================================================
-        # EXIT-ONLY FAST PATH
-        # REV-family and BBREV alerts that failed source/ticker or window
-        # checks are routed as exit_only — they can still close opposing
-        # trades but won't open a new one.
+        # REV EXIT-ONLY FAST PATH
+        # REV-family alerts that failed source/ticker or window checks are
+        # routed as exit_only — they can still close opposing trades but won't
+        # open a new one. Published as qualified with action="exit_only".
         # =======================================================================
         if exit_only_reason:
             from services.trading._qualification import TradeAlertQualificationResult
 
-            tag = "bbrev_exit_only" if is_bbrev_source(event.source) else "rev_exit_only"
             exit_only_result = TradeAlertQualificationResult(
                 action="exit_only",
-                tags=[tag],
+                tags=["rev_exit_only"],
                 skip_reason=exit_only_reason,
             )
             alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
@@ -547,14 +540,14 @@ class AlertQualifierSubscriber:
             )
             await self._publish_qualified(
                 event,
-                [tag],
+                ["rev_exit_only"],
                 exit_only_result,
                 qual_id,
             )
             _record_outcome("exit_only", exit_only_reason)
             return {
                 "action": "qualified",
-                "qualification_tags": [tag],
+                "qualification_tags": ["rev_exit_only"],
                 "trade_alert_qualification_id": str(qual_id) if qual_id else None,
             }
 
@@ -1555,37 +1548,6 @@ class TradeOpeningSubscriber:
                 log_info(
                     f"MAC exit: closed {closed_count} opposing MAC trade(s) for {event.direction}"
                 )
-
-        # =======================================================================
-        # BBREV EXIT: close opposing BBREV trades
-        # BBREV alerts always attempt to close opposing BBREV trades, even when
-        # the alert is outside allowed windows (exit_only). Whether they also
-        # open a trade depends on qualification action below.
-        # =======================================================================
-        if is_bbrev_source(event.source):
-            closed_count = await trading_engine.close_opposing_bbrev_trades(
-                ticker=ticker,
-                direction=event.direction,
-                source=event.source,
-                time_context=effective_time_context,
-                backtest_run_id=effective_backtest_run_id,
-                closed_by_ref=f"alert:{alert_id}",
-            )
-            if closed_count > 0:
-                log_info(
-                    f"BBREV exit: closed {closed_count} opposing BBREV trade(s) "
-                    f"for {event.source} {event.direction}"
-                )
-
-            qd = event.qualification_details or {}
-            if qd.get("action", "trade") == "exit_only":
-                skip_reason = str(qd.get("skip_reason", "bbrev_exit_only"))
-                await self._set_skip_reason(alert_id, skip_reason, effective_backtest_run_id)
-                return {
-                    "action": "close_only",
-                    "reason": skip_reason,
-                    "trade": None,
-                }
 
         # =======================================================================
         # MAC SUBORDINATION: defer to FVGREV
