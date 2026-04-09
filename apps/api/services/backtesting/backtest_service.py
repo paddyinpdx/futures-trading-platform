@@ -813,6 +813,24 @@ async def _run_backtest_impl(
         if run_config.config_settings:
             log_info(f"{_format_settings_summary(run_config.config_settings)}")
 
+        # Run anomaly detection (uses in-memory cache, must run before flush)
+        if run_config.config_settings and summary and backtest_run_id:
+            from repositories.trades import _bt_exits
+            from services.backtesting.anomaly_detection import detect_anomalies
+
+            all_exits_flat: list[TradeExitRow] = []
+            if _bt_exits:
+                for exit_list in _bt_exits.values():
+                    all_exits_flat.extend(exit_list)
+
+            anomaly_results = await detect_anomalies(
+                run_config.config_settings,
+                all_trades if all_trades else [],
+                all_exits_flat,
+            )
+            if anomaly_results:
+                summary["anomalies"] = cast(JsonValue, anomaly_results)
+
         # Return results with inline summary stats (computed from cache before flush)
         final: dict[str, JsonValue] = {
             "status": "completed",

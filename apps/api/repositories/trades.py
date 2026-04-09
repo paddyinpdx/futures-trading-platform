@@ -268,6 +268,7 @@ class PartialExitInput:
     closed_at: datetime
     exit_order_id: Optional[str] = None
     level_tvid: Optional[str] = None
+    closed_by_ref: Optional[str] = None
 
 
 def _normalize_direction(direction: str) -> str:
@@ -2071,9 +2072,10 @@ class TradeRepository(BaseRepository):
                     "exit_reason": exit_data.exit_reason,
                     "pnl_points": Decimal(str(exit_data.pnl_points)),
                     "closed_at": exit_data.closed_at,
-                    "created_at": exit_data.closed_at,  # Use exit time as creation time
+                    "created_at": exit_data.closed_at,
                     "exit_order_id": exit_data.exit_order_id,
                     "level_tvid": exit_data.level_tvid,
+                    "closed_by_ref": exit_data.closed_by_ref,
                 },
             )
             trade_id_str = str(exit_data.trade_id)
@@ -2087,8 +2089,9 @@ class TradeRepository(BaseRepository):
         query = """
             INSERT INTO trade_exits (
                 trade_id, exit_sequence, quantity, exit_price,
-                exit_reason, pnl_points, closed_at, exit_order_id, level_tvid
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                exit_reason, pnl_points, closed_at, exit_order_id, level_tvid,
+                closed_by_ref
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING *
         """
         row = await self.fetchrow(
@@ -2102,9 +2105,32 @@ class TradeRepository(BaseRepository):
             exit_data.closed_at,
             exit_data.exit_order_id,
             exit_data.level_tvid,
+            exit_data.closed_by_ref,
         )
         assert row is not None, "INSERT RETURNING always returns a row"
         return cast(TradeExitRow, dict(row))
+
+    async def set_closed_by_ref(self, trade_ids: list[UUID], closed_by_ref: str) -> None:
+        """Set closed_by_ref on the most recent direction_change exit for each trade."""
+        if _bt_exits is not None:
+            for tid in trade_ids:
+                exits = _bt_exits.get(str(tid), [])
+                for ex in reversed(exits):
+                    if "direction_change" in str(ex.get("exit_reason", "")):
+                        ex["closed_by_ref"] = closed_by_ref
+                        break
+            return
+
+        await self.execute(
+            """
+            UPDATE trade_exits SET closed_by_ref = $1
+            WHERE trade_id = ANY($2::uuid[])
+            AND exit_reason LIKE '%direction_change%'
+            AND closed_by_ref IS NULL
+            """,
+            closed_by_ref,
+            trade_ids,
+        )
 
     async def get_next_exit_sequence(self, trade_id: UUID) -> int:
         """

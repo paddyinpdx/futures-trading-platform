@@ -173,6 +173,9 @@ def transform_partial_exit(exit_row: TradeExitRow, contract_multiplier: int = 1)
     level_tvid = exit_row.get("level_tvid")
     if level_tvid:
         result["level_tvid"] = level_tvid
+    closed_by_ref = exit_row.get("closed_by_ref")
+    if closed_by_ref:
+        result["closed_by_ref"] = closed_by_ref
     return result
 
 

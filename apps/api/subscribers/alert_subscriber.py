@@ -1457,6 +1457,7 @@ class TradeOpeningSubscriber:
                     time_context=effective_time_context,
                     backtest_run_id=effective_backtest_run_id,
                     include_fvgrev=rev_dc_includes_fvgrev,
+                    closed_by_ref=f"alert:{alert_id}",
                 )
                 if closed_count > 0:
                     log_info(
@@ -1487,6 +1488,7 @@ class TradeOpeningSubscriber:
                 direction=event.direction,
                 time_context=effective_time_context,
                 backtest_run_id=effective_backtest_run_id,
+                closed_by_ref=f"alert:{alert_id}",
             )
             if closed_count > 0:
                 log_info(

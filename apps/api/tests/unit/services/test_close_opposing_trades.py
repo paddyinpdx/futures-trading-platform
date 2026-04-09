@@ -96,6 +96,7 @@ class TestRevExitDoesNotCloseMAC:
             24300.0,
             "rev_direction_change",
             time_context=None,
+            closed_by_ref=None,
         )
 
     @pytest.mark.asyncio
@@ -164,6 +165,7 @@ class TestMACExitOnlyClosesMAC:
             24300.0,
             "mac_direction_change",
             time_context=None,
+            closed_by_ref=None,
         )
 
     @pytest.mark.asyncio
@@ -211,12 +213,13 @@ class TestFvgrevClosesOppositeFvgrev:
             source_filter=REVERSAL_SOURCES,
         )
 
-        assert closed == 1
+        assert len(closed) == 1
         service.close_trade.assert_called_once_with(
             fvgrev_short["id"],
             24300.0,
             "direction_change",
             time_context=None,
+            closed_by_ref=None,
         )
 
     @pytest.mark.asyncio
@@ -240,7 +243,7 @@ class TestFvgrevClosesOppositeFvgrev:
             source_filter=REVERSAL_SOURCES,
         )
 
-        assert closed == 2
+        assert len(closed) == 2
         closed_ids = {call.args[0] for call in service.close_trade.call_args_list}
         assert rev_trade["id"] in closed_ids
         assert fvgrev_trade["id"] in closed_ids
@@ -272,12 +275,13 @@ class TestCloseOpposingTradesWithSetFilter:
             source_filter=frozenset({"REV", "REVM", "FVGREV"}),
         )
 
-        assert closed == 1
+        assert len(closed) == 1
         service.close_trade.assert_called_once_with(
             rev_trade["id"],
             24300.0,
             "direction_change",
             time_context=None,
+            closed_by_ref=None,
         )
 
     @pytest.mark.asyncio
@@ -297,12 +301,13 @@ class TestCloseOpposingTradesWithSetFilter:
             source_filter=frozenset({"REV", "REVM", "FVGREV"}),
         )
 
-        assert closed == 1
+        assert len(closed) == 1
         service.close_trade.assert_called_once_with(
             fvgrev_trade["id"],
             24300.0,
             "direction_change",
             time_context=None,
+            closed_by_ref=None,
         )
 
     @pytest.mark.asyncio
@@ -324,12 +329,13 @@ class TestCloseOpposingTradesWithSetFilter:
             source_filter=frozenset({"MAC"}),
         )
 
-        assert closed == 1
+        assert len(closed) == 1
         service.close_trade.assert_called_once_with(
             mac_trade["id"],
             24300.0,
             "direction_change",
             time_context=None,
+            closed_by_ref=None,
         )
 
     @pytest.mark.asyncio
@@ -351,7 +357,7 @@ class TestCloseOpposingTradesWithSetFilter:
             source_filter=None,
         )
 
-        assert closed == 3
+        assert len(closed) == 3
 
     @pytest.mark.asyncio
     async def test_mixed_directions_only_closes_opposing(self, service):
@@ -372,10 +378,11 @@ class TestCloseOpposingTradesWithSetFilter:
             source_filter=frozenset({"MAC"}),
         )
 
-        assert closed == 1
+        assert len(closed) == 1
         service.close_trade.assert_called_once_with(
             opposing_mac["id"],
             24300.0,
             "direction_change",
             time_context=None,
+            closed_by_ref=None,
         )

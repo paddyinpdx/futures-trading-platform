@@ -8,6 +8,7 @@ export interface PartialExit {
   pnl_dollars: number
   closed_at: string
   level_tvid?: string | null
+  closed_by_ref?: string | null
 }
 
 /** Trade alert metadata from TradingView */

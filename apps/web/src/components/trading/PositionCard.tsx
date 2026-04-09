@@ -26,6 +26,25 @@ function isZoneExit(reason: string): boolean {
   return reason?.startsWith('tp:fvg_')
 }
 
+function isDirectionChange(reason: string): boolean {
+  return reason?.endsWith('direction_change')
+}
+
+function formatClosedByRef(ref: string): { label: string; id: string } {
+  if (ref.startsWith('trade:')) return { label: 'Trade', id: ref.slice(6, 14) }
+  if (ref.startsWith('alert:')) return { label: 'Alert', id: ref.slice(6, 14) }
+  return { label: '', id: ref.slice(0, 8) }
+}
+
+function ClosedByRefBadge({ closedByRef }: { closedByRef: string }) {
+  const ref = formatClosedByRef(closedByRef)
+  return (
+    <span className='text-[10px] px-1.5 py-0.5 rounded bg-sky-950 text-sky-400 border border-sky-800'>
+      {ref.label}: {ref.id}
+    </span>
+  )
+}
+
 /** Check if a target level is a zone boundary */
 function isZoneLevel(level: string): boolean {
   return level?.startsWith('fvg_')
@@ -48,6 +67,9 @@ function ExitRow(
               {exit.level_tvid}
             </span>
           )}
+        {isDirectionChange(exit.exit_reason) && exit.closed_by_ref && (
+          <ClosedByRefBadge closedByRef={exit.closed_by_ref} />
+        )}
       </div>
       <span className={exit.points >= 0 ? 'text-green-500' : 'text-red-500'}>
         {exit.points >= 0 ? '+' : ''}

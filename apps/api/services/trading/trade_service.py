@@ -691,6 +691,7 @@ class TradeService:
         reason: str,
         closed_at: Optional[datetime] = None,
         time_context: Optional[TimeContext] = None,
+        closed_by_ref: Optional[str] = None,
     ) -> Optional[TradeRow]:
         """
         Close an existing trade.
@@ -705,6 +706,7 @@ class TradeService:
             reason: Exit reason (e.g., "price_target", "stop_loss", "manual")
             closed_at: When trade was closed (default: now)
             time_context: For backtesting/simulation
+            closed_by_ref: Reference to what caused this exit (e.g. "trade:{id}" or "alert:{id}").
 
         Returns:
             Updated trade dict (status='closed' for immediate, 'closing' for deferred)
@@ -748,7 +750,9 @@ class TradeService:
             return trade_closing
 
         # SIM / backtest / no IBKR entry: close immediately
-        return await self._execute_close(trade, exit_price, reason, time_context, closed_at)
+        return await self._execute_close(
+            trade, exit_price, reason, time_context, closed_at, closed_by_ref=closed_by_ref
+        )
 
     async def finalize_close(self, trade_id: UUID, fill_price: float) -> Optional[TradeRow]:
         """
@@ -873,6 +877,7 @@ class TradeService:
         reason: str,
         time_context: Optional[TimeContext] = None,
         closed_at: Optional[datetime] = None,
+        closed_by_ref: Optional[str] = None,
     ) -> Optional[TradeRow]:
         """
         Finalize a trade close: calculate P&L, create exit record, update DB, log.
@@ -933,6 +938,7 @@ class TradeService:
                 pnl_points=raw_pnl,
                 closed_at=context_time,
                 exit_order_id=final_exit_oid,
+                closed_by_ref=closed_by_ref,
             )
             await self.trade_repo.create_partial_exit(exit_data)
 
@@ -1885,6 +1891,7 @@ class TradeService:
         time_context: Optional[TimeContext] = None,
         backtest_run_id: Optional[str] = None,
         include_fvgrev: bool = True,
+        closed_by_ref: Optional[str] = None,
     ) -> int:
         """
         Close opposing trades for REV-as-exit (close-only mode).
@@ -1895,6 +1902,7 @@ class TradeService:
         Args:
             include_fvgrev: If False, only close REV-family trades (not FVGREV).
                 Controlled by fvgrev.rev_dc_exit_enabled profile config.
+            closed_by_ref: Reference to the alert that caused this exit (e.g. "alert:{id}").
 
         Returns:
             Number of trades closed.
@@ -1902,14 +1910,16 @@ class TradeService:
         from constants.market import REV_FAMILY, REVERSAL_SOURCES
 
         source_filter = REVERSAL_SOURCES if include_fvgrev else REV_FAMILY
-        return await self._close_opposing_trades(
+        closed_ids = await self._close_opposing_trades(
             ticker,
             direction,
             time_context,
             backtest_run_id,
             source_filter=source_filter,
             reason="rev_direction_change",
+            closed_by_ref=closed_by_ref,
         )
+        return len(closed_ids)
 
     async def close_opposing_mac_trades(
         self,
@@ -1917,20 +1927,23 @@ class TradeService:
         direction: Optional[str],
         time_context: Optional[TimeContext] = None,
         backtest_run_id: Optional[str] = None,
+        closed_by_ref: Optional[str] = None,
     ) -> int:
         """Close opposing MAC trades on opposite-direction MAC alert.
 
         Only closes trades where alert_source == 'MAC'. Does not affect
         REV or FVGREV trades.
         """
-        return await self._close_opposing_trades(
+        closed_ids = await self._close_opposing_trades(
             ticker,
             direction,
             time_context,
             backtest_run_id,
             source_filter=frozenset({"MAC"}),
             reason="mac_direction_change",
+            closed_by_ref=closed_by_ref,
         )
+        return len(closed_ids)
 
     async def _close_opposing_trades(
         self,
@@ -1940,18 +1953,20 @@ class TradeService:
         backtest_run_id: Optional[str] = None,
         source_filter: Optional[frozenset[str]] = None,
         reason: str = "direction_change",
-    ) -> int:
+        closed_by_ref: Optional[str] = None,
+    ) -> list[UUID]:
         """Close opposing-direction trades, optionally filtered by alert source.
 
         Args:
             source_filter: If set, only close trades whose alert_source is in this set.
             reason: Exit reason string (e.g. rev_direction_change, mac_direction_change).
+            closed_by_ref: Reference to what caused the closure (e.g. "trade:{id}" or "alert:{id}").
 
         Returns:
-            Number of trades closed.
+            List of closed trade IDs.
         """
         if not direction:
-            return 0
+            return []
 
         backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
         open_trades = await self.get_open_trades(ticker, backtest_run_id=backtest_run_uuid)
@@ -1963,9 +1978,9 @@ class TradeService:
             exit_price = await self.price_provider.get_price(ticker, time_context)
         if exit_price is None:
             log_warning("Direction change exit: no price available for closing trades")
-            return 0
+            return []
 
-        closed_count = 0
+        closed_ids: list[UUID] = []
         for trade in open_trades:
             if source_filter and trade.get("alert_source") not in source_filter:
                 continue
@@ -1978,11 +1993,12 @@ class TradeService:
                 exit_price,
                 reason,
                 time_context=time_context,
+                closed_by_ref=closed_by_ref,
             )
             if closed is not None:
-                closed_count += 1
+                closed_ids.append(trade["id"])
 
-        return closed_count
+        return closed_ids
 
     async def get_trade(self, trade_id: UUID) -> Optional[Trade]:
         """
@@ -2235,7 +2251,7 @@ class TradeService:
         # Source-aware: only close trades from the same "family" as the new trade.
         # MAC trades only close other MAC trades; REV/REVM/FVGREV close REVERSAL_SOURCES;
         # BBREV only closes same BBREV variant.
-        from constants.market import REVERSAL_SOURCES, is_bbrev_source
+        from constants.market import REV_FAMILY, REVERSAL_SOURCES, is_bbrev_source
 
         _MAC_SOURCES = frozenset({"MAC"})
         if alert_source == "MAC":
@@ -2244,14 +2260,17 @@ class TradeService:
         elif alert_source and is_bbrev_source(alert_source):
             create_source_filter = frozenset({alert_source})
             create_reason = "bbrev_direction_change"
-        elif alert_source in REVERSAL_SOURCES:
+        elif alert_source == "FVGREV":
+            create_source_filter = REVERSAL_SOURCES
+            create_reason = "fvgrev_direction_change"
+        elif alert_source in REV_FAMILY:
             create_source_filter = REVERSAL_SOURCES
             create_reason = "rev_direction_change"
         else:
             create_source_filter = None  # Unknown source: close all (backward compat)
             create_reason = "direction_change"
 
-        direction_change_count = await self._close_opposing_trades(
+        direction_change_ids = await self._close_opposing_trades(
             ticker,
             direction,
             time_context,
@@ -2259,6 +2278,7 @@ class TradeService:
             source_filter=create_source_filter,
             reason=create_reason,
         )
+        direction_change_count = len(direction_change_ids)
 
         backtest_run_uuid = UUID(backtest_run_id) if backtest_run_id else None
 
@@ -2559,6 +2579,11 @@ class TradeService:
         # All trades (backtest or live) use create_trade(). The backtest_run_id
         # field distinguishes backtest trades - no special upsert logic needed.
         trade = await self.trade_repo.create_trade(trade_data)
+
+        # Backfill closed_by_ref on DC exits now that we know the new trade ID
+        if direction_change_ids:
+            new_trade_ref = f"trade:{trade['id']}"
+            await self.trade_repo.set_closed_by_ref(direction_change_ids, new_trade_ref)
 
         # Place broker orders if live trading is enabled (not backtest, not paper)
         if self._ibkr and not backtest_run_id:

@@ -1090,7 +1090,7 @@ export function TradingProfiles() {
                               className='h-4 w-4'
                             />
                             <Label path='qualification.alert_types.fvgrev.rev_dc_exit_enabled'>
-                              REV direction change closes FVGREV
+                              REV trade alert may also close FVGREV trades
                             </Label>
                           </div>
                         </div>
