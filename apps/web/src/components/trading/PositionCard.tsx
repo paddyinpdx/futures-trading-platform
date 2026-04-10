@@ -15,6 +15,7 @@ import {
 import { cn, formatLevelDisplayName, formatPrice, SHORT_PERIOD_VWAP_LEVELS } from '@/lib/utils'
 import { getAlertTypeBadgeClasses } from '@/utils/alertTypes'
 import { formatExitReason, getExitReasonColor } from '@/utils/exitReasons'
+import { stopDistance } from '@/utils/stopDistance'
 import { AlertTriangle, FileText, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import { PnLDisplay } from './PnLDisplay'
@@ -744,13 +745,18 @@ export function PositionCard({
                             ? `$${position.stop.price.toFixed(2)}`
                             : 'None'}
                         </span>
-                        {position.stop?.price != null && position.entry_price != null && (
-                          <span className='text-red-500'>
-                            {direction === 'long'
-                              ? `-${(position.entry_price - position.stop.price).toFixed(1)}`
-                              : `-${(position.stop.price - position.entry_price).toFixed(1)}`} pts
-                          </span>
-                        )}
+                        {position.stop?.price != null && position.entry_price != null && (() => {
+                          const sd = stopDistance(
+                            direction,
+                            position.entry_price!,
+                            position.stop!.price!,
+                          )
+                          return (
+                            <span className={sd.protecting ? 'text-green-500' : 'text-red-500'}>
+                              {sd.label}
+                            </span>
+                          )
+                        })()}
                         {position.tighter_stop_triggered && (
                           <span className='px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
                             TS
@@ -862,13 +868,22 @@ export function PositionCard({
                             ? `$${formatPrice(position.stop.price)}`
                             : 'None'}
                         </span>
-                        {position.stop?.price != null && position.entry_price != null && (
-                          <span className='text-red-500 text-xs'>
-                            {direction === 'long'
-                              ? `-${(position.entry_price - position.stop.price).toFixed(1)}`
-                              : `-${(position.stop.price - position.entry_price).toFixed(1)}`} pts
-                          </span>
-                        )}
+                        {position.stop?.price != null && position.entry_price != null && (() => {
+                          const sd = stopDistance(
+                            direction,
+                            position.entry_price!,
+                            position.stop!.price!,
+                          )
+                          return (
+                            <span
+                              className={`text-xs ${
+                                sd.protecting ? 'text-green-500' : 'text-red-500'
+                              }`}
+                            >
+                              {sd.label}
+                            </span>
+                          )
+                        })()}
                         {position.tighter_stop_triggered && (
                           <span className='text-xs px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/20'>
                             TS
