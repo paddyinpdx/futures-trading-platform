@@ -28,14 +28,14 @@ class TestCheckStopLossLong:
     """Test stop loss checks for long/bullish trades."""
 
     def test_long_stop_loss_triggered(self):
-        """Long stop loss triggers when price falls below stop level."""
+        """Long stop loss exits at current price when price has gapped through."""
         result = check_stop_loss(
             stop_price=5990.0,
             current_price=5985.0,
             direction="long",
         )
         assert result.triggered is True
-        assert result.exit_price == 5990.0
+        assert result.exit_price == 5985.0
 
     def test_long_stop_loss_not_triggered(self):
         """Long stop loss should NOT trigger when price is above stop level."""
@@ -64,21 +64,35 @@ class TestCheckStopLossLong:
             direction="bullish",
         )
         assert result.triggered is True
-        assert result.exit_price == 5990.0
+        assert result.exit_price == 5985.0
+
+    def test_long_moved_stop_above_market_exits_at_current(self):
+        """
+        Regression for the stale_trade_be asymmetry: when a stop is moved
+        above current price (e.g. to entry while trade is adverse), the exit
+        must price at current_price, not at the phantom stop level.
+        """
+        result = check_stop_loss(
+            stop_price=24979.0,
+            current_price=24923.75,
+            direction="long",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 24923.75
 
 
 class TestCheckStopLossShort:
     """Test stop loss checks for short/bearish trades."""
 
     def test_short_stop_loss_triggered(self):
-        """Short stop loss triggers when price rises above stop level."""
+        """Short stop loss exits at current price when price has gapped through."""
         result = check_stop_loss(
             stop_price=6010.0,
             current_price=6015.0,
             direction="short",
         )
         assert result.triggered is True
-        assert result.exit_price == 6010.0
+        assert result.exit_price == 6015.0
 
     def test_short_stop_loss_not_triggered(self):
         """Short stop loss should NOT trigger when price is below stop level."""
@@ -107,7 +121,20 @@ class TestCheckStopLossShort:
             direction="bearish",
         )
         assert result.triggered is True
-        assert result.exit_price == 6010.0
+        assert result.exit_price == 6015.0
+
+    def test_short_moved_stop_below_market_exits_at_current(self):
+        """
+        Mirror of the stale_trade_be regression for shorts: stop moved below
+        current price must price the exit at current_price.
+        """
+        result = check_stop_loss(
+            stop_price=25067.0,
+            current_price=25120.25,
+            direction="short",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 25120.25
 
 
 class TestCheckStopLossNone:

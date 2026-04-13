@@ -367,7 +367,7 @@ class TestStopLoss:
         ev = evaluate_trade(trade, 5949.0, NOW, False, None)
         assert ev.exit is not None
         assert ev.exit.reason == "stop_loss"
-        assert ev.exit.exit_underlying == Decimal("5950.0")  # Fills at stop price
+        assert ev.exit.exit_underlying == Decimal("5949.0")  # Fills at worse of stop/current
 
     def test_long_stop_at_exact_price(self):
         trade = _trade(exit_settings=STOP_LONG)
@@ -691,7 +691,7 @@ class TestDecisionFields:
         assert ev.exit is not None
         assert ev.exit.trade_id == trade["id"]
         assert ev.exit.trade is trade
-        assert ev.exit.exit_underlying == Decimal("5950.0")  # Stop price, not current
+        assert ev.exit.exit_underlying == Decimal("5940.0")  # current price (worse than stop)
 
     def test_tp_partial_close_has_correct_fields(self):
         trade = _trade(

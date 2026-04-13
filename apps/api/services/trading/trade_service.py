@@ -22,7 +22,7 @@ Usage:
 import asyncio
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, List, Optional, cast
 from uuid import UUID
@@ -2221,6 +2221,25 @@ class TradeService:
                     f"No price available for {ticker} at {time_context.current_time:%H:%M:%S}"
                 )
             raise ValueError(f"No price available for {ticker} (stale or missing)")
+
+        # Backtest entry slippage: alert fires at bar close but live IBKR
+        # market-order fills land ~5 seconds later at the next 5s bar's price.
+        # Model this by advancing 5s and using the resulting price as the entry.
+        # MNQ/MES only (tickers with observed slippage); skipped in live where
+        # real broker fills reconcile exit_price anyway.
+        signal_entry_price: Optional[float] = None
+        if (
+            time_context is not None
+            and time_context.current_time is not None
+            and ticker in ("MNQ", "MES")
+        ):
+            slipped = time_context.get_price_at(
+                time_context.current_time + timedelta(seconds=5), ticker
+            )
+            if slipped is not None and slipped != entry_price_float:
+                signal_entry_price = entry_price_float
+                entry_price_float = slipped
+
         entry_price = Decimal(str(entry_price_float))
         log_debug(f"Entry price from price_provider: {entry_price}")
         tags = ",".join(qualification_tags) if qualification_tags else ""
@@ -2692,6 +2711,17 @@ class TradeService:
             target_price=target_price,
             context_time=context_time,
         )
+
+        if signal_entry_price is not None:
+            slip_pts = float(entry_price) - signal_entry_price
+            await logger.log(
+                trade_id=trade["id"],
+                message=(
+                    f"BT ENTRY SLIP: signal=${signal_entry_price:.2f} → "
+                    f"fill=${float(entry_price):.2f} ({slip_pts:+.2f} pts)"
+                ),
+                context_time=context_time,
+            )
 
         # Log KL TP targets to trade_logs (resolved earlier, deferred until trade exists)
         if kl_targets and unified_targets:

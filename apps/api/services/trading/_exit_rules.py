@@ -62,8 +62,15 @@ def check_stop_loss(
         direction: "long"/"bullish" or "short"/"bearish"
 
     Returns:
-        StopTargetResult with triggered=True and exit_price=stop_level if hit,
-        otherwise triggered=False
+        StopTargetResult with triggered=True and exit_price set to the worse of
+        stop_price and current_price, otherwise triggered=False.
+
+    Note:
+        exit_price uses min/max against current_price so that when a stop is
+        moved to the wrong side of the market (e.g. stale_trade_be moving the
+        stop to entry when price is already adverse), the backtest books the
+        adverse fill instead of a phantom fill at stop_price. Live IBKR treats
+        such a stop as an immediate marketable exit.
     """
     if stop_price is None:
         return StopTargetResult(triggered=False)
@@ -73,11 +80,11 @@ def check_stop_loss(
     if is_long:
         if current_price <= stop_price:
             log_debug(f"Stop loss hit: price {current_price} <= stop {stop_price}")
-            return StopTargetResult(triggered=True, exit_price=stop_price)
-    else:  # short/bearish
+            return StopTargetResult(triggered=True, exit_price=min(stop_price, current_price))
+    else:
         if current_price >= stop_price:
             log_debug(f"Stop loss hit: price {current_price} >= stop {stop_price}")
-            return StopTargetResult(triggered=True, exit_price=stop_price)
+            return StopTargetResult(triggered=True, exit_price=max(stop_price, current_price))
 
     return StopTargetResult(triggered=False)
 
