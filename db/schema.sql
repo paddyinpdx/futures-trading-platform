@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict 1BcoG9SoSzn08e9iaMjyFai4vHn7sIk5rWEHPe0qqcDfGAR0mN8PbF8mWDQRwBW
+\restrict KGWksSWo5V5GrqlksFgY4kz7hSJfaChqMYw1ciXtkTXfDZcuceYgV0gGRS82uz6
 
 -- Dumped from database version 16.13
 -- Dumped by pg_dump version 16.13
@@ -119,6 +119,90 @@ CREATE TABLE public.backtest_runs (
 
 
 ALTER TABLE public.backtest_runs OWNER TO keryx;
+
+--
+-- Name: TABLE backtest_runs; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON TABLE public.backtest_runs IS 'Historical backtest runs with configuration snapshots and results';
+
+
+--
+-- Name: COLUMN backtest_runs.name; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.name IS 'Optional user-friendly name for this run';
+
+
+--
+-- Name: COLUMN backtest_runs.profile_name; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.profile_name IS 'Reference to trading profile used (NULL if custom settings)';
+
+
+--
+-- Name: COLUMN backtest_runs.config_snapshot; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.config_snapshot IS 'Full configuration used for this run (preserved even if profile changes)';
+
+
+--
+-- Name: COLUMN backtest_runs.date_range_start; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.date_range_start IS 'First date of backtest period';
+
+
+--
+-- Name: COLUMN backtest_runs.date_range_end; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.date_range_end IS 'Last date of backtest period';
+
+
+--
+-- Name: COLUMN backtest_runs.ticker; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.ticker IS 'Ticker symbol (SPX, SPY, MES1, etc.)';
+
+
+--
+-- Name: COLUMN backtest_runs.quantity; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.quantity IS 'Number of contracts/shares per trade';
+
+
+--
+-- Name: COLUMN backtest_runs.status; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.status IS 'Run status: running, completed, failed, cancelled';
+
+
+--
+-- Name: COLUMN backtest_runs.data_availability; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.data_availability IS 'Data availability check results (DA) stored as JSONB for frontend rehydration';
+
+
+--
+-- Name: COLUMN backtest_runs.summary; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.summary IS 'Computed backtest summary (daily_results, stats, breakdowns) persisted at completion';
+
+
+--
+-- Name: COLUMN backtest_runs.group_id; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.backtest_runs.group_id IS 'Groups parallel backtest runs launched together';
+
 
 --
 -- Name: conditions; Type: TABLE; Schema: public; Owner: keryx
@@ -415,6 +499,23 @@ ALTER SEQUENCE public.levels_id_seq OWNED BY public.levels.id;
 
 
 --
+-- Name: option_prices; Type: TABLE; Schema: public; Owner: keryx
+--
+
+CREATE TABLE public.option_prices (
+    ts timestamp with time zone NOT NULL,
+    symbol text NOT NULL,
+    open numeric(10,2),
+    high numeric(10,2),
+    low numeric(10,2),
+    close numeric(10,2) NOT NULL,
+    volume integer
+);
+
+
+ALTER TABLE public.option_prices OWNER TO keryx;
+
+--
 -- Name: prices_id_seq; Type: SEQUENCE; Schema: public; Owner: keryx
 --
 
@@ -629,7 +730,8 @@ CREATE TABLE public.trade_exits (
     closed_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
     exit_order_id text,
-    level_tvid text
+    level_tvid text,
+    closed_by_ref text
 );
 
 
@@ -675,6 +777,13 @@ COMMENT ON COLUMN public.trade_exits.closed_at IS 'When this partial exit occurr
 --
 
 COMMENT ON COLUMN public.trade_exits.level_tvid IS 'Zone TVID from the FVG boundary target that triggered this exit';
+
+
+--
+-- Name: COLUMN trade_exits.closed_by_ref; Type: COMMENT; Schema: public; Owner: keryx
+--
+
+COMMENT ON COLUMN public.trade_exits.closed_by_ref IS 'Reference to what caused this exit (for direction_change exits): trade:{uuid} or alert:{uuid}';
 
 
 --
@@ -1214,6 +1323,14 @@ ALTER TABLE ONLY public.levels
 
 
 --
+-- Name: option_prices option_prices_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
+--
+
+ALTER TABLE ONLY public.option_prices
+    ADD CONSTRAINT option_prices_pkey PRIMARY KEY (symbol, ts);
+
+
+--
 -- Name: prices prices_pkey; Type: CONSTRAINT; Schema: public; Owner: keryx
 --
 
@@ -1306,6 +1423,34 @@ ALTER TABLE ONLY public.zones
 --
 
 CREATE INDEX idx_backfill_history_ticker_source ON public.backfill_history USING btree (ticker, source);
+
+
+--
+-- Name: idx_backtest_runs_group; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_group ON public.backtest_runs USING btree (group_id) WHERE (group_id IS NOT NULL);
+
+
+--
+-- Name: idx_backtest_runs_profile; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_profile ON public.backtest_runs USING btree (profile_name);
+
+
+--
+-- Name: idx_backtest_runs_started_at; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_started_at ON public.backtest_runs USING btree (started_at DESC);
+
+
+--
+-- Name: idx_backtest_runs_status; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_backtest_runs_status ON public.backtest_runs USING btree (status);
 
 
 --
@@ -1460,6 +1605,13 @@ CREATE INDEX idx_market_conditions_ticker_latest ON public.conditions USING btre
 --
 
 CREATE INDEX idx_market_conditions_ticker_time ON public.conditions USING btree (ticker, created_at DESC);
+
+
+--
+-- Name: idx_option_prices_ts; Type: INDEX; Schema: public; Owner: keryx
+--
+
+CREATE INDEX idx_option_prices_ts ON public.option_prices USING btree (ts DESC);
 
 
 --
@@ -1705,7 +1857,7 @@ CREATE TRIGGER update_trading_profiles_updated_at BEFORE UPDATE ON public.tradin
 --
 
 ALTER TABLE ONLY public.backtest_runs
-    ADD CONSTRAINT backtest_runs_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name);
+    ADD CONSTRAINT backtest_runs_profile_name_fkey FOREIGN KEY (profile_name) REFERENCES public.trading_profiles(name) ON DELETE SET NULL;
 
 
 --
@@ -1807,5 +1959,5 @@ REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 1BcoG9SoSzn08e9iaMjyFai4vHn7sIk5rWEHPe0qqcDfGAR0mN8PbF8mWDQRwBW
+\unrestrict KGWksSWo5V5GrqlksFgY4kz7hSJfaChqMYw1ciXtkTXfDZcuceYgV0gGRS82uz6
 
