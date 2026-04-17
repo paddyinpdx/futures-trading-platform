@@ -1040,6 +1040,14 @@ async def commit_csv_upload(
     # Soft-replace existing records for the same source(s), ticker(s), and date range.
     # Old rows are marked with replaced_by_backfill_id, preserving FK chains.
     # We filter by BOTH source AND ticker so MES and MNQ data can coexist.
+    # Per-source max_ts would miss orphaned old alerts when a source stops generating
+    # (e.g., trend filter suppresses FVGREV but FVGNEW continues). Use global max
+    # so absence of a source in the tail still clears stale alerts.
+    all_csv_timestamps = [
+        r["created_at"] for rows in parsed_rows_by_type.values() for r in rows if "created_at" in r
+    ]
+    global_max_ts = max(all_csv_timestamps) if all_csv_timestamps else None
+
     total_replaced = 0
     for row_type, rows in parsed_rows_by_type.items():
         if not rows:
@@ -1058,7 +1066,7 @@ async def commit_csv_upload(
         ]
         timestamps = [r["created_at"] for r in insert_rows]
         min_ts = min(timestamps)
-        max_ts = max(timestamps)
+        max_ts = max(global_max_ts, max(timestamps)) if global_max_ts else max(timestamps)
 
         # For zones, scope replacement by zone name (demand/supply/support/resistance)
         # so backfilling S/R zones doesn't mark FVG zones as replaced and vice versa

@@ -1427,73 +1427,14 @@ class AlertRepository(BaseRepository):
     ) -> int:
         """Soft-replace trade alerts for CSV backfill.
 
-        Marks old alerts as replaced instead of deleting them, preserving FK chains
-        for historical trade viewing. Derived data (backtest trades, qualifications)
-        is still cleaned up since it will be re-created.
-
-        Steps:
-        1. Delete backtest trades referencing these alerts' qualifications (ephemeral)
-        2. Null out qualification reference on live trades (preserves the trade)
-        3. Delete qualifications (derived, will be re-created by next backtest)
-        4. Mark alerts as replaced (was: DELETE)
+        Marks old alerts as replaced instead of deleting them. Qualifications and
+        trades that reference these alerts are left intact — they remain valid for
+        their backtest run and are queryable by backtest_run_id.
         """
         if not sources or not tickers:
             return 0
 
-        alert_filter = """
-            SELECT taq.id FROM trade_alert_qualifications taq
-            JOIN trade_alerts ta ON taq.trade_alert_id = ta.id
-            WHERE ta.source = ANY($1)
-            AND ta.ticker = ANY($2)
-            AND ta.created_at >= $3
-            AND ta.created_at <= $4
-            AND ta.replaced_by_backfill_id IS NULL
-        """
-
-        # Delete backtest trades (safe — will be re-created by next backtest)
-        await self.execute(
-            f"""
-            DELETE FROM trades WHERE trade_alert_qualification_id IN ({alert_filter})
-            AND backtest_run_id IS NOT NULL
-            """,
-            sources,
-            tickers,
-            min_ts,
-            max_ts,
-        )
-
-        # Null out qualification reference on live trades (preserves the trade record)
-        await self.execute(
-            f"""
-            UPDATE trades SET trade_alert_qualification_id = NULL
-            WHERE trade_alert_qualification_id IN ({alert_filter})
-            AND backtest_run_id IS NULL
-            """,
-            sources,
-            tickers,
-            min_ts,
-            max_ts,
-        )
-
-        # Delete qualifications (now unreferenced by any trades)
-        await self.execute(
-            """
-            DELETE FROM trade_alert_qualifications WHERE trade_alert_id IN (
-                SELECT id FROM trade_alerts
-                WHERE source = ANY($1)
-                AND ticker = ANY($2)
-                AND created_at >= $3
-                AND created_at <= $4
-                AND replaced_by_backfill_id IS NULL
-            )
-            """,
-            sources,
-            tickers,
-            min_ts,
-            max_ts,
-        )
-
-        # Soft-replace: mark alerts as replaced instead of deleting
+        # Soft-replace: mark alerts as replaced
         result = await self.execute(
             """
             UPDATE trade_alerts SET replaced_by_backfill_id = $5

@@ -877,20 +877,28 @@ class TradeAlertQualifier:
         trace.add_step("Allowed Windows", "Checked by subscriber")
 
         # === Stage 9: Max open contracts ===
-        # Overnight: margin limit applies to total contracts regardless of direction
+        # Overnight: margin limit applies to total contracts regardless of direction.
+        # Quantity is treated as "up to" — reduced to fit available overnight slots.
+        original_qty = ctx.position_quantity
         if ctx.is_overnight:
-            total_after = ctx.open_contracts + ctx.position_quantity
-            if total_after > ctx.max_open_contracts:
+            available = ctx.max_open_contracts - ctx.open_contracts
+            if available <= 0:
                 reason = "exceeds_overnight_margin_reqts"
                 trace.add_blocker(
                     "Overnight Margin",
-                    f"{ctx.open_contracts}+{ctx.position_quantity}>{ctx.max_open_contracts}"
-                    f" total contracts",
+                    f"{ctx.open_contracts}/{ctx.max_open_contracts} contracts already open",
                 )
                 return _make_result("skip", reason, "disqualified"), None
+            if available < ctx.position_quantity:
+                trace.add_step(
+                    "Overnight Margin",
+                    f"Reduced qty {ctx.position_quantity}→{available}"
+                    f" ({ctx.open_contracts}/{ctx.max_open_contracts} open)",
+                )
+                ctx.position_quantity = available
             trace.add_step(
                 "Overnight Margin",
-                f"Pass: {total_after}/{ctx.max_open_contracts} total contracts",
+                f"Pass: {ctx.open_contracts}+{ctx.position_quantity}/{ctx.max_open_contracts}",
             )
 
         # Use same-direction contracts: opposing contracts will be freed by direction_change
@@ -907,7 +915,11 @@ class TradeAlertQualifier:
             return _make_result("skip", reason, "disqualified"), None
 
         # Determine adjusted quantity if we can't open the full position
-        adjusted_quantity: Optional[int] = None
+        adjusted_quantity: Optional[int] = (
+            ctx.position_quantity
+            if ctx.is_overnight and ctx.position_quantity < original_qty
+            else None
+        )
         if available_contracts < ctx.position_quantity:
             adjusted_quantity = available_contracts
             trace.add_step(

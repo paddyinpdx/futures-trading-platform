@@ -695,10 +695,10 @@ class TestStage10AdjustedQuantity:
 class TestOvernightMarginLimit:
     """Overnight margin checks total contracts regardless of direction."""
 
-    def test_overnight_total_exceeds_limit_blocks(self, qualifier):
-        """6 contracts open + 3 new > 6 limit → blocked."""
+    def test_overnight_fully_occupied_blocks(self, qualifier):
+        """6 contracts open, max=6 → no room, blocked."""
         pt_tz = PT_TZ
-        alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))  # 9 PM PT (ON session)
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
         alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
         ctx = _make_gating_context(
             current_time=alert_time,
@@ -718,7 +718,7 @@ class TestOvernightMarginLimit:
         assert result.skip_reason == "exceeds_overnight_margin_reqts"
 
     def test_overnight_total_within_limit_passes(self, qualifier):
-        """3 contracts open + 3 new = 6 limit → passes."""
+        """3 contracts open + 3 new = 6 limit → passes at full qty."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
         alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
@@ -737,19 +737,64 @@ class TestOvernightMarginLimit:
         )
 
         assert result.action == "trade"
+        assert result.adjusted_quantity is None
 
-    def test_overnight_opposing_still_counted(self, qualifier):
-        """Opposing contracts still count toward total overnight — margin doesn't care about direction."""
+    def test_overnight_qty_reduced_to_fit(self, qualifier):
+        """qty=4, max=3, open=0 → opens with 3."""
         pt_tz = PT_TZ
         alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
         alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
-        # 4 contracts open (all opposing), +3 new = 7 > 6
         ctx = _make_gating_context(
             current_time=alert_time,
-            open_contracts=4,
-            max_open_contracts=6,
+            open_contracts=0,
+            max_open_contracts=3,
+            position_quantity=4,
+            opposing_contracts=0,
+            is_overnight=True,
+            allow_opening_trades_during_extended_hours=True,
+        )
+
+        result = qualifier.process(
+            alert, {}, 23800.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity == 3
+
+    def test_overnight_qty_reduced_with_some_open(self, qualifier):
+        """qty=4, max=3, open=1 → opens with 2."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
+        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            open_contracts=1,
+            max_open_contracts=3,
+            position_quantity=4,
+            opposing_contracts=0,
+            is_overnight=True,
+            allow_opening_trades_during_extended_hours=True,
+        )
+
+        result = qualifier.process(
+            alert, {}, 23800.0, level_ticker="MES", alert_time=alert_time, gating_context=ctx
+        )
+
+        assert result.action == "trade"
+        assert result.adjusted_quantity == 2
+
+    def test_overnight_opposing_still_counted(self, qualifier):
+        """Opposing contracts count toward total overnight — margin doesn't care about direction."""
+        pt_tz = PT_TZ
+        alert_time = pt_tz.localize(datetime(2026, 1, 6, 21, 0))
+        alert = {"direction": "bullish", "ticker": "MNQ", "source": "BBREV_CROSS"}
+        # 3 contracts open (all opposing), max=3 → no room
+        ctx = _make_gating_context(
+            current_time=alert_time,
+            open_contracts=3,
+            max_open_contracts=3,
             position_quantity=3,
-            opposing_contracts=4,
+            opposing_contracts=3,
             is_overnight=True,
             allow_opening_trades_during_extended_hours=True,
         )

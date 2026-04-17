@@ -912,3 +912,84 @@ class TestBackfillMetadataPreservation:
 
         # Cleanup
         await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = 'BFTST'")
+
+
+class TestGlobalMaxTsReplacement:
+    """The CSV replacement window should use the global max timestamp across all
+    source types, not per-source max. When a source stops generating alerts
+    (e.g., due to a filter), existing alerts beyond that source's last entry
+    but within the CSV's overall coverage should still be replaced."""
+
+    def _create_csv_content(self, rows: list[str]) -> str:
+        header = "Date,Message"
+        lines = [header] + rows
+        return "\n".join(lines)
+
+    def _create_csv_row(self, timestamp: datetime, message: str) -> str:
+        ts_iso = timestamp.strftime("%Y-%m-%dT%H:%M:%S")
+        return f'{ts_iso},"{ts_iso},{message}"'
+
+    @pytest.mark.asyncio
+    async def test_global_max_ts_replaces_beyond_source_range(self, client, db_pool):
+        """FVGREV alert at T+3h should be replaced when FVGNEW rows extend to T+4h,
+        even though no FVGREV rows exist past T+1h."""
+        base = datetime(2024, 6, 1, 10, 0, 0)
+        ticker = "GMTST"
+
+        # Pre-existing FVGREV alert at T+3h (will be orphaned by new CSV)
+        await db_pool.execute(
+            """
+            INSERT INTO trade_alerts (id, ticker, source, direction, price,
+                                      tv_alert_message, created_at)
+            VALUES (gen_random_uuid(), $1, 'FVGREV', 'bullish', 25000,
+                    'FVGREV|test|bullish|25000', $2)
+            """,
+            ticker,
+            base + timedelta(hours=3),
+        )
+
+        # CSV: FVGREV only at T+1h, but FVGNEW extends to T+4h
+        csv_rows = [
+            self._create_csv_row(
+                base + timedelta(hours=1),
+                f"FVGREV|776400|{ticker}|bullish|25100|Demand zone reversal|25050|25000|25200|11:00|122400",
+            ),
+            self._create_csv_row(
+                base + timedelta(hours=2),
+                f"FVGNEW|z1|{ticker}|demand|25200|25100",
+            ),
+            self._create_csv_row(
+                base + timedelta(hours=4),
+                f"FVGNEW|z2|{ticker}|demand|25300|25200",
+            ),
+        ]
+        csv_content = self._create_csv_content(csv_rows)
+
+        files = {"file": ("test_global_max.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        response = await client.post("/alerts/backfill/upload", files=files)
+        assert response.status_code == 200, f"Upload failed: {response.text}"
+
+        # The pre-existing FVGREV at T+3h should be replaced
+        active = await db_pool.fetchval(
+            """
+            SELECT COUNT(*) FROM trade_alerts
+            WHERE ticker = $1 AND source = 'FVGREV'
+            AND replaced_by_backfill_id IS NULL
+            """,
+            ticker,
+        )
+        assert active == 1, f"Expected 1 active FVGREV (the new one at T+1h), got {active}"
+
+        replaced = await db_pool.fetchval(
+            """
+            SELECT COUNT(*) FROM trade_alerts
+            WHERE ticker = $1 AND source = 'FVGREV'
+            AND replaced_by_backfill_id IS NOT NULL
+            """,
+            ticker,
+        )
+        assert replaced == 1, f"Expected 1 replaced FVGREV (the old one at T+3h), got {replaced}"
+
+        # Cleanup
+        await db_pool.execute("DELETE FROM trade_alerts WHERE ticker = $1", ticker)
+        await db_pool.execute("DELETE FROM zones WHERE ticker = $1", ticker)

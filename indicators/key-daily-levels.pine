@@ -231,7 +231,7 @@ if new_rth
             // Draw gap box
             if input_show_gap_box
                 gap_color = color.new(color.gray, 85)
-                border_clr = color.gray
+                border_clr = color.new(color.gray, 100)
                 box_top = todayGapDirection == "up" ? open : todayGapFillPrice
                 box_bottom = todayGapDirection == "up" ? todayGapFillPrice : open
                 array.unshift(gapBoxes, box.new(bar_index, box_top, bar_index, box_bottom, bgcolor = gap_color, border_color = border_clr, border_width = 1, extend = extend.right))

@@ -328,11 +328,12 @@ class TestTradeAlertsSoftReplace:
         assert alerts[0]["direction"] == "bearish"
 
     @pytest.mark.asyncio
-    async def test_soft_replace_deletes_backtest_trades(self, db):
-        """Backtest trades referencing replaced alerts are deleted."""
+    async def test_soft_replace_preserves_backtest_trades(self, db):
+        """Backtest trades and qualifications are left intact when alerts are replaced."""
         ts = datetime(2026, 1, 22, 14, 30, tzinfo=timezone.utc)
         alert_id = uuid4()
         qual_id = uuid4()
+        trade_id = uuid4()
         run_id = uuid4()
 
         # Create alert → qualification → backtest trade chain
@@ -373,7 +374,7 @@ class TestTradeAlertsSoftReplace:
                                 trade_alert_qualification_id, exit_settings, trading_account)
             VALUES ($1, 'MES', 'long', 6050, 'closed', $2, $3, '{}', 'test')
             """,
-            uuid4(),
+            trade_id,
             run_id,
             qual_id,
         )
@@ -385,20 +386,23 @@ class TestTradeAlertsSoftReplace:
             ["REV"], ["MES"], ts - timedelta(hours=1), ts + timedelta(hours=1), bid
         )
 
-        # Backtest trade should be deleted
-        trade_count = await db.fetchval(
-            "SELECT COUNT(*) FROM trades WHERE backtest_run_id = $1", run_id
-        )
-        assert trade_count == 0
+        # Backtest trade still exists with FK intact
+        trade = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
+        assert trade is not None
+        assert trade["trade_alert_qualification_id"] == qual_id
 
-        # But the alert itself should still exist (just marked replaced)
+        # Qualification still exists
+        qual = await db.fetchrow("SELECT * FROM trade_alert_qualifications WHERE id = $1", qual_id)
+        assert qual is not None
+
+        # Alert is marked replaced
         alert_row = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
         assert alert_row is not None
         assert alert_row["replaced_by_backfill_id"] == bid
 
     @pytest.mark.asyncio
     async def test_soft_replace_preserves_live_trades(self, db):
-        """Live trades have qualification FK nulled but are NOT deleted."""
+        """Live trades and their qualification FKs are left intact."""
         ts = datetime(2026, 1, 22, 14, 30, tzinfo=timezone.utc)
         alert_id = uuid4()
         qual_id = uuid4()
@@ -437,12 +441,12 @@ class TestTradeAlertsSoftReplace:
             ["REV"], ["MES"], ts - timedelta(hours=1), ts + timedelta(hours=1), bid
         )
 
-        # Live trade still exists
+        # Live trade still exists with FK intact
         trade = await db.fetchrow("SELECT * FROM trades WHERE id = $1", trade_id)
         assert trade is not None
-        assert trade["trade_alert_qualification_id"] is None  # FK nulled
+        assert trade["trade_alert_qualification_id"] == qual_id
 
-        # Alert still exists (marked replaced)
+        # Alert is marked replaced
         alert = await db.fetchrow("SELECT * FROM trade_alerts WHERE id = $1", alert_id)
         assert alert is not None
         assert alert["replaced_by_backfill_id"] == bid
