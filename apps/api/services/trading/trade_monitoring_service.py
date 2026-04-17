@@ -247,6 +247,7 @@ class TradeMonitoringService:
                 current_price=current_price,
                 current_time=current_timestamp,
                 is_eod_close_time=is_eod_close_time,
+                is_friday_close=is_friday_close,
             )
 
             # Apply evaluation results

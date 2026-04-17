@@ -157,6 +157,35 @@ class TestEODClose:
         ev = evaluate_trade(trade, 6010.0, NOW, is_eod_close_time=False, ema_level=None)
         assert ev.exit is None
 
+    def test_friday_flat_tags_distinct_reason(self):
+        """When the EOD trigger is Friday weekend-flat, the exit is tagged
+        friday_flat rather than eod_close so analysis can tell the two apart."""
+        trade = _trade()
+        ev = evaluate_trade(
+            trade,
+            6010.0,
+            NOW,
+            is_eod_close_time=True,
+            ema_level=None,
+            is_friday_close=True,
+        )
+        assert ev.exit is not None
+        assert ev.exit.reason == "friday_flat"
+
+    def test_eod_close_default_when_friday_flag_false(self):
+        """is_friday_close defaults to False, so existing callers get eod_close."""
+        trade = _trade()
+        ev = evaluate_trade(
+            trade,
+            6010.0,
+            NOW,
+            is_eod_close_time=True,
+            ema_level=None,
+            is_friday_close=False,
+        )
+        assert ev.exit is not None
+        assert ev.exit.reason == "eod_close"
+
 
 # =============================================================================
 # Take Profit Targets

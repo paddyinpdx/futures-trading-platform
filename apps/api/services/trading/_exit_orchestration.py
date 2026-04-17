@@ -162,6 +162,7 @@ def evaluate_trade(
     current_time: datetime,
     is_eod_close_time: bool,
     ema_level: Optional[float] = None,
+    is_friday_close: bool = False,
 ) -> TradeEvaluation:
     """
     Pure function: evaluate all exit conditions for a single trade.
@@ -178,8 +179,12 @@ def evaluate_trade(
         trade: Trade row dict from database
         current_price: Current market price
         current_time: Current timestamp
-        is_eod_close_time: Whether we're past EOD exit time
+        is_eod_close_time: Whether we're past EOD exit time (either real EOD
+            with close_trades_at_end_of_rth enabled, or Friday weekend-flat)
         ema_level: Unused, kept for API compatibility
+        is_friday_close: Whether the EOD-close trigger is the Friday weekend-flat
+            rule specifically (vs. a configured end-of-RTH close). Used only to
+            tag the exit reason so analysis can tell the two apart.
 
     Returns:
         TradeEvaluation with decisions (no side effects applied)
@@ -211,7 +216,7 @@ def evaluate_trade(
         result.exit = TradeExitDecision(
             trade_id=trade["id"],
             trade=trade,
-            reason="eod_close",
+            reason="friday_flat" if is_friday_close else "eod_close",
             exit_underlying=Decimal(str(current_price)),
         )
         return result
