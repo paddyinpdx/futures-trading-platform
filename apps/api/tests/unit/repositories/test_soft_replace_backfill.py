@@ -196,6 +196,87 @@ class TestLevelsSoftReplace:
         assert count1 == 1
         assert count2 == 0  # Already replaced, not touched again
 
+    @pytest.mark.asyncio
+    async def test_soft_replace_scoped_by_names_leaves_siblings_alone(self, db):
+        """When ``names`` is supplied, only rows whose name matches are replaced.
+
+        Covers the split-CSV case: a CSV that covers only a subset of a source's
+        level names (e.g. RVW Daily-only) should not clobber siblings under the
+        same source (rvw_w/m/q/y).
+        """
+        ts = datetime(2026, 1, 22, 14, 30, tzinfo=timezone.utc)
+        await db.execute(
+            """
+            INSERT INTO levels (ticker, name, price, source, display_name, created_at)
+            VALUES
+                ('MNQ', 'rvw_d', 20000, 'RVW', 'Daily VWAP',     $1),
+                ('MNQ', 'rvw_w', 20005, 'RVW', 'Weekly VWAP',    $1),
+                ('MNQ', 'rvw_m', 20010, 'RVW', 'Monthly VWAP',   $1),
+                ('MNQ', 'rvw_q', 20020, 'RVW', 'Quarterly VWAP', $1),
+                ('MNQ', 'rvw_y', 20030, 'RVW', 'Yearly VWAP',    $1)
+            """,
+            ts,
+        )
+        bid = await _insert_backfill_history(db, ticker="MNQ", source="RVW")
+        repo = LevelRepository(db)
+
+        count = await repo.soft_replace_by_source_ticker_daterange(
+            ["RVW"],
+            ["MNQ"],
+            ts - timedelta(hours=1),
+            ts + timedelta(hours=1),
+            bid,
+            names=["rvw_d"],
+        )
+        assert count == 1
+
+        rows = await db.fetch(
+            """
+            SELECT name, replaced_by_backfill_id
+            FROM levels
+            WHERE ticker = 'MNQ' AND source = 'RVW'
+            ORDER BY name
+            """
+        )
+        status = {r["name"]: r["replaced_by_backfill_id"] for r in rows}
+        assert status["rvw_d"] == bid
+        assert status["rvw_w"] is None
+        assert status["rvw_m"] is None
+        assert status["rvw_q"] is None
+        assert status["rvw_y"] is None
+
+    @pytest.mark.asyncio
+    async def test_soft_replace_empty_names_is_unscoped(self, db):
+        """``names=None`` and ``names=[]`` both mean 'replace every matching row'.
+
+        Preserves the old single-source-covers-all semantics for callers that
+        don't need name-level scoping (e.g. KDL backfills where every CSV
+        contains every KDL level).
+        """
+        ts = datetime(2026, 1, 22, 14, 30, tzinfo=timezone.utc)
+        await db.execute(
+            """
+            INSERT INTO levels (ticker, name, price, source, display_name, created_at)
+            VALUES
+                ('MES', 'on_high',   6080, 'KDL', 'ON High',    $1),
+                ('MES', 'on_low',    5950, 'KDL', 'ON Low',     $1),
+                ('MES', 'settlement', 6000, 'KDL', 'Settlement', $1)
+            """,
+            ts,
+        )
+        bid = await _insert_backfill_history(db)
+        repo = LevelRepository(db)
+
+        count = await repo.soft_replace_by_source_ticker_daterange(
+            ["KDL"],
+            ["MES"],
+            ts - timedelta(hours=1),
+            ts + timedelta(hours=1),
+            bid,
+            names=[],
+        )
+        assert count == 3
+
 
 # ── Zones ─────────────────────────────────────────────────────────────────
 

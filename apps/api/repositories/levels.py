@@ -406,8 +406,15 @@ class LevelRepository(BaseRepository):
         start: datetime,
         end: datetime,
         backfill_history_id: int,
+        names: list[str] | None = None,
     ) -> int:
-        """Soft-replace levels matching sources, tickers, and date range. Returns count replaced."""
+        """Soft-replace levels matching sources, tickers, and date range. Returns count replaced.
+
+        When ``names`` is provided and non-empty, the replace is further scoped to rows whose
+        ``name`` is in that list. This lets a backfill CSV that only contains a subset of a
+        source's level names (e.g. RVW Daily with ±2σ bands but without W/M/Q/Y, or vice
+        versa) replace only the names it actually covers, leaving unrelated names intact.
+        """
         if not sources or not tickers:
             return 0
         result = await self.execute(
@@ -418,12 +425,14 @@ class LevelRepository(BaseRepository):
             AND created_at >= $3
             AND created_at <= $4
             AND replaced_by_backfill_id IS NULL
+            AND (CARDINALITY($6::text[]) = 0 OR name = ANY($6))
             """,
             sources,
             tickers,
             start,
             end,
             backfill_history_id,
+            names or [],
         )
         return self.parse_row_count(result)
 

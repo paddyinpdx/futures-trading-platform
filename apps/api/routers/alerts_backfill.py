@@ -574,6 +574,12 @@ def parse_row_by_type(
         if source.upper() == "RVW":
             level_name = f"rvw_{level_name.lower().replace('+', 'p').replace('-', 'm')}"
 
+        # 2DVW source: Pine's CSV log emits period "2D" (like RVW's "D"), but the
+        # live parser (_parse_2dvw_alert) stores the level as "2dvw". Canonicalize
+        # here so backfill and live rows collide on the same (source, name) key.
+        if source.upper() == "2DVW":
+            level_name = "2dvw"
+
         return {
             "created_at": timestamp,
             "ticker": ticker,
@@ -776,6 +782,7 @@ async def clear_date_range_for_backfill(
     max_ts: datetime,
     backfill_history_id: int,
     zone_names: Optional[list[str]] = None,
+    level_names: Optional[list[str]] = None,
 ) -> int:
     """
     Soft-replace existing records for the given sources, tickers, and date range.
@@ -810,7 +817,7 @@ async def clear_date_range_for_backfill(
         if not sources:
             return 0
         return await repos.levels.soft_replace_by_source_ticker_daterange(
-            sources, tickers, start_of_day, end_of_day, backfill_history_id
+            sources, tickers, start_of_day, end_of_day, backfill_history_id, level_names
         )
 
     if row_type == "zones":
@@ -1074,10 +1081,25 @@ async def commit_csv_upload(
         if row_type == "zones":
             zone_names = [str(n) for n in set(r.get("name") for r in insert_rows if r.get("name"))]
 
+        # For levels, scope replacement by level name so a split-source CSV
+        # (e.g. RVW Daily-only vs Non-Daily-only) replaces only the names it
+        # actually covers, leaving siblings under the same source intact.
+        level_names: Optional[list[str]] = None
+        if row_type == "levels":
+            level_names = [str(n) for n in set(r.get("name") for r in insert_rows if r.get("name"))]
+
         backfill_history_id = backfill_ids.get(row_type, 0)
 
         replaced = await clear_date_range_for_backfill(
-            repos, row_type, sources, tickers, min_ts, max_ts, backfill_history_id, zone_names
+            repos,
+            row_type,
+            sources,
+            tickers,
+            min_ts,
+            max_ts,
+            backfill_history_id,
+            zone_names,
+            level_names,
         )
         total_replaced += replaced
 
