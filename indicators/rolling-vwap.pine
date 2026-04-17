@@ -11,13 +11,15 @@ indicator_version = input.string("v1.1", "Indicator Version",
     tooltip="Version tag for this indicator configuration")
 
 // CSV Logging
-group_csv = "CSV Logging"
-use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
-    tooltip="Enable to generate downloadable CSV from Pine Logs")
-csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
-    tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
-csv_start_date = input.time(timestamp("2024-12-01 00:00"), "Start Date", group=group_csv)
-csv_end_date = input.time(timestamp("2024-12-31 23:59"), "End Date", group=group_csv)
+group_csv = "CSV LOGGING FOR BACKFILL"
+CSV_MODE_OFF = "Off"
+CSV_MODE_DAILY = "Generate Daily VWAP CSV"
+CSV_MODE_NON_DAILY = "Generate Non-Daily VWAP CSV"
+csv_mode_input = input.string(CSV_MODE_OFF, "Mode", group=group_csv,
+    options=[CSV_MODE_OFF, CSV_MODE_DAILY, CSV_MODE_NON_DAILY],
+    tooltip="Run two separate exports when backfilling: one for Daily VWAP (dense intraday) and one for Non-Daily (W/M/Q/Y, sparse). Keeps each export under TV's 10K row cap.")
+log_daily_csv = csv_mode_input == CSV_MODE_DAILY
+log_non_daily_csv = csv_mode_input == CSV_MODE_NON_DAILY
 
 var color_poly_1d_vwap_upper = color.red
 var color_poly_1d_vwap_upper2 = color.new(color_poly_1d_vwap_upper, 30)
@@ -268,21 +270,24 @@ plot(price_yearly_vwap, "Yearly VWAP", color_poly_yearly_vwap, display = display
 // W/M/Q/Y VWAPs: once per day (stable, saves CSV rows for deeper history).
 // Live alerts (below) still stream D/W every 5m bar for real-time context.
 // ============================================================================
-// Daily VWAP: every other bar on 5m chart (~10m intervals) to extend CSV history
-if barstate.isconfirmed and (bar_index % 2 == 0)
+// Daily VWAP: every other bar on 5m chart (~10m intervals), every bar on other TFs.
+// On higher TFs the natural cadence already matches/exceeds 10m, so bar_index % 2
+// would over-thin. Export from 10m chart to get 2x the chart history at 10m cadence.
+log_d_this_bar = is_5m_timeframe ? (bar_index % 2 == 0) : true
+if barstate.isconfirmed and log_d_this_bar
     if not na(price_1d_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "D", price_1d_vwap, "Daily VWAP")
+        utils.log_level(log_daily_csv, "All", 0, 0, "RVW", "D", price_1d_vwap, "Daily VWAP")
 
 is_new_day_any_tf = timeframe.change('D') and barstate.isconfirmed
 if (is_new_day_any_tf or is_daily_bar)
     if not na(price_weekly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
+        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "W", price_weekly_vwap, "Weekly VWAP")
     if not na(price_monthly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
+        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "M", price_monthly_vwap, "Monthly VWAP")
     if not na(price_quarterly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
+        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "Q", price_quarterly_vwap, "Quarterly VWAP")
     if not na(price_yearly_vwap)
-        utils.log_level(use_csv_logging, csv_mode, csv_start_date, csv_end_date, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
+        utils.log_level(log_non_daily_csv, "All", 0, 0, "RVW", "Y", price_yearly_vwap, "Yearly VWAP")
 
 // ALERTS
 // ============================================================================
