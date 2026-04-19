@@ -14,13 +14,15 @@ A bug was discovered on 2026-01-16 where trades showed impossible values:
 These tests validate that trade data is logically consistent.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4, UUID
 
 from dateutil import parser as date_parser
 
 import pytest
+
+from tests.conftest import in_session_now
 
 
 class TestPositionsAPI:
@@ -50,7 +52,7 @@ class TestPositionsAPI:
     @pytest.mark.asyncio
     async def test_get_closed_positions(self, client, test_data):
         """GET trades/closed - get today's closed positions"""
-        now = datetime.now(timezone.utc)
+        now = in_session_now()
         await test_data.create_trade(
             direction="long",
             status="closed",
@@ -162,7 +164,7 @@ class TestClosedPositionsSanityValidation:
     @pytest.fixture(autouse=True)
     async def _create_test_trades(self, test_data):
         """Create closed trades for all sanity validation tests."""
-        now = datetime.now(timezone.utc)
+        now = in_session_now()
 
         # Profitable long trade: entry 6000, exit 6010, +10 pts, MES $5/pt = $50
         # closed_at must be after opened_at (which defaults to now() in DB)
@@ -405,9 +407,8 @@ class TestExcludeBacktestParameter:
         """Create a backtest run with backtest trades and non-backtest trades."""
         from utils.time import now_pt, trading_date_for
 
-        now = now_pt()
-        # Use trading_date_for to match the session-aware default in the API
-        today = trading_date_for(now).isoformat()
+        now = in_session_now()
+        today = trading_date_for(now_pt()).isoformat()
 
         # Create a backtest run for today
         self.run_id = await test_data.insert_backtest_run(date_start=today)
@@ -530,8 +531,8 @@ class TestAlertStatsInStats:
         """Create trade alerts and qualifications with both backtest and non-backtest scoping."""
         from utils.time import now_pt, trading_date_for
 
-        now = now_pt()
-        self.today = trading_date_for(now).isoformat()
+        now = in_session_now()
+        self.today = trading_date_for(now_pt()).isoformat()
 
         # Create a backtest run for today
         self.run_id = await test_data.insert_backtest_run(date_start=self.today)
@@ -645,7 +646,7 @@ class TestCarriedOverContent:
     @pytest.fixture(autouse=True)
     async def _create_carried_over_trade(self, test_data):
         """Create a trade opened today but closed tomorrow (carried over)."""
-        now = datetime.now(timezone.utc)
+        now = in_session_now()
         tomorrow = now + timedelta(days=1)
 
         # Trade opened today, closed tomorrow → carried over
@@ -895,7 +896,7 @@ class TestZoneTvidInClosedTrades:
             status="closed",
             exit_price=6010.0,
             pnl_points=15.0,
-            closed_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+            closed_at=in_session_now() + timedelta(minutes=5),
         )
         response = await client.get("trades/closed")
         assert response.status_code == 200
@@ -912,7 +913,7 @@ class TestTradeStatsValues:
     @pytest.fixture(autouse=True)
     async def _create_known_trades(self, test_data):
         """Create trades with known P&L values for exact validation."""
-        now = datetime.now(timezone.utc)
+        now = in_session_now()
 
         # Win 1: long, +10 pts, MES $5/pt × 1 = $50
         await test_data.create_trade(
@@ -1079,8 +1080,8 @@ class TestStatsFormulaConsistency:
         """
         from utils.time import now_pt, trading_date_for
 
-        now = now_pt()
-        self.today = trading_date_for(now).isoformat()
+        now = in_session_now()
+        self.today = trading_date_for(now_pt()).isoformat()
 
         # Create a backtest run for today
         self.run_id = await test_data.insert_backtest_run(date_start=self.today)

@@ -13,6 +13,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests.conftest import in_session_now
+
 
 class TestOpenTradesPartialExits:
     """Tests for partial exit fields in /trades/open endpoint."""
@@ -343,8 +345,8 @@ class TestClosedTradesPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
-        # Create closed trade (use "now" to avoid timezone edge cases)
-        close_time = datetime.now(timezone.utc)
+        opened_at = in_session_now()
+        close_time = opened_at + timedelta(minutes=45)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -353,14 +355,14 @@ class TestClosedTradesPartialExits:
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
                 peak_pnl_pts, max_drawdown_pts, price_source,
-                closed_at
+                opened_at, closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14,
                 $15, $16, $17,
-                $18
+                $18, $19
             )
             """,
             trade_id,
@@ -380,6 +382,7 @@ class TestClosedTradesPartialExits:
             Decimal("0.30"),
             Decimal("0.05"),
             "test",
+            opened_at,
             close_time,
         )
 
@@ -490,8 +493,8 @@ class TestClosedTradesPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
-        # Use "now" to avoid timezone edge cases when querying closed trades
-        close_time = datetime.now(timezone.utc)
+        opened_at = in_session_now()
+        close_time = opened_at + timedelta(minutes=15)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -500,14 +503,14 @@ class TestClosedTradesPartialExits:
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
                 peak_pnl_pts, max_drawdown_pts, price_source,
-                closed_at
+                opened_at, closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14,
                 $15, $16, $17,
-                $18
+                $18, $19
             )
             """,
             trade_id,
@@ -527,6 +530,7 @@ class TestClosedTradesPartialExits:
             Decimal("0.30"),
             Decimal("0.05"),
             "test",
+            opened_at,
             close_time,
         )
 
@@ -587,19 +591,18 @@ class TestPendingTradesPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
-        # Create pending trade with initial quantity
         await db_pool.execute(
             """
             INSERT INTO trades (
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, limit_price, exit_settings, status, quantity,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts, price_source, opened_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
-                $14, $15, $16
+                $14, $15, $16, $17
             )
             """,
             trade_id,
@@ -618,6 +621,7 @@ class TestPendingTradesPartialExits:
             Decimal("0"),
             Decimal("0"),
             "test",
+            in_session_now(),
         )
 
         try:
@@ -1003,8 +1007,8 @@ class TestShortPositionPartialExits:
             '{"tags": [], "action": "trade"}',
         )
 
-        # Use "now" to avoid timezone edge cases when querying closed trades
-        close_time = datetime.now(timezone.utc)
+        opened_at = in_session_now()
+        close_time = opened_at + timedelta(minutes=45)
         await db_pool.execute(
             """
             INSERT INTO trades (
@@ -1013,14 +1017,14 @@ class TestShortPositionPartialExits:
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
                 pnl_points,
                 peak_pnl_pts, max_drawdown_pts, price_source,
-                closed_at
+                opened_at, closed_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
                 $14,
                 $15, $16, $17,
-                $18
+                $18, $19
             )
             """,
             trade_id,
@@ -1040,6 +1044,7 @@ class TestShortPositionPartialExits:
             Decimal("0.30"),
             Decimal("0.05"),
             "test",
+            opened_at,
             close_time,
         )
 
@@ -1152,12 +1157,12 @@ class TestShortPositionPartialExits:
                 id, trade_alert_qualification_id, ticker, trading_account, direction,
                 entry_price, limit_price, exit_settings, status, quantity,
                 initial_quantity, remaining_quantity, tighter_stop_triggered,
-                peak_pnl_pts, max_drawdown_pts, price_source
+                peak_pnl_pts, max_drawdown_pts, price_source, opened_at
             ) VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8, $9, $10,
                 $11, $12, $13,
-                $14, $15, $16
+                $14, $15, $16, $17
             )
             """,
             trade_id,
@@ -1176,6 +1181,7 @@ class TestShortPositionPartialExits:
             Decimal("0"),
             Decimal("0"),
             "test",
+            in_session_now(),
         )
 
         try:

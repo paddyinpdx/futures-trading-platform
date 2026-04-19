@@ -12,6 +12,8 @@ import pytz
 
 import pytest
 
+from tests.conftest import in_session_now
+
 
 class TestTradesAPI:
     """Tests for trades endpoints."""
@@ -143,10 +145,10 @@ class TestPendingTradesDataTypes:
             trading_account, price_source, manual, approval_required,
             quantity, initial_quantity, remaining_quantity, limit_price, exit_settings)
         VALUES
-            ($1, NOW(), 'MES', 'long', 6000.00, 'pending', 'TestAccount', 'simulated',
+            ($1, $3, 'MES', 'long', 6000.00, 'pending', 'TestAccount', 'simulated',
              FALSE, FALSE, 2, 2, 2, 6000.00,
              '{"stop_loss": {"price": 5990.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}'),
-            ($2, NOW(), 'MES', 'short', 6050.00, 'cancelled', 'TestAccount', 'simulated',
+            ($2, $3, 'MES', 'short', 6050.00, 'cancelled', 'TestAccount', 'simulated',
              FALSE, FALSE, 1, 1, 1, 6050.00,
              '{"stop_loss": {"price": 6060.00, "initial": 10.0}, "take_profit": {"remainder": {"enabled": true, "points": 20.0}}}')
     """
@@ -156,7 +158,9 @@ class TestPendingTradesDataTypes:
     @pytest.mark.asyncio
     async def test_get_pending_trades_returns_float_limit_price(self, client, db_pool):
         """GET trades/pending - limit_price should be float, not string."""
-        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID)
+        await db_pool.execute(
+            self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID, in_session_now()
+        )
         try:
             response = await client.get("trades/pending")
             assert response.status_code == 200
@@ -187,7 +191,9 @@ class TestPendingTradesDataTypes:
     @pytest.mark.asyncio
     async def test_get_pending_trades_response_structure(self, client, db_pool):
         """GET trades/pending - verify response structure matches transformer output."""
-        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID)
+        await db_pool.execute(
+            self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID, in_session_now()
+        )
         try:
             response = await client.get("trades/pending")
             assert response.status_code == 200
@@ -217,7 +223,9 @@ class TestPendingTradesDataTypes:
     @pytest.mark.asyncio
     async def test_get_pending_trades_exit_reason_for_cancelled(self, client, db_pool):
         """GET trades/pending - cancelled pending orders should have exit_reason derived from status."""
-        await db_pool.execute(self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID)
+        await db_pool.execute(
+            self.INSERT_PENDING, self.PENDING_ID, self.CANCELLED_ID, in_session_now()
+        )
         try:
             response = await client.get("trades/pending")
             assert response.status_code == 200

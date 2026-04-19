@@ -26,13 +26,32 @@ import asyncio
 import json
 import os
 from datetime import date as _date
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
 import asyncpg
 import pytest
 from httpx import AsyncClient
+
+
+def in_session_now() -> datetime:
+    """Return a UTC timestamp guaranteed to fall within the current trading session window.
+
+    Use this in tests (instead of ``datetime.now(timezone.utc)``) when inserting
+    trades or other rows that must appear in "today's" view via session-scoped
+    queries. On weekend/holiday gaps when no session is active (e.g. Sat 3 PM PT
+    through Sun 3 PM PT), ``session_range_utc(trading_date_for(now))`` returns
+    a future window — wall-clock ``now()`` falls outside it and rows get filtered.
+    """
+    from utils.time import now_pt, session_range_utc, trading_date_for
+
+    now_utc = datetime.now(timezone.utc)
+    start_utc, end_utc = session_range_utc(trading_date_for(now_pt()))
+    if start_utc <= now_utc < end_utc:
+        return now_utc
+    return start_utc + timedelta(minutes=1)
+
 
 # ============= Configuration =============
 
@@ -256,6 +275,9 @@ class TestDataHelper:
 
         For closed trades, pass status="closed" with exit_price, closed_at,
         pnl_points, and exit_reason. A trade_exit record is created automatically.
+
+        ``opened_at`` defaults to ``in_session_now()`` (not the DB ``NOW()``) so
+        rows fall inside the active session window even on weekend/holiday gaps.
         """
         trade_id = uuid4()
         alert_id = uuid4()
@@ -294,6 +316,9 @@ class TestDataHelper:
         from uuid import UUID as _UUID
 
         bt_run_uuid: _UUID | None = _UUID(backtest_run_id) if backtest_run_id else None
+
+        if opened_at is None:
+            opened_at = in_session_now()
 
         await self.pool.execute(
             """
