@@ -168,7 +168,11 @@ class TestBackwardCompatibility:
         assert settings.bbrev.source == "BBREV_CROSS"
 
     def test_old_profile_with_removed_alert_types(self):
-        """Removed alert type keys (orb, hls, etc.) are silently dropped."""
+        """Removed alert type keys (orb, hls, fvgmo, on_bo) are silently dropped.
+
+        ORB was briefly re-added in v0.20 of power-move.pine but pulled back
+        out in v0.21 after backtests showed it was too rare to carry edge.
+        """
         from schemas.trading_profiles import AlertTypesSettings
 
         settings = AlertTypesSettings(

@@ -25,6 +25,10 @@ TTS_DEFAULTS: dict[str, bool] = {
     "tts_trade_alerts_bbrev_cross_spx": True,
     # BBREV_DIV_SPX is informational only (no trades) — always on, no UI toggle
     "tts_trade_alerts_bbrev_div_spx": True,
+    # power-move.pine v0.21 trade alerts
+    "tts_trade_alerts_pwr": True,
+    "tts_trade_alerts_vrev": True,
+    "tts_trade_alerts_rclm": True,
     # Trade lifecycle
     "tts_trade_opens": True,
     "tts_trade_closes": True,

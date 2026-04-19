@@ -135,6 +135,33 @@ def _rev_candle_passes_body_gate(message: str) -> bool:
     return body_ratio >= _REV_EXIT_MIN_BODY_RATIO
 
 
+def _power_candle_passes_body_gate(message: str) -> bool:
+    """Check if a PWR/ORB alert's signal candle meets the body ratio threshold.
+
+    PWR/ORB payload (v0.20) after TVID:
+      SRC|TVID|TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|ORB_WIN|VREV_GAP
+      indexes: 0   1    2     3   4  5  6  7   8 9 10 11  12       13
+    Reuses the REV threshold (0.70) for consistency. The Pine detector already
+    encodes body/tail gates on the detection side; this is a secondary filter
+    to keep the exit behavior symmetric with REV's body-ratio gate.
+    """
+    parts = message.split("|")
+    if len(parts) < 12:
+        return True  # Unexpected format — allow by default
+    try:
+        candle_open = float(parts[8])
+        candle_high = float(parts[9])
+        candle_low = float(parts[10])
+        candle_close = float(parts[11])
+    except (ValueError, IndexError):
+        return True
+    candle_range = candle_high - candle_low
+    if candle_range <= 0:
+        return True
+    body_ratio = abs(candle_close - candle_open) / candle_range
+    return body_ratio >= _REV_EXIT_MIN_BODY_RATIO
+
+
 def _extract_bbrev_bbr(message: str) -> float | None:
     """Extract the BB %B value from a BBREV alert message.
 
@@ -1485,7 +1512,7 @@ class TradeOpeningSubscriber:
         # REV-family alerts always attempt to close opposing trades. Whether
         # they also open a trade depends on qualification action below.
         # =======================================================================
-        from constants.market import REV_FAMILY, is_bbrev_source
+        from constants.market import POWER_FAMILY, REV_FAMILY, is_bbrev_source
 
         if event.source in REV_FAMILY:
             if _rev_candle_passes_body_gate(event.message):
@@ -1524,6 +1551,55 @@ class TradeOpeningSubscriber:
             qd = event.qualification_details or {}
             if qd.get("action", "trade") == "exit_only":
                 skip_reason = str(qd.get("skip_reason", "rev_exit_only"))
+                await self._set_skip_reason(alert_id, skip_reason, effective_backtest_run_id)
+                return {
+                    "action": "close_only",
+                    "reason": skip_reason,
+                    "trade": None,
+                }
+
+        # POWER EXIT: close opposing POWER_FAMILY trades (body-gated).
+        # Closes opposing FVGREV only when fvgrev.power_dc_exit_enabled is set.
+        if event.source in POWER_FAMILY:
+            if _power_candle_passes_body_gate(event.message):
+                power_dc_includes_fvgrev = False
+                profile_config_svc = self.get_profile_config_service()
+                if profile_config_svc:
+                    try:
+                        power_exit_settings = await profile_config_svc.get_profile_settings()
+                        if power_exit_settings:
+                            from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+                            fvgrev_cfg = power_exit_settings.qualification.alert_types.fvgrev
+                            if isinstance(fvgrev_cfg, FVGREVAlertTypeConfig):
+                                power_dc_includes_fvgrev = getattr(
+                                    fvgrev_cfg, "power_dc_exit_enabled", False
+                                )
+                    except Exception:  # noqa: BLE001
+                        log_warning("Failed to load FVGREV config for POWER DC exit")
+
+                closed_count = await trading_engine.close_opposing_for_power_exit(
+                    ticker=ticker,
+                    direction=event.direction,
+                    source=event.source,
+                    time_context=effective_time_context,
+                    backtest_run_id=effective_backtest_run_id,
+                    include_fvgrev=power_dc_includes_fvgrev,
+                    closed_by_ref=f"alert:{alert_id}",
+                )
+                if closed_count > 0:
+                    log_info(
+                        f"POWER exit: closed {closed_count} opposing trade(s) "
+                        f"for {event.source} {event.direction}"
+                    )
+            else:
+                log_debug(
+                    f"POWER exit blocked by body ratio gate: {event.source} {event.direction}"
+                )
+
+            qd = event.qualification_details or {}
+            if qd.get("action", "trade") == "exit_only":
+                skip_reason = str(qd.get("skip_reason", "power_exit_only"))
                 await self._set_skip_reason(alert_id, skip_reason, effective_backtest_run_id)
                 return {
                     "action": "close_only",

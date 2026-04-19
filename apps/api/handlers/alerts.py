@@ -258,6 +258,9 @@ async def handle_trade_alert(
             result = {"action": "announced", "reason": "manual TV alert"}
 
         elif source.upper() in (
+            "PWR",
+            "VREV",
+            "RCLM",
             "REV",
             "REVM",
             "MAC",

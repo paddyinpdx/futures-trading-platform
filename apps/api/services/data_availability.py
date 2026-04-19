@@ -677,6 +677,9 @@ ALERT_TYPE_TO_SOURCES = {
     "mac": ["MAC"],
     "fvgrev": ["FVGREV"],
     "bbrev": ["BBREV_CROSS"],
+    "pwr": ["PWR"],  # power-move.pine standard path (trade-alert)
+    "vrev": ["VREV"],  # power-move.pine V-reversal path (alert-only, not opened by default)
+    "rclm": ["RCLM"],  # power-move.pine reclaim path (alert-only, not opened by default)
 }
 
 # Progress callback type: (message: str, percent_complete: int) -> None

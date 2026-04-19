@@ -789,6 +789,37 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result  # Fully parsed
 
+            elif result["source"] in ("PWR", "VREV", "RCLM") and len(p) >= 11:
+                # power-move.pine v0.21+ payload (after TVID extraction):
+                # TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
+                # Price = signal candle close (reference price for downstream trade opening).
+                result["direction"] = p[1].lower()
+                try:
+                    alert_candle_open = float(p[6])
+                    alert_candle_high = float(p[7])
+                    alert_candle_low = float(p[8])
+                    alert_candle_close = float(p[9])
+                    result["price"] = alert_candle_close
+                    power_meta: TradeAlertMetadataDict = {
+                        "range_multiple": float(p[2]),
+                        "body_multiple": float(p[3]),
+                        "tail_ratio": float(p[4]),
+                        "displacement": p[5].strip().lower() == "y",
+                        "vrev_gap": int(float(p[10])),
+                        "alert_candle_open": alert_candle_open,
+                        "alert_candle_high": alert_candle_high,
+                        "alert_candle_low": alert_candle_low,
+                        "alert_candle_close": alert_candle_close,
+                    }
+                    if tvid != "000000":
+                        power_meta["tvid"] = tvid
+                    result["metadata"] = power_meta
+                except (ValueError, TypeError):
+                    log_warning(
+                        f"{result['source']} parse error: could not parse payload from {parts}"
+                    )
+                return result  # Fully parsed
+
             # Fallback for other pipe-delimited formats
             if len(p) > 1:
                 remaining_message = " ".join(p[1:])

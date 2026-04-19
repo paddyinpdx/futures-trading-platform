@@ -384,7 +384,7 @@ def compute_full_trade_stats(
     }
 
 
-_REMOVED_SOURCES = {"FVGMO", "ORB", "HLS"}
+_REMOVED_SOURCES = {"FVGMO", "HLS", "ORB"}
 
 
 def compute_qualification_breakdown(

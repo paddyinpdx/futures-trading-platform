@@ -10,25 +10,39 @@ from uuid import uuid4
 import pytest
 
 from repositories.gaps import GapRepository
+from utils.time import session_start_pt, today_pt
 
 
 @pytest.fixture
 async def db_with_gaps(db):
-    """Database connection with sample gap data."""
-    # Insert sample gaps
-    await db.execute("""
+    """Database connection with sample gap data.
+
+    Anchors fixture timestamps to the current trading session boundary
+    rather than NOW(), so `get_today_gap` (session-window query) works
+    regardless of weekday/time-of-day. Without this, NOW() falls outside
+    today's session window during off-hours (e.g., Sunday before 3PM PT).
+    """
+    # 1 hour into the current session — guaranteed inside session_range_utc(today_pt())
+    in_session = session_start_pt(today_pt())  # tz-aware
+    await db.execute(
+        """
         INSERT INTO gaps (ticker, distance, direction, fill_price, created_at)
         VALUES
-            ('SPX', 10.5, 'up', 6050.00, NOW()),
-            ('SPX', 5.25, 'down', 6000.00, NOW() - INTERVAL '1 day'),
-            ('SPY', 1.50, 'up', 605.00, NOW())
-    """)
+            ('SPX', 10.5, 'up', 6050.00, $1::timestamptz + INTERVAL '1 hour'),
+            ('SPX', 5.25, 'down', 6000.00, $1::timestamptz - INTERVAL '1 day'),
+            ('SPY', 1.50, 'up', 605.00, $1::timestamptz + INTERVAL '1 hour')
+        """,
+        in_session,
+    )
 
-    # Insert a filled gap
-    await db.execute("""
+    # Insert a filled gap (created 2 sessions ago, filled 1 session ago)
+    await db.execute(
+        """
         INSERT INTO gaps (ticker, distance, direction, fill_price, created_at, filled_at)
-        VALUES ('SPX', 8.0, 'up', 5990.00, NOW() - INTERVAL '2 days', NOW() - INTERVAL '1 day')
-    """)
+        VALUES ('SPX', 8.0, 'up', 5990.00, $1::timestamptz - INTERVAL '2 days', $1::timestamptz - INTERVAL '1 day')
+        """,
+        in_session,
+    )
 
     yield db
 

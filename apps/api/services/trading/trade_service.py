@@ -1921,6 +1921,47 @@ class TradeService:
         )
         return len(closed_ids)
 
+    async def close_opposing_for_power_exit(
+        self,
+        ticker: str,
+        direction: Optional[str],
+        source: Optional[str],
+        time_context: Optional[TimeContext] = None,
+        backtest_run_id: Optional[str] = None,
+        include_fvgrev: bool = False,
+        closed_by_ref: Optional[str] = None,
+    ) -> int:
+        """
+        Close opposing trades for PWR/ORB-as-exit (close-only mode).
+
+        Always closes opposing POWER_FAMILY trades (PWR/ORB mutual exit).
+        Optionally closes opposing FVGREV trades — gated by the FVGREV config
+        flag `power_dc_exit_enabled`, defaulting to False until the FVGREV-
+        interaction backtest in plans/pwr_orb_keryx_integration.md confirms
+        no P&L degradation.
+
+        Args:
+            include_fvgrev: If True, also close opposing FVGREV trades.
+                Controlled by fvgrev.power_dc_exit_enabled profile config.
+            closed_by_ref: Reference to the alert that caused this exit (e.g. "alert:{id}").
+
+        Returns:
+            Number of trades closed.
+        """
+        from constants.market import POWER_FAMILY
+
+        source_filter = POWER_FAMILY | frozenset({"FVGREV"}) if include_fvgrev else POWER_FAMILY
+        closed_ids = await self._close_opposing_trades(
+            ticker,
+            direction,
+            time_context,
+            backtest_run_id,
+            source_filter=source_filter,
+            reason="power_direction_change",
+            closed_by_ref=closed_by_ref,
+        )
+        return len(closed_ids)
+
     async def close_opposing_mac_trades(
         self,
         ticker: str,

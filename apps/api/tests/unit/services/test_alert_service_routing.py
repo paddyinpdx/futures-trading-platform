@@ -104,6 +104,190 @@ class TestTradeAlertRouting:
             assert count == 0, f"{source} should NOT be in level_alerts"
 
 
+class TestPowerMoveAlertRouting:
+    """
+    End-to-end routing for the power-move.pine sources (PWR, VREV, RCLM).
+
+    Mirrors the CSV upload routing pattern called out in CLAUDE-testing.md:
+    a wire is added in many places (TRADE_ALERT_SOURCES, parser, handler,
+    backfill SOURCE_TO_TYPE) and a router-only mistake would silently send
+    rows to the wrong table. This test goes through the full parse → store
+    path and confirms the row lands in trade_alerts with the right metadata.
+    """
+
+    @pytest.mark.asyncio
+    async def test_pwr_alert_parsed_and_stored(self, db):
+        """PWR webhook payload → parse_trade_alert → AlertRepository → trade_alerts row.
+
+        Verifies the payload metadata fields (range_multiple, body_multiple,
+        tail_ratio, displacement, vrev_gap, alert_candle_*) survive the round-trip.
+        """
+        from services.alerts._parser import parse_trade_alert
+
+        payload = "PWR|123456|MNQ1!|bullish|2.45|2.87|0.15|y|26000.00|26020.00|25995.00|26015.00|0"
+        parsed = parse_trade_alert(payload)
+
+        assert parsed.get("source") == "PWR"
+        assert parsed.get("direction") == "bullish"
+        assert parsed.get("alert_tvid") == "123456"
+        assert parsed.get("price") == 26015.00
+
+        repo = AlertRepository(db)
+        alert_dict = {
+            "ticker": parsed["ticker"],
+            "source": parsed["source"],
+            "direction": parsed["direction"],
+            "price": parsed["price"],
+            "message": payload,
+            "metadata": parsed.get("metadata"),
+            "alert_tvid": parsed.get("alert_tvid"),
+        }
+        alert_id, is_new = await repo.store_trade_alert(alert_dict, "America/Los_Angeles")
+        assert is_new, "Fresh PWR alert should not be a duplicate"
+
+        # Row landed in trade_alerts with full payload preserved
+        row = await db.fetchrow(
+            "SELECT source, direction, price, ticker, alert_tvid, metadata, tv_alert_message "
+            "FROM trade_alerts WHERE id = $1",
+            alert_id,
+        )
+        assert row is not None, "PWR alert should be in trade_alerts table"
+        assert row["source"] == "PWR"
+        assert row["direction"] == "bullish"
+        assert float(row["price"]) == 26015.00
+        assert row["alert_tvid"] == "123456"
+        assert row["tv_alert_message"] == payload
+
+        # Metadata is JSONB — repo serializes; load back as dict
+        import json
+
+        meta = row["metadata"]
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        assert meta["range_multiple"] == 2.45
+        assert meta["body_multiple"] == 2.87
+        assert meta["tail_ratio"] == 0.15
+        assert meta["displacement"] is True
+        assert meta["vrev_gap"] == 0
+        assert meta["alert_candle_open"] == 26000.00
+        assert meta["alert_candle_high"] == 26020.00
+        assert meta["alert_candle_low"] == 25995.00
+        assert meta["alert_candle_close"] == 26015.00
+
+        # Critical: did NOT land in the wrong tables
+        wrong_levels = await db.fetchval("SELECT COUNT(*) FROM levels WHERE source = 'PWR'")
+        assert wrong_levels == 0, "PWR must NOT be stored in levels table"
+        wrong_proximity = await db.fetchval(
+            "SELECT COUNT(*) FROM level_alerts WHERE source = 'PWR'"
+        )
+        assert wrong_proximity == 0, "PWR must NOT be stored in level_alerts table"
+
+    @pytest.mark.asyncio
+    async def test_vrev_alert_parsed_and_stored_with_gap_metadata(self, db):
+        """VREV alert preserves vrev_gap metadata (1 = sandwich variant)."""
+        from services.alerts._parser import parse_trade_alert
+
+        payload = "VREV|222222|MES1!|bearish|1.40|1.80|0.12|n|6050.00|6055.00|6020.00|6025.00|1"
+        parsed = parse_trade_alert(payload)
+        assert parsed.get("source") == "VREV"
+        assert parsed.get("direction") == "bearish"
+
+        repo = AlertRepository(db)
+        alert_id, _ = await repo.store_trade_alert(
+            {
+                "ticker": parsed["ticker"],
+                "source": parsed["source"],
+                "direction": parsed["direction"],
+                "price": parsed["price"],
+                "message": payload,
+                "metadata": parsed.get("metadata"),
+                "alert_tvid": parsed.get("alert_tvid"),
+            },
+            "America/Los_Angeles",
+        )
+
+        row = await db.fetchrow(
+            "SELECT source, metadata FROM trade_alerts WHERE id = $1",
+            alert_id,
+        )
+        assert row["source"] == "VREV"
+
+        import json
+
+        meta = row["metadata"]
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        assert meta["vrev_gap"] == 1, "VREV sandwich gap (1) preserved through DB round-trip"
+
+    @pytest.mark.asyncio
+    async def test_rclm_alert_parsed_and_stored(self, db):
+        """RCLM alert lands in trade_alerts with correct metadata."""
+        from services.alerts._parser import parse_trade_alert
+
+        payload = "RCLM|333333|MNQ1!|bullish|0.80|0.60|0.40|n|25500.00|25510.00|25490.00|25505.00|0"
+        parsed = parse_trade_alert(payload)
+        assert parsed.get("source") == "RCLM"
+
+        repo = AlertRepository(db)
+        alert_id, _ = await repo.store_trade_alert(
+            {
+                "ticker": parsed["ticker"],
+                "source": parsed["source"],
+                "direction": parsed["direction"],
+                "price": parsed["price"],
+                "message": payload,
+                "metadata": parsed.get("metadata"),
+                "alert_tvid": parsed.get("alert_tvid"),
+            },
+            "America/Los_Angeles",
+        )
+
+        row = await db.fetchrow(
+            "SELECT source, direction FROM trade_alerts WHERE id = $1",
+            alert_id,
+        )
+        assert row["source"] == "RCLM"
+        assert row["direction"] == "bullish"
+
+    @pytest.mark.asyncio
+    async def test_all_power_sources_route_to_trade_alerts(self, db):
+        """All three new power-move sources route to trade_alerts and not to other tables."""
+        from services.alerts._parser import parse_trade_alert
+
+        repo = AlertRepository(db)
+        sources = ("PWR", "VREV", "RCLM")
+        # Each source's payload — only the prefix differs
+        for src in sources:
+            payload = (
+                f"{src}|{int('999000') + sources.index(src)}|MNQ1!|bullish|"
+                f"2.0|2.5|0.10|y|100.00|110.00|99.00|107.50|0"
+            )
+            parsed = parse_trade_alert(payload)
+            assert parsed.get("source") == src
+
+            alert_id, _ = await repo.store_trade_alert(
+                {
+                    "ticker": parsed["ticker"],
+                    "source": parsed["source"],
+                    "direction": parsed["direction"],
+                    "price": parsed["price"],
+                    "message": payload,
+                    "metadata": parsed.get("metadata"),
+                    "alert_tvid": parsed.get("alert_tvid"),
+                },
+                "America/Los_Angeles",
+            )
+
+            row = await db.fetchrow("SELECT source FROM trade_alerts WHERE id = $1", alert_id)
+            assert row is not None and row["source"] == src
+
+            # Negative checks
+            assert await db.fetchval("SELECT COUNT(*) FROM levels WHERE source = $1", src) == 0
+            assert (
+                await db.fetchval("SELECT COUNT(*) FROM level_alerts WHERE source = $1", src) == 0
+            )
+
+
 class TestContextAlertRouting:
     """
     Test that CONTEXT alerts are stored correctly via repositories.

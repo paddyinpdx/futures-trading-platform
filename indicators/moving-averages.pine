@@ -5,22 +5,18 @@ import paddyinpdx/PBUtilsLib/26 as utils
 time_zone = "America/Los_Angeles"
 
 // Version tracking
-indicator_version = input.string("v1.1", "Indicator Version", group="Settings",
+indicator_version = input.string("v1.2", "Indicator Version", group="Settings",
     tooltip="Version tag for this indicator configuration")
 
-// CSV Logging (daily MA level alerts)
+// CSV Logging (daily MA level alerts) — always logs full chart history when enabled
 group_csv = "CSV Logging"
 use_csv_logging = input.bool(false, "Generate CSV for Backfill", group=group_csv,
-    tooltip="Enable to generate downloadable CSV from Pine Logs")
-csv_mode = input.string("All", "CSV Mode", options=["All", "Date Range"], group=group_csv,
-    tooltip="'All' logs entire chart history, 'Date Range' logs specific period")
-csv_start_date = input.time(timestamp("2025-01-02 00:00"), "Start Date", group=group_csv)
-csv_end_date = input.time(timestamp("2026-03-01 23:59"), "End Date", group=group_csv)
+    tooltip="Enable to generate downloadable CSV from Pine Logs (always logs entire chart history)")
 
 var input_show_1m_50sma = input.bool(false, "Show 1m 50 SMA")
 var slope_sensitivity = input.float(defval=0.05, title="1m 200 SMA Slope Color Threshold", minval=0.0,
     tooltip="Controls 200 SMA dot color: green (rising), red (falling), yellow (flat). Higher = more bars classified as flat. Visual only — no effect on alerts.")
-enableMacAlerts = input.bool(true, "Enable MAC Alerts", group="Settings",
+enableMacAlerts = input.bool(false, "Enable MAC Alerts", group="Settings",
     tooltip="Send alerts and CSV logs for qualified golden/death cross events")
 enableMacLogging = input.bool(false, "Debug MAC Logging", group="Settings",
     tooltip="Enable to see detailed logs for MAC cross detection in Pine Logs")
@@ -203,28 +199,24 @@ if enableMacAlerts and is_5m_timeframe and barstate.isconfirmed
     if golden_cross
         macMsg = "MAC|" + syminfo.ticker + "|bullish|Golden Cross|" + str.tostring(open)
         alert(macMsg, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, csv_mode, csv_start_date, csv_end_date, macMsg)
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, macMsg)
     if death_cross
         macMsg = "MAC|" + syminfo.ticker + "|bearish|Death Cross|" + str.tostring(open)
         alert(macMsg, alert.freq_once_per_bar)
-        utils.log_trade_alert(use_csv_logging, csv_mode, csv_start_date, csv_end_date, macMsg)
+        utils.log_trade_alert(use_csv_logging, "All", 0, 0, macMsg)
 
 crossover_yval = (ema_5m_8 + ema_5m_21) / 2
 
 // --- Plot Crossover Circles ---
 // Qualified crosses: bright green/red circles at cross point
 // Filtered crosses: small faded circles
-plotshape(show_5m_mas and golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 40), size=size.normal, title="Golden Cross")
-plotshape(show_5m_mas and golden_cross_raw and not golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 70), size=size.tiny, title="Golden Cross (Filtered)")
-// plotshape(show_5m_mas and golden_cross ? crossover_yval - 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "❎")
-plotshape(show_5m_mas and death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 40), size=size.normal, title="Death Cross")
-plotshape(show_5m_mas and death_cross_raw and not death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.tiny, title="Death Cross (Filtered)")
-plotshape(show_5m_mas and death_cross ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "💀")
-// Spacing-blocked crosses: ❌ above the cross point
-plotshape(show_5m_mas and golden_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 40), size=size.normal, title="Golden Cross (Spacing Blocked)")
-plotshape(show_5m_mas and golden_cross_spacing_blocked ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "❌", title="Golden Cross Spacing ❌")
-plotshape(show_5m_mas and death_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 40), size=size.normal, title="Death Cross (Spacing Blocked)")
-plotshape(show_5m_mas and death_cross_spacing_blocked ? crossover_yval + 4 : na, style=shape.diamond, location=location.absolute, color=color.new(color.black, 100), size=size.small, text = "❌", title="Death Cross Spacing ❌")
+plotshape(show_5m_mas and golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 70), size=size.normal, title="Golden Cross")
+plotshape(show_5m_mas and golden_cross_raw and not golden_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 85), size=size.tiny, title="Golden Cross (Filtered)")
+plotshape(show_5m_mas and death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.normal, title="Death Cross")
+plotshape(show_5m_mas and death_cross_raw and not death_cross ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 85), size=size.tiny, title="Death Cross (Filtered)")
+// Spacing-blocked crosses: faded circle at cross point (no emoji marker)
+plotshape(show_5m_mas and golden_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.green, 70), size=size.normal, title="Golden Cross (Spacing Blocked)")
+plotshape(show_5m_mas and death_cross_spacing_blocked ? crossover_yval : na, style=shape.circle, location=location.absolute, color=color.new(color.red, 70), size=size.normal, title="Death Cross (Spacing Blocked)")
 
 // Calculate the 800 EMA on the 15-minute timeframe
 // This doesn't work:
@@ -304,22 +296,22 @@ if is_new_day and not na(ema_daily_8[1])
     maMsg = "MA|" + syminfo.ticker + "|D8EMA|" + str.tostring(ema_daily_8[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
-    utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
+    utils.log_trade_alert(csv_log_ma, "All", 0, 0, maMsg)
 
 if is_new_day and not na(ema_daily_21[1])
     maMsg = "MA|" + syminfo.ticker + "|D21EMA|" + str.tostring(ema_daily_21[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
-    utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
+    utils.log_trade_alert(csv_log_ma, "All", 0, 0, maMsg)
 
 if is_new_day and not na(sma_daily_50[1])
     maMsg = "MA|" + syminfo.ticker + "|D50SMA|" + str.tostring(sma_daily_50[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
-    utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
+    utils.log_trade_alert(csv_log_ma, "All", 0, 0, maMsg)
 
 if is_new_day and not na(sma_daily_200[1])
     maMsg = "MA|" + syminfo.ticker + "|D200SMA|" + str.tostring(sma_daily_200[1])
     if is_new_day_5m
         alert(maMsg, alert.freq_once_per_bar)
-    utils.log_trade_alert(csv_log_ma, csv_mode, csv_start_date, csv_end_date, maMsg)
+    utils.log_trade_alert(csv_log_ma, "All", 0, 0, maMsg)

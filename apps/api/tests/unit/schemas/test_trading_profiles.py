@@ -193,6 +193,105 @@ class TestAlertTypesSettings:
         assert restored.fvgrev.enabled == original.fvgrev.enabled
 
 
+class TestPowerAlertTypeDefaults:
+    """PWR / VREV / RCLM alert types from the power-move.pine integration."""
+
+    def test_pwr_default_disabled(self):
+        """PWR defaults disabled — opt-in trade-alert path."""
+        s = AlertTypesSettings()
+        assert s.pwr.enabled is False
+        assert isinstance(s.pwr, AlertTypeConfig)
+
+    def test_vrev_default_disabled(self):
+        """VREV defaults disabled (alert/TTS only when explicitly enabled)."""
+        s = AlertTypesSettings()
+        assert s.vrev.enabled is False
+        assert isinstance(s.vrev, AlertTypeConfig)
+
+    def test_rclm_default_disabled(self):
+        """RCLM defaults disabled (alert/TTS only when explicitly enabled)."""
+        s = AlertTypesSettings()
+        assert s.rclm.enabled is False
+        assert isinstance(s.rclm, AlertTypeConfig)
+
+    def test_pwr_only_profile_validates(self):
+        """A profile with ONLY pwr enabled satisfies at_least_one_enabled."""
+        s = AlertTypesSettings(
+            rev={"enabled": False},
+            pwr={"enabled": True},
+        )
+        assert s.pwr.enabled is True
+        assert s.rev.enabled is False
+
+    def test_vrev_only_profile_validates(self):
+        """A profile with ONLY vrev enabled satisfies at_least_one_enabled."""
+        s = AlertTypesSettings(
+            rev={"enabled": False},
+            vrev={"enabled": True},
+        )
+        assert s.vrev.enabled is True
+
+    def test_rclm_only_profile_validates(self):
+        """A profile with ONLY rclm enabled satisfies at_least_one_enabled."""
+        s = AlertTypesSettings(
+            rev={"enabled": False},
+            rclm={"enabled": True},
+        )
+        assert s.rclm.enabled is True
+
+    def test_no_alert_types_enabled_raises(self):
+        """All-disabled raises (validator enforces at-least-one-enabled)."""
+        import pytest
+
+        with pytest.raises(ValueError, match="At least one alert type"):
+            AlertTypesSettings(
+                rev={"enabled": False},
+                pwr={"enabled": False},
+                vrev={"enabled": False},
+                rclm={"enabled": False},
+            )
+
+    def test_pwr_accepts_dict(self):
+        """Dict format works (matches DB JSONB load path)."""
+        s = AlertTypesSettings(rev=False, pwr={"enabled": True, "allowed_windows": []})
+        assert s.pwr.enabled is True
+        assert s.pwr.allowed_windows == []
+
+
+class TestFvgrevPowerDcExitFlag:
+    """FVGREVAlertTypeConfig.power_dc_exit_enabled flag."""
+
+    def test_default_false(self):
+        """Defaults to False — opt-in only after backtest validation."""
+        from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+        cfg = FVGREVAlertTypeConfig()
+        assert cfg.power_dc_exit_enabled is False
+
+    def test_can_enable(self):
+        """Profile can opt in by setting True."""
+        from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+        cfg = FVGREVAlertTypeConfig(power_dc_exit_enabled=True)
+        assert cfg.power_dc_exit_enabled is True
+
+    def test_serialization_includes_flag(self):
+        """Roundtrip preserves power_dc_exit_enabled."""
+        from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+        original = FVGREVAlertTypeConfig(enabled=True, power_dc_exit_enabled=True)
+        restored = FVGREVAlertTypeConfig(**original.model_dump())
+        assert restored.power_dc_exit_enabled is True
+
+    def test_independent_of_rev_dc_exit(self):
+        """power_dc_exit_enabled and rev_dc_exit_enabled are independent toggles."""
+        from schemas.trading_profiles import FVGREVAlertTypeConfig
+
+        cfg = FVGREVAlertTypeConfig(rev_dc_exit_enabled=False, power_dc_exit_enabled=True)
+        assert cfg.rev_dc_exit_enabled is False
+        assert cfg.power_dc_exit_enabled is True
+
+
 class TestQualificationSettings:
     """Tests for QualificationSettings with alert_types."""
 

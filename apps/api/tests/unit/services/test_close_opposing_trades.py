@@ -386,3 +386,156 @@ class TestCloseOpposingTradesWithSetFilter:
             time_context=None,
             closed_by_ref=None,
         )
+
+
+# =============================================================================
+# Subscriber path: close_opposing_for_power_exit (PWR/ORB/VREV/RCLM family)
+# =============================================================================
+# Mirrors the REV exit tests for the POWER_FAMILY introduced in v0.21.
+# The contract:
+#  - Always closes opposing POWER_FAMILY trades (mutual close — currently {"PWR"})
+#  - Only closes opposing FVGREV when include_fvgrev=True
+#  - Never touches REV/REVM/MAC trades
+#  - Never touches same-direction trades
+#  - Uses reason "power_direction_change" so logs/exit_breakdown can distinguish
+
+
+class TestPowerExitMutualClose:
+    """POWER_FAMILY trades close each other (currently {"PWR"} only)."""
+
+    @pytest.mark.asyncio
+    async def test_pwr_closes_opposing_pwr(self, service):
+        """A bullish PWR closes any opposing short PWR trade."""
+        pwr_short = _make_trade("short", "PWR")
+        service.repos.trades.get_open_trades_by_ticker.return_value = [pwr_short]
+
+        closed = await service.close_opposing_for_power_exit(
+            ticker="MNQ",
+            direction="bullish",
+            source="PWR",
+        )
+
+        assert closed == 1
+        service.close_trade.assert_called_once_with(
+            pwr_short["id"],
+            24300.0,
+            "power_direction_change",
+            time_context=None,
+            closed_by_ref=None,
+        )
+
+    @pytest.mark.asyncio
+    async def test_pwr_skips_same_direction(self, service):
+        """Same-direction PWR is not closed."""
+        same_dir_pwr = _make_trade("long", "PWR")
+        service.repos.trades.get_open_trades_by_ticker.return_value = [same_dir_pwr]
+
+        closed = await service.close_opposing_for_power_exit(
+            ticker="MNQ",
+            direction="bullish",
+            source="PWR",
+        )
+
+        assert closed == 0
+        service.close_trade.assert_not_called()
+
+
+class TestPowerExitFvgrevGating:
+    """include_fvgrev controls whether FVGREV trades are closed."""
+
+    @pytest.mark.asyncio
+    async def test_pwr_does_not_close_fvgrev_by_default(self, service):
+        """include_fvgrev=False: FVGREV trade survives an opposing PWR exit."""
+        fvgrev_short = _make_trade("short", "FVGREV")
+        pwr_short = _make_trade("short", "PWR")
+
+        service.repos.trades.get_open_trades_by_ticker.return_value = [
+            fvgrev_short,
+            pwr_short,
+        ]
+
+        closed = await service.close_opposing_for_power_exit(
+            ticker="MNQ",
+            direction="bullish",
+            source="PWR",
+            include_fvgrev=False,
+        )
+
+        # Only PWR closed; FVGREV untouched
+        assert closed == 1
+        closed_ids = {call.args[0] for call in service.close_trade.call_args_list}
+        assert pwr_short["id"] in closed_ids
+        assert fvgrev_short["id"] not in closed_ids
+
+    @pytest.mark.asyncio
+    async def test_pwr_closes_fvgrev_when_include_fvgrev_true(self, service):
+        """include_fvgrev=True: opposing FVGREV trade is closed alongside PWR."""
+        fvgrev_short = _make_trade("short", "FVGREV")
+        pwr_short = _make_trade("short", "PWR")
+
+        service.repos.trades.get_open_trades_by_ticker.return_value = [
+            fvgrev_short,
+            pwr_short,
+        ]
+
+        closed = await service.close_opposing_for_power_exit(
+            ticker="MNQ",
+            direction="bullish",
+            source="PWR",
+            include_fvgrev=True,
+        )
+
+        assert closed == 2
+        closed_ids = {call.args[0] for call in service.close_trade.call_args_list}
+        assert pwr_short["id"] in closed_ids
+        assert fvgrev_short["id"] in closed_ids
+
+
+class TestPowerExitFamilyIsolation:
+    """POWER exits never touch REV, REVM, MAC."""
+
+    @pytest.mark.asyncio
+    async def test_pwr_does_not_close_rev_revm_or_mac(self, service):
+        """An opposing PWR closes PWR (and FVGREV if gated on), but never REV/REVM/MAC."""
+        rev_trade = _make_trade("short", "REV")
+        revm_trade = _make_trade("short", "REVM")
+        mac_trade = _make_trade("short", "MAC")
+        pwr_trade = _make_trade("short", "PWR")
+
+        service.repos.trades.get_open_trades_by_ticker.return_value = [
+            rev_trade,
+            revm_trade,
+            mac_trade,
+            pwr_trade,
+        ]
+
+        closed = await service.close_opposing_for_power_exit(
+            ticker="MNQ",
+            direction="bullish",
+            source="PWR",
+            include_fvgrev=True,  # even with FVGREV gating on, REV/REVM/MAC untouched
+        )
+
+        assert closed == 1
+        closed_ids = {call.args[0] for call in service.close_trade.call_args_list}
+        assert pwr_trade["id"] in closed_ids
+        for other in (rev_trade, revm_trade, mac_trade):
+            assert other["id"] not in closed_ids
+
+
+class TestPowerExitNoTrades:
+    """Edge cases — no open trades, no opposing trades."""
+
+    @pytest.mark.asyncio
+    async def test_no_open_trades(self, service):
+        """Empty open trades list → 0 closed, no errors."""
+        service.repos.trades.get_open_trades_by_ticker.return_value = []
+
+        closed = await service.close_opposing_for_power_exit(
+            ticker="MNQ",
+            direction="bullish",
+            source="PWR",
+        )
+
+        assert closed == 0
+        service.close_trade.assert_not_called()

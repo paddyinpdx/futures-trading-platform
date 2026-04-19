@@ -1,10 +1,5 @@
 import { api } from '@/api/client'
-import type {
-  RestrictionCriterion,
-  TimeWindow,
-  TradingProfile,
-  TradingProfileSettings,
-} from '@/api/types'
+import type { RestrictionCriterion, TradingProfile, TradingProfileSettings } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -21,20 +16,6 @@ import { useSystemStore } from '@/stores/useSystemStore'
 import { Check, Copy, Info, Play, Plus, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-
-// MAC default config — hardcoded strategy settings (not user-configurable)
-// MAC trades run until loss of 1m 200 SMA or opposing MAC — no take profits.
-const MAC_DEFAULT_EXIT_SETTINGS = {
-  stop_loss: { initial: 20 },
-  sma_exit: { enabled: true, period: 200, threshold_points: 5 },
-}
-
-const MAC_DEFAULT_CONFIG = {
-  same_dir_policy: 'tp_continuation' as const,
-  subordinate_to_fvgrev: true,
-  allowed_windows: [{ start: '15:00', end: '06:30', label: 'ON Session', enabled: true }],
-  exit_settings: MAC_DEFAULT_EXIT_SETTINGS,
-}
 
 const ALLOWED_TICKERS = ['MES', 'MNQ']
 
@@ -277,94 +258,6 @@ export function TradingProfiles() {
     })
   }
 
-  // Helper to get allowed_windows for an alert type (empty array if none)
-  const getWindows = (alertType: string): TimeWindow[] => {
-    const config = editedSettings.qualification.alert_types
-      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    if (!config || typeof config === 'boolean') return []
-    return config.allowed_windows ?? []
-  }
-
-  const addWindow = (alertType: string) => {
-    const windows = getWindows(alertType)
-    if (windows.length >= 6) return
-    const existing = editedSettings.qualification.alert_types
-      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    const base = typeof existing === 'object' && existing !== null ? existing : {}
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        [alertType]: {
-          ...base,
-          allowed_windows: [...windows, { enabled: true, start: '06:30', end: '13:00' }],
-        },
-      },
-    })
-  }
-
-  const removeWindow = (alertType: string, index: number) => {
-    const windows = getWindows(alertType)
-    const existing = editedSettings.qualification.alert_types
-      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    const base = typeof existing === 'object' && existing !== null ? existing : {}
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        [alertType]: {
-          ...base,
-          allowed_windows: windows.filter((_, i) => i !== index),
-        },
-      },
-    })
-  }
-
-  const updateWindow = (alertType: string, index: number, updates: Partial<TimeWindow>) => {
-    const windows = getWindows(alertType)
-    const existing = editedSettings.qualification.alert_types
-      ?.[alertType as keyof typeof editedSettings.qualification.alert_types]
-    const base = typeof existing === 'object' && existing !== null ? existing : {}
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        [alertType]: {
-          ...base,
-          allowed_windows: windows.map((w, i) => (i === index ? { ...w, ...updates } : w)),
-        },
-      },
-    })
-  }
-
-  // MAC helpers
-  const getMacConfig = () => {
-    const config = editedSettings.qualification.alert_types?.mac
-    if (!config || typeof config === 'boolean') return null
-    return config
-  }
-
-  const getMacExitSettings = () => {
-    const config = getMacConfig()
-    return config?.exit_settings ?? MAC_DEFAULT_EXIT_SETTINGS
-  }
-
-  const updateMacExitSettings = (updates: Record<string, unknown>) => {
-    const existing = editedSettings.qualification.alert_types?.mac
-    const base = typeof existing === 'object' && existing !== null
-      ? existing
-      : { enabled: false, ...MAC_DEFAULT_CONFIG }
-    const currentExit = (typeof existing === 'object' && existing?.exit_settings)
-      || MAC_DEFAULT_EXIT_SETTINGS
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        mac: {
-          ...base,
-          ...MAC_DEFAULT_CONFIG,
-          exit_settings: { ...currentExit, ...updates },
-        },
-      },
-    })
-  }
-
   // FVGREV helpers
   const getFvgrevConfig = () => {
     const config = editedSettings.qualification.alert_types?.fvgrev
@@ -381,32 +274,6 @@ export function TradingProfiles() {
       alert_types: {
         ...editedSettings.qualification.alert_types,
         fvgrev: { ...base, ...updates },
-      },
-    })
-  }
-
-  // BBREV helpers
-  const getBbrevConfig = () => {
-    const config = editedSettings.qualification.alert_types?.bbrev
-    if (!config || typeof config === 'boolean') return null
-    return config
-  }
-
-  const updateBbrevConfig = (updates: Record<string, unknown>) => {
-    const existing = editedSettings.qualification.alert_types?.bbrev
-    const base = typeof existing === 'object' && existing !== null
-      ? existing
-      : {
-        enabled: false,
-        source: 'BBREV_CROSS',
-        stop_initial: 30,
-        tighter_trigger: 50,
-        sma_exit_enabled: true,
-      }
-    updateQualification({
-      alert_types: {
-        ...editedSettings.qualification.alert_types,
-        bbrev: { ...base, ...updates },
       },
     })
   }
@@ -975,79 +842,6 @@ export function TradingProfiles() {
                 <div className='space-y-4'>
                   {/* Alert type checkboxes with inline window editors */}
                   <div className='space-y-[21px]'>
-                    {/* REV - Reversals */}
-                    {(() => {
-                      const windows = getWindows('rev')
-                      return (
-                        <div className='space-y-2'>
-                          <div className='flex items-center gap-3 text-sm'>
-                            <input
-                              type='checkbox'
-                              checked={getAlertTypeEnabled('rev')}
-                              onChange={(e) => updateAlertType('rev', e.target.checked)}
-                              className='h-4 w-4'
-                            />
-                            <Label path='qualification.alert_types.rev' className='text-sm'>
-                              Reversals (REV)
-                            </Label>
-                            {windows.length < 6 && (
-                              <button
-                                type='button'
-                                onClick={() => addWindow('rev')}
-                                className='text-xs text-blue-400 hover:text-blue-300 flex items-center gap-0.5'
-                              >
-                                <Plus size={12} />
-                                Window
-                              </button>
-                            )}
-                          </div>
-                          {windows.map((w, i) => (
-                            <div key={i} className='flex items-center gap-1.5 text-sm pl-7'>
-                              <input
-                                type='checkbox'
-                                checked={w.enabled ?? true}
-                                onChange={(e) =>
-                                  updateWindow('rev', i, { enabled: e.target.checked })}
-                                className='h-4 w-4'
-                                title='Enable/disable this window'
-                              />
-                              <input
-                                type='time'
-                                value={w.start}
-                                onChange={(e) =>
-                                  updateWindow('rev', i, { start: e.target.value })}
-                                className='px-2 py-1 border rounded bg-background text-sm w-[90px]'
-                              />
-                              <span className='text-muted-foreground'>to</span>
-                              <input
-                                type='time'
-                                value={w.end}
-                                onChange={(e) =>
-                                  updateWindow('rev', i, { end: e.target.value })}
-                                className='px-2 py-1 border rounded bg-background text-sm w-[90px]'
-                              />
-                              <span className='text-muted-foreground'>PT</span>
-                              <input
-                                type='text'
-                                value={w.label ?? ''}
-                                onChange={(e) =>
-                                  updateWindow('rev', i, { label: e.target.value || undefined })}
-                                placeholder='Label'
-                                className='px-2 py-1 border rounded bg-background text-sm flex-1'
-                              />
-                              <button
-                                type='button'
-                                onClick={() => removeWindow('rev', i)}
-                                className='text-red-500 hover:text-red-400'
-                              >
-                                <X size={14} />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    })()}
-
                     {/* FVGREV - FVG Zone Reversals */}
                     <div className='space-y-2'>
                       <div className='flex items-center gap-3 text-sm'>
@@ -1084,206 +878,54 @@ export function TradingProfiles() {
                           <div className='flex items-center gap-2 text-sm'>
                             <input
                               type='checkbox'
-                              checked={getFvgrevConfig()?.rev_dc_exit_enabled ?? true}
+                              checked={getFvgrevConfig()?.power_dc_exit_enabled ?? false}
                               onChange={(e) =>
-                                updateFvgrevConfig({ rev_dc_exit_enabled: e.target.checked })}
+                                updateFvgrevConfig({ power_dc_exit_enabled: e.target.checked })}
                               className='h-4 w-4'
                             />
-                            <Label path='qualification.alert_types.fvgrev.rev_dc_exit_enabled'>
-                              REV trade alert may also close FVGREV trades
+                            <Label path='qualification.alert_types.fvgrev.power_dc_exit_enabled'>
+                              PWR trade alert may also close FVGREV trades
                             </Label>
                           </div>
                         </div>
                       )}
                     </div>
 
-                    {/* BBREV - BB %B Crossover */}
-                    <div className='space-y-2'>
-                      <div className='flex items-center gap-3 text-sm'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('bbrev')}
-                          onChange={(e) => updateBbrevConfig({ enabled: e.target.checked })}
-                          className='h-4 w-4'
-                        />
-                        <Label path='qualification.alert_types.bbrev' className='text-sm'>
-                          BB %B Crossover (BBREV_CROSS)
-                        </Label>
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger>
-                              <Info size={14} className='text-muted-foreground' />
-                            </TooltipTrigger>
-                            <TooltipContent
-                              side='right'
-                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                            >
-                              <p className='font-semibold mb-1'>BBREV Baked-in Exit Rules</p>
-                              <p className='mb-1'>
-                                Stale Trade BE (RTH only): If a trade hasn't reached +30 pts within
-                                5 minutes during RTH, the stop moves to breakeven. RTH BBREV trades
-                                that stall early are unlikely to develop into runners.
-                              </p>
-                              <p className='mb-1'>
-                                Blocked hours: 4 AM, 3 PM, 5 PM, and 10 PM PT are excluded — these
-                                hours have 14–22% win rates with high stop-loss concentration.
-                              </p>
-                              <p className='mb-1'>
-                                Alerts where BB %B has already crossed the midline (0.5) are
-                                automatically skipped — the reversal has played out.
-                              </p>
-                              <p>
-                                Exits: Trades close via opposing BBREV direction change. The
-                                profile-level Stop Loss and Take Profit settings do not apply.
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </div>
-                      {getAlertTypeEnabled('bbrev') && (
-                        <div className='flex flex-col gap-2 pl-7'>
-                          <div className='flex items-center gap-2 text-sm'>
-                            <Label path='qualification.alert_types.bbrev.stop_initial'>
-                              Stop:
-                            </Label>
-                            <input
-                              type='number'
-                              value={getBbrevConfig()?.stop_initial ?? 30}
-                              onChange={(e) =>
-                                updateBbrevConfig({
-                                  stop_initial: parseFloat(e.target.value) || 30,
-                                })}
-                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                              min={5}
-                              step={5}
-                            />
-                            <span className='text-muted-foreground'>pts</span>
-                            <Label path='qualification.alert_types.bbrev.tighter_trigger'>
-                              BE at:
-                            </Label>
-                            <input
-                              type='number'
-                              value={getBbrevConfig()?.tighter_trigger ?? 50}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value)
-                                updateBbrevConfig({ tighter_trigger: val || null })
-                              }}
-                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                              min={5}
-                              step={5}
-                              placeholder='Off'
-                            />
-                            <span className='text-muted-foreground'>pts</span>
-                          </div>
-                          <div className='flex items-center gap-2 text-sm'>
-                            <input
-                              type='checkbox'
-                              checked={getBbrevConfig()?.sma_exit_enabled ?? false}
-                              onChange={(e) =>
-                                updateBbrevConfig({ sma_exit_enabled: e.target.checked })}
-                              className='h-4 w-4'
-                            />
-                            <Label path='qualification.alert_types.bbrev.sma_exit_enabled'>
-                              1m 200 SMA exit
-                            </Label>
-                          </div>
-                        </div>
-                      )}
+                    {/* PWR / VREV / RCLM — power-move.pine alert types (no sub-settings) */}
+                    <div className='flex items-center gap-3 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('pwr')}
+                        onChange={(e) => updateAlertType('pwr', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      <Label path='qualification.alert_types.pwr' className='text-sm'>
+                        Power Move (PWR)
+                      </Label>
                     </div>
 
-                    {/* MAC - Overnight EMA Crosses */}
-                    <div className='space-y-2'>
-                      <div className='flex items-center gap-3 text-sm'>
-                        <input
-                          type='checkbox'
-                          checked={getAlertTypeEnabled('mac')}
-                          onChange={(e) => {
-                            const existing = editedSettings.qualification.alert_types?.mac
-                            const base = typeof existing === 'object' && existing !== null
-                              ? existing
-                              : MAC_DEFAULT_CONFIG
-                            updateQualification({
-                              alert_types: {
-                                ...editedSettings.qualification.alert_types,
-                                mac: { ...base, enabled: e.target.checked },
-                              },
-                            })
-                          }}
-                          className='h-4 w-4'
-                        />
-                        <Label path='qualification.alert_types.mac' className='text-sm'>
-                          Overnight EMA Crosses (MAC)
-                        </Label>
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger>
-                              <Info size={14} className='text-muted-foreground' />
-                            </TooltipTrigger>
-                            <TooltipContent
-                              side='right'
-                              className='max-w-sm text-sm bg-blue-600 text-white border-blue-600'
-                            >
-                              <p className='font-semibold mb-1'>Overnight EMA Crosses (MAC)</p>
-                              <p className='mb-1'>
-                                Trades 5m 8/21 EMA golden and death crosses during the overnight
-                                session (15:00–06:30 PT). MAC defers to FVGREV — it will not open
-                                while an FVGREV trade is active.
-                              </p>
-                              <p className='mb-1'>
-                                Same-direction re-entry is allowed only when the previous MAC trade
-                                hit all take profit targets, indicating strong trend continuation.
-                              </p>
-                              <p>
-                                Exits: Trades close when price loses the 1m 200 SMA by the
-                                threshold, or hits the fixed stop. The profile-level Stop Loss and
-                                Take Profit settings do not apply to this strategy.
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      </div>
-                      {getAlertTypeEnabled('mac') && (
-                        <div className='flex flex-col gap-2 pl-7'>
-                          <div className='flex items-center gap-2 text-sm'>
-                            <Label path='qualification.alert_types.mac.exit_settings.stop_loss.initial'>
-                              Stop Loss:
-                            </Label>
-                            <input
-                              type='number'
-                              value={getMacExitSettings()?.stop_loss?.initial ?? 20}
-                              onChange={(e) =>
-                                updateMacExitSettings({
-                                  stop_loss: { initial: parseFloat(e.target.value) || 20 },
-                                })}
-                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                              min={1}
-                              step={1}
-                            />
-                            <span className='text-muted-foreground'>pts</span>
-                          </div>
-                          <div className='flex items-center gap-2 text-sm'>
-                            <Label path='qualification.alert_types.mac.exit_settings.sma_exit.threshold_points'>
-                              SMA Loss Threshold:
-                            </Label>
-                            <input
-                              type='number'
-                              value={getMacExitSettings()?.sma_exit?.threshold_points ?? 5}
-                              onChange={(e) =>
-                                updateMacExitSettings({
-                                  sma_exit: {
-                                    enabled: true,
-                                    period: 200,
-                                    threshold_points: parseFloat(e.target.value) || 5,
-                                  },
-                                })}
-                              className='px-2 py-1 border rounded bg-background text-sm w-[70px]'
-                              min={0}
-                              step={0.5}
-                            />
-                            <span className='text-muted-foreground'>pts</span>
-                          </div>
-                        </div>
-                      )}
+                    <div className='flex items-center gap-3 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('vrev')}
+                        onChange={(e) => updateAlertType('vrev', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      <Label path='qualification.alert_types.vrev' className='text-sm'>
+                        V-Reversal (VREV)
+                      </Label>
+                    </div>
+
+                    <div className='flex items-center gap-3 text-sm'>
+                      <input
+                        type='checkbox'
+                        checked={getAlertTypeEnabled('rclm')}
+                        onChange={(e) => updateAlertType('rclm', e.target.checked)}
+                        className='h-4 w-4'
+                      />
+                      <Label path='qualification.alert_types.rclm' className='text-sm'>
+                        Reclaim (RCLM)
+                      </Label>
                     </div>
                   </div>
                 </div>

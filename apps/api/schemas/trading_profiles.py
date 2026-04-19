@@ -151,12 +151,20 @@ class FVGREVAlertTypeConfig(AlertTypeConfig):
 
     Extends AlertTypeConfig with FVGREV-specific exit controls:
     - rev_dc_exit_enabled: allow REV direction_change to close FVGREV trades
+    - power_dc_exit_enabled: allow PWR/ORB direction_change to close FVGREV trades
     """
 
     rev_dc_exit_enabled: bool = Field(
         True,
         description="Allow REV direction_change alerts to close opposing FVGREV trades. "
         "When disabled, REV exits only close REV-family trades, not FVGREV.",
+    )
+    power_dc_exit_enabled: bool = Field(
+        False,
+        description="Allow PWR/ORB direction_change alerts to close opposing FVGREV trades. "
+        "Defaults to False until the FVGREV-interaction backtest in "
+        "plans/pwr_orb_keryx_integration.md confirms no P&L degradation. "
+        "Keep disabled for FVGREV-only profiles until backtest validates.",
     )
     stale_trade_be: Optional["StaleTradeBESettings"] = Field(
         None,
@@ -243,6 +251,9 @@ class AlertTypesSettings(BaseModel):
     - mac (MAC): Moving Average Cross alerts (ON session trend-following)
     - fvgrev (FVGREV): FVG zone reversal alerts
     - bbrev (BBREV): BB %B crossover reversal alerts (computed server-side)
+    - pwr (PWR): Power move alerts from power-move.pine (v0.21+)
+    - vrev (VREV): V-reversal alerts from power-move.pine (alert-only, enabled=False by default)
+    - rclm (RCLM): Reclaim alerts from power-move.pine (alert-only, enabled=False by default)
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -260,6 +271,18 @@ class AlertTypesSettings(BaseModel):
         default_factory=lambda: BBREVAlertTypeConfig(enabled=False),
         description="BB %B crossover reversal alerts (BBREV)",
     )
+    pwr: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=False),
+        description="Power move alerts from power-move.pine (PWR path)",
+    )
+    vrev: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=False),
+        description="V-reversal alerts from power-move.pine (alert/TTS only; not a trade entry by default)",
+    )
+    rclm: AlertTypeConfig = Field(
+        default_factory=lambda: AlertTypeConfig(enabled=False),
+        description="Reclaim alerts from power-move.pine (alert/TTS only; not a trade entry by default)",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -275,6 +298,9 @@ class AlertTypesSettings(BaseModel):
         "mac",
         "fvgrev",
         "bbrev",
+        "pwr",
+        "vrev",
+        "rclm",
         mode="before",
     )
     @classmethod
@@ -301,6 +327,9 @@ class AlertTypesSettings(BaseModel):
                 self.mac.enabled,
                 self.fvgrev.enabled,
                 self.bbrev.enabled,
+                self.pwr.enabled,
+                self.vrev.enabled,
+                self.rclm.enabled,
             ]
         )
         if enabled_count == 0:

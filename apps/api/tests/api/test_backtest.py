@@ -102,6 +102,115 @@ class TestBacktestRunAPI:
         # Should return 200 with result or error in body
         assert response.status_code == 200
 
+    @pytest.mark.asyncio
+    async def test_backtest_validator_accepts_pwr_only_profile(self, client):
+        """Validator must accept profiles with PWR enabled and legacy types disabled.
+
+        Regression test for the validator allow-list — before v0.21 the list
+        was ('rev','fvgrev','bbrev','mac') and PWR/VREV/RCLM were rejected
+        with 'Profile must have at least one alert type enabled'.
+        """
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.post(
+            "backtest",
+            json={
+                "date": yesterday,
+                "trade_alert_qualification": {
+                    "alert_types": {
+                        "rev": {"enabled": False},
+                        "fvgrev": {"enabled": False},
+                        "bbrev": {"enabled": False},
+                        "mac": {"enabled": False},
+                        "pwr": {"enabled": True},
+                    },
+                },
+            },
+        )
+
+        # Validator must NOT reject this. Body might still be 200 with
+        # backtest-internal errors (no PWR alerts in test data, etc.) — what
+        # matters is we don't get the 422 "at least one alert type" error.
+        assert response.status_code in (200, 400), response.text
+        if response.status_code == 422:
+            errors = response.json().get("detail", {}).get("errors", [])
+            for err in errors:
+                assert "at least one alert type" not in err.lower(), (
+                    f"Validator rejected pwr-only profile: {err}"
+                )
+
+    @pytest.mark.asyncio
+    async def test_backtest_validator_accepts_vrev_only_profile(self, client):
+        """Validator must accept profiles with only VREV enabled."""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.post(
+            "backtest",
+            json={
+                "date": yesterday,
+                "trade_alert_qualification": {
+                    "alert_types": {
+                        "rev": {"enabled": False},
+                        "fvgrev": {"enabled": False},
+                        "bbrev": {"enabled": False},
+                        "mac": {"enabled": False},
+                        "vrev": {"enabled": True},
+                    },
+                },
+            },
+        )
+        assert response.status_code in (200, 400), response.text
+
+    @pytest.mark.asyncio
+    async def test_backtest_validator_accepts_rclm_only_profile(self, client):
+        """Validator must accept profiles with only RCLM enabled."""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.post(
+            "backtest",
+            json={
+                "date": yesterday,
+                "trade_alert_qualification": {
+                    "alert_types": {
+                        "rev": {"enabled": False},
+                        "fvgrev": {"enabled": False},
+                        "bbrev": {"enabled": False},
+                        "mac": {"enabled": False},
+                        "rclm": {"enabled": True},
+                    },
+                },
+            },
+        )
+        assert response.status_code in (200, 400), response.text
+
+    @pytest.mark.asyncio
+    async def test_backtest_validator_rejects_all_alert_types_disabled(self, client):
+        """All-disabled profile must be rejected (Pydantic at_least_one_enabled)."""
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        response = await client.post(
+            "backtest",
+            json={
+                "date": yesterday,
+                "trade_alert_qualification": {
+                    "alert_types": {
+                        "rev": {"enabled": False},
+                        "fvgrev": {"enabled": False},
+                        "bbrev": {"enabled": False},
+                        "mac": {"enabled": False},
+                        "pwr": {"enabled": False},
+                        "vrev": {"enabled": False},
+                        "rclm": {"enabled": False},
+                    },
+                },
+            },
+        )
+        # Pydantic at_least_one_enabled raises a ValueError that surfaces
+        # as either a 4xx validation error or a 5xx wrapped ValidationError;
+        # what matters is the request is NOT silently treated as valid (200).
+        assert response.status_code != 200
+        # And the failure must mention the alert-type validator
+        body = response.text.lower()
+        assert "alert type" in body or "at least one" in body, (
+            f"Expected at_least_one_enabled error, got: {response.text[:200]}"
+        )
+
 
 class TestLatestBacktestForDate:
     """Tests for GET /backtest/runs/latest-for-date endpoint."""

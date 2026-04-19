@@ -195,10 +195,12 @@ DataType = Literal["trade_alerts", "levels", "zones", "level_alerts", "auto"]
 # Source prefix to data type mapping for smart routing
 SOURCE_TO_TYPE: dict[str, DataType] = {
     # Trade alerts
+    "PWR": "trade_alerts",
+    "VREV": "trade_alerts",
+    "RCLM": "trade_alerts",
     "REV": "trade_alerts",
     "REVM": "trade_alerts",
     "MAC": "trade_alerts",
-    "ORB": "trade_alerts",
     "FVGREV": "trade_alerts",
     "BBREV_CROSS": "trade_alerts",
     "BBREV_CROSS_SPX": "trade_alerts",

@@ -4,7 +4,7 @@ Alert Constants - Shared alert type definitions.
 Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
-    - TRADE: Actionable alerts that may trigger trades (REV, REVM, MAC, FVGREV)
+    - TRADE: Actionable alerts that may trigger trades (PWR, VREV, RCLM, REV, REVM, MAC, FVGREV, BBREV variants)
     - CONTEXT: Market data used for trade qualification (KDL, VPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
 """
@@ -12,6 +12,9 @@ Alert Categories:
 # Trade alert source prefixes - these generate actionable trade alerts
 # Stored in trade_alerts table, may trigger trades
 TRADE_ALERT_SOURCES = {
+    "PWR",  # Power Move — 6-gate signal from power-move.pine (v0.21+)
+    "VREV",  # V-Reversal — alert-only path from power-move.pine (default not opened as trade)
+    "RCLM",  # Reclaim-of-opposing-signal — alert-only path from power-move.pine
     "REV",
     "REVM",
     "MAC",

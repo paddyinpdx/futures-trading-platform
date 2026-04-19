@@ -90,32 +90,26 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
             <div className='max-h-[60vh] overflow-y-auto -mx-1 px-1'>
               <SectionHeader title='Trade Alerts' />
               <ToggleRow
-                label='REV alerts'
-                settingKey='tts_trade_alerts_rev'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-              <ToggleRow
-                label='MAC alerts'
-                settingKey='tts_trade_alerts_mac'
-                prefs={prefs}
-                onToggle={handleToggle}
-              />
-              <ToggleRow
                 label='FVGREV alerts'
                 settingKey='tts_trade_alerts_fvgrev'
                 prefs={prefs}
                 onToggle={handleToggle}
               />
               <ToggleRow
-                label='BBREV alerts'
-                settingKey='tts_trade_alerts_bbrev_cross'
+                label='PWR alerts'
+                settingKey='tts_trade_alerts_pwr'
                 prefs={prefs}
                 onToggle={handleToggle}
               />
               <ToggleRow
-                label='BBREV SPX alerts'
-                settingKey='tts_trade_alerts_bbrev_cross_spx'
+                label='VREV alerts'
+                settingKey='tts_trade_alerts_vrev'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
+                label='RCLM alerts'
+                settingKey='tts_trade_alerts_rclm'
                 prefs={prefs}
                 onToggle={handleToggle}
               />

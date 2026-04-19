@@ -358,6 +358,13 @@ class TradeAlertMetadataDict(TypedDict, total=False):
     # TVID for chart-to-Keryx correlation
     tvid: str  # 6-digit zero-padded ID from TradingView indicator
 
+    # power-move.pine (PWR / VREV / RCLM) fields
+    range_multiple: float  # Signal bar range vs prior-N median
+    body_multiple: float  # Signal bar body vs prior-N median
+    tail_ratio: float  # Close-side tail ratio (0..1)
+    displacement: bool  # True if close extended beyond prior-N extreme
+    vrev_gap: int  # 0 = back-to-back VREV, 1 = sandwich VREV (only set when source=VREV)
+
 
 class ParsedTradeAlertDict(TypedDict, total=False):
     """
