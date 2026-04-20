@@ -85,6 +85,13 @@ class TestFormatTradeAlertForTts:
         msg = format_trade_alert_for_tts("VREV", "MNQ", "bullish", None, "VREV|...")
         assert msg == "Potential V-reversal at MNQ."
 
+    def test_pin_tts_only_phrasing(self):
+        """PIN uses bespoke TTS-only phrasing — no direction, terminating period."""
+        msg = format_trade_alert_for_tts(
+            "PIN", "MNQ", "bullish", 25100.25, "PIN|111|MNQ1!|bullish|..."
+        )
+        assert msg == "Potential pinbar at MNQ 25100."
+
 
 class TestFormatQualificationResultForTts:
     """Tests for qualification result TTS formatting."""

@@ -5,8 +5,8 @@ power-move.pine integration.
 Covers:
 - constants.market.POWER_FAMILY membership and same_source_family() behavior
 - shared.alert_constants.TRADE_ALERT_SOURCES contains PWR/PIN/VREV/RCLM (and ORB removed)
-- services.data_availability.ALERT_TYPE_TO_SOURCES has pwr/pin entries (vrev/rclm are TTS-only)
-- services.data_availability.TTS_ONLY_SOURCES = {VREV, RCLM, BBREV_CROSS_SPX, BBREV_DIV_SPX}
+- services.data_availability.ALERT_TYPE_TO_SOURCES has pwr only (pin/vrev/rclm are TTS-only)
+- services.data_availability.TTS_ONLY_SOURCES = {PIN, VREV, RCLM, BBREV_CROSS_SPX, BBREV_DIV_SPX}
 - routers.alerts_backfill.SOURCE_TO_TYPE routes PWR/PIN/VREV/RCLM to trade_alerts
 """
 
@@ -101,10 +101,11 @@ class TestAlertTypeToSourcesMapping:
 
         assert ALERT_TYPE_TO_SOURCES["pwr"] == ["PWR"]
 
-    def test_pin_mapping(self):
+    def test_pin_not_in_alert_type_mapping(self):
+        """PIN must not be a trade-opening alert type; it's TTS-only."""
         from services.data_availability import ALERT_TYPE_TO_SOURCES
 
-        assert ALERT_TYPE_TO_SOURCES["pin"] == ["PIN"]
+        assert "pin" not in ALERT_TYPE_TO_SOURCES
 
     def test_vrev_not_in_alert_type_mapping(self):
         """VREV must not be a trade-opening alert type; it's TTS-only."""
@@ -130,19 +131,21 @@ class TestTtsOnlySources:
     def test_tts_only_sources_contents(self):
         from services.data_availability import TTS_ONLY_SOURCES
 
-        assert TTS_ONLY_SOURCES == frozenset({"VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"})
+        assert TTS_ONLY_SOURCES == frozenset(
+            {"PIN", "VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"}
+        )
 
     def test_tts_only_sources_included_in_display_pairs(self):
-        """get_all_source_ticker_pairs must include VREV/RCLM so they're visible
+        """get_all_source_ticker_pairs must include PIN/VREV/RCLM so they're visible
         on the Alerts page even though they're not configurable on the profile."""
         from services.data_availability import get_all_source_ticker_pairs
         from tests.unit.conftest import make_profile_settings
 
         settings = make_profile_settings(ticker="MES")
         pairs = get_all_source_ticker_pairs(settings)
+        assert ("PIN", "MES") in pairs
         assert ("VREV", "MES") in pairs
         assert ("RCLM", "MES") in pairs
-        assert ("PIN", "MES") in pairs
         assert ("PWR", "MES") in pairs
 
 

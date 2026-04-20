@@ -79,6 +79,8 @@ export const LEVEL_DISPLAY_NAMES: Record<string, string> = {
   // Take profit targets
   custom: 'Custom TP',
   remainder: 'Remainder TP',
+  // Stop labels
+  stale_trade_be: 'Stale Trade BE',
 }
 
 /** Extract 6-digit TVID from a pipe-delimited TradingView alert message. */

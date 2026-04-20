@@ -1,9 +1,12 @@
-"""Tests for TTS-only sources (VREV, RCLM).
+"""Behavioral tests for TTS-only sources (PIN, VREV, RCLM, SPX 0DTE).
 
 These sources are stored in trade_alerts so TradeAlertTTSSubscriber announces
 them, but they NEVER open trades — no profile toggle exists, and both the
 AlertQualifierSubscriber (short-circuit) and TradeOpeningSubscriber
 (defense-in-depth) guarantee that.
+
+Constant/mapping invariants for TTS_ONLY_SOURCES live in
+tests/unit/services/test_power_family_constants.py.
 """
 
 from __future__ import annotations
@@ -19,35 +22,6 @@ import pytest
 from events.types import TradeAlertQualifiedEvent, TradeAlertStoredEvent
 
 
-class TestTtsOnlySourcesConstant:
-    """VREV, RCLM, and SPX 0DTE sources are TTS-only — stored but never open trades."""
-
-    def test_tts_only_contents(self):
-        from services.data_availability import TTS_ONLY_SOURCES
-
-        assert TTS_ONLY_SOURCES == frozenset({"VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"})
-
-    def test_vrev_not_in_alert_type_mapping(self):
-        from services.data_availability import ALERT_TYPE_TO_SOURCES
-
-        known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
-        assert "VREV" not in known_sources
-
-    def test_rclm_not_in_alert_type_mapping(self):
-        from services.data_availability import ALERT_TYPE_TO_SOURCES
-
-        known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
-        assert "RCLM" not in known_sources
-
-    def test_spx_sources_not_in_alert_type_mapping(self):
-        """SPX sources are TTS-only, not trade-opening."""
-        from services.data_availability import ALERT_TYPE_TO_SOURCES
-
-        known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
-        assert "BBREV_CROSS_SPX" not in known_sources
-        assert "BBREV_DIV_SPX" not in known_sources
-
-
 class TestTradeOpeningGuard:
     """TradeOpeningSubscriber refuses to open trades for TTS-only sources even
     if a qualified event somehow reaches it (defense-in-depth).
@@ -61,7 +35,7 @@ class TestTradeOpeningGuard:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["PIN", "VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
     async def test_no_trade_opened(self, source):
         from subscribers.alert_subscriber import TradeOpeningSubscriber
 
@@ -105,7 +79,7 @@ class TestQualifierShortCircuit:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
+    @pytest.mark.parametrize("source", ["PIN", "VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
     async def test_tts_only_short_circuits_with_qualification_row(self, source, db):
         from subscribers.alert_subscriber import AlertQualifierSubscriber
         from tests.unit.conftest import make_profile_settings

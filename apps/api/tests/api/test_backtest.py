@@ -134,38 +134,6 @@ class TestBacktestRunAPI:
                 )
 
     @pytest.mark.asyncio
-    async def test_backtest_validator_accepts_pin_only_profile(self, client):
-        """Validator must accept profiles with only PIN enabled.
-
-        A PIN-only profile satisfies at_least_one_enabled — the validator must
-        not emit the 'at least one alert type enabled' error. Backtest body
-        may still 200/400 for unrelated reasons (no PIN alerts in test data).
-        """
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        response = await client.post(
-            "backtest",
-            json={
-                "date": yesterday,
-                "trade_alert_qualification": {
-                    "alert_types": {
-                        "rev": {"enabled": False},
-                        "fvgrev": {"enabled": False},
-                        "bbrev": {"enabled": False},
-                        "mac": {"enabled": False},
-                        "pin": {"enabled": True},
-                    },
-                },
-            },
-        )
-        assert response.status_code in (200, 400), response.text
-        if response.status_code == 422:
-            errors = response.json().get("detail", {}).get("errors", [])
-            for err in errors:
-                assert "at least one alert type" not in err.lower(), (
-                    f"Validator rejected pin-only profile: {err}"
-                )
-
-    @pytest.mark.asyncio
     async def test_backtest_validator_rejects_all_alert_types_disabled(self, client):
         """All-disabled profile must be rejected (Pydantic at_least_one_enabled)."""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -180,7 +148,6 @@ class TestBacktestRunAPI:
                         "bbrev": {"enabled": False},
                         "mac": {"enabled": False},
                         "pwr": {"enabled": False},
-                        "pin": {"enabled": False},
                     },
                 },
             },

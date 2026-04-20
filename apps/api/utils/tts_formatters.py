@@ -23,6 +23,7 @@ _SOURCE_NAMES: dict[str, str] = {
 _TTS_ONLY_PHRASES: dict[str, str] = {
     "VREV": "Potential V-reversal",
     "RCLM": "Potential reclaim",
+    "PIN": "Potential pinbar",
 }
 
 # Full colon-separated reasons are checked first, then base reason as fallback

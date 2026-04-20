@@ -194,11 +194,11 @@ class TestAlertTypesSettings:
 
 
 class TestPowerAlertTypeDefaults:
-    """PWR / PIN alert types from the power-move.pine integration.
+    """PWR is the only power-move.pine source configurable on a profile.
 
-    VREV and RCLM are intentionally NOT on the profile — they're TTS/visibility
-    only (see TTS_ONLY_SOURCES). Tests here confirm the schema rejects them
-    and that stored JSONB with vrev/rclm keys drops them silently.
+    PIN, VREV, RCLM are TTS-only (see TTS_ONLY_SOURCES) — the profile schema
+    has no fields for them, and legacy JSONB with those keys drops them silently
+    via strip_removed_alert_types.
     """
 
     def test_pwr_default_disabled(self):
@@ -206,12 +206,6 @@ class TestPowerAlertTypeDefaults:
         s = AlertTypesSettings()
         assert s.pwr.enabled is False
         assert isinstance(s.pwr, AlertTypeConfig)
-
-    def test_pin_default_disabled(self):
-        """PIN defaults disabled — opt-in trade-alert path."""
-        s = AlertTypesSettings()
-        assert s.pin.enabled is False
-        assert isinstance(s.pin, AlertTypeConfig)
 
     def test_pwr_only_profile_validates(self):
         """A profile with ONLY pwr enabled satisfies at_least_one_enabled."""
@@ -222,13 +216,10 @@ class TestPowerAlertTypeDefaults:
         assert s.pwr.enabled is True
         assert s.rev.enabled is False
 
-    def test_pin_only_profile_validates(self):
-        """A profile with ONLY pin enabled satisfies at_least_one_enabled."""
-        s = AlertTypesSettings(
-            rev={"enabled": False},
-            pin={"enabled": True},
-        )
-        assert s.pin.enabled is True
+    def test_pin_key_silently_dropped(self):
+        """pin is not a configurable alert type — dropped like vrev/rclm."""
+        s = AlertTypesSettings.model_validate({"pin": {"enabled": True}})
+        assert not hasattr(s, "pin")
 
     def test_vrev_key_silently_dropped(self):
         """vrev is not a configurable alert type. strip_removed_alert_types drops it
@@ -242,16 +233,18 @@ class TestPowerAlertTypeDefaults:
         s = AlertTypesSettings.model_validate({"rclm": {"enabled": True}})
         assert not hasattr(s, "rclm")
 
-    def test_stored_vrev_rclm_keys_silently_dropped(self):
-        """Legacy JSONB with vrev/rclm keys loads cleanly (strip_removed_alert_types)."""
+    def test_stored_pin_vrev_rclm_keys_silently_dropped(self):
+        """Legacy JSONB with pin/vrev/rclm keys loads cleanly (strip_removed_alert_types)."""
         raw = {
             "rev": {"enabled": True},
+            "pin": {"enabled": True},
             "vrev": {"enabled": True},
             "rclm": {"enabled": False},
         }
         s = AlertTypesSettings.model_validate(raw)
         assert s.rev.enabled is True
-        # vrev/rclm are stripped before validation; the resulting model has no such attrs
+        # pin/vrev/rclm are stripped before validation; no such attrs
+        assert not hasattr(s, "pin")
         assert not hasattr(s, "vrev")
         assert not hasattr(s, "rclm")
 
@@ -263,7 +256,6 @@ class TestPowerAlertTypeDefaults:
             AlertTypesSettings(
                 rev={"enabled": False},
                 pwr={"enabled": False},
-                pin={"enabled": False},
             )
 
     def test_pwr_accepts_dict(self):

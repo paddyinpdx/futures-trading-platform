@@ -252,10 +252,9 @@ class AlertTypesSettings(BaseModel):
     - fvgrev (FVGREV): FVG zone reversal alerts
     - bbrev (BBREV): BB %B crossover reversal alerts (computed server-side)
     - pwr (PWR): Power move alerts from power-move.pine
-    - pin (PIN): Pinbar + N+1 confirmation alerts from power-move.pine
 
-    VREV and RCLM are also emitted by power-move.pine but are TTS/visibility
-    only — no profile toggle exists. See TTS_ONLY_SOURCES in
+    PIN, VREV, and RCLM are also emitted by power-move.pine but are
+    TTS/visibility only — no profile toggle exists. See TTS_ONLY_SOURCES in
     services/data_availability.py.
     """
 
@@ -278,17 +277,13 @@ class AlertTypesSettings(BaseModel):
         default_factory=lambda: AlertTypeConfig(enabled=False),
         description="Power move alerts from power-move.pine (PWR path)",
     )
-    pin: AlertTypeConfig = Field(
-        default_factory=lambda: AlertTypeConfig(enabled=False),
-        description="Pinbar + N+1 confirmation alerts from power-move.pine (PIN path)",
-    )
 
     @model_validator(mode="before")
     @classmethod
     def strip_removed_alert_types(cls, data: Any) -> Any:
         """Silently drop removed alert types from stored JSONB."""
         if isinstance(data, dict):
-            for key in ("orb", "hls", "fvgmo", "on_bo", "vrev", "rclm"):
+            for key in ("orb", "hls", "fvgmo", "on_bo", "vrev", "rclm", "pin"):
                 data.pop(key, None)
         return data
 
@@ -298,7 +293,6 @@ class AlertTypesSettings(BaseModel):
         "fvgrev",
         "bbrev",
         "pwr",
-        "pin",
         mode="before",
     )
     @classmethod
@@ -326,7 +320,6 @@ class AlertTypesSettings(BaseModel):
                 self.fvgrev.enabled,
                 self.bbrev.enabled,
                 self.pwr.enabled,
-                self.pin.enabled,
             ]
         )
         if enabled_count == 0:

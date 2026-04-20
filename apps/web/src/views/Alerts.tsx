@@ -146,7 +146,6 @@ export function Alerts() {
       MAC: 'mac',
       BBREV_CROSS: 'bbrev',
       PWR: 'pwr',
-      PIN: 'pin',
     }
 
     const disabled = new Set<string>()

@@ -4,23 +4,21 @@ Alert Constants - Shared alert type definitions.
 Used by both the webhook (for routing) and the API (for parsing).
 
 Alert Categories:
-    - TRADE: Actionable alerts that may trigger trades (PWR, PIN, REV, REVM, MAC, FVGREV, BBREV variants)
+    - TRADE: Sources stored in trade_alerts. May trigger trades when enabled
+      on a profile (PWR, REV, REVM, MAC, FVGREV, BBREV_CROSS) OR TTS-only
+      and unable to open trades (PIN, VREV, RCLM, BBREV_CROSS_SPX, BBREV_DIV_SPX —
+      see TTS_ONLY_SOURCES in services/data_availability.py).
     - CONTEXT: Market data used for trade qualification (KDL, VPL, MA, FVGNEW, FVGFILL, SUP, RES, etc.)
     - PROXIMITY: Informational alerts (unknown sources → level_alerts table)
-
-Note: VREV and RCLM are also stored in trade_alerts (for TTS + Alerts-page
-visibility) but can NEVER open trades. See TTS_ONLY_SOURCES in
-services/data_availability.py.
 """
 
-# Trade alert source prefixes - these generate actionable trade alerts
-# Stored in trade_alerts table. All sources here EXCEPT those in
-# TTS_ONLY_SOURCES (VREV, RCLM) may trigger trades when enabled on a profile.
+# Trade alert source prefixes — stored in trade_alerts. Trade-opening vs
+# TTS-only split is enforced in services/data_availability.py.
 TRADE_ALERT_SOURCES = {
     "PWR",
     "PIN",
-    "VREV",  # TTS-only (see module docstring)
-    "RCLM",  # TTS-only (see module docstring)
+    "VREV",
+    "RCLM",
     "REV",
     "REVM",
     "MAC",

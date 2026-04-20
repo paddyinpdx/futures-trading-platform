@@ -678,16 +678,17 @@ ALERT_TYPE_TO_SOURCES = {
     "fvgrev": ["FVGREV"],
     "bbrev": ["BBREV_CROSS"],
     "pwr": ["PWR"],  # power-move.pine PWR path
-    "pin": ["PIN"],  # power-move.pine pinbar+confirm path
 }
 
 # Sources stored in trade_alerts for TTS + Alerts-page visibility only.
 # These NEVER open trades — no profile toggle exists and the qualifier
 # short-circuits them with action="tts_only". Any code that treats these
 # as trade-opening sources is a bug.
-#   VREV, RCLM          — power-move.pine alert-only paths
+#   PIN, VREV, RCLM     — power-move.pine alert-only paths
 #   BBREV_CROSS/DIV_SPX — SPX 0DTE info alerts (manual options, push-notified)
-TTS_ONLY_SOURCES: frozenset[str] = frozenset({"VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"})
+TTS_ONLY_SOURCES: frozenset[str] = frozenset(
+    {"PIN", "VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"}
+)
 
 # Progress callback type: (message: str, percent_complete: int) -> None
 ProgressCallback = Callable[[str, int], None]

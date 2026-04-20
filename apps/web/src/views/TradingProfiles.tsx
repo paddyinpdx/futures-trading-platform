@@ -902,18 +902,6 @@ export function TradingProfiles() {
                         Power Move (PWR)
                       </Label>
                     </div>
-
-                    <div className='flex items-center gap-3 text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('pin')}
-                        onChange={(e) => updateAlertType('pin', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      <Label path='qualification.alert_types.pin' className='text-sm'>
-                        Pinbar (PIN)
-                      </Label>
-                    </div>
                   </div>
                 </div>
               </Section>
