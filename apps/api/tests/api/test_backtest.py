@@ -104,12 +104,7 @@ class TestBacktestRunAPI:
 
     @pytest.mark.asyncio
     async def test_backtest_validator_accepts_pwr_only_profile(self, client):
-        """Validator must accept profiles with PWR enabled and legacy types disabled.
-
-        Regression test for the validator allow-list — before v0.21 the list
-        was ('rev','fvgrev','bbrev','mac') and PWR/VREV/RCLM were rejected
-        with 'Profile must have at least one alert type enabled'.
-        """
+        """Validator must accept profiles with PWR enabled and other types disabled."""
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
@@ -139,29 +134,13 @@ class TestBacktestRunAPI:
                 )
 
     @pytest.mark.asyncio
-    async def test_backtest_validator_accepts_vrev_only_profile(self, client):
-        """Validator must accept profiles with only VREV enabled."""
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        response = await client.post(
-            "backtest",
-            json={
-                "date": yesterday,
-                "trade_alert_qualification": {
-                    "alert_types": {
-                        "rev": {"enabled": False},
-                        "fvgrev": {"enabled": False},
-                        "bbrev": {"enabled": False},
-                        "mac": {"enabled": False},
-                        "vrev": {"enabled": True},
-                    },
-                },
-            },
-        )
-        assert response.status_code in (200, 400), response.text
+    async def test_backtest_validator_accepts_pin_only_profile(self, client):
+        """Validator must accept profiles with only PIN enabled.
 
-    @pytest.mark.asyncio
-    async def test_backtest_validator_accepts_rclm_only_profile(self, client):
-        """Validator must accept profiles with only RCLM enabled."""
+        A PIN-only profile satisfies at_least_one_enabled — the validator must
+        not emit the 'at least one alert type enabled' error. Backtest body
+        may still 200/400 for unrelated reasons (no PIN alerts in test data).
+        """
         yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
         response = await client.post(
             "backtest",
@@ -173,12 +152,18 @@ class TestBacktestRunAPI:
                         "fvgrev": {"enabled": False},
                         "bbrev": {"enabled": False},
                         "mac": {"enabled": False},
-                        "rclm": {"enabled": True},
+                        "pin": {"enabled": True},
                     },
                 },
             },
         )
         assert response.status_code in (200, 400), response.text
+        if response.status_code == 422:
+            errors = response.json().get("detail", {}).get("errors", [])
+            for err in errors:
+                assert "at least one alert type" not in err.lower(), (
+                    f"Validator rejected pin-only profile: {err}"
+                )
 
     @pytest.mark.asyncio
     async def test_backtest_validator_rejects_all_alert_types_disabled(self, client):
@@ -195,8 +180,7 @@ class TestBacktestRunAPI:
                         "bbrev": {"enabled": False},
                         "mac": {"enabled": False},
                         "pwr": {"enabled": False},
-                        "vrev": {"enabled": False},
-                        "rclm": {"enabled": False},
+                        "pin": {"enabled": False},
                     },
                 },
             },

@@ -891,7 +891,6 @@ export function TradingProfiles() {
                       )}
                     </div>
 
-                    {/* PWR / VREV / RCLM — power-move.pine alert types (no sub-settings) */}
                     <div className='flex items-center gap-3 text-sm'>
                       <input
                         type='checkbox'
@@ -907,24 +906,12 @@ export function TradingProfiles() {
                     <div className='flex items-center gap-3 text-sm'>
                       <input
                         type='checkbox'
-                        checked={getAlertTypeEnabled('vrev')}
-                        onChange={(e) => updateAlertType('vrev', e.target.checked)}
+                        checked={getAlertTypeEnabled('pin')}
+                        onChange={(e) => updateAlertType('pin', e.target.checked)}
                         className='h-4 w-4'
                       />
-                      <Label path='qualification.alert_types.vrev' className='text-sm'>
-                        V-Reversal (VREV)
-                      </Label>
-                    </div>
-
-                    <div className='flex items-center gap-3 text-sm'>
-                      <input
-                        type='checkbox'
-                        checked={getAlertTypeEnabled('rclm')}
-                        onChange={(e) => updateAlertType('rclm', e.target.checked)}
-                        className='h-4 w-4'
-                      />
-                      <Label path='qualification.alert_types.rclm' className='text-sm'>
-                        Reclaim (RCLM)
+                      <Label path='qualification.alert_types.pin' className='text-sm'>
+                        Pinbar (PIN)
                       </Label>
                     </div>
                   </div>

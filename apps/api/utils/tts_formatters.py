@@ -18,6 +18,13 @@ _SOURCE_NAMES: dict[str, str] = {
     "BBREV_DIV_SPX": "SPX options divergence",
 }
 
+# TTS-only sources get a bespoke, minimal phrasing — no direction, no "trade
+# alert" prefix, no follow-up disqualification. Spoken verbatim.
+_TTS_ONLY_PHRASES: dict[str, str] = {
+    "VREV": "Potential V-reversal",
+    "RCLM": "Potential reclaim",
+}
+
 # Full colon-separated reasons are checked first, then base reason as fallback
 _SKIP_REASON_SPEECH: dict[str, str] = {
     "outside_allowed_window": "outside its allowed trading window",
@@ -58,6 +65,11 @@ def format_trade_alert_for_tts(
         price: Alert price or None
         message: Raw pipe-delimited message
     """
+    tts_only_phrase = _TTS_ONLY_PHRASES.get(source)
+    if tts_only_phrase is not None:
+        price_str = f" {int(price)}" if price is not None else ""
+        return f"{tts_only_phrase} at {ticker}{price_str}."
+
     name = _SOURCE_NAMES.get(source) or source
 
     # Build the sentence

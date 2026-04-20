@@ -250,12 +250,44 @@ class TestPowerMoveAlertRouting:
         assert row["direction"] == "bullish"
 
     @pytest.mark.asyncio
+    async def test_pin_alert_parsed_and_stored(self, db):
+        """PIN alert shares the power-move payload format and routes to trade_alerts."""
+        from services.alerts._parser import parse_trade_alert
+
+        payload = "PIN|444444|MNQ1!|bullish|1.20|0.25|0.05|n|25500.00|25520.00|25480.00|25515.00|0"
+        parsed = parse_trade_alert(payload)
+        assert parsed.get("source") == "PIN"
+        assert parsed.get("direction") == "bullish"
+
+        repo = AlertRepository(db)
+        alert_id, _ = await repo.store_trade_alert(
+            {
+                "ticker": parsed["ticker"],
+                "source": parsed["source"],
+                "direction": parsed["direction"],
+                "price": parsed["price"],
+                "message": payload,
+                "metadata": parsed.get("metadata"),
+                "alert_tvid": parsed.get("alert_tvid"),
+            },
+            "America/Los_Angeles",
+        )
+
+        row = await db.fetchrow(
+            "SELECT source, direction, price FROM trade_alerts WHERE id = $1",
+            alert_id,
+        )
+        assert row["source"] == "PIN"
+        assert row["direction"] == "bullish"
+        assert float(row["price"]) == 25515.00
+
+    @pytest.mark.asyncio
     async def test_all_power_sources_route_to_trade_alerts(self, db):
-        """All three new power-move sources route to trade_alerts and not to other tables."""
+        """All four power-move sources route to trade_alerts and not to other tables."""
         from services.alerts._parser import parse_trade_alert
 
         repo = AlertRepository(db)
-        sources = ("PWR", "VREV", "RCLM")
+        sources = ("PWR", "PIN", "VREV", "RCLM")
         # Each source's payload — only the prefix differs
         for src in sources:
             payload = (

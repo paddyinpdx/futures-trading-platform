@@ -4,9 +4,10 @@ power-move.pine integration.
 
 Covers:
 - constants.market.POWER_FAMILY membership and same_source_family() behavior
-- shared.alert_constants.TRADE_ALERT_SOURCES contains PWR/VREV/RCLM (and ORB removed)
-- services.data_availability.ALERT_TYPE_TO_SOURCES has pwr/vrev/rclm entries
-- routers.alerts_backfill.SOURCE_TO_TYPE routes PWR/VREV/RCLM to trade_alerts
+- shared.alert_constants.TRADE_ALERT_SOURCES contains PWR/PIN/VREV/RCLM (and ORB removed)
+- services.data_availability.ALERT_TYPE_TO_SOURCES has pwr/pin entries (vrev/rclm are TTS-only)
+- services.data_availability.TTS_ONLY_SOURCES = {VREV, RCLM}
+- routers.alerts_backfill.SOURCE_TO_TYPE routes PWR/PIN/VREV/RCLM to trade_alerts
 """
 
 import pytest
@@ -18,10 +19,11 @@ class TestPowerFamilyConstant:
     """POWER_FAMILY constant + same_source_family interactions."""
 
     def test_power_family_contains_pwr_only(self):
-        """Currently {PWR} — VREV/RCLM are alert-only, not trade-opening."""
+        """Currently {PWR} — PIN is an independent trade source; VREV/RCLM are TTS-only."""
         from constants.market import POWER_FAMILY
 
         assert "PWR" in POWER_FAMILY
+        assert "PIN" not in POWER_FAMILY
         assert "VREV" not in POWER_FAMILY
         assert "RCLM" not in POWER_FAMILY
         assert "ORB" not in POWER_FAMILY
@@ -60,12 +62,19 @@ class TestTradeAlertSources:
 
         assert "PWR" in TRADE_ALERT_SOURCES
 
+    def test_pin_is_trade_alert_source(self):
+        from shared.alert_constants import TRADE_ALERT_SOURCES
+
+        assert "PIN" in TRADE_ALERT_SOURCES
+
     def test_vrev_is_trade_alert_source(self):
+        """VREV is stored in trade_alerts for TTS/visibility but never opens trades."""
         from shared.alert_constants import TRADE_ALERT_SOURCES
 
         assert "VREV" in TRADE_ALERT_SOURCES
 
     def test_rclm_is_trade_alert_source(self):
+        """RCLM is stored in trade_alerts for TTS/visibility but never opens trades."""
         from shared.alert_constants import TRADE_ALERT_SOURCES
 
         assert "RCLM" in TRADE_ALERT_SOURCES
@@ -92,20 +101,49 @@ class TestAlertTypeToSourcesMapping:
 
         assert ALERT_TYPE_TO_SOURCES["pwr"] == ["PWR"]
 
-    def test_vrev_mapping(self):
+    def test_pin_mapping(self):
         from services.data_availability import ALERT_TYPE_TO_SOURCES
 
-        assert ALERT_TYPE_TO_SOURCES["vrev"] == ["VREV"]
+        assert ALERT_TYPE_TO_SOURCES["pin"] == ["PIN"]
 
-    def test_rclm_mapping(self):
+    def test_vrev_not_in_alert_type_mapping(self):
+        """VREV must not be a trade-opening alert type; it's TTS-only."""
         from services.data_availability import ALERT_TYPE_TO_SOURCES
 
-        assert ALERT_TYPE_TO_SOURCES["rclm"] == ["RCLM"]
+        assert "vrev" not in ALERT_TYPE_TO_SOURCES
+
+    def test_rclm_not_in_alert_type_mapping(self):
+        """RCLM must not be a trade-opening alert type; it's TTS-only."""
+        from services.data_availability import ALERT_TYPE_TO_SOURCES
+
+        assert "rclm" not in ALERT_TYPE_TO_SOURCES
 
     def test_orb_mapping_removed(self):
         from services.data_availability import ALERT_TYPE_TO_SOURCES
 
         assert "orb" not in ALERT_TYPE_TO_SOURCES
+
+
+class TestTtsOnlySources:
+    """services.data_availability.TTS_ONLY_SOURCES — VREV/RCLM never open trades."""
+
+    def test_tts_only_sources_contents(self):
+        from services.data_availability import TTS_ONLY_SOURCES
+
+        assert TTS_ONLY_SOURCES == frozenset({"VREV", "RCLM"})
+
+    def test_tts_only_sources_included_in_display_pairs(self):
+        """get_all_source_ticker_pairs must include VREV/RCLM so they're visible
+        on the Alerts page even though they're not configurable on the profile."""
+        from services.data_availability import get_all_source_ticker_pairs
+        from tests.unit.conftest import make_profile_settings
+
+        settings = make_profile_settings(ticker="MES")
+        pairs = get_all_source_ticker_pairs(settings)
+        assert ("VREV", "MES") in pairs
+        assert ("RCLM", "MES") in pairs
+        assert ("PIN", "MES") in pairs
+        assert ("PWR", "MES") in pairs
 
 
 class TestBackfillSourceToType:
@@ -120,6 +158,11 @@ class TestBackfillSourceToType:
         from routers.alerts_backfill import SOURCE_TO_TYPE
 
         assert SOURCE_TO_TYPE["PWR"] == "trade_alerts"
+
+    def test_pin_routes_to_trade_alerts(self):
+        from routers.alerts_backfill import SOURCE_TO_TYPE
+
+        assert SOURCE_TO_TYPE["PIN"] == "trade_alerts"
 
     def test_vrev_routes_to_trade_alerts(self):
         from routers.alerts_backfill import SOURCE_TO_TYPE

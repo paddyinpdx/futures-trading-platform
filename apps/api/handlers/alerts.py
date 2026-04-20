@@ -259,6 +259,7 @@ async def handle_trade_alert(
 
         elif source.upper() in (
             "PWR",
+            "PIN",
             "VREV",
             "RCLM",
             "REV",

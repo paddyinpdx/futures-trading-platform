@@ -18,6 +18,10 @@ export const ALERT_TYPE_MAP: Record<string, AlertTypeInfo> = {
   BBREV_C60: { textColor: 'text-amber-500', icon: '🪃', label: 'BBREV_CROSS' },
   BBREV_CROSS_SPX: { textColor: 'text-cyan-500', icon: '⚡', label: 'BBREV_CROSS_SPX' },
   BBREV_DIV_SPX: { textColor: 'text-teal-500', icon: '↗️', label: 'BBREV_DIV_SPX' },
+  PWR: { textColor: 'text-emerald-500', icon: '💥', label: 'PWR' },
+  PIN: { textColor: 'text-yellow-500', icon: '📍', label: 'PIN' },
+  VREV: { textColor: 'text-sky-500', icon: '🔁', label: 'VREV' },
+  RCLM: { textColor: 'text-indigo-500', icon: '🔄', label: 'RCLM' },
 }
 
 const FALLBACK: AlertTypeInfo = { textColor: 'text-slate-400', icon: '📢', label: '' }

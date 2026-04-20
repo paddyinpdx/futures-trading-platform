@@ -194,7 +194,12 @@ class TestAlertTypesSettings:
 
 
 class TestPowerAlertTypeDefaults:
-    """PWR / VREV / RCLM alert types from the power-move.pine integration."""
+    """PWR / PIN alert types from the power-move.pine integration.
+
+    VREV and RCLM are intentionally NOT on the profile — they're TTS/visibility
+    only (see TTS_ONLY_SOURCES). Tests here confirm the schema rejects them
+    and that stored JSONB with vrev/rclm keys drops them silently.
+    """
 
     def test_pwr_default_disabled(self):
         """PWR defaults disabled — opt-in trade-alert path."""
@@ -202,17 +207,11 @@ class TestPowerAlertTypeDefaults:
         assert s.pwr.enabled is False
         assert isinstance(s.pwr, AlertTypeConfig)
 
-    def test_vrev_default_disabled(self):
-        """VREV defaults disabled (alert/TTS only when explicitly enabled)."""
+    def test_pin_default_disabled(self):
+        """PIN defaults disabled — opt-in trade-alert path."""
         s = AlertTypesSettings()
-        assert s.vrev.enabled is False
-        assert isinstance(s.vrev, AlertTypeConfig)
-
-    def test_rclm_default_disabled(self):
-        """RCLM defaults disabled (alert/TTS only when explicitly enabled)."""
-        s = AlertTypesSettings()
-        assert s.rclm.enabled is False
-        assert isinstance(s.rclm, AlertTypeConfig)
+        assert s.pin.enabled is False
+        assert isinstance(s.pin, AlertTypeConfig)
 
     def test_pwr_only_profile_validates(self):
         """A profile with ONLY pwr enabled satisfies at_least_one_enabled."""
@@ -223,21 +222,38 @@ class TestPowerAlertTypeDefaults:
         assert s.pwr.enabled is True
         assert s.rev.enabled is False
 
-    def test_vrev_only_profile_validates(self):
-        """A profile with ONLY vrev enabled satisfies at_least_one_enabled."""
+    def test_pin_only_profile_validates(self):
+        """A profile with ONLY pin enabled satisfies at_least_one_enabled."""
         s = AlertTypesSettings(
             rev={"enabled": False},
-            vrev={"enabled": True},
+            pin={"enabled": True},
         )
-        assert s.vrev.enabled is True
+        assert s.pin.enabled is True
 
-    def test_rclm_only_profile_validates(self):
-        """A profile with ONLY rclm enabled satisfies at_least_one_enabled."""
-        s = AlertTypesSettings(
-            rev={"enabled": False},
-            rclm={"enabled": True},
-        )
-        assert s.rclm.enabled is True
+    def test_vrev_key_silently_dropped(self):
+        """vrev is not a configurable alert type. strip_removed_alert_types drops it
+        so legacy JSONB loads cleanly, but the resulting model exposes no vrev field."""
+        s = AlertTypesSettings.model_validate({"vrev": {"enabled": True}})
+        assert not hasattr(s, "vrev")
+
+    def test_rclm_key_silently_dropped(self):
+        """rclm is not a configurable alert type. strip_removed_alert_types drops it
+        so legacy JSONB loads cleanly, but the resulting model exposes no rclm field."""
+        s = AlertTypesSettings.model_validate({"rclm": {"enabled": True}})
+        assert not hasattr(s, "rclm")
+
+    def test_stored_vrev_rclm_keys_silently_dropped(self):
+        """Legacy JSONB with vrev/rclm keys loads cleanly (strip_removed_alert_types)."""
+        raw = {
+            "rev": {"enabled": True},
+            "vrev": {"enabled": True},
+            "rclm": {"enabled": False},
+        }
+        s = AlertTypesSettings.model_validate(raw)
+        assert s.rev.enabled is True
+        # vrev/rclm are stripped before validation; the resulting model has no such attrs
+        assert not hasattr(s, "vrev")
+        assert not hasattr(s, "rclm")
 
     def test_no_alert_types_enabled_raises(self):
         """All-disabled raises (validator enforces at-least-one-enabled)."""
@@ -247,8 +263,7 @@ class TestPowerAlertTypeDefaults:
             AlertTypesSettings(
                 rev={"enabled": False},
                 pwr={"enabled": False},
-                vrev={"enabled": False},
-                rclm={"enabled": False},
+                pin={"enabled": False},
             )
 
     def test_pwr_accepts_dict(self):

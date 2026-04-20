@@ -71,7 +71,11 @@ from schemas.trading_profiles import (
     ProfileSettings,
 )
 from utils.indicators import ConvictionFadingDetail
-from services.data_availability import ALERT_TYPE_TO_SOURCES, _build_usable_alert_pairs
+from services.data_availability import (
+    ALERT_TYPE_TO_SOURCES,
+    TTS_ONLY_SOURCES,
+    _build_usable_alert_pairs,
+)
 from services.profile_config import ProfileValidationError
 from utils.logger import log_debug, log_info, log_error, log_warning
 
@@ -282,11 +286,31 @@ class AlertQualifierSubscriber:
                 "trade_alert_qualification_id": None,
             }
 
-        settings: Optional[ProfileSettings] = None
-        effective_backtest_run_id: Optional[UUID] = (
-            None  # UUID of backtest run for qualification storage
-        )
+        effective_backtest_run_id: Optional[UUID] = None
+        if event.backtest_run_id:
+            effective_backtest_run_id = (
+                UUID(event.backtest_run_id)
+                if isinstance(event.backtest_run_id, str)
+                else event.backtest_run_id
+            )
 
+        # VREV/RCLM are stored for TTS only — record skip and stop before any
+        # profile lookup or gate runs.
+        if event.source in TTS_ONLY_SOURCES:
+            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+            await AlertRepository(db_pool).store_early_disqualification(
+                alert_id, "tts_only", effective_backtest_run_id
+            )
+            _record_outcome("skip", "tts_only")
+            log_debug(f"TTS-only alert stored: {event.source} {event.direction} at {event.price}")
+            return {
+                "action": "skip",
+                "reason": "tts_only",
+                "qualification_tags": [],
+                "trade_alert_qualification_id": None,
+            }
+
+        settings: Optional[ProfileSettings] = None
         profile_config_service = self.get_profile_config_service()
         if not profile_config_service:
             log_warning("AlertQualifierSubscriber: No profile config service available")
@@ -296,13 +320,6 @@ class AlertQualifierSubscriber:
                 "qualification_tags": [],
                 "trade_alert_qualification_id": None,
             }
-
-        if event.backtest_run_id:
-            effective_backtest_run_id = (
-                UUID(event.backtest_run_id)
-                if isinstance(event.backtest_run_id, str)
-                else event.backtest_run_id
-            )
 
         # Single path: ProfileConfigService handles both live (DB lookup)
         # and backtest (override set by backtest_service) transparently.
@@ -1488,6 +1505,13 @@ class TradeOpeningSubscriber:
         """
         ticker = event.ticker
         alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
+
+        # Defense-in-depth: qualifier should have short-circuited TTS-only sources.
+        if event.source in TTS_ONLY_SOURCES:
+            log_warning(
+                f"TradeOpeningSubscriber received TTS-only source {event.source}; refusing to open."
+            )
+            return {"action": "skip", "reason": "tts_only", "trade": None}
 
         # SPX 0DTE alerts: qualified but no auto-trade (manual execution)
         if event.source in _SPX_0DTE_SOURCES:

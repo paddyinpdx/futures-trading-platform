@@ -789,8 +789,8 @@ def parse_trade_alert(message: str) -> ParsedTradeAlertDict:
                     pass
                 return result  # Fully parsed
 
-            elif result["source"] in ("PWR", "VREV", "RCLM") and len(p) >= 11:
-                # power-move.pine v0.21+ payload (after TVID extraction):
+            elif result["source"] in ("PWR", "PIN", "VREV", "RCLM") and len(p) >= 11:
+                # power-move.pine payload (after TVID extraction):
                 # TICKER|DIR|RM|BM|TR|DISP|O|H|L|C|VREV_GAP
                 # Price = signal candle close (reference price for downstream trade opening).
                 result["direction"] = p[1].lower()

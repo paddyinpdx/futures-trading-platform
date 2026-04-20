@@ -677,10 +677,15 @@ ALERT_TYPE_TO_SOURCES = {
     "mac": ["MAC"],
     "fvgrev": ["FVGREV"],
     "bbrev": ["BBREV_CROSS"],
-    "pwr": ["PWR"],  # power-move.pine standard path (trade-alert)
-    "vrev": ["VREV"],  # power-move.pine V-reversal path (alert-only, not opened by default)
-    "rclm": ["RCLM"],  # power-move.pine reclaim path (alert-only, not opened by default)
+    "pwr": ["PWR"],  # power-move.pine PWR path
+    "pin": ["PIN"],  # power-move.pine pinbar+confirm path
 }
+
+# Sources stored in trade_alerts for TTS + Alerts-page visibility only.
+# These NEVER open trades — no profile toggle exists and the qualifier
+# short-circuits them with action="tts_only". Any code that treats these
+# as trade-opening sources is a bug.
+TTS_ONLY_SOURCES: frozenset[str] = frozenset({"VREV", "RCLM"})
 
 # Progress callback type: (message: str, percent_complete: int) -> None
 ProgressCallback = Callable[[str, int], None]
@@ -1274,13 +1279,16 @@ def get_all_source_ticker_pairs(
     """Get (source, ticker) pairs for ALL known alert types, regardless of enabled status.
 
     Used by the alerts display endpoint to show all alerts for the profile's ticker,
-    including disabled sources (which appear with a trade_skip_reason).
+    including disabled sources (which appear with a trade_skip_reason) and TTS-only
+    sources (VREV/RCLM).
     """
     ticker = profile_settings.position.ticker
     pairs: set[tuple[str, str]] = set()
     for source_codes in ALERT_TYPE_TO_SOURCES.values():
         for source_code in source_codes:
             pairs.add((source_code, ticker))
+    for source_code in TTS_ONLY_SOURCES:
+        pairs.add((source_code, ticker))
     return pairs
 
 

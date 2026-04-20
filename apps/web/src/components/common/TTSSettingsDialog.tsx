@@ -102,6 +102,12 @@ export function TTSSettingsDialog({ open, onOpenChange }: TTSSettingsDialogProps
                 onToggle={handleToggle}
               />
               <ToggleRow
+                label='PIN alerts'
+                settingKey='tts_trade_alerts_pin'
+                prefs={prefs}
+                onToggle={handleToggle}
+              />
+              <ToggleRow
                 label='VREV alerts'
                 settingKey='tts_trade_alerts_vrev'
                 prefs={prefs}
