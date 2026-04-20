@@ -600,6 +600,8 @@ export function AlertCard({ alert }: AlertCardProps) {
             Pending Limit
           </button>
         )
+        : alert.trade_skip_reason === 'tts_only'
+        ? null
         : alert.trade_skip_reason
         ? (() => {
           const reasonDisplay = getSkipReasonDisplay(alert.trade_skip_reason)

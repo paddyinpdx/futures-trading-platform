@@ -6,7 +6,7 @@ Covers:
 - constants.market.POWER_FAMILY membership and same_source_family() behavior
 - shared.alert_constants.TRADE_ALERT_SOURCES contains PWR/PIN/VREV/RCLM (and ORB removed)
 - services.data_availability.ALERT_TYPE_TO_SOURCES has pwr/pin entries (vrev/rclm are TTS-only)
-- services.data_availability.TTS_ONLY_SOURCES = {VREV, RCLM}
+- services.data_availability.TTS_ONLY_SOURCES = {VREV, RCLM, BBREV_CROSS_SPX, BBREV_DIV_SPX}
 - routers.alerts_backfill.SOURCE_TO_TYPE routes PWR/PIN/VREV/RCLM to trade_alerts
 """
 
@@ -125,12 +125,12 @@ class TestAlertTypeToSourcesMapping:
 
 
 class TestTtsOnlySources:
-    """services.data_availability.TTS_ONLY_SOURCES — VREV/RCLM never open trades."""
+    """services.data_availability.TTS_ONLY_SOURCES — never open trades."""
 
     def test_tts_only_sources_contents(self):
         from services.data_availability import TTS_ONLY_SOURCES
 
-        assert TTS_ONLY_SOURCES == frozenset({"VREV", "RCLM"})
+        assert TTS_ONLY_SOURCES == frozenset({"VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"})
 
     def test_tts_only_sources_included_in_display_pairs(self):
         """get_all_source_ticker_pairs must include VREV/RCLM so they're visible

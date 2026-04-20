@@ -823,13 +823,13 @@ class TestBBREVCrossTTS:
 class TestSPXSourceRenames:
     """SPX 0DTE sources correctly renamed to BBREV_CROSS_SPX / BBREV_DIV_SPX."""
 
-    def test_spx_0dte_sources_set(self):
-        from subscribers.alert_subscriber import _SPX_0DTE_SOURCES
+    def test_spx_sources_are_tts_only(self):
+        """SPX 0DTE sources are TTS/push-notification only; they never open trades."""
+        from services.data_availability import TTS_ONLY_SOURCES
 
-        assert "BBREV_CROSS_SPX" in _SPX_0DTE_SOURCES
-        assert "BBREV_DIV_SPX" in _SPX_0DTE_SOURCES
-        assert "BBREV_CROSS" not in _SPX_0DTE_SOURCES
-        assert "BBREV_DIV" not in _SPX_0DTE_SOURCES
+        assert "BBREV_CROSS_SPX" in TTS_ONLY_SOURCES
+        assert "BBREV_DIV_SPX" in TTS_ONLY_SOURCES
+        assert "BBREV_CROSS" not in TTS_ONLY_SOURCES
 
     def test_spx_tts_formatters(self):
         from utils.tts_formatters import format_trade_alert_for_tts

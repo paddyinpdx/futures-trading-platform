@@ -86,9 +86,6 @@ _SOURCE_TO_ALERT_TYPE: dict[str, str] = {
     for source in sources
 }
 
-# SPX 0DTE alert sources — qualify as "trade" but skip auto-execution
-_SPX_0DTE_SOURCES = frozenset({"BBREV_CROSS_SPX", "BBREV_DIV_SPX"})
-
 
 def _get_alert_type_key(source: str) -> str | None:
     """Map a source code to its alert type config key, handling BBREV variants."""
@@ -344,32 +341,6 @@ class AlertQualifierSubscriber:
             }
 
         alert_repo = AlertRepository(db_pool)
-
-        # =======================================================================
-        # SPX 0DTE ALERTS (BBREV_CROSS / BBREV_DIV)
-        # First-class trade alerts for manual SPX options execution.
-        # Qualify with action="trade" (shows "Trade" badge) but TradeOpeningSubscriber
-        # skips auto-execution for these sources.
-        # =======================================================================
-        if event.source in _SPX_0DTE_SOURCES:
-            alert_id = UUID(event.alert_id) if isinstance(event.alert_id, str) else event.alert_id
-            from services.trading._qualification import TradeAlertQualificationResult
-
-            spx_result = TradeAlertQualificationResult(
-                action="trade",
-                tags=["spx_0dte_manual"],
-            )
-            qual_id = await alert_repo.store_qualification(
-                alert_id, spx_result, backtest_run_id=effective_backtest_run_id
-            )
-            await self._publish_qualified(event, ["spx_0dte_manual"], spx_result, qual_id)
-            _record_outcome("trade")
-            log_info(f"SPX 0DTE alert qualified: {event.source} {event.direction} at {event.price}")
-            return {
-                "action": "qualified",
-                "qualification_tags": ["spx_0dte_manual"],
-                "trade_alert_qualification_id": str(qual_id) if qual_id else None,
-            }
 
         # =======================================================================
         # (SOURCE, TICKER) VALIDATION
@@ -1512,10 +1483,6 @@ class TradeOpeningSubscriber:
                 f"TradeOpeningSubscriber received TTS-only source {event.source}; refusing to open."
             )
             return {"action": "skip", "reason": "tts_only", "trade": None}
-
-        # SPX 0DTE alerts: qualified but no auto-trade (manual execution)
-        if event.source in _SPX_0DTE_SOURCES:
-            return {"action": "spx_0dte_manual", "trade": None}
 
         effective_backtest_run_id = event.backtest_run_id or backtest_run_id
         effective_time_context = event.time_context or time_context

@@ -20,12 +20,12 @@ from events.types import TradeAlertQualifiedEvent, TradeAlertStoredEvent
 
 
 class TestTtsOnlySourcesConstant:
-    """VREV and RCLM are in TTS_ONLY_SOURCES and NOT in ALERT_TYPE_TO_SOURCES."""
+    """VREV, RCLM, and SPX 0DTE sources are TTS-only — stored but never open trades."""
 
     def test_tts_only_contents(self):
         from services.data_availability import TTS_ONLY_SOURCES
 
-        assert TTS_ONLY_SOURCES == frozenset({"VREV", "RCLM"})
+        assert TTS_ONLY_SOURCES == frozenset({"VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"})
 
     def test_vrev_not_in_alert_type_mapping(self):
         from services.data_availability import ALERT_TYPE_TO_SOURCES
@@ -38,6 +38,14 @@ class TestTtsOnlySourcesConstant:
 
         known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
         assert "RCLM" not in known_sources
+
+    def test_spx_sources_not_in_alert_type_mapping(self):
+        """SPX sources are TTS-only, not trade-opening."""
+        from services.data_availability import ALERT_TYPE_TO_SOURCES
+
+        known_sources = {s for codes in ALERT_TYPE_TO_SOURCES.values() for s in codes}
+        assert "BBREV_CROSS_SPX" not in known_sources
+        assert "BBREV_DIV_SPX" not in known_sources
 
 
 class TestTradeOpeningGuard:
@@ -53,7 +61,7 @@ class TestTradeOpeningGuard:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["VREV", "RCLM"])
+    @pytest.mark.parametrize("source", ["VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
     async def test_no_trade_opened(self, source):
         from subscribers.alert_subscriber import TradeOpeningSubscriber
 
@@ -97,7 +105,7 @@ class TestQualifierShortCircuit:
     """
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["VREV", "RCLM"])
+    @pytest.mark.parametrize("source", ["VREV", "RCLM", "BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
     async def test_tts_only_short_circuits_with_qualification_row(self, source, db):
         from subscribers.alert_subscriber import AlertQualifierSubscriber
         from tests.unit.conftest import make_profile_settings

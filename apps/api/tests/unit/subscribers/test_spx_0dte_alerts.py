@@ -57,72 +57,15 @@ def _make_qualified_event(
     )
 
 
-class TestSPXAlertQualification:
-    """BBREV_CROSS_SPX and BBREV_DIV_SPX qualify with action='trade' without going through gates."""
-
-    @pytest.fixture
-    def mock_deps(self):
-        """Create mocked dependencies for AlertQualifierSubscriber."""
-        db_pool = AsyncMock()
-        get_db_pool = MagicMock(return_value=db_pool)
-        pcs = MagicMock()
-        pcs.get_profile_settings = AsyncMock(return_value=MagicMock())
-        pcs.system_config = MagicMock()
-        get_pcs = MagicMock(return_value=pcs)
-        get_engine = MagicMock(return_value=MagicMock())
-        return get_db_pool, get_pcs, get_engine
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("source", ["BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
-    async def test_spx_alert_qualifies_as_trade(self, source, db):
-        """SPX 0DTE alerts should qualify with action='trade' and tag 'spx_0dte_manual'."""
-        from repositories.alerts import AlertRepository
-
-        repo = AlertRepository(db)
-
-        # Insert the alert
-        alert_id = uuid4()
-        await db.execute(
-            """INSERT INTO trade_alerts (id, ticker, source, direction, price, tv_alert_message)
-               VALUES ($1, $2, $3, $4, $5, $6)""",
-            alert_id,
-            "SPX",
-            source,
-            "bullish",
-            Decimal("6500.00"),
-            f"{source}|SPX|bullish|BB %B crossover|6500",
-        )
-
-        # Store qualification (simulating what the subscriber does)
-        from services.trading._qualification import TradeAlertQualificationResult
-
-        result = TradeAlertQualificationResult(
-            action="trade",
-            tags=["spx_0dte_manual"],
-        )
-        qual_id = await repo.store_qualification(alert_id, result)
-        assert qual_id is not None
-
-        # Verify stored qualification
-        row = await db.fetchrow(
-            "SELECT qualification_details FROM trade_alert_qualifications WHERE id = $1",
-            qual_id,
-        )
-        assert row is not None
-        import json
-
-        details = (
-            json.loads(row["qualification_details"])
-            if isinstance(row["qualification_details"], str)
-            else row["qualification_details"]
-        )
-        assert details["action"] == "trade"
-        assert "spx_0dte_manual" in details["tags"]
+class TestSPXAlertStorage:
+    """BBREV_CROSS_SPX and BBREV_DIV_SPX land in trade_alerts correctly. They're
+    TTS-only (see TTS_ONLY_SOURCES) so the AlertQualifierSubscriber short-circuits
+    them with trade_skip_reason='tts_only'; they never open trades."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("source", ["BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
     @pytest.mark.parametrize("direction", ["bullish", "bearish"])
-    async def test_spx_alert_stored_and_qualified(self, source, direction, db):
+    async def test_spx_alert_stored(self, source, direction, db):
         """SPX alerts store in trade_alerts with correct source and direction."""
         alert_id = uuid4()
         await db.execute(
@@ -146,7 +89,7 @@ class TestSPXAlertQualification:
 
 
 class TestTradeOpeningSkip:
-    """TradeOpeningSubscriber skips auto-execution for SPX 0DTE sources."""
+    """TradeOpeningSubscriber's TTS-only guard (defense-in-depth) refuses SPX sources."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("source", ["BBREV_CROSS_SPX", "BBREV_DIV_SPX"])
@@ -164,7 +107,8 @@ class TestTradeOpeningSkip:
         event = _make_qualified_event(source=source)
         result = await subscriber.handle(event)
 
-        assert result["action"] == "spx_0dte_manual"
+        assert result["action"] == "skip"
+        assert result["reason"] == "tts_only"
         assert result["trade"] is None
         mock_engine.open_trade_from_qualified_alert.assert_not_called()
 
@@ -199,9 +143,10 @@ class TestTradeOpeningSkip:
             trade_id=None,
         )
         # This will try to open a trade (and may error on missing deps),
-        # but the key assertion is that it does NOT return early with "spx_0dte_manual"
+        # but the key assertion is that it does NOT short-circuit as "tts_only"
         try:
-            await subscriber.handle(event)
+            result = await subscriber.handle(event)
+            assert result.get("reason") != "tts_only"
         except Exception:
             pass  # Expected — missing real trading engine deps
 
