@@ -74,6 +74,13 @@ class TradeMonitoringService:
 
         self._ema_cache: dict[object, tuple[float | list[float], datetime]] = {}
 
+        # Previous price per ticker, updated at the end of each check_exits.
+        # Used by evaluate_trade → check_stop_loss to distinguish a clean
+        # stop cross (fill at stop_price) from a stop already past the
+        # market (fill at current_price). Without this, 5-sec BT downsampling
+        # of fast moves produces phantom slippage of tens of points.
+        self._prev_price_by_ticker: dict[str, float] = {}
+
         self.market_close = self._parse_time(system_config.market_close)
         close_parts = system_config.market_close.split(":")
         close_hour = int(close_parts[0])
@@ -240,6 +247,8 @@ class TradeMonitoringService:
 
         from constants.market import is_bbrev_source
 
+        prev_price = self._prev_price_by_ticker.get(ticker)
+
         for trade in open_trades:
             # Pure evaluation — all decision logic, no side effects
             evaluation = evaluate_trade(
@@ -248,6 +257,7 @@ class TradeMonitoringService:
                 current_time=current_timestamp,
                 is_eod_close_time=is_eod_close_time,
                 is_friday_close=is_friday_close,
+                prev_price=prev_price,
             )
 
             # Apply evaluation results
@@ -308,6 +318,8 @@ class TradeMonitoringService:
                     f"{len(partial_margin_exits)} trades to meet overnight limit "
                     f"{max_open_contracts_overnight}"
                 )
+
+        self._prev_price_by_ticker[ticker] = current_price
 
         return result
 

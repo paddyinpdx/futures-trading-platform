@@ -52,6 +52,7 @@ def check_stop_loss(
     stop_price: Optional[float],
     current_price: float,
     direction: str,
+    prev_price: Optional[float] = None,
 ) -> StopTargetResult:
     """
     Check if stop loss is hit.
@@ -60,17 +61,28 @@ def check_stop_loss(
         stop_price: Absolute stop loss price (resolved at trade creation or manual edit)
         current_price: Current price
         direction: "long"/"bullish" or "short"/"bearish"
+        prev_price: Price at the previous check. Used to distinguish a clean
+            cross (prev on correct side, current past) from a stop that was
+            moved behind a market already past it. When None, falls back to
+            pessimistic current_price fill.
 
     Returns:
-        StopTargetResult with triggered=True and exit_price set to the worse of
-        stop_price and current_price, otherwise triggered=False.
+        StopTargetResult with triggered set and exit_price reflecting the most
+        realistic fill:
+          - Clean cross: exit at stop_price (resting stop order fills near the level)
+          - Already past (or unknown): exit at current_price (stop effectively
+            moved behind market; backtest books adverse fill)
 
     Note:
-        exit_price uses min/max against current_price so that when a stop is
-        moved to the wrong side of the market (e.g. stale_trade_be moving the
-        stop to entry when price is already adverse), the backtest books the
-        adverse fill instead of a phantom fill at stop_price. Live IBKR treats
-        such a stop as an immediate marketable exit.
+        Why the prev_price branch exists: a resting IBKR stop order fills at
+        ~stop_price the instant price touches it. Under 5-sec backtest
+        downsampling, the sample where the cross is first observed can be many
+        points past the stop, producing phantom slippage that doesn't exist in
+        live trading. prev_price lets us detect the clean-cross case and price
+        the fill realistically. The already-past branch is still needed for
+        legitimately-placed stops behind the market (e.g. stale_trade_be
+        moving the stop to entry when price is already adverse) — those
+        immediately fill at the prevailing price.
     """
     if stop_price is None:
         return StopTargetResult(triggered=False)
@@ -78,15 +90,19 @@ def check_stop_loss(
     is_long = direction in ("long", "bullish")
 
     if is_long:
-        if current_price <= stop_price:
-            log_debug(f"Stop loss hit: price {current_price} <= stop {stop_price}")
-            return StopTargetResult(triggered=True, exit_price=min(stop_price, current_price))
+        if current_price > stop_price:
+            return StopTargetResult(triggered=False)
+        log_debug(f"Stop loss hit: price {current_price} <= stop {stop_price}")
+        clean_cross = prev_price is not None and prev_price > stop_price
+        fill = stop_price if clean_cross else min(stop_price, current_price)
+        return StopTargetResult(triggered=True, exit_price=fill)
     else:
-        if current_price >= stop_price:
-            log_debug(f"Stop loss hit: price {current_price} >= stop {stop_price}")
-            return StopTargetResult(triggered=True, exit_price=max(stop_price, current_price))
-
-    return StopTargetResult(triggered=False)
+        if current_price < stop_price:
+            return StopTargetResult(triggered=False)
+        log_debug(f"Stop loss hit: price {current_price} >= stop {stop_price}")
+        clean_cross = prev_price is not None and prev_price < stop_price
+        fill = stop_price if clean_cross else max(stop_price, current_price)
+        return StopTargetResult(triggered=True, exit_price=fill)
 
 
 def check_take_profit(

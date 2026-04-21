@@ -1175,6 +1175,90 @@ class TestCheckAndApplyExits:
         assert result[0] == closed_trade
         service.close_trade.assert_called_once()
 
+    @pytest.mark.asyncio
+    async def test_bt_stop_slip_logged_when_sample_price_differs(
+        self, mock_db_pool, mock_system_config, mock_repos, sample_exit_result
+    ):
+        """BT STOP SLIP is logged when fill-realism adjustment was applied.
+
+        Reproduces trade 77d6b8ed scenario: sample price 26738.25, resolved
+        fill 26668.25 via clean-cross detection. Slip line: -70 pts.
+        """
+        from context import TimeContext
+        from services.trading._exit_orchestration import TradeExitDecision
+        from services.trading.trade_service import TradeService
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service.repos = mock_repos
+        service.trade_repo = mock_repos.trades
+        service._trade_logger = MagicMock()
+        service._trade_logger.log = AsyncMock()
+
+        trade_id = uuid4()
+        exit_decision = TradeExitDecision(
+            trade_id=trade_id,
+            trade={"id": trade_id, "ticker": "MNQ"},
+            reason="stop_loss",
+            exit_underlying=Decimal("26668.25"),
+            sample_price=26738.25,
+        )
+        sample_exit_result.exits = [exit_decision]
+        service.check_exits = AsyncMock(return_value=sample_exit_result)
+        service.close_trade = AsyncMock(return_value={"id": trade_id, "status": "closed"})
+
+        time_context = TimeContext(ticker="MNQ", current_time=datetime(2026, 4, 21, 13, 9, 49))
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_get_bus:
+            mock_get_bus.return_value = AsyncMock()
+            await service.check_and_apply_exits(
+                ticker="MNQ", current_price=26738.25, time_context=time_context
+            )
+
+        service._trade_logger.log.assert_called_once()
+        args, _ = service._trade_logger.log.call_args
+        # args: (trade_id, message, context_time)
+        assert args[0] == trade_id
+        assert "BT STOP SLIP" in args[1]
+        assert "26738.25" in args[1]
+        assert "26668.25" in args[1]
+        # slip = sample - fill; positive means fill was better than raw sample
+        assert "+70.00" in args[1]
+
+    @pytest.mark.asyncio
+    async def test_bt_stop_slip_not_logged_in_live_mode(
+        self, mock_db_pool, mock_system_config, mock_repos, sample_exit_result
+    ):
+        """BT STOP SLIP should not fire in live mode (no time_context).
+
+        Live exits get reconciled from IBKR fills, so the realism log is BT-only.
+        """
+        from services.trading._exit_orchestration import TradeExitDecision
+        from services.trading.trade_service import TradeService
+
+        service = TradeService(mock_db_pool, mock_system_config)
+        service.repos = mock_repos
+        service.trade_repo = mock_repos.trades
+        service._trade_logger = MagicMock()
+        service._trade_logger.log = AsyncMock()
+
+        trade_id = uuid4()
+        exit_decision = TradeExitDecision(
+            trade_id=trade_id,
+            trade={"id": trade_id, "ticker": "MNQ"},
+            reason="stop_loss",
+            exit_underlying=Decimal("26668.25"),
+            sample_price=26738.25,
+        )
+        sample_exit_result.exits = [exit_decision]
+        service.check_exits = AsyncMock(return_value=sample_exit_result)
+        service.close_trade = AsyncMock(return_value={"id": trade_id, "status": "closed"})
+
+        with patch("services.trading.trade_service.get_event_bus") as mock_get_bus:
+            mock_get_bus.return_value = AsyncMock()
+            await service.check_and_apply_exits(ticker="MNQ", current_price=26738.25)
+
+        service._trade_logger.log.assert_not_called()
+
 
 # =============================================================================
 # Test: Cross-Ticker Trade Scenarios

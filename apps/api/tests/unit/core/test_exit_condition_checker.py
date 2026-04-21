@@ -150,6 +150,124 @@ class TestCheckStopLossNone:
         assert result.triggered is False
 
 
+class TestCheckStopLossCleanCross:
+    """Stop fill-realism adjustment using prev_price (backtest downsampling fix).
+
+    When prev_price was on the correct side of the stop and current crosses past,
+    the resting-stop order would have filled near stop_price. Without the prev
+    sample we fall back to the pessimistic current_price fill.
+    """
+
+    def test_short_clean_cross_fills_at_stop(self):
+        """Short: prev below stop, current gapped past stop → fill at stop_price.
+
+        Reproduces the production scenario (trade 77d6b8ed): 5-sec sample
+        showed price gap from 26636 to 26738 past a 26668 stop; real IBKR
+        fill would be ~26668, not 26738.
+        """
+        result = check_stop_loss(
+            stop_price=26668.25,
+            current_price=26738.25,
+            direction="short",
+            prev_price=26636.25,
+        )
+        assert result.triggered is True
+        assert result.exit_price == 26668.25
+
+    def test_short_already_past_stop_fills_at_current(self):
+        """Short: prev already above stop → stop was behind market, fill at current.
+
+        Covers the stale_trade_be case where the stop is moved to entry while
+        price is already adverse.
+        """
+        result = check_stop_loss(
+            stop_price=26608.0,
+            current_price=26620.0,
+            direction="short",
+            prev_price=26615.0,
+        )
+        assert result.triggered is True
+        assert result.exit_price == 26620.0
+
+    def test_long_clean_cross_fills_at_stop(self):
+        """Long: prev above stop, current gapped below → fill at stop_price."""
+        result = check_stop_loss(
+            stop_price=6000.0,
+            current_price=5940.0,
+            direction="long",
+            prev_price=6005.0,
+        )
+        assert result.triggered is True
+        assert result.exit_price == 6000.0
+
+    def test_long_already_past_stop_fills_at_current(self):
+        """Long: prev already below stop → stop was behind market, fill at current."""
+        result = check_stop_loss(
+            stop_price=5990.0,
+            current_price=5985.0,
+            direction="long",
+            prev_price=5988.0,
+        )
+        assert result.triggered is True
+        assert result.exit_price == 5985.0
+
+    def test_short_prev_exactly_at_stop_fills_at_current(self):
+        """Short: prev == stop counts as already-triggered (strict < test).
+
+        A prev tick at exactly stop_price means the stop already triggered
+        but was missed; current is a later sample. Book the adverse fill.
+        """
+        result = check_stop_loss(
+            stop_price=6010.0,
+            current_price=6020.0,
+            direction="short",
+            prev_price=6010.0,
+        )
+        assert result.triggered is True
+        assert result.exit_price == 6020.0
+
+    def test_long_prev_exactly_at_stop_fills_at_current(self):
+        """Long: prev == stop counts as already-triggered."""
+        result = check_stop_loss(
+            stop_price=5990.0,
+            current_price=5980.0,
+            direction="long",
+            prev_price=5990.0,
+        )
+        assert result.triggered is True
+        assert result.exit_price == 5980.0
+
+    def test_no_prev_price_preserves_old_behavior_short(self):
+        """prev_price=None falls back to pessimistic max(stop, current) for shorts."""
+        result = check_stop_loss(
+            stop_price=6010.0,
+            current_price=6050.0,
+            direction="short",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 6050.0
+
+    def test_no_prev_price_preserves_old_behavior_long(self):
+        """prev_price=None falls back to pessimistic min(stop, current) for longs."""
+        result = check_stop_loss(
+            stop_price=5990.0,
+            current_price=5950.0,
+            direction="long",
+        )
+        assert result.triggered is True
+        assert result.exit_price == 5950.0
+
+    def test_clean_cross_not_triggered_when_still_on_correct_side(self):
+        """Short: prev below stop, current still below stop → not triggered."""
+        result = check_stop_loss(
+            stop_price=6010.0,
+            current_price=6005.0,
+            direction="short",
+            prev_price=6000.0,
+        )
+        assert result.triggered is False
+
+
 # =============================================================================
 # Tests for check_take_profit with float-based points
 # =============================================================================

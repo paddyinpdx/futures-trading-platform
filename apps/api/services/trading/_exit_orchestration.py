@@ -45,6 +45,11 @@ class TradeExitDecision:
     trade: TradeRow
     reason: str
     exit_underlying: Decimal
+    # Sampled price at the tick the exit was decided. When it differs from
+    # exit_underlying, a fill-realism adjustment was applied (currently only
+    # stop_loss clean-cross detection — see check_stop_loss). Used by
+    # trade_service to log BT STOP SLIP.
+    sample_price: Optional[float] = None
 
 
 @dataclass
@@ -179,6 +184,7 @@ def evaluate_trade(
     is_eod_close_time: bool,
     ema_level: Optional[float] = None,
     is_friday_close: bool = False,
+    prev_price: Optional[float] = None,
 ) -> TradeEvaluation:
     """
     Pure function: evaluate all exit conditions for a single trade.
@@ -201,6 +207,9 @@ def evaluate_trade(
         is_friday_close: Whether the EOD-close trigger is the Friday weekend-flat
             rule specifically (vs. a configured end-of-RTH close). Used only to
             tag the exit reason so analysis can tell the two apart.
+        prev_price: Price at the previous check (per ticker). Forwarded to
+            check_stop_loss for clean-cross detection; see that function's
+            docstring.
 
     Returns:
         TradeEvaluation with decisions (no side effects applied)
@@ -373,6 +382,7 @@ def evaluate_trade(
                 stop_price=stop_price,
                 current_price=current_price,
                 direction=direction,
+                prev_price=prev_price,
             )
             if stop_result.triggered:
                 stop_exit_price = stop_result.exit_price or current_price
@@ -391,6 +401,7 @@ def evaluate_trade(
                     trade=trade,
                     reason=exit_reason,
                     exit_underlying=Decimal(str(stop_exit_price)),
+                    sample_price=current_price,
                 )
                 return result
 

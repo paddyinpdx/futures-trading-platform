@@ -1375,7 +1375,27 @@ class TradeService:
 
         # Execute exit decisions
         closed = []
+        is_backtest = time_context is not None and time_context.current_time is not None
         for decision in result.exits:
+            # BT stop fill-realism adjustment: when the sampled price was
+            # far past the stop (downsampling gap), check_stop_loss returns
+            # exit_underlying=stop_price to model a real resting-stop fill.
+            # Live exits get reconciled from the actual IBKR fill, so this
+            # log only makes sense in backtest.
+            if (
+                is_backtest
+                and decision.sample_price is not None
+                and float(decision.exit_underlying) != float(decision.sample_price)
+            ):
+                slip_pts = float(decision.sample_price) - float(decision.exit_underlying)
+                await self._trade_logger.log(
+                    decision.trade_id,
+                    f"BT STOP SLIP: sample=${float(decision.sample_price):.2f} → "
+                    f"fill=${float(decision.exit_underlying):.2f} "
+                    f"({slip_pts:+.2f} pts)",
+                    time_context.current_time,  # type: ignore[union-attr]
+                )
+
             closed_trade = await self.close_trade(
                 decision.trade_id,
                 float(decision.exit_underlying),

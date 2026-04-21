@@ -436,6 +436,73 @@ class TestStopLoss:
         ev = evaluate_trade(trade, 5900.0, NOW, False, None)
         assert ev.exit is None
 
+    def test_stop_exit_records_sample_price(self):
+        """Exit decision stores the sampled price for BT fill-realism auditing."""
+        trade = _trade(exit_settings=STOP_LONG)
+        ev = evaluate_trade(trade, 5949.0, NOW, False, None)
+        assert ev.exit is not None
+        assert ev.exit.sample_price == 5949.0
+
+    def test_short_stop_clean_cross_fills_at_stop_price(self):
+        """Short with prev_price below stop & current past → fill at stop_price.
+
+        Reproduces trade 77d6b8ed: 5-sec BT downsample gapped past the stop;
+        realistic fill is at stop_price, not the mid-gap sample.
+        """
+        trade = _trade(
+            direction="short",
+            entry_price=26608.25,
+            exit_settings={"stop_loss": {"price": 26668.25}},
+        )
+        ev = evaluate_trade(
+            trade,
+            current_price=26738.25,
+            current_time=NOW,
+            is_eod_close_time=False,
+            ema_level=None,
+            prev_price=26636.25,
+        )
+        assert ev.exit is not None
+        assert ev.exit.reason == "stop_loss"
+        assert ev.exit.exit_underlying == Decimal("26668.25")
+        assert ev.exit.sample_price == 26738.25
+
+    def test_short_stop_already_past_fills_at_current(self):
+        """Short with prev already above stop → stop was behind market."""
+        trade = _trade(direction="short", exit_settings=STOP_SHORT)
+        ev = evaluate_trade(
+            trade,
+            current_price=6060.0,
+            current_time=NOW,
+            is_eod_close_time=False,
+            ema_level=None,
+            prev_price=6055.0,  # Already above stop of 6050 from previous tick
+        )
+        assert ev.exit is not None
+        assert ev.exit.exit_underlying == Decimal("6060.0")
+
+    def test_long_stop_clean_cross_fills_at_stop_price(self):
+        """Long with prev above stop & current gapped below → fill at stop_price."""
+        trade = _trade(exit_settings=STOP_LONG)
+        ev = evaluate_trade(
+            trade,
+            current_price=5900.0,
+            current_time=NOW,
+            is_eod_close_time=False,
+            ema_level=None,
+            prev_price=5955.0,
+        )
+        assert ev.exit is not None
+        assert ev.exit.exit_underlying == Decimal("5950.0")
+        assert ev.exit.sample_price == 5900.0
+
+    def test_no_prev_price_uses_pessimistic_fill(self):
+        """Without prev_price, fall back to old pessimistic behavior."""
+        trade = _trade(direction="short", exit_settings=STOP_SHORT)
+        ev = evaluate_trade(trade, 6070.0, NOW, False, None)
+        assert ev.exit is not None
+        assert ev.exit.exit_underlying == Decimal("6070.0")
+
 
 # =============================================================================
 # Tighter Stop
